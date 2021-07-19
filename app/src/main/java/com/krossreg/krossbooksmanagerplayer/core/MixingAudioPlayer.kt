@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer
+package com.krossreg.krossbooksmanagerplayer.core
 
 
 
@@ -6,7 +6,7 @@ interface MixingAudioPlayer {
 
     var volume:Float
 
-    var state:State
+    var state: State
     val currentPlayTime:Float
     val currentPlay: AudioFile?
     val currentPlayDuration:Float
@@ -15,7 +15,7 @@ interface MixingAudioPlayer {
      * Implement this listener to receive play controls from FeedAudioPlayer
      */
 
-    fun addAudioAsset(play:AudioFile)
+    fun addAudioAsset(play: AudioFile)
 
     fun play()
 
@@ -84,7 +84,7 @@ interface MixingAudioPlayer {
 
     }
 
-    var mEventListener:EventListener?
+    var mEventListener: EventListener?
 
     companion object {
 

@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer
+package com.krossreg.krossbooksmanagerplayer.core
 
 import java.util.*
 
@@ -20,9 +20,9 @@ class AudioBook {
         /** the Book is disliked  */
         DISLIKED
     }
-    var currentAudioFile:AudioFile? = null
+    var currentAudioFile: AudioFile? = null
     var currentIndex:Int = 0
     var audioFileList:LinkedList<AudioFile> = LinkedList<AudioFile>()
 
-    var favState:FavState = FavState.NONE;
+    var favState: FavState = FavState.NONE;
 }

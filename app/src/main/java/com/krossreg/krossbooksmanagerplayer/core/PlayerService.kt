@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer
+package com.krossreg.krossbooksmanagerplayer.core
 
 import android.app.PendingIntent
 import android.app.Service
@@ -80,7 +80,7 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
         updateState(false)
     }
 
-    override fun onProgressUpdate(play:AudioFile, elapsedTime: Float, duration: Float) {
+    override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
 
     }
 

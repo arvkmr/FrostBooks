@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer
+package com.krossreg.krossbooksmanagerplayer.core
 
 import java.net.URI
 
@@ -16,7 +16,6 @@ class AudioFile {
     var durationInSecs:Int? = null
 
     var elapsedSeconds: Float = 0.0f
-
 
 
 }

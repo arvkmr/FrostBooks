@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer
+package com.krossreg.krossbooksmanagerplayer.core
 
 import android.app.Application
 import android.app.PendingIntent
@@ -13,10 +13,6 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
 
-
-import org.json.JSONArray
-
-import java.util.concurrent.atomic.AtomicBoolean
 
 import kotlinx.coroutines.*
 import java.util.*
@@ -55,7 +51,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
     private var mNotificationDataListener: NotificationDataListener? = null
 
 
-    private var networkMonitor:ConnectionStateMonitor? = null
+    private var networkMonitor: ConnectionStateMonitor? = null
 
 
     /**
@@ -99,7 +95,8 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
             if (mState == State.PLAYING ||
-                        mState == State.STALLED) {
+                        mState == State.STALLED
+            ) {
                     mPlayer.pause()
 
                     mResumePlaybackOnAudioFocusGain = true
@@ -424,7 +421,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
     }
 
 
-    fun setPlayer(player:MixingAudioPlayer) {
+    fun setPlayer(player: MixingAudioPlayer) {
         Log.d("AudioPlayer","setPlayer")
         stop()
         val tempDuration = currentPlayDuration
@@ -643,7 +640,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
     }
 
 
-    fun setActiveAudioBook(book:AudioBook) {
+    fun setActiveAudioBook(book: AudioBook) {
         activeBook = book;
     }
 

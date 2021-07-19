@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer
+package com.krossreg.krossbooksmanagerplayer.core
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -392,7 +392,8 @@ internal class MediaNotificationManager
 
     private fun addActions(notificationBuilder: NotificationCompat.Builder, thumbsDownState: ButtonState,
                            thumbsUpState: ButtonState, playPauseState: ButtonState,
-                           skipState: ButtonState): IntArray {
+                           skipState: ButtonState
+    ): IntArray {
 
         var likeButtonCount = 0
 
