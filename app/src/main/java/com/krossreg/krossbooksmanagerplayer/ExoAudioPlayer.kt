@@ -384,10 +384,6 @@ class ExoAudioPlayer
         return builder.build()
     }
 
-    override fun prepareTrack(file: AudioFile) {
-
-
-    }
 
     override fun flush() {
         TODO("Not yet implemented")
