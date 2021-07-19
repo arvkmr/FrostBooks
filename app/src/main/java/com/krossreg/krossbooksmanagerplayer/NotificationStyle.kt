@@ -3,34 +3,6 @@ package com.krossreg.krossbooksmanagerplayer
 import android.graphics.Color
 import android.widget.RemoteViews
 
-/**
- * When music is playing, the [com.adaptr.android.playersdk.Adaptr] class
- * creates a persistent notification with playback control buttons in it
- * so that the user can always control music playback, even when a
- * different app is in the foreground. By creating an instance of this
- * class and passing it to [com.adaptr.android.playersdk.AudioBookPlayer]
- * the imagery and layout of those notifications can be customized.
- *
- *
- * When using the default music notification layouts, the background
- * color, play button image, pause button image, and skip button image
- * can be customized through this object
- *
- *
- * To customize the music notification layout, you need to create two
- * layouts: a small content view and a big content view. These must
- * be identified with the [setContentView] and
- * [setBigContentView] methods. Then you must provide
- * the view IDs of any buttons or text fields in those views that you want
- * wired up to the library: track name, artist name, release name,
- * play/pause button, skip button, thumbs up (like) button, thumbs
- * down (dislike) button, progress bar, and media image.
- *
- *
- * Note that the media artwork that appears in music notifications is
- * defined via a call to [com.adaptr.android.playersdk.AudioBookPlayer.artWork]
- * and not via this class.
- */
 
 class NotificationStyle {
 

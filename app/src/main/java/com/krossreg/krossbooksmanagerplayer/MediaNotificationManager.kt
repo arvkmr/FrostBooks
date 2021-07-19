@@ -18,6 +18,7 @@ import android.support.v4.media.MediaMetadataCompat
 import androidx.core.app.NotificationCompat
 import android.support.v4.media.session.MediaControllerCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 
@@ -53,7 +54,7 @@ internal class MediaNotificationManager
                 // really we should cancel the notification, but
                 // if the notification goes away and a new one isn't
                 // created, we might end up with music and no notification
-                log.d("Playback state changed to STOPPED or NONE")
+                Log.d("NotifactionManager","Playback state changed to STOPPED or NONE")
                 return
             }
 
@@ -61,19 +62,19 @@ internal class MediaNotificationManager
         }
 
         override fun onMetadataChanged(metadata: MediaMetadataCompat?) {
-            log.d("Metadata changed")
+            Log.d("NotifactionManager","Metadata changed")
 
             updateNotification()
         }
 
         override fun onExtrasChanged(extras: Bundle?) {
-            log.d("Extras changed")
+            Log.d("NotifactionManager","Extras changed")
 
             updateNotification()
         }
 
         override fun onSessionDestroyed() {
-            log.d("Session destroyed")
+            Log.d("NotifactionManager","Session destroyed")
 
             cancelNotification()
         }
@@ -147,7 +148,7 @@ internal class MediaNotificationManager
     }
 
     fun cancelNotification() {
-        log.d("cancelling notification and quitting")
+        Log.d("NotifactionManager","cancelling notification and quitting")
 
         if (mMediaController == null) {
             return
@@ -174,31 +175,12 @@ internal class MediaNotificationManager
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         if (action != null) {
-            log.d("Received intent with action $action")
+            Log.d("NotifactionManager","Received intent with action $action")
             when (action) {
                 ACTION_PAUSE -> mAudioPlayer.pause()
                 ACTION_PLAY -> mAudioPlayer.play()
                 ACTION_NEXT -> mAudioPlayer.skip()
-                ACTION_CANCEL -> Adaptr.stopService()
-                ACTION_LIKE -> if (mAudioPlayer.currentPlay != null) {
-                    if (mAudioPlayer.currentPlay!!.audioFile.isLiked) {
-
-                        mAudioPlayer.unlike()
-                    } else {
-
-                        mAudioPlayer.like()
-                    }
-                }
-                ACTION_DISLIKE -> if (mAudioPlayer.currentPlay != null) {
-                    if (mAudioPlayer.currentPlay!!.audioFile.isDisliked) {
-
-                        mAudioPlayer.unlike()
-                    } else {
-
-                        mAudioPlayer.dislike()
-                    }
-                }
-                else -> log.w("Unknown intent ignored. Action=$action")
+               // ACTION_CANCEL -> // stopService()
             }
         }
     }
@@ -211,31 +193,30 @@ internal class MediaNotificationManager
 
         val notification = createNotification() ?: return
 
-        log.d("Updating notification $notification")
+        Log.d("NotifactionManager","Updating notification $notification")
 
         val ongoing = notification.flags and Notification.FLAG_ONGOING_EVENT != 0
 
         if (ongoing && !mForeground) {
-            log.d("mPlayerService.startForeground")
+            Log.d("NotifactionManager","mPlayerService.startForeground")
 
             mPlayerService.startForeground(NOTIFICATION_ID, notification)
 
             mForeground = true
 
         } else if (!ongoing && mForeground) {
-            log.d("mPlayerService.stopForeground(true)")
+            Log.d("NotifactionManager","mPlayerService.stopForeground(true)")
             mPlayerService.stopForeground(false)
             mNotificationManager.notify(NOTIFICATION_ID, notification)
 
             mForeground = false
 
         } else {
-            log.d("no change in fore/background")
+            Log.d("NotifactionManager","no change in fore/background")
 
             try {
                 mNotificationManager.notify(NOTIFICATION_ID, notification)
             } catch (e: RuntimeException) {
-                log.e("Ignoring runtime exception while setting notification. Probably the 'bad array lengths' error."+ e.stackTrace)
             }
 
         }
@@ -251,7 +232,6 @@ internal class MediaNotificationManager
     @Suppress("DEPRECATION")
     private fun createNotification(): Notification? {
         if (mMediaController == null) {
-            log.e("no media controller - unable to create notification")
             return null
         }
 
@@ -263,18 +243,17 @@ internal class MediaNotificationManager
                 metadata = MediaMetadataCompat.fromMediaMetadata(createMediaMetaData())
             } else {
 
-                log.d("not creating notification with null metadata")
+                Log.d("NotifactionManager","not creating notification with null metadata")
                 return null
             }
 
         }
 
         if (playbackState == null) {
-            log.e("playback state is null - unable to create notification")
             return null
         }
 
-        log.d("Setting updating notification from " + metadata!!)
+        Log.d("NotifactionManager","Setting updating notification from " + metadata!!)
 
         var thumbsDownState = ButtonState.DISABLED
 
@@ -325,7 +304,7 @@ internal class MediaNotificationManager
             skipState = ButtonState.NORMAL
         }
 
-        log.d("Button states are: " + thumbsDownState + ", " +
+        Log.d("NotifactionManager","Button states are: " + thumbsDownState + ", " +
                 thumbsUpState + ", " + playPauseState + ", " + skipState)
 
         val title = metadata.getText(MediaMetadataCompat.METADATA_KEY_TITLE)
@@ -371,7 +350,7 @@ internal class MediaNotificationManager
 
         if (Build.VERSION.SDK_INT >= 16) {
             if (mNotificationStyle!!.hasBigContentView()) {
-                log.d("adding big content view")
+                Log.d("NotifactionManager","adding big content view")
                 val contentView = mNotificationStyle!!.bigContentView
                 wireUpRemoteViews(contentView, title, artist, album, bm, thumbsDownState,
                         thumbsUpState, playPauseState, skipState, state == PlaybackStateCompat.STATE_BUFFERING, true)
@@ -384,7 +363,7 @@ internal class MediaNotificationManager
 
         // custom view handling
         if (mNotificationStyle!!.hasContentView()) {
-            log.d("adding normal content view")
+            Log.d("NotifactionManager","adding normal content view")
 
             val contentView = mNotificationStyle!!.contentView
 

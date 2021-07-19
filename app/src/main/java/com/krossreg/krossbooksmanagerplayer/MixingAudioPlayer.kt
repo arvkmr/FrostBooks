@@ -25,8 +25,6 @@ interface MixingAudioPlayer {
 
     fun seekTo(seconds: Float)
 
-    fun prepareTrack(file:AudioFile)
-
     fun flush()
 
     fun flushAndIncludeCurrent(bTrue:Boolean)
