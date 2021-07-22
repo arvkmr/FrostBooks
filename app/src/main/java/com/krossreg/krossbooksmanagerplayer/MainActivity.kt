@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
             ), 1
         ) //
 
-        val bookdir = LibraryBuilder("/Audiobooks/book1")
+        val bookdir = LibraryBuilder("/Audiobooks")
 
     }
 }
