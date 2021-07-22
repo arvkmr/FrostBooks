@@ -5,7 +5,7 @@ import java.net.URI
 class AudioFile {
 
 
-    var id:String? = null
+    var id:Long = 0
 
     var index:Int = 0
 

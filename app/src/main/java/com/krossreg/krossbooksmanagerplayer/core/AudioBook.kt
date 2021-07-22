@@ -4,7 +4,7 @@ import java.util.*
 
 class AudioBook {
 
-    var audioBookId:String? = null
+    var audioBookId:Long = 0
 
     var author:String? = null
 
