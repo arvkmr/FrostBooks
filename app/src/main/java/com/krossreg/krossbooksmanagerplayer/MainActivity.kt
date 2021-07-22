@@ -1,13 +1,16 @@
 package com.krossreg.krossbooksmanagerplayer
 
+import android.Manifest
 import android.os.Bundle
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.navigation.findNavController
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupActionBarWithNavController
 import androidx.navigation.ui.setupWithNavController
-import com.krossreg.krossbooksmanagerplayer.R
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.krossreg.krossbooksmanagerplayer.core.AddAudioBook
+
 
 class MainActivity : AppCompatActivity() {
 
@@ -24,5 +27,15 @@ class MainActivity : AppCompatActivity() {
         ))
         setupActionBarWithNavController(navController, appBarConfiguration)
         navView.setupWithNavController(navController)
+        //to ask for user permission to access  storage on their phone
+        ActivityCompat.requestPermissions(
+            this, arrayOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ), 1
+        ) //
+
+        val bookdir = AddAudioBook("/Audiobooks/book1")
+       bookdir.add()
     }
 }

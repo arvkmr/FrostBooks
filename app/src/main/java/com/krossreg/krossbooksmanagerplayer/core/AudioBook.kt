@@ -12,6 +12,8 @@ class AudioBook {
     var year:String? = null
     var source:String? = null
     var genre:String? = null
+
+
     enum class FavState {
         /** the Book is neither liked nor disliked  */
         NONE,
