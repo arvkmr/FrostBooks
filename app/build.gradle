@@ -53,4 +53,11 @@ dependencies {
     implementation 'com.github.maxwen:jaudiotagger:2.2.3'
     implementation 'com.google.code.gson:gson:2.8.7'
 
+<<<<<<< Updated upstream
+=======
+    def room_version = "2.3.0"
+
+    implementation "androidx.room:room-runtime:$room_version"
+    annotationProcessor "androidx.room:room-compiler:$room_version"
+>>>>>>> Stashed changes
 }
