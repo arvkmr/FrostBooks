@@ -14,7 +14,6 @@ import kotlin.math.floor
 class LibraryBuilder(relativePath:String) {
 
     init {
-       //traversing the audiobook directory
         val dirPath =Environment.getExternalStorageDirectory()
         val dir = File(dirPath.absolutePath+relativePath)
         val files = dir.listFiles()?.toList()
@@ -42,8 +41,8 @@ class LibraryBuilder(relativePath:String) {
                 audiobook.year   = tag.getFirst(FieldKey.YEAR)
                 audiobook.narrator =tag.getFirst(FieldKey.COMPOSER)
                 audiobook.source  = dir.absolutePath
-
                 audiobook.audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
+
             }
 
             if (files != null) {
