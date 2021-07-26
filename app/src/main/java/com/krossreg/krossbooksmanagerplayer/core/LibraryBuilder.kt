@@ -43,8 +43,7 @@ class LibraryBuilder(relativePath:String) {
                 audiobook.narrator =tag.getFirst(FieldKey.COMPOSER)
                 audiobook.source  = dir.absolutePath
 
-                audiobook.audioBookId = floor(Math.random() * 9000000000L)
-                    .toLong() + 1000000000L
+                audiobook.audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
             }
 
             if (files != null) {

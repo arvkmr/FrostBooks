@@ -9,7 +9,7 @@ import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupActionBarWithNavController
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
-import com.krossreg.krossbooksmanagerplayer.core.AddAudioBook
+import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilder
 
 
 class MainActivity : AppCompatActivity() {
@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
             ), 1
         ) //
 
-        val bookdir = AddAudioBook("/Audiobooks/book1")
-       bookdir.add()
+        val bookdir = LibraryBuilder("/Audiobooks")
+
     }
 }
