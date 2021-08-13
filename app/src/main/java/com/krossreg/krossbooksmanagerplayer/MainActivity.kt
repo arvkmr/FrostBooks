@@ -2,6 +2,7 @@ package com.krossreg.krossbooksmanagerplayer
 
 import android.Manifest
 import android.os.Bundle
+import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.navigation.findNavController
@@ -9,7 +10,9 @@ import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupActionBarWithNavController
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilder
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 
 
 class MainActivity : AppCompatActivity() {
@@ -37,5 +40,10 @@ class MainActivity : AppCompatActivity() {
 
         val bookdir = LibraryBuilder("/Audiobooks")
 
+        val database by lazy { AudioDatabase.getDatabase(this) }
+        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+
+        Log.d("Files in db are",  repository.books.value.toString())
     }
+
 }

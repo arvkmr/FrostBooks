@@ -13,6 +13,7 @@ class AudioBook {
     var source:String? = null
     var genre:String? = null
 
+    var albumAlbumArt:String? = null
 
     enum class FavState {
         /** the Book is neither liked nor disliked  */
@@ -22,9 +23,9 @@ class AudioBook {
         /** the Book is disliked  */
         DISLIKED
     }
-    var currentAudioFile: AudioFile? = null
+    var currentAudioBookFile: AudioBookFile? = null
     var currentIndex:Int = 0
-    var audioFileList:LinkedList<AudioFile> = LinkedList<AudioFile>()
+    var audioBookFileList:LinkedList<AudioBookFile> = LinkedList<AudioBookFile>()
 
     var favState: FavState = FavState.NONE;
 }

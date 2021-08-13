@@ -42,7 +42,6 @@ class LibraryBuilder(relativePath:String) {
                 audiobook.narrator =tag.getFirst(FieldKey.COMPOSER)
                 audiobook.source  = dir.absolutePath
                 audiobook.audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
-
             }
 
             if (files != null) {
@@ -54,7 +53,7 @@ class LibraryBuilder(relativePath:String) {
                     jFile?.let {
                         val audioTag: Tag = it.tag
 
-                        val audible = com.krossreg.krossbooksmanagerplayer.core.AudioFile()
+                        val audible = AudioBookFile()
 
                         audible.name = audioTag.getFirst(FieldKey.TITLE)
                         audible.path = file.absolutePath
@@ -64,7 +63,7 @@ class LibraryBuilder(relativePath:String) {
                         audible.id = floor(Math.random() * 9000000000L).toLong() + 1000000000L
 
                         //adding this audio track to the audiobook file list
-                        audiobook.audioFileList.add(audible)
+                        audiobook.audioBookFileList.add(audible)
 
                         //just for printing the object as a string
                         val gson = Gson()

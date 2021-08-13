@@ -1,4 +1,4 @@
-package com.krossreg.krossbooksmanagerplayer.core
+package com.krossreg.krossbooksmanagerplayer.core.db
 
 import androidx.lifecycle.LiveData
 import androidx.room.Dao
@@ -15,9 +15,12 @@ interface AudioFileDao {
     @Delete
     suspend fun delete(audiobookEntity: AudioFileEntity)
 
-    @Query("select * from audiofiles")
-    //i have used livedata you can remove it we wont be using that in this project
-    fun getaudiofiles(): LiveData<List<AudiobookEntity>>
 
-    //update function left what all do you want to update in this?
+    @Query("delete from audiofiles where audioBookId=id")
+    
+    suspend fun deleteFileById(id:String)
+
+    @Query("select * from audiofiles where audioBookId=id")
+    suspend fun getAudioFiles(id:String): LiveData<List<AudiobookEntity>>
+
 }

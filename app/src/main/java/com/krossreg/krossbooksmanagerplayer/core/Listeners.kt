@@ -59,9 +59,9 @@ fun interface StateListener {
 interface PlayListener {
     fun onSkipStatusChanged(status: Boolean)
 
-    fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float)
+    fun onProgressUpdate(play: AudioBookFile, elapsedTime: Float, duration: Float)
 
-    fun onPlayStarted(play: AudioFile?)
+    fun onPlayStarted(play: AudioBookFile?)
 }
 
 /**
@@ -71,7 +71,7 @@ interface PlayListener {
  */
 
 fun interface LikeStatusChangeListener {
-    fun onLikeStatusChanged(audioFile: AudioFile)
+    fun onLikeStatusChanged(audioBookFile: AudioBookFile)
 }
 
 

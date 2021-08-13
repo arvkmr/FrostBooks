@@ -36,7 +36,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
 
     // convenience
     private val mAudioManager = mContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val mPlayHistory = ArrayList<AudioFile>()
+    private val mPlayHistory = ArrayList<AudioBookFile>()
 
     // coroutine coordination
     private val ioScope = CoroutineScope(Dispatchers.IO)
@@ -154,7 +154,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
      */
 
     //Read only no need to thread check
-    val currentPlay: AudioFile?
+    val currentPlay: AudioBookFile?
         get() {
             return mPlayer.currentPlay
         }
@@ -186,7 +186,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
      * History of items played since the app installed
      * todo: make it persistent by saving data
      */
-    val playHistory: ArrayList<AudioFile>
+    val playHistory: ArrayList<AudioBookFile>
         get() = mPlayHistory
 
     /**
@@ -227,7 +227,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
 
         var elapsedTime = 0f
         var elapsedTimeCounter = 0f
-        override fun onPlayItemReadyForPlayback(play: AudioFile) {
+        override fun onPlayItemReadyForPlayback(play: AudioBookFile) {
             Log.d("AudioPlayer","play has become ready for playback: $play")
 
             if (mState == State.READY_TO_PLAY) {
@@ -235,14 +235,14 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
             }
         }
 
-        override fun onPlayItemBeganPlayback(play: AudioFile) {
+        override fun onPlayItemBeganPlayback(play: AudioBookFile) {
                 mPlayHistory.add(play)
                 for (pl in mPlayListeners) {
                     pl.onPlayStarted(play)
                 }
         }
 
-        override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
+        override fun onPlayItemFinishedPlayback(play: AudioBookFile, reason: Int, error: Exception?) {
             elapsedTime = 0f
             elapsedTimeCounter = 0f
             mLastUpdate = 0f
@@ -251,12 +251,12 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
              // todo mark as finished
         }
 
-        override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {
+        override fun onPlayFailedToPrepare(play: AudioBookFile, error: Exception) {
             Log.d("AudioPlayer","Play failed to prepare: $play \n" + error.stackTrace)
 
         }
 
-        override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
+        override fun onProgressUpdate(play: AudioBookFile, elapsedTime: Float, duration: Float) {
 
 
             for (listener in mPlayListeners) {
@@ -603,7 +603,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
 
 
     @JvmOverloads
-    fun play(audioFiles: List<AudioFile>)
+    fun play(audioBookFiles: List<AudioBookFile>)
     {
 
 

@@ -8,14 +8,14 @@ interface MixingAudioPlayer {
 
     var state: State
     val currentPlayTime:Float
-    val currentPlay: AudioFile?
+    val currentPlay: AudioBookFile?
     val currentPlayDuration:Float
     /**
      *
      * Implement this listener to receive play controls from FeedAudioPlayer
      */
 
-    fun addAudioAsset(play: AudioFile)
+    fun addAudioAsset(play: AudioBookFile)
 
     fun play()
 
@@ -42,7 +42,7 @@ interface MixingAudioPlayer {
          * This event will be triggered when this item is cached and is ready for immediate playback
          * @param play The play item
          */
-        fun onPlayItemReadyForPlayback(play: AudioFile)
+        fun onPlayItemReadyForPlayback(play: AudioBookFile)
 
         /**
          * This event will be triggered when next item begins playback. The previous item may still be playing if crossfading is enabled
@@ -50,7 +50,7 @@ interface MixingAudioPlayer {
          * @param bufferingTime Buffering time for this track
          * @param waitingTime Time the user waited
          */
-        fun onPlayItemBeganPlayback(play: AudioFile)
+        fun onPlayItemBeganPlayback(play: AudioBookFile)
 
         /**
          * Triggered every time player state is changed
@@ -64,7 +64,7 @@ interface MixingAudioPlayer {
          * @param elapsedTime time elapsed in seconds
          * @param duration Total duration in seconds
          */
-        fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float)
+        fun onProgressUpdate(play: AudioBookFile, elapsedTime: Float, duration: Float)
 
         /**
          * Triggered after a play item has finished playing or is ending soon. The item may still be playing if crossfading is enabled and the play reason is REACHED_END
@@ -72,14 +72,14 @@ interface MixingAudioPlayer {
          * @param reason Reason for completion
          * @param error Contains exception if the play stopped because of an error
          */
-        fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?)
+        fun onPlayItemFinishedPlayback(play: AudioBookFile, reason: Int, error: Exception?)
 
         /**
          * Triggered if the player failed to prepare this item for playback
          * @param play Invalid item
          * @param error Error
          */
-        fun onPlayFailedToPrepare(play: AudioFile, error: Exception)
+        fun onPlayFailedToPrepare(play: AudioBookFile, error: Exception)
 
 
     }

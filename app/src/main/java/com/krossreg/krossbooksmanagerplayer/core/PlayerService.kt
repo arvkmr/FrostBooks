@@ -80,15 +80,15 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
         updateState(false)
     }
 
-    override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
+    override fun onProgressUpdate(play: AudioBookFile, elapsedTime: Float, duration: Float) {
 
     }
 
-    override fun onPlayStarted(play: AudioFile?) {
+    override fun onPlayStarted(play: AudioBookFile?) {
         updateMetaData()
     }
 
-    override fun onLikeStatusChanged(audioFile: AudioFile) {
+    override fun onLikeStatusChanged(audioBookFile: AudioBookFile) {
         updateMetaData()
     }
 

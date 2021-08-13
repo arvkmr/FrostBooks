@@ -2,7 +2,7 @@ package com.krossreg.krossbooksmanagerplayer.core
 
 import java.net.URI
 
-class AudioFile {
+class AudioBookFile {
 
 
     var id:Long = 0
