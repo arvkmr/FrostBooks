@@ -3,7 +3,7 @@ package com.krossreg.krossbooksmanagerplayer.core.db
 import androidx.room.*
 
 @Entity(tableName="audiobooks")
-class AudiobookEntity(
+class AudioBookEntity(
 
     @PrimaryKey(autoGenerate = true) var id: Int =0,
 
@@ -13,8 +13,10 @@ class AudiobookEntity(
     var source:String,
     var genre:String,
     var currentIndex:Int,
+    var image : ByteArray,
+    var imageURL : String,
     //all the audibles of a audiobook can have a single same id which we can store in this
-    var audioBookId:String,
+    var audioBookId:Long,
 
     )
 
@@ -22,12 +24,12 @@ class AudiobookEntity(
 
 @Entity(tableName = "audiofiles")
 
-data class AudioFileEntity(
+data class AudioBookFileEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    @ColumnInfo(defaultValue ="") var audioBookId:String,
-    @ColumnInfo(defaultValue ="0")var index:Int,
+    @ColumnInfo(defaultValue ="") var audioBookId:Long,
+    @ColumnInfo(defaultValue ="0")var index:Int?,
     @ColumnInfo(defaultValue ="")var path:String,
-    @ColumnInfo(defaultValue ="")var String:String,
+    @ColumnInfo(defaultValue ="")var name:String,
     @ColumnInfo(defaultValue ="")var durationInSecs:Int,
     @ColumnInfo(defaultValue ="")var elapsedSeconds:Float,
 
@@ -37,11 +39,11 @@ data class AudioFileEntity(
 
 
 data class AudioBookAndFiles(
-    @Embedded val book: AudiobookEntity,
+    @Embedded val book: AudioBookEntity,
     @Relation(
         parentColumn = "audioBookId",
         entityColumn = "audioBookId"
     )
-    val files: List<AudioFileEntity>
+    val bookFiles: List<AudioBookFileEntity>
 )
 

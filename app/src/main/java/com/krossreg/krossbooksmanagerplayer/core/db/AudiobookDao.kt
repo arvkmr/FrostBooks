@@ -7,10 +7,10 @@ import androidx.room.*
 interface AudiobookDao {
 
       @Insert
-      suspend fun insert(audiobookEntity: AudiobookEntity)
+      suspend fun insert(audioBookEntity: AudioBookEntity)
 
       @Delete
-      suspend fun delete(audiobookEntity: AudiobookEntity)
+      suspend fun delete(audioBookEntity: AudioBookEntity)
 
       @Query("select * from audiobooks")
       fun getAudioBooks():LiveData<List<AudioBookAndFiles>>

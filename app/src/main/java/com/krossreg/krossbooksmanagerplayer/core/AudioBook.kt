@@ -1,19 +1,21 @@
 package com.krossreg.krossbooksmanagerplayer.core
 
+import android.graphics.Bitmap
+import android.media.Image
 import java.util.*
 
 class AudioBook {
 
     var audioBookId:Long = 0
 
-    var author:String? = null
+    var author:String = ""
 
-    var narrator:String? = null
-    var year:String? = null
-    var source:String? = null
-    var genre:String? = null
+    var narrator:String = ""
+    var year:String = ""
+    var source:String = ""
+    var genre:String = ""
 
-    var albumAlbumArt:String? = null
+    var albumAlbumArt: Bitmap? = null
 
     enum class FavState {
         /** the Book is neither liked nor disliked  */
@@ -23,9 +25,10 @@ class AudioBook {
         /** the Book is disliked  */
         DISLIKED
     }
-    var currentAudioBookFile: AudioBookFile? = null
+
     var currentIndex:Int = 0
     var audioBookFileList:LinkedList<AudioBookFile> = LinkedList<AudioBookFile>()
 
     var favState: FavState = FavState.NONE;
+
 }

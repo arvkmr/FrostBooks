@@ -8,18 +8,18 @@ class AudioRepository(private val audioBookDao: AudiobookDao, private val audioF
     val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
 
 
-    suspend fun insertAudioBook(audiobookEntity: AudiobookEntity)
+    suspend fun insertAudioBook(audioBookEntity: AudioBookEntity)
     {
-        audioBookDao.insert(audiobookEntity)
+        audioBookDao.insert(audioBookEntity)
     }
-    suspend fun deleteAudioBook(audiobookEntity: AudiobookEntity)
+    suspend fun deleteAudioBook(audioBookEntity: AudioBookEntity)
     {
-        audioBookDao.delete(audiobookEntity)
+        audioBookDao.delete(audioBookEntity)
     }
 
-    suspend fun insertAudioFile(audioFileEntity: AudioFileEntity)
+    suspend fun insertAudioFile(audioBookFileEntity: AudioBookFileEntity)
     {
-        audioFileDao.insert(audioFileEntity)
+        audioFileDao.insert(audioBookFileEntity)
     }
 
     suspend fun deleteAudioFile(fileID: String)

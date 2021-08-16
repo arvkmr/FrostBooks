@@ -17,5 +17,6 @@ class AudioBookFile {
 
     var elapsedSeconds: Float = 0.0f
 
+    var audioBookId:Long = 0
 
 }

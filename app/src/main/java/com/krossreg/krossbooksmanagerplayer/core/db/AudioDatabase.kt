@@ -6,7 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 //database creation using singelton pattern
-@Database(entities = [AudiobookEntity::class, AudioFileEntity::class],version=1,exportSchema = false )
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class],version=1,exportSchema = false )
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao
@@ -26,7 +26,7 @@ abstract  class AudioDatabase  :RoomDatabase(){
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AudioDatabase::class.java,
-                    "todo_database"
+                    "audio_database"
                 ).build()
                 INSTANCE = instance
                 // return instance

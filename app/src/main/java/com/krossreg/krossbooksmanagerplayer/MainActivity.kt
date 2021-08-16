@@ -6,7 +6,6 @@ import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Observer
-import androidx.lifecycle.observe
 import androidx.navigation.findNavController
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupActionBarWithNavController
@@ -40,14 +39,14 @@ class MainActivity : AppCompatActivity() {
             ), 1
         ) //
 
-        val bookdir = LibraryBuilder("/Audiobooks")
+
 
         val database by lazy { AudioDatabase.getDatabase(this) }
         val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
-
+        //val bookdir = LibraryBuilder("/Audiobooks", repository)
 
         repository.books.observe(this, Observer {
-            Log.d("Files in db are", it.toString())
+            Log.e("Files in db are", it.toString())
         })
     }
 
