@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
 
 
         repository.books.observe(this, Observer {
-            Log.d("Files in db are",  repository.books.value.toString())
+            Log.d("Files in db are", it.toString())
         })
     }
 
