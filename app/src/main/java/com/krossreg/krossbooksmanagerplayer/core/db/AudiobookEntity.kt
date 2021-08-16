@@ -1,8 +1,6 @@
 package com.krossreg.krossbooksmanagerplayer.core.db
 
 import androidx.room.*
-import com.krossreg.krossbooksmanagerplayer.core.AudioBook
-import com.krossreg.krossbooksmanagerplayer.core.AudioBookFile
 
 @Entity(tableName="audiobooks")
 class AudiobookEntity(
@@ -39,11 +37,11 @@ data class AudioFileEntity(
 
 
 data class AudioBookAndFiles(
-    @Embedded val book: AudioBook,
+    @Embedded val book: AudiobookEntity,
     @Relation(
         parentColumn = "audioBookId",
         entityColumn = "audioBookId"
     )
-    val files: List<AudioBookFile>
+    val files: List<AudioFileEntity>
 )
 

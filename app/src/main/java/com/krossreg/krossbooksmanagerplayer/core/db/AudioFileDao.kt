@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.Query
+import com.krossreg.krossbooksmanagerplayer.core.AudioBookFile
 
 @Dao
 interface AudioFileDao {
@@ -16,11 +17,10 @@ interface AudioFileDao {
     suspend fun delete(audiobookEntity: AudioFileEntity)
 
 
-    @Query("delete from audiofiles where audioBookId=id")
-
+    @Query("delete from audiofiles where audioBookId= :id")
     suspend fun deleteFileById(id:String)
 
-    @Query("select * from audiofiles where audioBookId=id")
-    suspend fun getAudioFiles(id:String): LiveData<List<AudiobookEntity>>
+    @Query("select * from audiofiles where audioBookId= :id")
+    fun getAudioFiles(id:String): LiveData<List<AudioFileEntity>>
 
 }
