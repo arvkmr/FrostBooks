@@ -25,7 +25,7 @@ class AudiobookEntity(
 @Entity(tableName = "audiofiles")
 
 data class AudioFileEntity(
-    @PrimaryKey val id:String,
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
     @ColumnInfo(defaultValue ="") var audioBookId:String,
     @ColumnInfo(defaultValue ="0")var index:Int,
     @ColumnInfo(defaultValue ="")var path:String,
