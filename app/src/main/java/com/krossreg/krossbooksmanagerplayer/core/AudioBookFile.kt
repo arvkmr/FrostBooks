@@ -2,21 +2,21 @@ package com.krossreg.krossbooksmanagerplayer.core
 
 import java.net.URI
 
-class AudioBookFile {
+class AudioBookFile(id:Long,index:Int,path:String,name:String,durationinSecs:Int,elapsedSeconds:Float,audioBookId:Long) {
 
 
-    var id:Long = 0
+    var id:Long = id
 
-    var index:Int = 0
+    var index:Int = index
 
-    var path:String? = null
+    var path:String? = path
 
-    var name:String? = null
+    var name:String? = name
 
-    var durationInSecs:Int? = null
+    var durationInSecs:Int? = durationinSecs
 
-    var elapsedSeconds: Float = 0.0f
+    var elapsedSeconds: Float = elapsedSeconds
 
-    var audioBookId:Long = 0
+    var audioBookId:Long = audioBookId
 
 }
