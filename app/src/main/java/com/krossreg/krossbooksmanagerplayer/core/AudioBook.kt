@@ -15,8 +15,8 @@ class AudioBook {
     var source:String = ""
     var genre:String = ""
 
-    var albumAlbumArt: Bitmap? = null
-
+    var albumArt: ByteArray? = null
+     var albumArtURL :String =""
     enum class FavState {
         /** the Book is neither liked nor disliked  */
         NONE,
