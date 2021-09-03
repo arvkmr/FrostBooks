@@ -2,9 +2,10 @@
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:background="@drawable/ic_bg_gradient"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@drawable/ic_bg_gradient">
+
     <ImageButton
         android:id="@+id/imageButton2"
 
@@ -19,26 +20,30 @@
         android:minHeight="48dp"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-    app:srcCompat="@drawable/ic_down" />
+        app:srcCompat="@drawable/ic_down" />
 
 
-    <ImageButton 
+    <ImageButton
         android:id="@+id/dots"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:srcCompat="@drawable/ic_horizontal_dots"
         android:layout_marginTop="22dp"
-        app:layout_constraintRight_toRightOf="parent"
         android:layout_marginEnd="20dp"
-        app:layout_constraintTop_toTopOf="parent"
         android:background="@android:color/transparent"
-        />
+        app:layout_constraintRight_toRightOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/ic_horizontal_dots" />
 
     <ImageView
         android:id="@+id/coverImg"
-        android:layout_width="302dp"
-        android:layout_height="302dp"
+        android:layout_width="300dp"
+        android:layout_height="0dp"
+
+        android:layout_centerInParent="true"
         android:layout_marginTop="93dp"
+        android:adjustViewBounds="true"
+        android:minWidth="300dp"
+        android:minHeight="300dp"
         app:layout_constraintLeft_toLeftOf="parent"
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toTopOf="parent"
@@ -46,164 +51,173 @@
 
     <TextView
         android:id="@+id/bookTitle"
-        android:layout_height="wrap_content"
         android:layout_width="wrap_content"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginTop="440dp"
-        android:text="Prejudice and Pride"
-        android:textSize="24sp"
-        android:textColor="#0F1E53"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="45dp"
+        android:layout_marginBottom="274dp"
         android:fontFamily="@font/hkgrotesk_semibold"
-        />
+        android:text="Prejudice and Pride"
+        android:textColor="#0F1E53"
+        android:textSize="24sp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/coverImg" />
 
     <TextView
 
         android:id="@+id/author"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="478dp"
+        android:layout_marginTop="1dp"
         android:fontFamily="@font/hkgrotesk_semibold"
         android:text="Jane Austin"
         android:textColor="#3F4B75"
         android:textSize="18sp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@+id/bookTitle" />
 
     <ProgressBar
         android:id="@+id/progressBar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="320dp"
         android:layout_height="10dp"
-        android:layout_marginTop="533dp"
-        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginTop="30dp"
         android:progress="80"
-        android:progressTint=" #0030DC"
+        android:progressTint="#0030DC"
+        app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@+id/author" />
 
     <TextView
         android:id="@+id/trackStart"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@id/progressBar"
-        app:layout_constraintLeft_toLeftOf="@id/progressBar"
-        android:textSize="14sp"
         android:layout_marginTop="5dp"
-        android:text="0:47"
         android:fontFamily="@font/hkgrotesk_semibold"
-        />
+        android:text="0:47"
+        android:textSize="14sp"
+        app:layout_constraintLeft_toLeftOf="@id/progressBar"
+        app:layout_constraintTop_toBottomOf="@id/progressBar" />
+
     <TextView
         android:id="@+id/trackEnd"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@id/progressBar"
-        app:layout_constraintRight_toRightOf="@id/progressBar"
-        android:textSize="14sp"
         android:layout_marginTop="5dp"
-        android:text="3:08"
         android:fontFamily="@font/hkgrotesk_semibold"
-        />
+        android:text="3:08"
+        android:textSize="14sp"
+        app:layout_constraintRight_toRightOf="@id/progressBar"
+        app:layout_constraintTop_toBottomOf="@id/progressBar" />
 
-     <ImageButton
-         android:id="@+id/backBtn"
-         android:layout_width="wrap_content"
-         android:layout_height="wrap_content"
-         app:layout_constraintLeft_toLeftOf="@id/progressBar"
-         app:srcCompat="@drawable/ic_back"
-         android:background="@android:color/transparent"
-         app:layout_constraintTop_toBottomOf="@id/progressBar"
-         android:layout_marginTop="58dp"
-     />
+    <ImageButton
+        android:id="@+id/backBtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="58dp"
+        android:layout_marginBottom="53dp"
+        android:background="@android:color/transparent"
+        app:layout_constraintBottom_toTopOf="@+id/sleepTimerButton"
+        app:layout_constraintLeft_toLeftOf="@id/progressBar"
+        app:layout_constraintTop_toBottomOf="@id/progressBar"
+        app:srcCompat="@drawable/ic_back" />
 
     <ImageButton
         android:id="@+id/forwardBtn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:layout_constraintRight_toRightOf="@id/progressBar"
-        app:srcCompat="@drawable/ic_forward"
-        android:background="@android:color/transparent"
-        app:layout_constraintTop_toBottomOf="@id/progressBar"
         android:layout_marginTop="58dp"
-        />
+        android:layout_marginBottom="53dp"
+        android:background="@android:color/transparent"
+        app:layout_constraintBottom_toTopOf="@+id/speedButton"
+        app:layout_constraintRight_toRightOf="@id/progressBar"
+        app:layout_constraintTop_toBottomOf="@id/progressBar"
+        app:srcCompat="@drawable/ic_forward" />
+
     <ImageButton
         android:id="@+id/stopBtn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:layout_constraintRight_toRightOf="parent"
-        app:layout_constraintLeft_toLeftOf="parent"
-        app:srcCompat="@drawable/ic_btn_stop"
-        android:background="@android:color/transparent"
-        app:layout_constraintTop_toTopOf="@id/progressBar"
         android:layout_marginTop="48dp"
-        />
+        android:layout_marginBottom="41dp"
+        android:background="@android:color/transparent"
+        app:layout_constraintBottom_toTopOf="@+id/sleepTimerButton"
+        app:layout_constraintLeft_toLeftOf="parent"
+        app:layout_constraintRight_toRightOf="parent"
+        app:layout_constraintTop_toTopOf="@id/progressBar"
+        app:srcCompat="@drawable/ic_btn_stop" />
 
     <ImageButton
         android:id="@+id/leftRotate"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:layout_constraintRight_toLeftOf="@id/stopBtn"
-        app:layout_constraintLeft_toRightOf="@id/backBtn"
-        app:srcCompat="@drawable/ic_rotation_left"
-        android:background="@android:color/transparent"
-        app:layout_constraintTop_toBottomOf="@id/progressBar"
-
         android:layout_marginTop="58dp"
-        />
+        android:layout_marginBottom="53dp"
+        android:background="@android:color/transparent"
+        app:layout_constraintBottom_toTopOf="@+id/sleepTimerButton"
+        app:layout_constraintLeft_toRightOf="@id/backBtn"
+
+        app:layout_constraintRight_toLeftOf="@id/stopBtn"
+        app:layout_constraintTop_toBottomOf="@id/progressBar"
+        app:srcCompat="@drawable/ic_rotation_left" />
+
     <ImageButton
         android:id="@+id/rightRotate"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:layout_constraintRight_toLeftOf="@id/forwardBtn"
-        app:layout_constraintLeft_toRightOf="@id/stopBtn"
-        app:srcCompat="@drawable/ic_rotation_right"
-        android:background="@android:color/transparent"
-        app:layout_constraintTop_toBottomOf="@id/progressBar"
         android:layout_marginTop="58dp"
-        />
-
-      <ImageButton
-          android:id="@+id/bookmark"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          app:srcCompat="@drawable/ic_bookmark"
-          app:layout_constraintLeft_toLeftOf="@id/progressBar"
-          app:layout_constraintTop_toBottomOf="@id/backBtn"
-          android:layout_marginTop="60dp"
-          android:background="@android:color/transparent"
-          />
-    <ImageButton
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:srcCompat="@drawable/ic__x"
-        app:layout_constraintRight_toRightOf="@id/progressBar"
-        app:layout_constraintTop_toBottomOf="@id/forwardBtn"
-        android:layout_marginTop="60dp"
+        android:layout_marginBottom="53dp"
         android:background="@android:color/transparent"
-        />
+        app:layout_constraintBottom_toTopOf="@+id/sleepTimerButton"
+        app:layout_constraintLeft_toRightOf="@id/stopBtn"
+        app:layout_constraintRight_toLeftOf="@id/forwardBtn"
+        app:layout_constraintTop_toBottomOf="@id/progressBar"
+        app:srcCompat="@drawable/ic_rotation_right" />
 
     <ImageButton
+        android:id="@+id/bookmark"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:srcCompat="@drawable/ic_cast"
-        app:layout_constraintLeft_toLeftOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/forwardBtn"
-        android:layout_marginTop="60dp"
-        android:layout_marginStart="144dp"
+        android:layout_marginEnd="74dp"
+        android:layout_marginBottom="41dp"
         android:background="@android:color/transparent"
-        />
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/imageButton6"
+        app:layout_constraintStart_toStartOf="@+id/backBtn"
+        app:srcCompat="@drawable/ic_bookmark" />
 
     <ImageButton
+        android:id="@+id/speedButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:srcCompat="@drawable/ic_sleeptimer"
-        app:layout_constraintRight_toRightOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/forwardBtn"
-        android:layout_marginTop="60dp"
-        android:layout_marginEnd="144dp"
+        android:layout_marginBottom="41dp"
         android:background="@android:color/transparent"
-        />
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="@+id/forwardBtn"
+        app:srcCompat="@drawable/ic__x" />
+
+    <ImageButton
+        android:id="@+id/imageButton6"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="75dp"
+        android:layout_marginBottom="41dp"
+        android:background="@android:color/transparent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/sleepTimerButton"
+        app:srcCompat="@drawable/ic_cast" />
+
+    <ImageButton
+        android:id="@+id/sleepTimerButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="75dp"
+        android:layout_marginBottom="41dp"
+        android:background="@android:color/transparent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/speedButton"
+        app:srcCompat="@drawable/ic_sleeptimer" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>
