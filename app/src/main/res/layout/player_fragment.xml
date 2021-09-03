@@ -2,44 +2,25 @@
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:background="@drawable/ic_bg_gradient"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-<<<<<<< Updated upstream
     <item
         android:id="@+id/navigation_home"
         android:icon="@drawable/drop_down"
         android:title="@string/title_home"
 
         app:layout_constraintBottom_toTopOf="@+id/imageView"
+
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.0"
+        app:layout_constraintHorizontal_bias="0.495"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_bias="0.0" />
+        tools:srcCompat="@drawable/book_cover" />
 
-    <ImageView
-        android:id="@+id/imageView"
-        android:layout_width="200dp"
-=======
 
-    <ImageButton
-        android:id="@+id/down"
-
-        android:layout_width="wrap_content"
->>>>>>> Stashed changes
-        android:layout_height="wrap_content"
-        android:layout_marginTop="196dp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.601"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-<<<<<<< Updated upstream
-        tools:srcCompat="@tools:sample/avatars" />
-=======
-        app:srcCompat="@drawable/ic_down" />
-
-    <ImageButton
+    <ImageButton 
         android:id="@+id/dots"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -223,10 +204,4 @@
         android:background="@android:color/transparent"
         />
 
-
-
-
-
-
->>>>>>> Stashed changes
 </androidx.constraintlayout.widget.ConstraintLayout>
