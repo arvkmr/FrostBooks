@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#6200EE</color>
-    <color name="colorPrimaryDark">#3700B3</color>
-    <color name="colorAccent">#03DAC5</color>
+
+
+    <color name="colorBG_light">#FAFAFF</color>
+    <color name="colorPrimary5">#F2F4FD</color>
+    <color name="colorPrimary10">#E6EBFC</color>
+    <color name="colorPrimary20">#CCD6F8</color>
+    <color name="colorPrimary30">#B3C2F5</color>
+    <color name="colorPrimary40">#99ACF1</color>
+    <color name="colorPrimary100">#0030DC</color>
+
+    <color name="colorNeutral5">#F0F3FF</color>
+    <color name="colorNeutral10">#DFE8FF</color>
+    <color name="colorNeutral40">#AEBBDA</color>
+    <color name="colorNeutral60">#5F6E9C</color>
+    <color name="colorNeutral80">#273565</color>
+    <color name="colorNeutral100">#0F1E53</color>
+
 </resources>
