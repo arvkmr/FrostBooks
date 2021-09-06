@@ -83,7 +83,7 @@
         android:layout_height="10dp"
         android:layout_marginTop="30dp"
         android:progress="80"
-        android:progressTint="#0030DC"
+        android:progressTint="@color/colorPrimary100"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/author" />
@@ -146,7 +146,7 @@
         app:layout_constraintRight_toRightOf="parent"
         android:scaleType="fitCenter"
         app:layout_constraintTop_toTopOf="@id/progressBar"
-        app:srcCompat="@drawable/ic_btn_stop" />
+        app:srcCompat="@drawable/ic_btn_play" />
 
     <ImageButton
         android:id="@+id/leftRotate"
