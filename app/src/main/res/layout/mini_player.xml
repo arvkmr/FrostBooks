@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    tools:context=".MainActivity">
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="80dp"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:background="@color/colorPrimary15"
+    >
+
+    <ImageView
+        android:id="@+id/miniplayerImg"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        app:srcCompat = "@drawable/book_cover"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        android:layout_marginStart="20dp"
+        android:layout_marginBottom="14dp"
+        />
+
+    <TextView
+        android:id="@+id/mplayerTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Pride and Prejudice"
+        app:layout_constraintStart_toEndOf="@+id/miniplayerImg"
+        app:layout_constraintTop_toTopOf="parent"
+        android:layout_marginTop="17dp"
+        android:layout_marginStart="20dp"
+        android:textSize="16sp"
+        android:textAppearance="@style/TextStyleH2"
+        android:textColor="@color/colorNeutral100"
+        />
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Jane Austen"
+        app:layout_constraintStart_toEndOf="@+id/miniplayerImg"
+        app:layout_constraintTop_toBottomOf="@+id/mplayerTitle"
+        android:layout_marginTop="1dp"
+        android:layout_marginStart="20dp"
+        android:textSize="13sp"
+        android:textAppearance="@style/TextStyleH4"
+        android:textColor="@color/colorNeutral100"
+        />
+
+    <ImageButton
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:srcCompat="@drawable/ic_btn_play_m"
+        android:layout_marginEnd="20dp"
+        android:layout_marginTop="12dp"
+        android:background="@android:color/transparent"
+
+        />
+
+</androidx.constraintlayout.widget.ConstraintLayout>
+
+</ScrollView>

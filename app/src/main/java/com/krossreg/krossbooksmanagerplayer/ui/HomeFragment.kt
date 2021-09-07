@@ -1,18 +1,25 @@
 package com.krossreg.krossbooksmanagerplayer.ui
 
-import androidx.lifecycle.ViewModelProvider
 import android.os.Bundle
-import androidx.fragment.app.Fragment
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.ViewModelProvider
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
+import kotlinx.android.synthetic.main.home_fragment.*
+
 
 class HomeFragment : Fragment() {
 
     companion object {
         fun newInstance() = HomeFragment()
     }
+
+    private var layoutManager: RecyclerView.LayoutManager? = null
+    private var adapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>? = null
 
     private lateinit var viewModel: HomeViewModel
 
@@ -26,7 +33,19 @@ class HomeFragment : Fragment() {
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         super.onActivityCreated(savedInstanceState)
         viewModel = ViewModelProvider(this).get(HomeViewModel::class.java)
-        // TODO: Use the ViewModel
+          recycler_view.apply {
+               layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+              adapter = AudioRecyclerAdapter()
+          }
+         recycler_view2.apply{
+             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+             adapter = AudioRecyclerAdapter()
+         }
+
+        recycler_view3.apply{
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+            adapter = AudioRecyclerAdapter()
+        }
     }
 
 }

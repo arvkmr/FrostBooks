@@ -13,5 +13,20 @@
     <item name="android:letterSpacing">0.02</item>
 </style>
 
+    <style name="TextStyleH1" parent="@android:style/TextAppearance">
+        <item name="fontFamily">@font/hkgrotesk_bold</item>
+        <item name="android:letterSpacing">0.02</item>
+    </style>
+
+    <style name="TextStyleH3" parent="@android:style/TextAppearance">
+        <item name="fontFamily">@font/hkgrotesk_medium</item>
+        <item name="android:letterSpacing">0.02</item>
+    </style>
+
+    <style name="TextStyleH4" parent="@android:style/TextAppearance">
+        <item name="fontFamily">@font/hkgrotesk_regular</item>
+        <item name="android:letterSpacing">0.02</item>
+    </style>
+
 
     </resources>

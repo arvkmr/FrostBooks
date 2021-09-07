@@ -34,7 +34,7 @@ class MainActivity : AppCompatActivity() {
         val appBarConfiguration = AppBarConfiguration(setOf(
             R.id.navigation_home, R.id.navigation_dashboard, R.id.navigation_notifications
         ))
-        setupActionBarWithNavController(navController, appBarConfiguration)
+      //  setupActionBarWithNavController(navController, appBarConfiguration)
         navView.setupWithNavController(navController)
         //to ask for user permission to access  storage on their phone
         ActivityCompat.requestPermissions(
