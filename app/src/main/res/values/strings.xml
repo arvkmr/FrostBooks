@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KrossBooks AudioBook Manager &amp; player</string>
+    <string name="app_name">KrossBooks - Open AudioBook player</string>
     <string name="title_home">Home</string>
     <string name="title_dashboard">Dashboard</string>
     <string name="title_notifications">Notifications</string>

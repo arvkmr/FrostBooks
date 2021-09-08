@@ -1,250 +1,269 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    tools:context=".MainActivity">
-
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     tools:context=".ui.HomeFragment"
-    android:background="@drawable/ic_bg_gradient"
-    >
+    android:background="@drawable/ic_bg_gradient">
 
-
-
-    <ImageButton
-        android:id="@+id/menu"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:srcCompat="@drawable/ic_menu"
-        android:background="@android:color/transparent"
-        android:layout_marginTop="32dp"
-        android:layout_marginStart="32dp"
-        />
-
-    <ImageButton
-        android:id="@+id/search"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:srcCompat="@drawable/ic_search"
-        android:background="@android:color/transparent"
-        android:layout_marginTop="32dp"
-        android:layout_marginEnd="32dp"
-
-        />
-
-      <TextView
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          app:layout_constraintTop_toTopOf="parent"
-          app:layout_constraintStart_toStartOf="@+id/menu"
-          android:text="Currently Listening"
-          android:layout_marginTop="73dp"
-          android:textSize="27sp"
-          android:textAppearance="@style/TextStyleH2"
-          android:textColor="@color/colorNeutral100"
-          />
-
-    <ImageView
-        android:id="@+id/currentImg"
-        android:layout_width="160dp"
-        android:layout_height="160dp"
-        android:layout_marginTop="78dp"
-        android:adjustViewBounds="true"
-        android:minWidth="160dp"
-        android:minHeight="160dp"
-        app:layout_constraintStart_toStartOf="@+id/menu"
-        app:layout_constraintTop_toBottomOf="@+id/menu"
-        app:srcCompat="@drawable/book_cover" />
-
-    <TextView
-        android:id="@+id/currTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toEndOf="@+id/currentImg"
-        app:layout_constraintTop_toBottomOf="@+id/search"
-        android:layout_marginTop="80dp"
-        android:layout_marginStart="15dp"
-        android:text="Pride and Prejudice"
-        android:textSize="18sp"
-        android:textAppearance="@style/TextStyleH3"
-        android:textColor="@color/colorNeutral100"
-
-        />
-
-    <TextView
-        android:id="@+id/currAuthor"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="@+id/currTitle"
-        app:layout_constraintTop_toBottomOf="@+id/currTitle"
-        android:text="Jane Austen"
-        android:layout_marginTop="2dp"
-        android:textSize="16sp"
-        android:textAppearance="@style/TextStyleH4"
-        />
-
-    <TextView
-        android:id="@+id/narr"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="@+id/currTitle"
-        app:layout_constraintTop_toBottomOf="@+id/currAuthor"
-        android:layout_marginTop="24dp"
-        android:text="Narrator"
-        android:textSize="13sp"
-        android:textAppearance="@style/TextStyleH4"
-        />
-    <TextView
-        android:id="@+id/narrVal"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toEndOf="@+id/narr"
-        app:layout_constraintTop_toBottomOf="@+id/currAuthor"
-        android:layout_marginTop="24dp"
-        android:text="Kate Bekckinsale "
-        android:textSize="13sp"
-        android:textAppearance="@style/TextStyleH3"
-        android:textColor="@color/colorNeutral100"
-        android:layout_marginStart="10dp"
-        />
-
-    <TextView
-        android:id="@+id/length"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="@+id/currTitle"
-        app:layout_constraintTop_toBottomOf="@+id/narr"
-        android:layout_marginTop="0dp"
-        android:text="Length"
-        android:textSize="13sp"
-        android:textAppearance="@style/TextStyleH4"
-        />
-    <TextView
-        android:id="@+id/size"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="@+id/currTitle"
-        app:layout_constraintTop_toBottomOf="@+id/length"
-
-        android:text="Size"
-        android:textSize="13sp"
-        android:textAppearance="@style/TextStyleH4"
-        />
-    <TextView
-        android:id="@+id/lenVal"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="@+id/narrVal"
-        app:layout_constraintTop_toBottomOf="@+id/narrVal"
-
-        android:text="11hr 43min"
-        android:textSize="13sp"
-        android:textAppearance="@style/TextStyleH3"
-        android:textColor="@color/colorNeutral100"
-
-        />
-
-    <TextView
-        android:id="@+id/sizeVal"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintStart_toStartOf="@+id/lenVal"
-        app:layout_constraintTop_toBottomOf="@+id/lenVal"
-
-        android:text="600MB"
-        android:textSize="13sp"
-        android:textAppearance="@style/TextStyleH3"
-        android:textColor="@color/colorNeutral100"
-
-        />
-
-
-    <TextView
-        android:id="@+id/recent"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/currentImg"
-        app:layout_constraintStart_toStartOf="@+id/menu"
-        android:text="Recently Added"
-        android:layout_marginTop="27dp"
-        android:textSize="20sp"
-        android:textAppearance="@style/TextStyleH2"
-        android:textColor="@color/colorNeutral100"
-        />
-      <androidx.recyclerview.widget.RecyclerView
-          android:id="@+id/recycler_view"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          android:orientation="horizontal"
-          app:layout_constraintTop_toBottomOf="@+id/recent"
-          app:layout_constraintStart_toStartOf="@+id/recent"
-          android:layout_marginTop="13dp"
-           tools:listitem="@layout/audio_item"
-           />
-
-    <TextView
-        android:id="@+id/favourites"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/recycler_view"
-        app:layout_constraintStart_toStartOf="@+id/menu"
-        android:text="My Favourites"
-        android:layout_marginTop="27dp"
-        android:textSize="20sp"
-        android:textAppearance="@style/TextStyleH2"
-        android:textColor="@color/colorNeutral100"
-        />
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recycler_view2"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-
-        app:layout_constraintTop_toBottomOf="@+id/favourites"
-        app:layout_constraintStart_toStartOf="@+id/recent"
-        android:layout_marginTop="13dp"
-        tools:listitem="@layout/audio_item"
-        />
-
-    <TextView
-        android:id="@+id/finished"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/recycler_view2"
-        app:layout_constraintStart_toStartOf="@+id/menu"
-        android:text="Finished"
-        android:layout_marginTop="27dp"
-        android:textSize="20sp"
-        android:textAppearance="@style/TextStyleH2"
-        android:textColor="@color/colorNeutral100"
-        />
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recycler_view3"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/finished"
-        app:layout_constraintStart_toStartOf="@+id/finished"
-        android:layout_marginTop="13dp"
-        tools:listitem="@layout/audio_item"
-        />
-    <include layout="@layout/mini_player"
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/cc"
         android:layout_width="match_parent"
-        android:layout_height="80dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        />
-</androidx.constraintlayout.widget.ConstraintLayout>
-</ScrollView>
+        android:layout_height="wrap_content">
+        <ImageButton
+            android:id="@+id/menu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_menu"
+            android:background="@android:color/transparent"
+            android:layout_marginTop="32dp"
+            android:layout_marginStart="32dp"
+            />
+
+        <ImageButton
+            android:id="@+id/search"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_search"
+            android:background="@android:color/transparent"
+            android:layout_marginTop="32dp"
+            android:layout_marginEnd="32dp"
+
+            />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintStart_toStartOf="@+id/menu"
+            android:text="Currently Listening"
+            android:layout_marginTop="73dp"
+            android:textSize="27sp"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            />
+
+        <ImageView
+            android:id="@+id/currentImg"
+            android:layout_width="160dp"
+            android:layout_height="160dp"
+            android:layout_marginTop="78dp"
+            android:adjustViewBounds="true"
+            android:minWidth="160dp"
+            android:minHeight="160dp"
+            app:layout_constraintStart_toStartOf="@+id/menu"
+            app:layout_constraintTop_toBottomOf="@+id/menu"
+            app:srcCompat="@drawable/book_cover" />
+
+        <TextView
+            android:id="@+id/currTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toEndOf="@+id/currentImg"
+            app:layout_constraintTop_toBottomOf="@+id/search"
+            android:layout_marginTop="80dp"
+            android:layout_marginStart="15dp"
+            android:text="Pride and Prejudice"
+            android:textSize="18sp"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+
+            />
+
+        <TextView
+            android:id="@+id/currAuthor"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="@+id/currTitle"
+            app:layout_constraintTop_toBottomOf="@+id/currTitle"
+            android:text="Jane Austen"
+            android:layout_marginTop="2dp"
+            android:textSize="16sp"
+            android:textAppearance="@style/TextStyleH4"
+            />
+
+        <TextView
+            android:id="@+id/narr"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="@+id/currTitle"
+            app:layout_constraintTop_toBottomOf="@+id/currAuthor"
+            android:layout_marginTop="24dp"
+            android:text="Narrator"
+            android:textSize="13sp"
+            android:textAppearance="@style/TextStyleH4"
+            />
+        <TextView
+            android:id="@+id/narrVal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toEndOf="@+id/narr"
+            app:layout_constraintTop_toBottomOf="@+id/currAuthor"
+            android:layout_marginTop="24dp"
+            android:text="Kate Bekckinsale "
+            android:textSize="13sp"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+            android:layout_marginStart="10dp"
+            />
+
+        <TextView
+            android:id="@+id/length"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="@+id/currTitle"
+            app:layout_constraintTop_toBottomOf="@+id/narr"
+            android:layout_marginTop="0dp"
+            android:text="Length"
+            android:textSize="13sp"
+            android:textAppearance="@style/TextStyleH4"
+            />
+        <TextView
+            android:id="@+id/size"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="@+id/currTitle"
+            app:layout_constraintTop_toBottomOf="@+id/length"
+
+            android:text="Size"
+            android:textSize="13sp"
+            android:textAppearance="@style/TextStyleH4"
+            />
+        <TextView
+            android:id="@+id/lenVal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="@+id/narrVal"
+            app:layout_constraintTop_toBottomOf="@+id/narrVal"
+
+            android:text="11hr 43min"
+            android:textSize="13sp"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+
+            />
+
+        <TextView
+            android:id="@+id/sizeVal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintStart_toStartOf="@+id/lenVal"
+            app:layout_constraintTop_toBottomOf="@+id/lenVal"
+
+            android:text="600MB"
+            android:textSize="13sp"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+
+            />
+
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <ScrollView
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="60dp"
+        android:layout_below="@+id/cc"
+        android:layout_marginStart="30dp"
+        android:overScrollMode="always"
+        android:scrollbars="none"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="28dp"
+            >
+
+            <TextView
+                android:id="@+id/recent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                android:text="Recently Added"
+                android:layout_marginTop="27dp"
+                android:textSize="20sp"
+                android:textAppearance="@style/TextStyleH2"
+                android:textColor="@color/colorNeutral100"
+                />
+
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_view"
+                android:layout_width="wrap_content"
+                android:layout_height="130dp"
+                android:layout_marginTop="13dp"
+                android:orientation="horizontal"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                app:layout_constraintStart_toStartOf="@+id/recent"
+                app:layout_constraintTop_toBottomOf="@+id/recent"
+                tools:listitem="@layout/audio_item" />
+
+            <TextView
+                android:id="@+id/favourites"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/recycler_view"
+                android:text="My Favourites"
+                android:layout_marginTop="27dp"
+                android:textSize="20sp"
+                android:textAppearance="@style/TextStyleH2"
+                android:textColor="@color/colorNeutral100"
+                />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_view2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                app:layout_constraintTop_toBottomOf="@+id/favourites"
+                app:layout_constraintStart_toStartOf="@+id/recent"
+                android:layout_marginTop="13dp"
+                tools:listitem="@layout/audio_item"
+                />
+
+            <TextView
+                android:id="@+id/finished"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/recycler_view2"
+                android:text="Finished"
+                android:layout_marginTop="27dp"
+                android:textSize="20sp"
+                android:textAppearance="@style/TextStyleH2"
+                android:textColor="@color/colorNeutral100"
+                />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_view3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                app:layout_constraintTop_toBottomOf="@+id/finished"
+                app:layout_constraintStart_toStartOf="@+id/finished"
+                android:layout_marginTop="13dp"
+                tools:listitem="@layout/audio_item"
+                />
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
+    </ScrollView>
+
+    <include
+        layout="@layout/mini_player"
+        android:layout_width="match_parent"
+        android:layout_height="70dp"
+        android:layout_alignParentBottom="true" />
+</RelativeLayout>
