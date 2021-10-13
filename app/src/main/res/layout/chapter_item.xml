@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+
+    <ImageView
+        android:id="@+id/playBtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:srcCompat="@drawable/ic_btn_play_m"
+        android:layout_marginTop="12dp"
+        android:layout_marginStart="20dp"
+        />
+    
+      <TextView
+          android:id="@+id/chapterNo"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="Chapter 1"
+          app:layout_constraintStart_toEndOf="@+id/playBtn"
+          app:layout_constraintTop_toTopOf="parent"
+          android:layout_marginTop="15dp"
+          android:layout_marginLeft="15dp"
+          android:textSize="17sp"
+          android:textAppearance="@style/TextStyleH2"
+          />
+
+    <TextView
+        android:id="@+id/percCompleted"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:text="80%"
+        android:layout_marginTop="14dp"
+        android:layout_marginRight="80dp"
+        android:textSize="12dp"
+
+        />
+    <TextView
+        android:id="@+id/timeLeft"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/percCompleted"
+        app:layout_constraintStart_toStartOf="@+id/percCompleted"
+        android:text="14 mins left"
+
+        android:layout_marginRight="40dp"
+        android:textSize="10dp"
+        />
+
+     <ProgressBar
+         android:id="@+id/chapProgress"
+         android:layout_width="match_parent"
+         android:layout_height="3dp"
+         style="@android:style/Widget.ProgressBar.Horizontal"
+         app:layout_constraintTop_toBottomOf="@+id/chapterNo"
+         android:layout_marginTop="16dp"
+         android:progress="65"
+         android:progressTint="@color/colorPrimary100"
+         />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

@@ -17,7 +17,7 @@ class HomeFragment : Fragment() {
     companion object {
         fun newInstance() = HomeFragment()
     }
-
+    //intialising the layout type and the adapter for the recycler view
     private var layoutManager: RecyclerView.LayoutManager? = null
     private var adapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>? = null
 
