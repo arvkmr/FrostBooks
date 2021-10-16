@@ -28,5 +28,10 @@
         <item name="android:letterSpacing">0.02</item>
     </style>
 
+    <style name="TextStyleLight" parent="@android:style/TextAppearance">
+        <item name="fontFamily">@font/hkgrotesk_light</item>
+        <item name="android:letterSpacing">0.02</item>
+    </style>
+
 
     </resources>

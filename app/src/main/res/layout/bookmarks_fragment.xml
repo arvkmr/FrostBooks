@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    tools:context=".ui.HomeFragment"
+    >
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/bookmarkHeading"
+    android:background="@drawable/ic_bg_gradient"
+    android:paddingBottom="20dp"
+    >
+
+
+
+    <ImageButton
+        android:id="@+id/previous"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintLeft_toLeftOf="parent"
+        app:srcCompat="@drawable/ic_previous"
+        android:background="@android:color/transparent"
+        android:layout_marginTop="28dp"
+        android:layout_marginStart="32dp"
+        />
+
+    <!-- Fragment Title -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/title_bookmarks"
+        android:textAppearance="@style/TextStyleH1"
+        android:textSize="20sp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginTop="28dp"
+        />
+
+    <ImageView
+        android:id="@+id/trackCover"
+        android:layout_width="130dp"
+        android:layout_height="130dp"
+        app:layout_constraintTop_toBottomOf="@+id/previous"
+        app:layout_constraintStart_toStartOf="@+id/previous"
+        android:layout_marginTop="34dp"
+        app:srcCompat="@drawable/book_cover"
+
+        />
+ <!-- Book Title -->
+      <TextView
+          android:id="@+id/bookTitle"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="@string/title_book"
+          android:textAppearance="@style/TextStyleH2"
+          android:textSize="20sp"
+          app:layout_constraintTop_toTopOf="@+id/trackCover"
+          app:layout_constraintStart_toEndOf="@+id/trackCover"
+          android:layout_marginStart="20dp"
+          android:layout_marginTop="28dp"
+          />
+    <!-- Author -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/author"
+        android:textAppearance="@style/TextStyleH3"
+        android:textSize="16sp"
+        app:layout_constraintTop_toBottomOf="@+id/bookTitle"
+        app:layout_constraintStart_toStartOf="@+id/bookTitle"
+
+        android:layout_marginTop="2dp"
+        />
+</androidx.constraintlayout.widget.ConstraintLayout>
+    <ScrollView
+
+        android:overScrollMode="always"
+        android:scrollbars="none"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@+id/bookmarkHeading"
+
+        >
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+        >
+                             
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/bookmarkrecyclerview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:listitem="@layout/bookmark_item"
+
+        />
+        </androidx.constraintlayout.widget.ConstraintLayout>
+    </ScrollView>
+
+</RelativeLayout>

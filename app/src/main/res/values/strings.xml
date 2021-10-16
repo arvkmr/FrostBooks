@@ -19,4 +19,11 @@
     <string name="attachment_summary_off">Only download attachments when manually requested</string>
 
 
+    <!-- Bookmarks Fragment -->
+    <string name="title_bookmarks">My Bookmarks </string>
+    <string name="title_book">Pride and Prejudice </string>
+    <string name="author">Jane Austen </string>
+    <string name="bookmarkTitle">Harry Potter </string>
+    <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
+    <string name="bookmarkChap">Chapter VII </string>
 </resources>

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+
+    <TextView
+        android:id="@+id/bookmarkTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        android:textSize="15sp"
+        android:text="@string/author"
+        android:layout_marginStart="32dp"
+        android:layout_marginTop="16dp"
+        android:textAppearance="@style/TextStyleH4"
+        />
+    <!-- Bookmark Note -->
+    <TextView
+        android:id="@+id/bookmarkNote"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/bookmarkTitle"
+        app:layout_constraintStart_toStartOf="@+id/bookmarkTitle"
+        app:layout_constraintEnd_toStartOf="@+id/bookmarkEdit"
+        android:textSize="13sp"
+        android:layout_marginTop="2dp"
+        android:text="@string/bookmarkNote"
+        android:textAppearance="@style/TextStyleH4"
+        android:layout_margin="0dp"
+        android:padding="0dp"
+        android:layout_marginEnd="10dp"
+        />
+
+    <TextView
+
+        android:id="@+id/bookmarkChap"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/bookmarkNote"
+        app:layout_constraintStart_toStartOf="@+id/bookmarkTitle"
+        android:textSize="11sp"
+        android:text="@string/bookmarkChap"
+
+        android:layout_marginTop="0dp"
+        android:textAppearance="@style/TextStyleH4"
+        />
+
+
+    <!-- Edit Button -->
+    <ImageButton
+        android:id="@+id/bookmarkEdit"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:srcCompat="@drawable/ic_edit"
+        android:background="@android:color/transparent"
+        app:layout_constraintTop_toTopOf="@+id/bookmarkTitle"
+        app:layout_constraintBottom_toBottomOf="@+id/bookmarkChap"
+        app:layout_constraintEnd_toStartOf="@+id/bookmarkDel"
+        android:layout_marginEnd="17dp"
+
+        />
+    <!-- Delete Button -->
+    <ImageButton
+        android:id="@+id/bookmarkDel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="@+id/bookmarkTitle"
+        app:layout_constraintBottom_toBottomOf="@+id/bookmarkChap"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginEnd="28dp"
+        app:srcCompat="@drawable/ic_delete_2"
+        android:background="@android:color/transparent"
+        />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:background="#c0c0c0"
+        app:layout_constraintTop_toBottomOf="@id/bookmarkChap"
+        android:layout_marginTop="15dp"
+        app:layout_constraintStart_toStartOf="@id/bookmarkTitle"
+        />
+
+</androidx.constraintlayout.widget.ConstraintLayout>
