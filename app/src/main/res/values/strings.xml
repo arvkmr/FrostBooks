@@ -26,4 +26,6 @@
     <string name="bookmarkTitle">Harry Potter </string>
     <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
     <string name="bookmarkChap">Chapter VII </string>
+    <string name="preferences_open_books">kross_books</string>
+    <string name="books_directory">books_directory</string>
 </resources>

@@ -1,7 +1,10 @@
 package com.krossreg.krossbooksmanagerplayer
 
 import android.Manifest
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.Environment
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -19,6 +22,9 @@ import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilder
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import android.widget.Toast
+import com.obsez.android.lib.filechooser.ChooserDialog
+import java.io.File
 
 
 class MainActivity : AppCompatActivity() {
@@ -44,48 +50,37 @@ class MainActivity : AppCompatActivity() {
             ), 1
         ) //
 
+        val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val dir = sharedPref.getString(getString(R.string.books_directory),"");
+        if(dir == ""){
+            ChooserDialog(this@MainActivity)
+                .withFilter(true, false)
+                .withStartFile( Environment.getExternalStorageDirectory().absolutePath) // to handle the result(s)
+                .withChosenListener { path, pathFile ->
 
+                    val database by lazy { AudioDatabase.getDatabase(this) }
+                    val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
 
-        val database by lazy { AudioDatabase.getDatabase(this) }
-        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
-        //val bookdir = LibraryBuilder("/Audiobooks", repository)
-
-        var audioBooks: List<AudioBookAndFiles>
-
-        var allAudioBooks:MutableList<AudioBook> = mutableListOf()
-        repository.books.observe(this, Observer {
-            audioBooks = repository.books.value!!
-
-
-            for(a_book in audioBooks)
-            {
-                val audBook = AudioBook()
-                audBook.audioBookId = a_book.book.audioBookId
-                audBook.author = a_book.book.author
-                audBook.genre = a_book.book.genre
-                audBook.albumArt = a_book.book.image
-                audBook.albumArtURL = a_book.book.imageURL
-                audBook.narrator = a_book.book.narrator
-                audBook.year = a_book.book.year
-                audBook.source = a_book.book.source
-                audBook.narrator = a_book.book.narrator
-
-                //adding the necessary audiofiles
-                for(a_file in a_book.bookFiles)
-                {
-                    val audioFile = AudioBookFile(toLong(a_file.id),
-                        a_file.index!!,a_file.path,a_file.name,a_file.durationInSecs,a_file.elapsedSeconds, a_file.audioBookId)
-                    audBook.audioBookFileList.add(audioFile)
+                    LibraryBuilder(path, repository)
 
                 }
-                allAudioBooks.add(audBook)
+                .build()
+                .show()
+        }
 
-            }
-            val gson = Gson()
-            val json= gson.toJson(allAudioBooks)
-            Log.e("Files in db are", json)
 
-        })
+    }
+
+
+
+
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
 }

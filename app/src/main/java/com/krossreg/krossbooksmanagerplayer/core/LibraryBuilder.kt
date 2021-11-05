@@ -28,8 +28,7 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
     private val ioScope = CoroutineScope(Dispatchers.IO)
 
     init {
-        val dirPath =Environment.getExternalStorageDirectory()
-        val dir = File(dirPath.absolutePath+relativePath)
+        val dir = File(relativePath)
         val files = dir.listFiles()?.toList()
         files?.let {
             for(file in files) {
