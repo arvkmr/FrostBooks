@@ -20,7 +20,7 @@ class BookMarksFragment : Fragment() {
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View? {
-        return inflater.inflate(R.layout.book_marks_fragment, container, false)
+        return inflater.inflate(R.layout.bookmarks_fragment, container, false)
     }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {

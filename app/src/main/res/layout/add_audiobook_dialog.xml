@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:background="@drawable/rounded_corners"
+
+    >
+
+    <!-- Title -->
+    <TextView
+        android:id="@+id/dialogtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:textSize="24sp"
+        android:text="@string/addaudio_title"
+
+        android:layout_marginTop="22dp"
+        android:textAppearance="@style/TextStyleH2"
+        android:gravity="center"
+        />
+
+    <View
+        android:id="@+id/titleline"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#c0c0c0"
+        app:layout_constraintTop_toBottomOf="@id/dialogtitle"
+        android:layout_marginTop="22dp"
+        app:layout_constraintStart_toStartOf="parent"
+        />
+
+   <!-- First Option -->
+    <ImageButton
+        android:id="@+id/folderbtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/titleline"
+        android:layout_marginTop="25dp"
+        app:layout_constraintStart_toStartOf="parent"
+        android:layout_marginStart="40dp"
+        app:srcCompat="@drawable/ic_folder"
+        android:background="@android:color/transparent"
+        />
+
+    <TextView
+        android:id="@+id/folderText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/titleline"
+        app:layout_constraintStart_toEndOf="@+id/folderbtn"
+
+        android:textSize="20sp"
+        android:text="@string/addaudio_scan"
+        android:layout_marginStart="30dp"
+        android:layout_marginTop="20dp"
+        android:textAppearance="@style/TextStyleH2"
+        android:gravity="center"
+        />
+    <ImageButton
+        android:id="@+id/folderOpenbtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/titleline"
+        android:layout_marginTop="25dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginEnd="40dp"
+        app:srcCompat="@drawable/ic_right"
+        android:background="@android:color/transparent"
+        />
+
+    <View
+        android:id="@+id/folderline"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#c0c0c0"
+        app:layout_constraintTop_toBottomOf="@id/folderbtn"
+        android:layout_marginTop="25dp"
+        app:layout_constraintStart_toStartOf="parent"
+        android:layout_marginStart="35dp"
+        />
+
+   <!-- 2nd Option -->
+    <ImageButton
+        android:id="@+id/importbtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/folderline"
+        android:layout_marginTop="25dp"
+        app:layout_constraintStart_toStartOf="parent"
+        android:layout_marginStart="40dp"
+        app:srcCompat="@drawable/ic_download_cloud"
+        android:background="@android:color/transparent"
+        />
+
+    <TextView
+        android:id="@+id/importText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/folderline"
+        app:layout_constraintStart_toEndOf="@+id/importbtn"
+
+        android:textSize="20sp"
+        android:text="@string/addaudio_import"
+        android:layout_marginStart="30dp"
+        android:layout_marginTop="10dp"
+        android:textAppearance="@style/TextStyleH2"
+        android:gravity="center"
+        />
+
+    <TextView
+        android:id="@+id/importoptionText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/importText"
+        app:layout_constraintStart_toEndOf="@+id/importbtn"
+        android:textSize="16sp"
+        android:text="@string/addaudio_importoptions"
+        android:layout_marginStart="30dp"
+        android:textAppearance="@style/TextStyleH3"
+        android:gravity="center"
+        />
+    <ImageButton
+        android:id="@+id/importOpenbtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/folderline"
+        android:layout_marginTop="25dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginEnd="40dp"
+        app:srcCompat="@drawable/ic_right"
+        android:background="@android:color/transparent"
+        />
+
+    <View
+        android:id="@+id/importline"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#c0c0c0"
+        app:layout_constraintTop_toBottomOf="@id/importbtn"
+        android:layout_marginTop="28dp"
+        app:layout_constraintStart_toStartOf="importbtn"
+        android:layout_marginStart="35dp"
+        />
+
+    <!--3rd Option -->
+    <ImageButton
+        android:id="@+id/downloadbtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/importline"
+        android:layout_marginTop="25dp"
+        app:layout_constraintStart_toStartOf="parent"
+        android:layout_marginStart="40dp"
+        app:srcCompat="@drawable/ic_download"
+        android:background="@android:color/transparent"
+        />
+
+    <TextView
+        android:id="@+id/downloadText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/importline"
+        app:layout_constraintStart_toEndOf="@+id/downloadbtn"
+
+        android:textSize="20sp"
+        android:text="@string/addaudio_download"
+        android:layout_marginStart="30dp"
+        android:layout_marginTop="20dp"
+        android:textAppearance="@style/TextStyleH2"
+        android:gravity="center"
+        />
+    <ImageButton
+        android:id="@+id/downloadopenbtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@id/importline"
+        android:layout_marginTop="25dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginEnd="40dp"
+        app:srcCompat="@drawable/ic_right"
+        android:background="@android:color/transparent"
+        />
+
+    <View
+        android:id="@+id/downloadline"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#c0c0c0"
+        app:layout_constraintTop_toBottomOf="@id/downloadbtn"
+        android:layout_marginTop="25dp"
+        app:layout_constraintStart_toStartOf="importbtn"
+        android:layout_marginStart="35dp"
+
+        />
+    <View
+        android:id="@+id/bottomline"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#c0c0c0"
+        app:layout_constraintTop_toBottomOf="@id/downloadline"
+        android:layout_marginTop="60dp"
+        app:layout_constraintStart_toStartOf="importbtn"
+
+
+        />
+
+
+</androidx.constraintlayout.widget.ConstraintLayout>

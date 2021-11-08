@@ -26,6 +26,18 @@
     <string name="bookmarkTitle">Harry Potter </string>
     <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
     <string name="bookmarkChap">Chapter VII </string>
+<<<<<<< Updated upstream
     <string name="preferences_open_books">kross_books</string>
     <string name="books_directory">books_directory</string>
+=======
+
+
+    <!-- Dialog Box Title -->
+    <string name="addaudio_title">Add AudioBooks</string>
+    <string name="addaudio_scan">Scan Directory</string>
+    <string name="addaudio_import">Import Books</string>
+    <string name="addaudio_importoptions">via WiFi or Cloud Service</string>
+    <string name="addaudio_download">Download Books</string>
+
+>>>>>>> Stashed changes
 </resources>
