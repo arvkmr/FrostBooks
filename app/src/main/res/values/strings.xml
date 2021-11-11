@@ -26,10 +26,10 @@
     <string name="bookmarkTitle">Harry Potter </string>
     <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
     <string name="bookmarkChap">Chapter VII </string>
-<<<<<<< Updated upstream
+
     <string name="preferences_open_books">kross_books</string>
     <string name="books_directory">books_directory</string>
-=======
+
 
 
     <!-- Dialog Box Title -->
@@ -39,5 +39,20 @@
     <string name="addaudio_importoptions">via WiFi or Cloud Service</string>
     <string name="addaudio_download">Download Books</string>
 
->>>>>>> Stashed changes
+    <string name="skip"> Skip</string>
+    <string name="next"> Next</string>
+
+    <!-- Walthrough 1 -->
+    <string name="walk1_title"> All your audiobooks in one place</string>
+    <string name="walk1_text"> Now you can access all your audiobooks in one place.</string>
+
+    <!-- Walthrough 2 -->
+    <string name="walk2_title"> Easy import and download</string>
+    <string name="walk2_text"> Easy import with just one click.</string>
+
+    <!-- Walthrough 3 -->
+    <string name="walk3_title">Your bookshelf is empty </string>
+    <string name="walk3_text"> How about we start by adding a new book?</string>
+    <string name="walk3_btntext"> Add your first Book</string>
+
 </resources>

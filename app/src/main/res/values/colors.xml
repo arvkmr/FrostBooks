@@ -9,6 +9,7 @@
     <color name="colorPrimary20">#CCD6F8</color>
     <color name="colorPrimary30">#B3C2F5</color>
     <color name="colorPrimary40">#99ACF1</color>
+    <color name="colorPrimary80">#0030DC</color>
     <color name="colorPrimary100">#0030DC</color>
 
     <color name="colorNeutral5">#F0F3FF</color>
