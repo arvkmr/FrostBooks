@@ -26,7 +26,9 @@ class HomeFragment : Fragment() {
     }
     //initializing the layout type and the adapter for the recycler view
     private var layoutManager: RecyclerView.LayoutManager? = null
-    private var adapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>? = null
+    private var adapterRecent: AudioRecyclerAdapter? = null
+    private var adapterFavs: AudioRecyclerAdapter? = null
+    private var adapterFinished: AudioRecyclerAdapter? = null
 
     private lateinit var viewModel: HomeViewModel
 
@@ -45,21 +47,22 @@ class HomeFragment : Fragment() {
         //viewModel = ViewModelProvider(this)[HomeViewModel::class.java]
         recently_added_view.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
-            adapter = AudioRecyclerAdapter()
+            adapterRecent = AudioRecyclerAdapter()
+
         }
         recycler_view2.apply{
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
-            adapter = AudioRecyclerAdapter()
+            adapterFavs = AudioRecyclerAdapter()
         }
 
         recycler_view3.apply{
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
-            adapter = AudioRecyclerAdapter()
+            adapterFinished = AudioRecyclerAdapter()
         }
     }
 
 
-    fun fetchAudioBooks() {
+    private fun fetchAudioBooks() {
 
         val database by lazy { AudioDatabase.getDatabase(requireContext()) }
         val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
@@ -95,13 +98,25 @@ class HomeFragment : Fragment() {
                 allAudioBooks.add(audBook)
 
             }
-            while (audioBooks.isNotEmpty()) {
-                audioBooks.first()
 
-            }
             val gson = Gson()
             val json= gson.toJson(allAudioBooks)
             Log.e("Files in db are", json)
+
+            while (allAudioBooks.isNotEmpty()) {
+                val book = allAudioBooks.removeFirst()
+                if(book.isLiked){
+                    adapterRecent?.addAudioBook(book)
+                }
+                if (book.isFinished) {
+                    adapterFinished?.addAudioBook(book)
+                }
+                // 1 month old is not new
+                if(book.addedOn + 2592000000 < System.currentTimeMillis()){
+                    adapterRecent?.addAudioBook(book)
+                }
+
+            }
 
         })
     }

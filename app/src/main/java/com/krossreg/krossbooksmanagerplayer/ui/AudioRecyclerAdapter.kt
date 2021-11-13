@@ -15,14 +15,18 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
 
     //dummy data
 
-       //private val authors = arrayOf("Jane Austen","Brandon Snaderson","Robert Jordon","Dan Brown")
-       //private val titles = arrayOf("Pride and Prejudice","Way of Kings","Wheel of Time","Get it Done")
-       private val defaultImage = R.drawable.audible
+    //private val authors = arrayOf("Jane Austen","Brandon Snaderson","Robert Jordon","Dan Brown")
+    //private val titles = arrayOf("Pride and Prejudice","Way of Kings","Wheel of Time","Get it Done")
+    private val defaultImage = R.drawable.audible
 
 
-  private val audiobooks:List<AudioBook> = ArrayList()
+    private var audiobooks:MutableList<AudioBook> = ArrayList()
+
+    fun addAudioBook(book:AudioBook) {
+        audiobooks.add(book)
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-       val view = LayoutInflater.from(parent.context).inflate(R.layout.audio_item,parent,false)
+        val view = LayoutInflater.from(parent.context).inflate(R.layout.audio_item,parent,false)
         return ViewHolder(view)
     }
 
@@ -33,7 +37,7 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
     }
 
     override fun getItemCount(): Int {
-       return audiobooks.size
+        return audiobooks.size
     }
 
 
