@@ -42,7 +42,7 @@
             android:layout_height="wrap_content"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintStart_toStartOf="@+id/menu"
-            android:text="Currently Listening"
+            android:text="@string/currently_listening"
             android:layout_marginTop="73dp"
             android:textSize="27sp"
             android:textAppearance="@style/TextStyleH2"
@@ -95,7 +95,7 @@
             app:layout_constraintStart_toStartOf="@+id/currTitle"
             app:layout_constraintTop_toBottomOf="@+id/currAuthor"
             android:layout_marginTop="24dp"
-            android:text="Narrator"
+            android:text="@string/narrator"
             android:textSize="13sp"
             android:textAppearance="@style/TextStyleH4"
             />
@@ -120,7 +120,7 @@
             app:layout_constraintStart_toStartOf="@+id/currTitle"
             app:layout_constraintTop_toBottomOf="@+id/narr"
             android:layout_marginTop="0dp"
-            android:text="Length"
+            android:text="@string/length"
             android:textSize="13sp"
             android:textAppearance="@style/TextStyleH4"
             />
@@ -131,7 +131,7 @@
             app:layout_constraintStart_toStartOf="@+id/currTitle"
             app:layout_constraintTop_toBottomOf="@+id/length"
 
-            android:text="Size"
+            android:text="@string/size"
             android:textSize="13sp"
             android:textAppearance="@style/TextStyleH4"
             />
@@ -189,7 +189,7 @@
 
                 app:layout_constraintTop_toTopOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                android:text="Recently Added"
+                android:text="@string/recently_added"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"
                 android:textAppearance="@style/TextStyleH2"
@@ -214,7 +214,7 @@
                 android:layout_height="wrap_content"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/recently_added_view"
-                android:text="My Favourites"
+                android:text="@string/my_favourites"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"
                 android:textAppearance="@style/TextStyleH2"
@@ -239,7 +239,7 @@
                 android:layout_height="wrap_content"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/recycler_view2"
-                android:text="Finished"
+                android:text="@string/finished"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"
                 android:textAppearance="@style/TextStyleH2"

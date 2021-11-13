@@ -24,13 +24,10 @@ class HomeFragment : Fragment() {
     companion object {
         fun newInstance() = HomeFragment()
     }
-    //initializing the layout type and the adapter for the recycler view
-    private var layoutManager: RecyclerView.LayoutManager? = null
+
     private var adapterRecent: AudioRecyclerAdapter? = null
     private var adapterFavs: AudioRecyclerAdapter? = null
     private var adapterFinished: AudioRecyclerAdapter? = null
-
-    private lateinit var viewModel: HomeViewModel
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
