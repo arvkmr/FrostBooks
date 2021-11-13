@@ -1,34 +1,45 @@
 package com.krossreg.krossbooksmanagerplayer.core
 
-import android.graphics.Bitmap
-import android.media.Image
 import java.util.*
 
 class AudioBook {
 
     var audioBookId:Long = 0
 
+    var name:String = ""
     var author:String = ""
-
     var narrator:String = ""
     var year:String = ""
     var source:String = ""
     var genre:String = ""
 
     var albumArt: ByteArray? = null
-     var albumArtURL :String =""
-    enum class FavState {
-        /** the Book is neither liked nor disliked  */
-        NONE,
-        /** the Book is liked  */
-        LIKED,
-        /** the Book is disliked  */
-        DISLIKED
-    }
+    var albumArtURL :String =""
 
+    /**
+     * Index of the file that was last played
+     */
     var currentIndex:Int = 0
+
+    /**
+     * All files of this audiobook
+     */
     var audioBookFileList:LinkedList<AudioBookFile> = LinkedList<AudioBookFile>()
 
-    var favState: FavState = FavState.NONE;
+    /**
+     * If its a favorite
+     */
+    var isLiked = false
+
+    /**
+     * Date in linux timestamp
+     */
+    var addedOn:Long = 0
+
+    /**
+     * true if the book was finished, will be reset if the book is restarted again.
+     */
+    var isFinished = false
+
 
 }

@@ -45,6 +45,7 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
             if (dir.exists()) {
                 val files = dir.listFiles()?.toList()
                 val audiobook = AudioBook()
+                audiobook.name = dir.name
                 val jBookTag: AudioFile? = AudioFileIO.read(files?.get(0))
                 jBookTag?.let {
                     val tag: Tag = it.tag
@@ -77,7 +78,7 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
                     }
 
 
-                    val audiobookEntity = AudioBookEntity(0,audiobook.author, audiobook.narrator ,audiobook.year, dir.absolutePath, audiobook.genre,0, image, imageUrl ,audiobook.audioBookId)
+                    val audiobookEntity = AudioBookEntity(0, audiobook.name, audiobook.author, audiobook.narrator ,audiobook.year, dir.absolutePath, audiobook.genre,0, image, imageUrl ,audiobook.audioBookId, false,System.currentTimeMillis(),false)
                     repository.insertAudioBook(audiobookEntity)
 
                     }
