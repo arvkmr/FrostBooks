@@ -30,6 +30,27 @@
         <entry key="..\:/Users/Arveen/Documents/krossbook/app/src/main/res/layout/walkthrough_3.xml" value="0.4547008547008547" />
         <entry key="..\:/Users/Arveen/Documents/krossbook/app/src/main/res/menu/bottom_nav_menu.xml" value="0.5541666666666667" />
         <entry key="..\:/Users/Arveen/Documents/krossbook/app/src/main/res/xml/root_preferences.xml" value="0.5541666666666667" />
+<<<<<<< Updated upstream
+=======
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/drawable/ic_sleeptimer.xml" value="0.1680921052631579" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/drawable/rounded_corners.xml" value="0.1680921052631579" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/drawable/roundedbutton.xml" value="0.1680921052631579" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/activity_main.xml" value="0.2222222222222222" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/add_audiobook_dialog.xml" value="0.15789473684210525" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/audio_item.xml" value="0.2222222222222222" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/book_shelf_fragment.xml" value="0.2222222222222222" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/book_tracks.xml" value="0.176" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/bookmark_item.xml" value="0.15789473684210525" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/bookmarks_fragment.xml" value="0.2210144927536232" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/bookshelf_item.xml" value="0.2210144927536232" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/chapter_item.xml" value="0.2210144927536232" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/home_fragment.xml" value="0.15789473684210525" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/mini_player.xml" value="0.2210144927536232" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/player_fragment.xml" value="0.15307971014492755" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/walkthrough_1.xml" value="0.16" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/walkthrough_2.xml" value="0.2" />
+        <entry key="..\:/projects/KrossBooks/app/src/main/res/layout/walkthrough_3.xml" value="0.2" />
+>>>>>>> Stashed changes
       </map>
     </option>
   </component>

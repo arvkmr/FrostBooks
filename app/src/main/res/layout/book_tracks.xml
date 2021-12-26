@@ -9,147 +9,138 @@
     >
 
 
-
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/trackoverview"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/ic_bg_gradient"
-        android:paddingBottom="18dp"
-        >
-<!-- Top menu -->
-    <ImageButton
-        android:id="@+id/previous"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintLeft_toLeftOf="parent"
-        app:srcCompat="@drawable/ic_previous"
-        android:background="@android:color/transparent"
-        android:layout_marginTop="28dp"
-        android:layout_marginStart="32dp"
-     />
+        android:paddingBottom="18dp">
+        <!-- Top menu -->
+        <ImageButton
+            android:id="@+id/previous"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="32dp"
+            android:layout_marginTop="28dp"
+            android:background="@android:color/transparent"
+            app:layout_constraintLeft_toLeftOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_previous" />
 
-    <ImageButton
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintRight_toRightOf="parent"
-        app:srcCompat="@drawable/ic_like"
-        android:background="@android:color/transparent"
-        android:layout_marginTop="28dp"
-        android:layout_marginEnd="32dp"
-        />
+        <ImageButton
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:layout_marginEnd="32dp"
+            android:background="@android:color/transparent"
+            app:layout_constraintRight_toRightOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_like" />
 
-    <ImageView
-        android:id="@+id/trackCover"
-        android:layout_width="160dp"
-        android:layout_height="160dp"
-        app:layout_constraintTop_toBottomOf="@+id/previous"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginTop="20dp"
-        app:srcCompat="@drawable/book_cover"
-        />
-    <!--Track Title -->
-    <TextView
-        android:id="@+id/trackTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/trackCover"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginTop="15dp"
-        android:text="Pride and Prejudice"
-        android:textSize="18sp"
-        android:textAppearance="@style/TextStyleH2"
-        />
-    <!--Track Author -->
-     <TextView
-         android:id="@+id/trackauthor"
-         android:layout_width="wrap_content"
-         android:layout_height="wrap_content"
-         app:layout_constraintTop_toBottomOf="@+id/trackTitle"
-         app:layout_constraintStart_toStartOf="parent"
-         app:layout_constraintEnd_toEndOf="parent"
-         android:text="Jane Austen"
-         android:layout_marginTop="1dp"
-         android:textAppearance="@style/TextStyleH3"
-         android:textSize="16sp"
-      />
+        <ImageView
+            android:id="@+id/trackCover"
+            android:layout_width="160dp"
+            android:layout_height="160dp"
+            android:layout_marginTop="20dp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/previous"
+            app:srcCompat="@drawable/book_cover" />
+        <!--Track Title -->
+        <TextView
+            android:id="@+id/trackTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="15dp"
+            android:text="Pride and Prejudice"
+            android:textAppearance="@style/TextStyleH2"
+            android:textSize="18sp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/trackCover" />
+        <!--Track Author -->
+        <TextView
+            android:id="@+id/trackauthor"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:text="Jane Austen"
+            android:textAppearance="@style/TextStyleH3"
+            android:textSize="16sp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/trackTitle" />
 
-   <!--Total Chapter Time Component -->
+        <!--Total Chapter Time Component -->
 
-      <TextView
-          android:id="@+id/totalChapters"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          app:layout_constraintTop_toBottomOf="@+id/trackauthor"
-          app:layout_constraintStart_toStartOf="parent"
-          android:layout_marginStart="80dp"
-          android:text="8 Chapters"
-          android:textAppearance="@style/TextStyleH2"
-          android:layout_marginTop="10dp"
-          android:textSize="14sp"
-          />
-      <TextView
-          android:id="@+id/totalChapTime"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          app:layout_constraintTop_toBottomOf="@+id/totalChapters"
-          app:layout_constraintStart_toStartOf="@+id/totalChapters"
-          android:textSize="11sp"
-          android:text="2hr 21mins"
-          android:textAppearance="@style/TextStyleH4"
+        <TextView
+            android:id="@+id/totalChapters"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="80dp"
+            android:layout_marginTop="10dp"
+            android:text="8 Chapters"
+            android:textAppearance="@style/TextStyleH2"
+            android:textSize="14sp"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/trackauthor" />
 
-          />
-     <ImageButton
-         android:layout_width="wrap_content"
-         android:layout_height="wrap_content"
-         app:srcCompat="@drawable/ic_book"
-         android:background="@android:color/transparent"
-         app:layout_constraintRight_toLeftOf="@+id/totalChapTime"
-         app:layout_constraintTop_toTopOf="@+id/totalChapters"
-         app:layout_constraintBottom_toBottomOf="@id/totalChapTime"
-         android:layout_marginRight="7dp"
-       />
+        <TextView
+            android:id="@+id/totalChapTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="2hr 21mins"
+            android:textAppearance="@style/TextStyleH4"
+            android:textSize="11sp"
+            app:layout_constraintStart_toStartOf="@+id/totalChapters"
+            app:layout_constraintTop_toBottomOf="@+id/totalChapters"
 
-    <!--Total Completed Component-->
+            />
 
-    <TextView
-        android:id="@+id/chapCompleted"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/trackauthor"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginEnd="62dp"
-        android:text="0 Completed"
-        android:textAppearance="@style/TextStyleH2"
-        android:layout_marginTop="10dp"
-        android:textSize="15sp"
-        />
-    <TextView
-        android:id="@+id/totalCompTime"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:layout_constraintTop_toBottomOf="@+id/chapCompleted"
-        app:layout_constraintStart_toStartOf="@+id/chapCompleted"
-        android:textSize="11sp"
-        android:text="0hr 21mins left"
-        android:textAppearance="@style/TextStyleH4"
-        />
+        <ImageButton
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginRight="7dp"
+            android:background="@android:color/transparent"
+            app:layout_constraintBottom_toBottomOf="@id/totalChapTime"
+            app:layout_constraintRight_toLeftOf="@+id/totalChapTime"
+            app:layout_constraintTop_toTopOf="@+id/totalChapters"
+            app:srcCompat="@drawable/ic_book" />
 
-    <ImageButton
+        <!--Total Completed Component-->
 
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:srcCompat="@drawable/ic_check"
-        android:background="@android:color/transparent"
-        app:layout_constraintRight_toLeftOf="@+id/chapCompleted"
-        app:layout_constraintTop_toTopOf="@+id/chapCompleted"
-        app:layout_constraintBottom_toBottomOf="@id/totalCompTime"
-        android:layout_marginRight="7dp"
-        />
+        <TextView
+            android:id="@+id/chapCompleted"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="62dp"
+            android:text="0 Completed"
+            android:textAppearance="@style/TextStyleH2"
+            android:textSize="15sp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/trackauthor" />
+
+        <TextView
+            android:id="@+id/totalCompTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0hr 21mins left"
+            android:textAppearance="@style/TextStyleH4"
+            android:textSize="11sp"
+            app:layout_constraintStart_toStartOf="@+id/chapCompleted"
+            app:layout_constraintTop_toBottomOf="@+id/chapCompleted" />
+
+        <ImageButton
+
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginRight="7dp"
+            android:background="@android:color/transparent"
+            app:layout_constraintBottom_toBottomOf="@id/totalCompTime"
+            app:layout_constraintRight_toLeftOf="@+id/chapCompleted"
+            app:layout_constraintTop_toTopOf="@+id/chapCompleted"
+            app:srcCompat="@drawable/ic_check" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
         <ScrollView
@@ -168,14 +159,15 @@
 
                 >
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/chaprecycler_view"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:layout_constraintTop_toTopOf="parent"
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/chaprecycler_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
 
-            tools:listitem="@layout/chapter_item"
-          />
+                    app:layout_constraintTop_toTopOf="parent"
+                    tools:layout_editor_absoluteX="-59dp"
+                    tools:listitem="@layout/chapter_item" />
             </androidx.constraintlayout.widget.ConstraintLayout>
         </ScrollView>
 

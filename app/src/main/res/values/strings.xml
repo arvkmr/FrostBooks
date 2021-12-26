@@ -62,4 +62,10 @@
     <string name="narrator">Narrator</string>
     <string name="currently_listening">Currently Listening</string>
 
+    <!-- Bookshelf -->
+    <string name="bookshel_title"> My Bookshelf</string>
+    <string name="playlist_add"> Create Playlist</string>
+
+    <string name="playlistName">Fantasy Fiction</string>
+    <string name="playlistBooks"> 10 Books </string>
 </resources>
