@@ -20,15 +20,14 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
     private val defaultImage = R.drawable.audible
 
     interface OnItemClickListener {
-        fun onItemClick(book: AudioBook?)
+        fun onItemClick(book: AudioBook)
     }
 
     private var listener: OnItemClickListener? = null
     private var audiobooks:MutableList<AudioBook> = ArrayList()
 
 
-    fun AudioRecyclerAdapter(list:MutableList<AudioBook>, listener: OnItemClickListener?) {
-        audiobooks = list
+    fun addOnClickListener(listener: OnItemClickListener?) {
         this.listener = listener
     }
 

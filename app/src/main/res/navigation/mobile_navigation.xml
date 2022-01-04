@@ -11,4 +11,21 @@
         android:label="@string/title_home"
         tools:layout="@layout/home_fragment" />
 
+    <fragment
+        android:id="@+id/navigation_bookshelf"
+        android:name="com.krossreg.krossbooksmanagerplayer.ui.BookShelfFragment"
+        android:label="@string/title_dashboard"
+        tools:layout="@layout/home_fragment" />
+
+    <fragment
+        android:id="@+id/navigation_bookmark"
+        android:name="com.krossreg.krossbooksmanagerplayer.ui.BookMarksFragment"
+        android:label="@string/title_bookmarks"
+        tools:layout="@layout/home_fragment" />
+
+    <fragment
+        android:id="@+id/navigation_settings"
+        android:name="com.krossreg.krossbooksmanagerplayer.ui.SettingsFragment"
+        android:label="@string/title_settings"
+        tools:layout="@layout/home_fragment" />
 </navigation>

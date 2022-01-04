@@ -9,13 +9,16 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Observer
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.gson.Gson
+import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.AudioFile
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import kotlinx.android.synthetic.main.activity_main.*
 import kotlinx.android.synthetic.main.home_fragment.*
+import java.util.*
 
 
 class HomeFragment : Fragment() {
@@ -38,22 +41,30 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         fetchAudioBooks()
+        val listener = object: AudioRecyclerAdapter.OnItemClickListener {
+            override fun onItemClick(book: AudioBook) {
+                PlayerInstance.getInstance().play(book)
+            }
+        }
         //viewModel = ViewModelProvider(this)[HomeViewModel::class.java]
         recently_added_view.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterRecent = AudioRecyclerAdapter()
+            adapterRecent!!.addOnClickListener(listener)
             adapter = adapterRecent
 
         }
         recycler_view2.apply{
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterFavs = AudioRecyclerAdapter()
+            adapterFavs!!.addOnClickListener(listener)
             adapter = adapterFavs
         }
 
         recycler_view3.apply{
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterFinished = AudioRecyclerAdapter()
+            adapterFinished!!.addOnClickListener(listener)
             adapter = adapterFinished
         }
     }

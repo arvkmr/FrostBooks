@@ -9,7 +9,6 @@ import com.google.android.exoplayer2.*
 
 import com.google.android.exoplayer2.audio.AudioRendererEventListener
 import com.google.android.exoplayer2.decoder.DecoderCounters
-import com.google.android.exoplayer2.source.MediaSource
 
 import java.util.LinkedList
 
@@ -35,8 +34,6 @@ class ExoAudioPlayer
 
     private var bPaused: Boolean = false
 
-    //The duration of the fade
-    private var mMinimumDurationForCrossFade = 1000
     /**
      * Return current playback volume, which is between 0 and 1
      *
@@ -48,47 +45,10 @@ class ExoAudioPlayer
      */
     override var volume = 1f
         set(newVolume) {
-            if (enThread(Runnable { volume = newVolume })) return
 
-            field = when {
-                newVolume > 1 -> 1f
-                newVolume < 0 -> 0f
-                else -> newVolume
-            }
-
-            mPrimaryPlayer.player.volume = mPrimaryPlayer.playingVolume
+            field = newVolume
+            mPlayer.player.volume = field
         }
-
-
-    private inner class MyAudioRendererEventListener internal constructor(private val mName: String) :
-        AudioRendererEventListener {
-
-        override fun onAudioEnabled(counters: DecoderCounters) {
-            Log.d("ExoAudioPlayer", "$mName audio renderer audio enabled")
-        }
-
-
-        override fun onAudioDecoderInitialized(
-            decoderName: String,
-            initializedTimestampMs: Long,
-            initializationDurationMs: Long
-        ) {
-            Log.d(
-                "ExoAudioPlayer",
-                "$mName audio decoder initialized, $decoderName at ts $initializedTimestampMs for duration $initializationDurationMs"
-            )
-        }
-
-        override fun onAudioInputFormatChanged(format: Format) {
-            Log.d("ExoAudioPlayer", "$mName audio decoder format changed to $format")
-        }
-
-
-        override fun onAudioDisabled(counters: DecoderCounters) {
-            Log.d("ExoAudioPlayer", "$mName audio disabled")
-        }
-    }
-
 
     /**
      * Creates new instance of, with a [Context] that is provided
@@ -125,8 +85,8 @@ class ExoAudioPlayer
     }
 
 
-    private var mPrimaryPlayer = PlayAndPlayer()
-    private val primaryPlayerListener: Player.EventListener? = null
+    private var mPlayer = PlayAndPlayer()
+    private val primaryPlayerListener: Player.Listener? = null
 
     /**
      * Get current state of ExoMixingAudio Player.
@@ -150,7 +110,7 @@ class ExoAudioPlayer
      * @return currently playing song, or null
      */
     override val currentPlay: AudioFile?
-        get() = mPrimaryPlayer.play
+        get() = mPlayer.play
 
     /**
      * Get current play time in Seconds
@@ -158,9 +118,9 @@ class ExoAudioPlayer
      * @return Current play time in seconds
      */
     override val currentPlayTime: Float
-        get() = if (mPrimaryPlayer.play == null) {
+        get() = if (mPlayer.play == null) {
             0.0f
-        } else mPrimaryPlayer.player.currentPosition.toFloat() / 1000.0f
+        } else mPlayer.player.currentPosition.toFloat() / 1000.0f
 
     /**
      * Get duration of current song
@@ -169,14 +129,14 @@ class ExoAudioPlayer
      */
 
     override val currentPlayDuration: Float
-        get() = if (mPrimaryPlayer.play == null) {
+        get() = if (mPlayer.play == null) {
             0.0f
-        } else mPrimaryPlayer.player.duration / 1000.0f
+        } else mPlayer.player.duration / 1000.0f
 
     /**
      * Listener that watches events coming from the primary player
      */
-    private val primaryEventListener = object : Player.EventListener {
+    private val primaryEventListener = object : Player.Listener {
         override fun onLoadingChanged(isLoading: Boolean) {
             Log.d(
                 "ExoAudioPlayer",
@@ -212,21 +172,12 @@ class ExoAudioPlayer
 
                 }
 
-                val primaryPlay = mPrimaryPlayer.play
+                val primaryPlay = mPlayer.play
                 if (mEventListener != null && primaryPlay != null) {
 
-                    if (!mPrimaryPlayer.bReadyForPlayback) {
-                        mEventListener?.onPlayItemReadyForPlayback(primaryPlay)
-                        mPrimaryPlayer.bReadyForPlayback = true
-                    }
-
-                    if (!mPrimaryPlayer.bStartHasBeenReported) {
-                        mPrimaryPlayer.bStartHasBeenReported = true
-                        mPrimaryPlayer.bEndHasBeenReported = false
-                        mPrimaryPlayer.player.volume = mPrimaryPlayer.playingVolume
-
+                    if (!mPlayer.bStartHasBeenReported) {
+                        mPlayer.bStartHasBeenReported = true
                         mEventListener?.onPlayItemBeganPlayback(primaryPlay)
-
 
                     }
 
@@ -243,7 +194,7 @@ class ExoAudioPlayer
                 } else {
                     updateToState(State.READY_TO_PLAY)
 
-                    val primaryPlay = mPrimaryPlayer.play
+                    val primaryPlay = mPlayer.play
 
                     if (primaryPlay != null) {
                         mEventListener?.onPlayItemReadyForPlayback(primaryPlay)
@@ -259,8 +210,8 @@ class ExoAudioPlayer
                 }
 
             } else if (playbackState == Player.STATE_ENDED) {
-                // handle the case where there is no trimming and no crossfading
-                // or when we have crossfading, but there is no next song to crossfade to (and the fade out didn't happen)
+
+                loadNextAndPlay()
 
             }
 
@@ -268,7 +219,7 @@ class ExoAudioPlayer
 
         override fun onPlayerError(error: PlaybackException) {
 
-            val play = mPrimaryPlayer.play
+            val play = mPlayer.play
             val err: java.lang.Exception? =
                 error ?: java.lang.Exception("Exoplayer failed to play this track")
 
@@ -276,14 +227,17 @@ class ExoAudioPlayer
             // that method kicks off an 'onPlayItemEndedPlayback' event. So, if we
             // haven't reported an 'onPlayItemBeganPlayback' event by now, create
             // a fake one and send it off to clients.
-            if (!mPrimaryPlayer.bStartHasBeenReported) {
-                mPrimaryPlayer.bStartHasBeenReported = true
+            if (!mPlayer.bStartHasBeenReported) {
+                mPlayer.bStartHasBeenReported = true
 
                 var waitingTime: Long = -1
 
 
                 mEventListener?.onPlayItemBeganPlayback(play!!)
             }
+
+
+
 
         }
 
@@ -293,12 +247,9 @@ class ExoAudioPlayer
     }
 
 
-    private var volumeMin: Float = 0.toFloat()
-
-    private var volumeMax: Float = 0.toFloat()
 
     override fun destroy() {
-        mPrimaryPlayer.player.release()
+        mPlayer.player.release()
         flush()
     }
 
@@ -306,9 +257,9 @@ class ExoAudioPlayer
         mContext = context
 
         Log.d("ExoAudioPlayer", "Exoplayer is Starting up")
-        mPrimaryPlayer.player = createSimpleExoPlayer(looper)
+        mPlayer.player = createSimpleExoPlayer(looper)
         //mPrimaryPlayer.player.setAudioDebugListener(FeedAudioRendererEventListener("primary"))
-        mPrimaryPlayer.player.addListener(primaryPlayerListener!!)
+        mPlayer.player.addListener(primaryEventListener)
 
 
         Log.d("ExoAudioPlayer", "Exoplayer is up")
@@ -375,24 +326,23 @@ class ExoAudioPlayer
     }
 
 
-    private fun createSimpleExoPlayer(looper: Looper): SimpleExoPlayer {
-        val builder = SimpleExoPlayer.Builder(mContext!!).setLooper(looper)
-        return builder.build()
+    private fun createSimpleExoPlayer(looper: Looper): ExoPlayer {
+        return ExoPlayer.Builder(mContext!!).setLooper(looper).build()
     }
 
 
     override fun flush() {
-        TODO("Not yet implemented")
+
     }
 
     override fun flushAndIncludeCurrent(bTrue: Boolean) {
-        TODO("Not yet implemented")
+
     }
 
 
-    private fun createMediaSource(url: String): MediaSource? {
+    private fun createMediaSource(url: String): MediaItem {
 
-        return null
+        return MediaItem.fromUri(url)
     }
 
 
@@ -401,7 +351,7 @@ class ExoAudioPlayer
      * @param position Position in seconds
      */
     override fun seekTo(position: Float) {
-
+        mPlayer.player.seekTo(position.toLong())
     }
 
 
@@ -412,12 +362,16 @@ class ExoAudioPlayer
      */
 
     override fun addAudioAsset(audioFile: AudioFile) {
-        if (enThread(Runnable { this@ExoAudioPlayer.addAudioAsset(audioFile) })) return
 
         Log.d("ExoAudioPlayer", "adding new audio asset $audioFile")
 
         mQueuedAudioAssets.add(audioFile)
-        loadPrimaryPlayer()
+        loadNextAndPlay()
+    }
+
+    override fun addAudioAssets(files: List<AudioFile>) {
+        mQueuedAudioAssets.addAll(files)
+        loadNextAndPlay()
     }
 
     /**
@@ -425,18 +379,16 @@ class ExoAudioPlayer
      *
      * @return false when there is no asset to load.
      */
-    fun loadPrimaryPlayer(): Boolean {
+    private fun loadNextAndPlay(): Boolean {
         Log.d("ExoAudioPlayer", "trying to load primary player")
         if (mQueuedAudioAssets.size > 0) {
             val file = mQueuedAudioAssets.poll()
             if (file != null) {
-                val source = createMediaSource(file.path!!)
-                mPrimaryPlayer.play = file
-                if (source != null) {
-                    mPrimaryPlayer.player.prepare(source)
-                }
-
-                mPrimaryPlayer.player.playWhenReady = true
+                val source = createMediaSource(file.path)
+                mPlayer.play = file
+                mPlayer.player.setMediaItem(source)
+                mPlayer.player.prepare()
+                mPlayer.player.playWhenReady = true
                 Log.d("ExoAudioPlayer", "Loaded a song into player, and playing when ready")
                 return true
             }
@@ -453,12 +405,10 @@ class ExoAudioPlayer
      */
 
     override fun play() {
-        if (enThread(Runnable { this.play() })) {
-            return
-        }
 
         Log.d("ExoAudioPlayer", "Play")
 
+        mPlayer.player.play()
     }
 
 
@@ -466,9 +416,6 @@ class ExoAudioPlayer
      * Pause current playback
      */
     override fun pause() {
-        if (enThread(Runnable { this.pause() })) {
-            return
-        }
         Log.d("ExoAudioPlayer", "Pause")
         if (state == State.READY_TO_PLAY || state == State.PAUSED) {
             // nothing to pause
@@ -477,21 +424,18 @@ class ExoAudioPlayer
 
         bPaused = true
         mMainHandler.sendEmptyMessage(CANCEL_MESSAGE)
-        mPrimaryPlayer.player.playWhenReady = false
+        mPlayer.player.playWhenReady = false
         updateToState(State.PAUSED)
     }
 
     /**
-     * Skip current song
+     * Skip current
      */
     override fun skip() {
-        if (enThread(Runnable { this.skip() })) {
-            return
-        }
+
         bPaused = false
         mMainHandler.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-
-        val primaryPlay = mPrimaryPlayer.play
+        loadNextAndPlay()
     }
 
 
@@ -506,16 +450,9 @@ class ExoAudioPlayer
 
     inner class PlayAndPlayer {
 
-        lateinit var player: SimpleExoPlayer
+        lateinit var player: ExoPlayer
         var play: AudioFile? = null              // Play that matches object in SimpleExoPlayer
-        var bReadyForPlayback =
-            false       // true when SimpleExoPlayer has reported the song is ready for playback
         var bStartHasBeenReported = false   // true after we've sent out onPlayItemBeganPlayback()
-        var bEndHasBeenReported =
-            false     // true after we've sent out onPlayItemFinishedPlayback()
-        var playingVolume =
-            1f              // playback volume after gain adjustments (exoplayer might
-        // be at different volume due to fading)
 
         override fun toString(): String {
             val playerState = "{ state: \"" + exoplayerStateToString(player.playbackState) +
@@ -528,9 +465,7 @@ class ExoAudioPlayer
 
             return "{ play: " + play +
                     ", player: " + playerState +
-                    ", readyForPlayback: " + bReadyForPlayback +
-                    ", startHasBeenReported: " + bStartHasBeenReported +
-                    ", playingVolume: " + playingVolume + " }"
+                    ", startHasBeenReported: " + bStartHasBeenReported +""
         }
     }
 

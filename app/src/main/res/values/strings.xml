@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">KrossBooks - Open AudioBook player</string>
     <string name="title_home">Home</string>
-    <string name="title_dashboard">Dashboard</string>
-    <string name="title_notifications">Notifications</string>
+    <string name="title_dashboard">BookShelf</string>
+    <string name="title_settings">Settings</string>
     <!-- Preference Titles -->
     <string name="messages_header">Messages</string>
     <string name="sync_header">Sync</string>

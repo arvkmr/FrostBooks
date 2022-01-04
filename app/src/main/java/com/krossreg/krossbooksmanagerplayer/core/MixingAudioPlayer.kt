@@ -17,6 +17,8 @@ interface MixingAudioPlayer {
 
     fun addAudioAsset(play: AudioFile)
 
+    fun addAudioAssets(play: List<AudioFile>)
+
     fun play()
 
     fun pause()

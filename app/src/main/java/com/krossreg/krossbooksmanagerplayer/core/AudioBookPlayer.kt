@@ -20,7 +20,7 @@ import kotlin.collections.ArrayList
 
 
 
-class AudioBookPlayer private constructor(private val mContext: Context) {
+class AudioBookPlayer(private val mContext: Context) {
 
 
     private lateinit var mPlayer: MixingAudioPlayer
@@ -205,22 +205,8 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
             }
         }
 
-
-
-    /**
-     * Assigning a new value to this property will will cause the
-     * current song to immediately stop and the next song in the new active
-     * book will begin loading. If the player is playing while this
-     * call is made, playback will immediately start in the new active station.
-     */
     var activeBook: AudioBook? = null
 
-        private set(book) {
-            if(book != null)
-                setActiveAudioBook(book)
-        }
-
-    // Exo Mixing Audio Player Events
 
 
     val mixingAudioPlayerEventListener = object : MixingAudioPlayer.EventListener {
@@ -410,11 +396,8 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
         mPlayer = mExoAudioPlayer
         mPlayer.volume = 1.0f
 
-        if(Build.VERSION.SDK_INT >= 21)
-        {
-            networkMonitor  = ConnectionStateMonitor()
-            networkMonitor?.enable(mContext)
-        }
+        networkMonitor  = ConnectionStateMonitor()
+        networkMonitor?.enable(mContext)
 
         // watch for app being foregrounded/backgrounded
         val app = mContext.applicationContext as Application
@@ -440,8 +423,6 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
         mPlayer = mExoAudioPlayer
         mPlayer.mEventListener = mixingAudioPlayerEventListener
 
-
-        // TODO: 7/18/2021  add audiofile to player
     }
 
 
@@ -456,6 +437,21 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
     }
 
 
+
+    @JvmOverloads
+    fun play(audioFiles: List<AudioFile>)
+    {
+
+
+    }
+
+    fun play(book: AudioBook){
+        activeBook = book;
+        mPlayer.addAudioAssets(activeBook!!.audioFileList)
+        play()
+    }
+
+
     fun play() {
 
         Log.d("AudioPlayer","Play called")
@@ -464,10 +460,9 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
             Log.e("AudioPlayer","attempting to play book before book is set")
             return
         }
-
-
             if (mState != State.PLAYING) {
                 if (!disableAudioFocus) {
+
                     mPlayer.play()
                 } else {
 
@@ -572,9 +567,7 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
      */
     fun stop() {
         pause()
-        if(Build.VERSION.SDK_INT >= 21) {
-            networkMonitor?.disable(mContext)
-        }
+        networkMonitor?.disable(mContext)
         mPlayer.flushAndIncludeCurrent(true)
         state = State.READY_TO_PLAY
     }
@@ -602,28 +595,6 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
     }
 
 
-    @JvmOverloads
-    fun play(audioFiles: List<AudioFile>)
-    {
-
-
-    }
-
-    fun play(book: AudioBook){
-
-        setActiveAudioBook(book)
-        play()
-    }
-
-
-
-    /**
-     * This calls [prepareStations] with
-     * an empty list of stations and no listener.
-     *
-     * @see prepareStations
-     */
-
 
     /**
      * Set volume in relation to system volume
@@ -640,13 +611,6 @@ class AudioBookPlayer private constructor(private val mContext: Context) {
     }
 
 
-    fun setActiveAudioBook(book: AudioBook) {
-        activeBook = book;
-    }
-
-
-
-    // nada
 
     companion object {
         /**

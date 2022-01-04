@@ -22,16 +22,22 @@ import com.obsez.android.lib.filechooser.ChooserDialog
 
 class MainActivity : AppCompatActivity() {
 
+
+
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        PlayerInstance.initialize(applicationContext)
+
         val navView: BottomNavigationView = findViewById(R.id.nav_view)
 
         val navController = findNavController(R.id.nav_host_fragment)
         // Passing each menu ID as a set of Ids because each
         // menu should be considered as top level destinations.
         val appBarConfiguration = AppBarConfiguration(setOf(
-            R.id.navigation_home, R.id.navigation_dashboard, R.id.navigation_notifications
+            R.id.navigation_home, R.id.navigation_bookshelf, R.id.navigation_bookmark, R.id.navigation_settings
         ))
       //  setupActionBarWithNavController(navController, appBarConfiguration)
         navView.setupWithNavController(navController)
@@ -41,13 +47,15 @@ class MainActivity : AppCompatActivity() {
                 Manifest.permission.READ_EXTERNAL_STORAGE,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
             ), 1
-        ) //
+        )
 
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val dir = sharedPref.getString(getString(R.string.books_directory),"");
         val database by lazy { AudioDatabase.getDatabase(this) }
         val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
 
+
+        // Move to somewhere else
         if(dir == ""){
             ChooserDialog(this@MainActivity)
                 .withFilter(true, false)
