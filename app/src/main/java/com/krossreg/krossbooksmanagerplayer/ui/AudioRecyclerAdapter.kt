@@ -13,10 +13,8 @@ import java.util.ArrayList
 
 class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
 
-    //dummy data
 
-    //private val authors = arrayOf("Jane Austen","Brandon Snaderson","Robert Jordon","Dan Brown")
-    //private val titles = arrayOf("Pride and Prejudice","Way of Kings","Wheel of Time","Get it Done")
+
     private val defaultImage = R.drawable.audible
 
 
@@ -24,6 +22,8 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
 
     fun addAudioBook(book:AudioBook) {
         audiobooks.add(book)
+
+        notifyItemInserted(audiobooks.indexOf(book))
     }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.audio_item,parent,false)

@@ -1,30 +1,23 @@
 package com.krossreg.krossbooksmanagerplayer
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
-import android.content.SharedPreferences
+import android.content.Intent
 import android.os.Bundle
 import android.os.Environment
-import android.util.Log
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Observer
 import androidx.navigation.findNavController
 import androidx.navigation.ui.AppBarConfiguration
-import androidx.navigation.ui.setupActionBarWithNavController
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
-import com.google.common.primitives.UnsignedInts.toLong
-import com.google.gson.Gson
-import com.krossreg.krossbooksmanagerplayer.core.AudioBook
-import com.krossreg.krossbooksmanagerplayer.core.AudioBookFile
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilder
-import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
-import android.widget.Toast
 import com.obsez.android.lib.filechooser.ChooserDialog
-import java.io.File
 
 
 class MainActivity : AppCompatActivity() {
@@ -52,16 +45,21 @@ class MainActivity : AppCompatActivity() {
 
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val dir = sharedPref.getString(getString(R.string.books_directory),"");
+        val database by lazy { AudioDatabase.getDatabase(this) }
+        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+
         if(dir == ""){
             ChooserDialog(this@MainActivity)
                 .withFilter(true, false)
                 .withStartFile( Environment.getExternalStorageDirectory().absolutePath) // to handle the result(s)
                 .withChosenListener { path, pathFile ->
 
-                    val database by lazy { AudioDatabase.getDatabase(this) }
-                    val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+                    sharedPref.edit().putString(getString(R.string.books_directory), path).apply()
+                    repository.books.observe(this, Observer {
+                        repository.books.value!!
+                        LibraryBuilder(path, repository)
+                    })
 
-                    LibraryBuilder(path, repository)
 
                 }
                 .build()
@@ -83,4 +81,41 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
+/**
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+
+        if(requestCode == 1) {
+
+            selectFolderForResult()
+
+        }
+    }
+
+
+    private var resultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            // There are no request codes
+            result?.data?.also { uri ->
+
+                val database by lazy { AudioDatabase.getDatabase(this) }
+                val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+
+                //LibraryBuilder(, repository)
+            }
+
+        }
+    }
+
+    private fun selectFolderForResult() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        resultLauncher.launch(intent)
+    }
+
+    **/
 }

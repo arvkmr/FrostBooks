@@ -8,11 +8,10 @@ import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Observer
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.google.gson.Gson
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
-import com.krossreg.krossbooksmanagerplayer.core.AudioBookFile
+import com.krossreg.krossbooksmanagerplayer.core.AudioFile
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
@@ -39,22 +38,23 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         fetchAudioBooks()
-
-
         //viewModel = ViewModelProvider(this)[HomeViewModel::class.java]
         recently_added_view.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterRecent = AudioRecyclerAdapter()
+            adapter = adapterRecent
 
         }
         recycler_view2.apply{
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterFavs = AudioRecyclerAdapter()
+            adapter = adapterFavs
         }
 
         recycler_view3.apply{
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterFinished = AudioRecyclerAdapter()
+            adapter = adapterFinished
         }
     }
 
@@ -84,13 +84,14 @@ class HomeFragment : Fragment() {
                 audBook.isLiked = a_book.book.isLiked
                 audBook.addedOn = a_book.book.addedOn
                 audBook.isFinished = a_book.book.isFinished
+                audBook.size = 0
                 //adding the necessary audiofiles
                 for(a_file in a_book.bookFiles)
                 {
-                    val audioFile = AudioBookFile(a_file.id.toLong(),
-                        a_file.index!!,a_file.path,a_file.name,a_file.durationInSecs,a_file.elapsedSeconds, a_file.audioBookId)
-                    audBook.audioBookFileList.add(audioFile)
-
+                    val audioFile = AudioFile(a_file.id.toLong(),
+                        a_file.index!!,a_file.path,a_file.name,a_file.durationInSecs,a_file.elapsedSeconds, a_file.audioBookId, a_file.size)
+                    audBook.audioFileList.add(audioFile)
+                    audBook.size = audBook.size + a_file.size
                 }
                 allAudioBooks.add(audBook)
 
@@ -109,7 +110,7 @@ class HomeFragment : Fragment() {
                     adapterFinished?.addAudioBook(book)
                 }
                 // 1 month old is not new
-                if(book.addedOn + 2592000000 < System.currentTimeMillis()){
+                if(book.addedOn + 2592000000 > System.currentTimeMillis()){
                     adapterRecent?.addAudioBook(book)
                 }
 

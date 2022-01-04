@@ -142,7 +142,6 @@
         android:background="#c0c0c0"
         app:layout_constraintTop_toBottomOf="@id/importbtn"
         android:layout_marginTop="28dp"
-        app:layout_constraintStart_toStartOf="importbtn"
         android:layout_marginStart="35dp"
         />
 
@@ -192,7 +191,6 @@
         android:background="#c0c0c0"
         app:layout_constraintTop_toBottomOf="@id/downloadbtn"
         android:layout_marginTop="25dp"
-        app:layout_constraintStart_toStartOf="importbtn"
         android:layout_marginStart="35dp"
 
         />
@@ -203,7 +201,6 @@
         android:background="#c0c0c0"
         app:layout_constraintTop_toBottomOf="@id/downloadline"
         android:layout_marginTop="60dp"
-        app:layout_constraintStart_toStartOf="importbtn"
 
 
         />

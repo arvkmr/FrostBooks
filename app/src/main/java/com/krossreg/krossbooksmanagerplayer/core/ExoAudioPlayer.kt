@@ -137,7 +137,7 @@ class ExoAudioPlayer
 
     override var mEventListener: MixingAudioPlayer.EventListener? = null
 
-    private val mQueuedAudioAssets = LinkedList<AudioBookFile>()
+    private val mQueuedAudioAssets = LinkedList<AudioFile>()
     private var mContext: Context? = null
 
 
@@ -149,7 +149,7 @@ class ExoAudioPlayer
      *
      * @return currently playing song, or null
      */
-    override val currentPlay: AudioBookFile?
+    override val currentPlay: AudioFile?
         get() = mPrimaryPlayer.play
 
     /**
@@ -408,15 +408,15 @@ class ExoAudioPlayer
     /**
      * Add an Audio file to the playlist.
      *
-     * @param audioBookFile new file to play
+     * @param audioFile new file to play
      */
 
-    override fun addAudioAsset(audioBookFile: AudioBookFile) {
-        if (enThread(Runnable { this@ExoAudioPlayer.addAudioAsset(audioBookFile) })) return
+    override fun addAudioAsset(audioFile: AudioFile) {
+        if (enThread(Runnable { this@ExoAudioPlayer.addAudioAsset(audioFile) })) return
 
-        Log.d("ExoAudioPlayer", "adding new audio asset $audioBookFile")
+        Log.d("ExoAudioPlayer", "adding new audio asset $audioFile")
 
-        mQueuedAudioAssets.add(audioBookFile)
+        mQueuedAudioAssets.add(audioFile)
         loadPrimaryPlayer()
     }
 
@@ -507,7 +507,7 @@ class ExoAudioPlayer
     inner class PlayAndPlayer {
 
         lateinit var player: SimpleExoPlayer
-        var play: AudioBookFile? = null              // Play that matches object in SimpleExoPlayer
+        var play: AudioFile? = null              // Play that matches object in SimpleExoPlayer
         var bReadyForPlayback =
             false       // true when SimpleExoPlayer has reported the song is ready for playback
         var bStartHasBeenReported = false   // true after we've sent out onPlayItemBeganPlayback()

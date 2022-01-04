@@ -24,7 +24,7 @@ class AudioBook {
     /**
      * All files of this audiobook
      */
-    var audioBookFileList:LinkedList<AudioBookFile> = LinkedList<AudioBookFile>()
+    var audioFileList:LinkedList<AudioFile> = LinkedList<AudioFile>()
 
     /**
      * If its a favorite
@@ -36,6 +36,7 @@ class AudioBook {
      */
     var addedOn:Long = 0
 
+    var size:Long = 0
     /**
      * true if the book was finished, will be reset if the book is restarted again.
      */

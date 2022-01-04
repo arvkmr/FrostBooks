@@ -25,8 +25,6 @@ class AudioBookEntity(
 
     )
 
-
-
 @Entity(tableName = "audiofiles")
 
 data class AudioBookFileEntity(
@@ -37,7 +35,7 @@ data class AudioBookFileEntity(
     @ColumnInfo(defaultValue ="")var name:String,
     @ColumnInfo(defaultValue ="")var durationInSecs:Int,
     @ColumnInfo(defaultValue ="")var elapsedSeconds:Float,
-
+    @ColumnInfo(defaultValue ="")var size:Long,
 
     ) {
 }

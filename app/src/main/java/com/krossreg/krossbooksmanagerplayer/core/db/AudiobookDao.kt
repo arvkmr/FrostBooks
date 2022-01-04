@@ -13,6 +13,7 @@ interface AudiobookDao {
       suspend fun delete(audioBookEntity: AudioBookEntity)
 
       @Query("select * from audiobooks")
+      @Transaction
       fun getAudioBooks():LiveData<List<AudioBookAndFiles>>
 
 }
