@@ -1,5 +1,7 @@
 package com.krossreg.krossbooksmanagerplayer.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.view.LayoutInflater
 import android.view.View
 import android.view.View.inflate
@@ -11,14 +13,24 @@ import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import java.util.ArrayList
 
-class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
+class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>( ) {
 
 
 
     private val defaultImage = R.drawable.audible
 
+    interface OnItemClickListener {
+        fun onItemClick(book: AudioBook?)
+    }
 
+    private var listener: OnItemClickListener? = null
     private var audiobooks:MutableList<AudioBook> = ArrayList()
+
+
+    fun AudioRecyclerAdapter(list:MutableList<AudioBook>, listener: OnItemClickListener?) {
+        audiobooks = list
+        this.listener = listener
+    }
 
     fun addAudioBook(book:AudioBook) {
         audiobooks.add(book)
@@ -34,6 +46,15 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
         holder.bookAuthor.text = audiobooks[position].author
         holder.bookTitle.text = audiobooks[position].author
         holder.bookImage.setImageResource(defaultImage)
+        audiobooks[position].albumArt?.let {
+            val bitmap = byteArrayToBitmap(it)
+            holder.bookImage.setImageBitmap(bitmap)
+        }
+        holder.bookImage.setOnClickListener { listener?.onItemClick(audiobooks[position]) }
+    }
+
+    private fun byteArrayToBitmap(data: ByteArray): Bitmap {
+        return BitmapFactory.decodeByteArray(data, 0, data.size)
     }
 
     override fun getItemCount(): Int {
