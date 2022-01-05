@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KrossBooks - Open AudioBook player</string>
+    <string name="app_name">KrossBooks - AudioBook Manager &amp; Player</string>
     <string name="title_home">Home</string>
     <string name="title_dashboard">BookShelf</string>
     <string name="title_settings">Settings</string>
@@ -20,7 +20,7 @@
 
 
     <!-- Bookmarks Fragment -->
-    <string name="title_bookmarks">My Bookmarks </string>
+    <string name="title_bookmarks">Bookmarks </string>
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
     <string name="bookmarkTitle">Harry Potter </string>

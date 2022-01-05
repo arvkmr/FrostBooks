@@ -55,7 +55,7 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
                 val files = dir.listFiles()?.toList()
 
                 val audiobook = AudioBook()
-                audiobook.name = dir.name
+                audiobook.name = dir.nameWithoutExtension
                 var jBookTag: AudioFile? = null
 
                 kotlin.runCatching {

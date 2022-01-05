@@ -3,7 +3,7 @@
     xmlns:android="http://schemas.android.com/apk/res/android">
 
      <solid
-         android:color="@color/colorNeutral10"
+         android:color="@color/colorBG_light"
          />
     <corners
         android:radius="1dp"

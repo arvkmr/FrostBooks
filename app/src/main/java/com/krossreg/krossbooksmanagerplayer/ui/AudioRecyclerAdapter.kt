@@ -33,7 +33,6 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
 
     fun addAudioBook(book:AudioBook) {
         audiobooks.add(book)
-
         notifyItemInserted(audiobooks.indexOf(book))
     }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -43,7 +42,7 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         holder.bookAuthor.text = audiobooks[position].author
-        holder.bookTitle.text = audiobooks[position].author
+        holder.bookTitle.text = audiobooks[position].name
         holder.bookImage.setImageResource(defaultImage)
         audiobooks[position].albumArt?.let {
             val bitmap = byteArrayToBitmap(it)
