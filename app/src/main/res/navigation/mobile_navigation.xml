@@ -15,13 +15,13 @@
         android:id="@+id/navigation_bookshelf"
         android:name="com.krossreg.krossbooksmanagerplayer.ui.BookShelfFragment"
         android:label="@string/title_dashboard"
-        tools:layout="@layout/home_fragment" />
+        tools:layout="@layout/book_shelf_fragment" />
 
     <fragment
         android:id="@+id/navigation_bookmark"
         android:name="com.krossreg.krossbooksmanagerplayer.ui.BookMarksFragment"
         android:label="@string/title_bookmarks"
-        tools:layout="@layout/home_fragment" />
+        tools:layout="@layout/bookmarks_fragment" />
 
     <fragment
         android:id="@+id/navigation_settings"

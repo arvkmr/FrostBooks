@@ -51,7 +51,7 @@
         app:layout_constraintTop_toBottomOf="@+id/previous"
         app:layout_constraintStart_toStartOf="@+id/previous"
         android:layout_marginTop="34dp"
-        app:srcCompat="@drawable/book_cover"
+        app:srcCompat="@drawable/book_default"
 
         />
  <!-- Book Title -->

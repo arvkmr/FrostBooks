@@ -24,7 +24,9 @@ import java.util.*
 class HomeFragment : Fragment() {
 
     companion object {
-        fun newInstance() = HomeFragment()
+        fun newInstance() : HomeFragment{
+            return HomeFragment()
+        }
     }
 
     private var adapterRecent: AudioRecyclerAdapter? = null

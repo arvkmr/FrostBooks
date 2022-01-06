@@ -59,7 +59,7 @@
             android:minHeight="160dp"
             app:layout_constraintStart_toStartOf="@+id/menu"
             app:layout_constraintTop_toBottomOf="@+id/menu"
-            app:srcCompat="@drawable/book_cover" />
+            app:srcCompat="@drawable/book_default" />
 
         <TextView
             android:id="@+id/currTitle"

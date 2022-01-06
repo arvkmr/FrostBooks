@@ -22,7 +22,7 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
 
-            app:srcCompat="@drawable/audible" />
+            app:srcCompat="@drawable/book_default" />
 
         <TextView
             android:id="@+id/audioTitle"
@@ -35,6 +35,10 @@
             android:textSize="9sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
             app:layout_constraintTop_toBottomOf="@+id/audioImg"
+
+
+
+
 
             />
 
