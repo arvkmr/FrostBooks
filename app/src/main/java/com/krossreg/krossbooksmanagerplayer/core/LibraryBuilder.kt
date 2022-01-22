@@ -1,6 +1,5 @@
 package com.krossreg.krossbooksmanagerplayer.core
 
-import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -11,8 +10,6 @@ import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookFileEntity
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.Closeable
 import java.lang.Exception
 import java.lang.RuntimeException
@@ -20,9 +17,10 @@ import java.util.*
 import kotlin.math.floor
 import com.arthenica.ffmpegkit.*
 import kotlinx.coroutines.launch
+import java.io.File
 
 
-class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, context:Context, private val repository: AudioRepository) {
+class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRepository) {
 
     private val ioScope = CoroutineScope(Dispatchers.IO)
 
@@ -41,13 +39,9 @@ class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, con
             DocumentsContract.getTreeDocumentId(uri)
         )
         // Keep track of our directory hierarchy
-        // Keep track of our directory hierarchy
         val dirNodes: MutableList<Uri> = LinkedList()
         dirNodes.add(childrenUri)
-//        var json: JSONObject? =  null
-//        if (uri != null) {
-//            json = walkDirectories(uri,childrenUri, context)
-//        }
+
 
         while (!dirNodes.isEmpty()) {
 
@@ -101,7 +95,7 @@ class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, con
     }
 
 //var obje = JSONObject()
-
+/*
     private fun walkDirectories (childrenUri: Uri, docID:Uri, context: Context) : JSONObject {
 
         val obj = JSONObject()
@@ -146,7 +140,7 @@ class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, con
         }
 
         return obj
-    }
+    }*/
 
 
 
@@ -192,7 +186,7 @@ class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, con
 
             //initialize values to the audiobook object
             audiobook.audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
-            audiobook.name = dirName
+
 
             context.contentResolver
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -211,6 +205,7 @@ class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, con
                 null
             )
             var info: MediaInformation? = null
+            var newUri: Uri? = null
             try {
                 while (c!!.moveToNext()) {
 
@@ -220,61 +215,103 @@ class LibraryBuilder(uri: Uri, private val contentResolver: ContentResolver, con
 
 
                     if (isDirectory(mime)) {
-                        // Do something else
-                    } else if (mime.contains("audio/*")) {
+                        // TODO Handle book collection
+                        // Do a recursive call ??
+                    } else if (name.contains(".mp3") || name.contains(".m4a") || name.contains(".aac")) {
+
+                        newUri = DocumentsContract.buildDocumentUriUsingTree(dir,docId);
+                        info = probe(newUri, context)
+
+                        var track : Int? = null
+                        var title : String = ""
+                        info?.let {
+                            if (it.tags.has("track")) {
+                                track = (it.tags?.get("track") as Int)
+                            }
+
+                            if (it.tags.has("title")) {
+                                title = (it.tags?.get("title").toString())
+                            }
+
+                            // TODO save info in Audiobook instead, at the end, look at the album field to decide how many books to create and then add everything to db
+
+                            val audioFile = AudioBookFileEntity(
+                                0,
+                                audiobook.audioBookId,
+                                track,
+                                newUri.toString(),
+                                title,
+                                it.duration.toFloat(),
+                                0F,
+                                info.size.toLong()/1024/1024
+                            )
 
 
-                        info = probe(newNode, context)
-                        val audioFile = AudioBookFileEntity(
-                            0,
-                            audiobook.audioBookId,
-                            info?.getNumberProperty("track")?.toInt(),
-                            docId,
-                            info?.getStringProperty("title")!!,
-                            info.duration.toFloat(),
-                            0F,
-                            info.size.toLong()
-                        );
+                            repository.insertAudioFile(audioFile);
 
-                        repository.insertAudioFile(audioFile);
+                        }
+
+                        // TODO handle case when there is no info
 
                     }
                 }
             } finally {
                 closeQuietly(c)
 
-                audiobook.author = info?.getProperties("artist").toString()
-                audiobook.year = info?.getProperties("year").toString()
-                audiobook.genre = info?.getProperties("genre").toString()
-                audiobook.narrator = info?.getProperties("composer").toString()
-                audiobook.source = path
-                val image: ByteArray = ByteArray(0)
-                val imageUrl: String = ""
+                info?.let {
+                    if (it.tags.has("album")) {
+                        audiobook.name = it.tags?.get("album").toString()
+                    }
+                    if (it.tags.has("artist")) {
+                        audiobook.author = it.tags?.get("artist").toString()
+                    }
+                    if (it.tags.has("TYER")) {
+                        audiobook.year = it.tags?.get("year").toString()
+                    }
+                    if (it.tags.has("genre")) {
+                        audiobook.genre = it.tags?.get("genre").toString()
+                    }
+                    if (it.tags.has("composer")) {
+                        audiobook.narrator = it.tags?.get("composer").toString()
+                    }
+                    val image: ByteArray = ByteArray(0)
+                    var imageUrl: String = ""
 
-                val audiobookEntity = AudioBookEntity(
-                    0,
-                    audiobook.name,
-                    audiobook.author,
-                    audiobook.narrator,
-                    audiobook.year,
-                    path,
-                    audiobook.genre,
-                    0,
-                    image,
-                    imageUrl,
-                    audiobook.audioBookId,
-                    false,
-                    System.currentTimeMillis(),
-                    false
-                )
-                repository.insertAudioBook(audiobookEntity)
+                    newUri?.let { ur ->
+                        val file  = context.getExternalFilesDir(null)
+                        imageUrl = file?.absolutePath+ File.separator+ "images" + File.separator+ "${audiobook.audioBookId}"
+                        createCoverArt(ur, imageUrl)
+                    }
 
+                    val audiobookEntity = AudioBookEntity(
+                        0,
+                        audiobook.name,
+                        audiobook.author,
+                        audiobook.narrator,
+                        audiobook.year,
+                        childrenUri.toString(),
+                        audiobook.genre,
+                        0,
+                        image,
+                        imageUrl,
+                        audiobook.audioBookId,
+                        false,
+                        System.currentTimeMillis(),
+                        false
+                    )
+                    repository.insertAudioBook(audiobookEntity)
+
+                }
             }
         }
 
+    }
 
+    private fun createCoverArt(uri: Uri, outPath: String) : Boolean {
 
+        FFmpegKit.execute("-i $uri -an -vcodec copy $outPath")
 
+        return true
     }
 
 }

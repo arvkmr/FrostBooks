@@ -63,7 +63,6 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
     implementation 'com.github.hedzr:android-file-chooser:v1.2.0-final'
     implementation 'com.arthenica:ffmpeg-kit-full:4.5.1-1.LTS'
-    implementation 'com.github.maxwen:jaudiotagger:2.2.3'
     implementation 'com.google.code.gson:gson:2.8.7'
 
 }
