@@ -46,6 +46,7 @@ class HomeFragment : Fragment() {
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(book: AudioBook) {
                 PlayerInstance.getInstance().play(book)
+
             }
         }
         //viewModel = ViewModelProvider(this)[HomeViewModel::class.java]

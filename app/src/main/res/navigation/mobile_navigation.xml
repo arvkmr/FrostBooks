@@ -28,4 +28,5 @@
         android:name="com.krossreg.krossbooksmanagerplayer.ui.SettingsFragment"
         android:label="@string/title_settings"
         tools:layout="@layout/home_fragment" />
+
 </navigation>

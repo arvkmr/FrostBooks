@@ -51,7 +51,6 @@ class AudioBookPlayer(private val mContext: Context) {
     private var mNotificationDataListener: NotificationDataListener? = null
 
 
-    private var networkMonitor: ConnectionStateMonitor? = null
 
 
     /**
@@ -153,7 +152,6 @@ class AudioBookPlayer(private val mContext: Context) {
      * @return [Play]
      */
 
-    //Read only no need to thread check
     val currentPlay: AudioFile?
         get() {
             return mPlayer.currentPlay
@@ -224,7 +222,9 @@ class AudioBookPlayer(private val mContext: Context) {
         override fun onPlayItemBeganPlayback(play: AudioFile) {
                 mPlayHistory.add(play)
                 for (pl in mPlayListeners) {
-                    pl.onPlayStarted(play)
+                    activeBook?.let {
+                        pl.onBookStarted(play, it)
+                    }
                 }
         }
 
@@ -246,7 +246,9 @@ class AudioBookPlayer(private val mContext: Context) {
 
 
             for (listener in mPlayListeners) {
-                listener.onProgressUpdate(play, elapsedTime, duration)
+                activeBook?.let {
+                    listener.onProgressUpdate(play, it,elapsedTime, duration)
+                }
             }
 
         }
@@ -260,66 +262,6 @@ class AudioBookPlayer(private val mContext: Context) {
             }
         }
     }
-
-
-
-
-    @RequiresApi(21)
-    inner class ConnectionStateMonitor : ConnectivityManager.NetworkCallback() {
-
-        private val networkRequest: NetworkRequest = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).addTransportType(NetworkCapabilities.TRANSPORT_VPN).addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
-
-        fun enable(context: Context) {
-            val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-            connectivityManager.registerNetworkCallback(networkRequest, this)
-        }
-
-        fun disable(context: Context) {
-            val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-           try {
-               connectivityManager.unregisterNetworkCallback( this)
-           } catch (e:Exception){
-               Log.e("AudioPlayer",e.toString())
-           }
-        }
-        override fun onAvailable(network: Network) {
-
-            Log.e("AudioPlayer","recovered from network failure")
-
-
-        }
-
-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            super.onCapabilitiesChanged(network, networkCapabilities)
-            Log.i("AudioPlayer","onCapabilitiesChanged")
-        }
-
-        override fun onLost(network: Network) {
-            super.onLost(network)
-            Log.i("AudioPlayer","onLost")
-        }
-
-        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            super.onLinkPropertiesChanged(network, linkProperties)
-
-            Log.i("AudioPlayer","onLinkPropertiesChanged")
-        }
-
-        override fun onUnavailable() {
-            super.onUnavailable()
-
-            Log.i("AudioPlayer","onUnavailable")
-        }
-
-        override fun onLosing(network: Network, maxMsToLive: Int) {
-            super.onLosing(network, maxMsToLive)
-            Log.i("AudioPlayer","onLosing in $maxMsToLive")
-        }
-    }
-
-
 
 
     /**
@@ -395,9 +337,6 @@ class AudioBookPlayer(private val mContext: Context) {
         mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, Looper.getMainLooper())
         mPlayer = mExoAudioPlayer
         mPlayer.volume = 1.0f
-
-        networkMonitor  = ConnectionStateMonitor()
-        networkMonitor?.enable(mContext)
 
         // watch for app being foregrounded/backgrounded
         val app = mContext.applicationContext as Application
@@ -558,8 +497,6 @@ class AudioBookPlayer(private val mContext: Context) {
             mAudioManager.abandonAudioFocus(afChangeListener)
         }
         mPlayer.pause()
-
-
     }
 
     /**
@@ -567,7 +504,6 @@ class AudioBookPlayer(private val mContext: Context) {
      */
     fun stop() {
         pause()
-        networkMonitor?.disable(mContext)
         mPlayer.flushAndIncludeCurrent(true)
         state = State.READY_TO_PLAY
     }
@@ -585,16 +521,11 @@ class AudioBookPlayer(private val mContext: Context) {
         mPlayer.destroy()
     }
 
-
     private fun removeAllListeners() {
-
         mPlayListeners.clear()
         mLikeStatusChangeListener.clear()
         mStateListeners.clear()
-
     }
-
-
 
     /**
      * Set volume in relation to system volume
@@ -610,27 +541,14 @@ class AudioBookPlayer(private val mContext: Context) {
 
     }
 
-
-
     companion object {
         /**
-         *  Turn off audio focus for FeedAudioPlayer
+         *  Turn off audio focus
          */
         var disableAudioFocus: Boolean = false
 
         private const val UPDATE_PERIOD = 10
 
-        private const val EXPORT_CLIENT_ID_PREFIX = "fmcidv1:"
-
-        private fun wrapClientId(clientId: String): String = EXPORT_CLIENT_ID_PREFIX + clientId
-
-        private fun unwrapClientId(exportedClientId: String): String? {
-            if (!exportedClientId.startsWith(EXPORT_CLIENT_ID_PREFIX)) {
-                return null
-            }
-
-            return exportedClientId.substring(EXPORT_CLIENT_ID_PREFIX.length)
-        }
     }
 
 }
