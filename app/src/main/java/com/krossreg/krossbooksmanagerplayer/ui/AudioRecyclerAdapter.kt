@@ -44,9 +44,12 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
         holder.bookAuthor.text = audiobooks[position].author
         holder.bookTitle.text = audiobooks[position].name
         holder.bookImage.setImageResource(defaultImage)
-        audiobooks[position].albumArt?.let {
-            val bitmap = byteArrayToBitmap(it)
-            holder.bookImage.setImageBitmap(bitmap)
+        if(audiobooks[position].albumArt?.size != 0) {
+            audiobooks[position].albumArt?.let {
+
+                val bitmap = byteArrayToBitmap(it)
+                holder.bookImage.setImageBitmap(bitmap)
+            }
         }
         holder.bookImage.setOnClickListener { listener?.onItemClick(audiobooks[position]) }
     }

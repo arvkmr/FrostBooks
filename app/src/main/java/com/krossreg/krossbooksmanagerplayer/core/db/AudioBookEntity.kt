@@ -33,7 +33,7 @@ data class AudioBookFileEntity(
     @ColumnInfo(defaultValue ="0")var index:Int?,
     @ColumnInfo(defaultValue ="")var path:String,
     @ColumnInfo(defaultValue ="")var name:String,
-    @ColumnInfo(defaultValue ="")var durationInSecs:Int,
+    @ColumnInfo(defaultValue ="")var durationInSecs:Float,
     @ColumnInfo(defaultValue ="")var elapsedSeconds:Float,
     @ColumnInfo(defaultValue ="")var size:Long,
 
