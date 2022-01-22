@@ -22,7 +22,7 @@ class AudioFile(
      * Total duration
      */
 
-    var durationinSecs:Int,
+    var durationinSecs:Float,
 
     /**
     Seconds played

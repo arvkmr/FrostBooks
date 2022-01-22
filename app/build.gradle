@@ -2,7 +2,7 @@ apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 apply plugin: 'kotlin-android-extensions'
 apply plugin: "kotlin-kapt"
-
+apply plugin: 'kotlinx-serialization'
 
 android {
     compileSdkVersion 31
@@ -62,7 +62,7 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.1.3'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
     implementation 'com.github.hedzr:android-file-chooser:v1.2.0-final'
-    implementation 'com.github.maxwen:jaudiotagger:2.2.3'
+    implementation 'com.arthenica:ffmpeg-kit-full:4.5.1-1.LTS'
     implementation 'com.google.code.gson:gson:2.8.7'
 
 }
