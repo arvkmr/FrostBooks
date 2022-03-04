@@ -89,7 +89,7 @@ class MainActivity : AppCompatActivity() {
             }
             else {
                 val base:Uri = Uri.parse(baseUri)
-                LibraryBuilder(base, contentResolver, applicationContext, repository)
+                LibraryBuilder(base, applicationContext, repository)
             }
         }
 
@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
 
                     val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                     sharedPref.edit().putString(getString(R.string.books_directory), it.toString()).apply()
-                    LibraryBuilder(it, contentResolver, applicationContext, repository) }
+                    LibraryBuilder(it, applicationContext, repository) }
             }
 
         }

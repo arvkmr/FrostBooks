@@ -71,22 +71,24 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
         updateMetaData()
     }
 
+    override fun onProgressUpdate(
+        file: AudioFile,
+        book: AudioBook,
+        elapsedTime: Float,
+        duration: Float
+    ) {
+
+    }
+
+    override fun onBookStarted(file: AudioFile, book: AudioBook) {
+        
+    }
+
     override fun onStateChanged(state: State) {
         mState = mapStateToState(state)
         updateState(false)
     }
 
-    override fun onSkipStatusChanged(status: Boolean) {
-        updateState(false)
-    }
-
-    override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
-
-    }
-
-    override fun onPlayStarted(play: AudioFile?) {
-        updateMetaData()
-    }
 
     override fun onLikeStatusChanged(audioFile: AudioFile) {
         updateMetaData()
@@ -298,5 +300,7 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
             }
         }
     }
+
+
 
 }
