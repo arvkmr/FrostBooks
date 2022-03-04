@@ -81,7 +81,7 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
     }
 
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
-        
+
     }
 
     override fun onStateChanged(state: State) {
