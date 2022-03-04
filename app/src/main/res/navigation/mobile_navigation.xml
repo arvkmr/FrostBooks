@@ -12,6 +12,12 @@
         tools:layout="@layout/home_fragment" />
 
     <fragment
+        android:id="@+id/navigation_player"
+        android:name="com.krossreg.krossbooksmanagerplayer.ui.PlayerFragment"
+        android:label="player"
+        tools:layout="@layout/player_fragment" />
+
+    <fragment
         android:id="@+id/navigation_bookshelf"
         android:name="com.krossreg.krossbooksmanagerplayer.ui.BookShelfFragment"
         android:label="@string/title_dashboard"
