@@ -123,7 +123,7 @@ class MainActivity : AppCompatActivity() {
                     val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                             Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     contentResolver.takePersistableUriPermission(it, takeFlags)
-                    
+
                     val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                     sharedPref.edit().putString(getString(R.string.books_directory), it.toString()).apply()
                     LibraryBuilder(it, applicationContext, repository) }

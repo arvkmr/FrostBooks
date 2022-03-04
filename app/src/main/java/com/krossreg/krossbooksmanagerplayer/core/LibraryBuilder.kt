@@ -226,7 +226,7 @@ class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRep
                         var title : String = ""
                         info?.let {
                             if (it.tags.has("track")) {
-                                track = (it.tags?.get("track") as Int)
+                                track =  it.tags.get("track").toString().toInt()
                             }
 
                             if (it.tags.has("title")) {
@@ -266,7 +266,7 @@ class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRep
                         audiobook.author = it.tags?.get("artist").toString()
                     }
                     if (it.tags.has("TYER")) {
-                        audiobook.year = it.tags?.get("year").toString()
+                        audiobook.year = it.tags?.get("TYER").toString()
                     }
                     if (it.tags.has("genre")) {
                         audiobook.genre = it.tags?.get("genre").toString()
