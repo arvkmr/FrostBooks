@@ -18,6 +18,9 @@ import kotlin.math.floor
 import com.arthenica.ffmpegkit.*
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 
 class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRepository) {
@@ -259,8 +262,8 @@ class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRep
                 closeQuietly(c)
 
                 info?.let {
-                    if (it.tags.has("album")) {
-                        audiobook.name = it.tags?.get("album").toString()
+                    if (it.tags.has("title")) {
+                        audiobook.name = (it.tags?.get("title").toString())
                     }
                     if (it.tags.has("artist")) {
                         audiobook.author = it.tags?.get("artist").toString()
@@ -278,9 +281,16 @@ class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRep
                     var imageUrl: String = ""
 
                     newUri?.let { ur ->
-                        val file  = context.getExternalFilesDir(null)
-                        imageUrl = file?.absolutePath+ File.separator+ "images" + File.separator+ "${audiobook.audioBookId}"
-                        createCoverArt(ur, imageUrl)
+                        val file  = context.filesDir
+
+
+                        // PIPES ARE CREATED UNDER THE PIPES DIRECTORY
+                        val cacheDir = context.filesDir
+                        val pipesDir = File(cacheDir, "images")
+                        pipesDir.mkdirs();
+                        imageUrl = pipesDir.absolutePath + File.separator+"${audiobook.audioBookId}.jpg"
+
+                        createCoverArt(context, ur, imageUrl)
                     }
 
                     val audiobookEntity = AudioBookEntity(
@@ -307,11 +317,21 @@ class LibraryBuilder(uri: Uri, context:Context, private val repository: AudioRep
 
     }
 
-    private fun createCoverArt(uri: Uri, outPath: String) : Boolean {
+    private suspend fun createCoverArt(context: Context, uri: Uri, outPath: String) : Boolean {
 
-        FFmpegKit.execute("-i $uri -an -vcodec copy $outPath")
+        val url = FFmpegKitConfig.getSafParameterForRead(context,uri)
+        FFmpegKit.execute("-y -i $url -an -vcodec copy $outPath")
+        return suspendCoroutine { continuation ->
+            FFmpegKit.executeAsync("-y -i $url -an -vcodec copy $outPath", FFmpegSessionCompleteCallback {
+                if(File(outPath).exists()){
+                    continuation.resume( true)
+                }
+                else continuation.resume( false)
+            })
+        }
 
-        return true
+
+
     }
 
 }

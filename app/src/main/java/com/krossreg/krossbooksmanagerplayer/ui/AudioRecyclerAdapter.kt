@@ -12,12 +12,14 @@ import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import java.util.ArrayList
+import java.io.File
+
 
 class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>( ) {
 
 
 
-    private val defaultImage = R.drawable.audible
+    private val defaultImage = R.drawable.book_default
 
     interface OnItemClickListener {
         fun onItemClick(book: AudioBook)
@@ -50,7 +52,14 @@ class AudioRecyclerAdapter:RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>
                 val bitmap = byteArrayToBitmap(it)
                 holder.bookImage.setImageBitmap(bitmap)
             }
+        } else if(audiobooks[position].albumArtURL.isNotEmpty()){
+
+            if (File(audiobooks[position].albumArtURL).exists()) {
+                val myBitmap = BitmapFactory.decodeFile(audiobooks[position].albumArtURL)
+                holder.bookImage.setImageBitmap(myBitmap)
+            }
         }
+
         holder.bookImage.setOnClickListener { listener?.onItemClick(audiobooks[position]) }
     }
 
