@@ -1,52 +1,29 @@
 package com.krossreg.krossbooksmanagerplayer
 
 import android.Manifest
-import android.R.attr
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
-import android.provider.OpenableColumns
-import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
-import androidx.lifecycle.Observer
 import androidx.navigation.findNavController
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
-import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilder
+import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilderSAF
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
-import com.obsez.android.lib.filechooser.ChooserDialog
-import android.provider.DocumentsContract
-import androidx.documentfile.provider.DocumentFile
-import android.content.ContentResolver
-import com.google.android.material.internal.ContextUtils.getActivity
-import java.util.*
-import android.R.id
-import android.content.ContentValues.TAG
-import com.google.gson.JsonElement
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.Closeable
-import java.lang.Exception
-import java.lang.RuntimeException
-import java.net.URI
-import android.R.attr.path
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 
 
 class MainActivity : AppCompatActivity() {
 
-
-
+    lateinit var database: AudioDatabase
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,8 +43,7 @@ class MainActivity : AppCompatActivity() {
         navView.setupWithNavController(navController)
         //to ask for user permission to access  storage on their phone
 
-        val database by lazy { AudioDatabase.getDatabase(this) }
-        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+        database = AudioDatabase.getDatabase(this)
 
 
 
@@ -84,12 +60,13 @@ class MainActivity : AppCompatActivity() {
             val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val baseUri = sharedPref.getString(getString(R.string.books_directory),"");
 
+            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao())
             if(baseUri != ""){
-                selectFolderForResult()
+                val base:Uri = Uri.parse(baseUri)
+                LibraryBuilderSAF(base, applicationContext, repository)
             }
             else {
-                val base:Uri = Uri.parse(baseUri)
-                LibraryBuilder(base, applicationContext, repository)
+                selectFolderForResult()
             }
         }
 
@@ -126,7 +103,7 @@ class MainActivity : AppCompatActivity() {
 
                     val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                     sharedPref.edit().putString(getString(R.string.books_directory), it.toString()).apply()
-                    LibraryBuilder(it, applicationContext, repository) }
+                    LibraryBuilderSAF(it, applicationContext, repository) }
             }
 
         }

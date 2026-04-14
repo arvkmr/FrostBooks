@@ -27,9 +27,9 @@ class AudioRepository(private val audioBookDao: AudiobookDao, private val audioF
         audioFileDao.deleteFileById(fileID)
     }
 
-    suspend fun getAudioFilesFor(bookId: String)
+    suspend fun getAudioFilesFor(bookId: String): List<AudioBookFileEntity>
     {
-        audioFileDao.getAudioFiles(bookId)
+        return audioFileDao.getAudioFilesSync(bookId)
     }
 
 }

@@ -1,17 +1,18 @@
 package com.krossreg.krossbooksmanagerplayer.core.db
 
 import android.content.Context
-import androidx.room.Database
-import androidx.room.Room
-import androidx.room.RoomDatabase
+import androidx.room.*
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 //database creation using singelton pattern
-@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class],version=1,exportSchema = false )
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class], version = 2, exportSchema = false)
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao
 
     abstract fun getAudioFileDao(): AudioFileDao
+
+    abstract fun getBookmarkDao(): BookmarkDao
 
     companion object {
         // Singleton prevents multiple instances of database opening at the
@@ -27,7 +28,14 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     context.applicationContext,
                     AudioDatabase::class.java,
                     "audio_database"
-                ).build()
+                )
+                .addCallback(object : Callback() {
+                    override fun onOpen(db: SupportSQLiteDatabase) {
+                        super.onOpen(db)
+                        // Handle database migrations here if needed
+                    }
+                })
+                .build()
                 INSTANCE = instance
                 // return instance
                 instance

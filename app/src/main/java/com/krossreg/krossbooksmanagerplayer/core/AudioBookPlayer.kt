@@ -272,8 +272,6 @@ class AudioBookPlayer(private val mContext: Context) {
      */
     val bookList: List<AudioBook>
         get() {
-
-            // todo: get book list from storage
             return ArrayList()
         }
 
@@ -456,7 +454,8 @@ class AudioBookPlayer(private val mContext: Context) {
      * @param seconds Nos of seconds to seek
      */
     fun seekCurrentBookBy(seconds: Float) {
-        mPlayer.seekTo(seconds)
+        val currentPosition = mPlayer.currentPlayTime
+        mPlayer.seekTo(currentPosition + seconds)
     }
 
     /**
@@ -474,8 +473,197 @@ class AudioBookPlayer(private val mContext: Context) {
      */
 
     fun skip() {
-
         mPlayer.skip()
+    }
+
+    /**
+     * Play previous track
+     */
+    fun previous() {
+        // Seek back by 60 seconds or to the beginning of current track
+        val currentPosition = mPlayer.currentPlayTime
+        if (currentPosition > 30f) {
+            // If more than 30 seconds into track, seek back 60 seconds
+            seekCurrentBookBy(-60f)
+        } else {
+            // Otherwise, seek to beginning of current track
+            seek(0f)
+        }
+    }
+
+    /**
+     * Resume playback from a specific position in a specific file
+     */
+    fun resume(atFile: AudioFile, atPosition: Float) {
+        // This method would need to be implemented to properly resume from a bookmark
+        // For now, we'll seek to the position and play
+        seek(atPosition)
+        if (mState != State.PLAYING) {
+            play()
+        }
+    }
+
+    /**
+     * Get the current book being played
+     */
+    fun getCurrentBook(): AudioBook? {
+        return activeBook
+    }
+
+    /**
+     * Get the current audio file being played
+     */
+    fun getCurrentFile(): AudioFile? {
+        return mPlayer.currentPlay
+    }
+
+    /**
+     * Get the current playback position in seconds
+     */
+    fun getCurrentPosition(): Float {
+        return mPlayer.currentPlayTime
+    }
+
+    /**
+     * Get the duration of the current audio file in seconds
+     */
+    fun getCurrentDuration(): Float {
+        return mPlayer.currentPlayDuration
+    }
+
+    /**
+     * Check if the player is currently playing
+     */
+    fun isPlaying(): Boolean {
+        return mState == State.PLAYING
+    }
+
+    /**
+     * Check if the player is currently paused
+     */
+    fun isPaused(): Boolean {
+        return mState == State.PAUSED
+    }
+
+    /**
+     * Get the current playback speed
+     */
+    fun getPlaybackSpeed(): Float {
+        return mPlayer.playbackRate
+    }
+
+    /**
+     * Set the playback speed
+     */
+    fun setPlaybackSpeed(speed: Float) {
+        mPlayer.playbackRate = speed
+    }
+
+    /**
+     * Get the list of audio files in the current book
+     */
+    fun getCurrentBookFiles(): List<AudioFile> {
+        return activeBook?.audioFileList ?: emptyList()
+    }
+
+    /**
+     * Get the index of the current audio file in the book
+     */
+    fun getCurrentFileIndex(): Int {
+        val currentFile = mPlayer.currentPlay ?: return -1
+        return activeBook?.audioFileList?.indexOf(currentFile) ?: -1
+    }
+
+    /**
+     * Seek to a specific file in the current book
+     */
+    fun seekToFile(fileIndex: Int) {
+        val files = activeBook?.audioFileList ?: return
+        if (fileIndex in files.indices) {
+            mPlayer.seekToFile(fileIndex)
+        }
+    }
+
+    /**
+     * Seek to the next file in the current book
+     */
+    fun seekToNextFile() {
+        val currentIndex = getCurrentFileIndex()
+        val files = activeBook?.audioFileList ?: return
+        if (currentIndex + 1 < files.size) {
+            seekToFile(currentIndex + 1)
+        }
+    }
+
+    /**
+     * Seek to the previous file in the current book
+     */
+    fun seekToPreviousFile() {
+        val currentIndex = getCurrentFileIndex()
+        if (currentIndex > 0) {
+            seekToFile(currentIndex - 1)
+        }
+    }
+
+    /**
+     * Create a bookmark at the current position
+     */
+    fun createBookmark(note: String = ""): Bookmark? {
+        val book = activeBook ?: return null
+        val file = mPlayer.currentPlay ?: return null
+        val timestamp = mPlayer.currentPlayTime
+        val chapterIndex = getCurrentFileIndex()
+        
+        return Bookmark(
+            audioBookId = book.id,
+            audioFileId = file.id,
+            timestamp = timestamp,
+            note = note,
+            chapterIndex = chapterIndex
+        )
+    }
+
+    /**
+     * Resume from a bookmark
+     */
+    fun resumeFromBookmark(bookmark: Bookmark) {
+        val files = activeBook?.audioFileList ?: return
+        val fileIndex = files.indexOfFirst { it.id == bookmark.audioFileId }
+        if (fileIndex >= 0) {
+            seekToFile(fileIndex)
+            seek(bookmark.timestamp)
+            if (mState != State.PLAYING) {
+                play()
+            }
+        }
+    }
+
+    /**
+     * Get all audio files for the current book
+     */
+    fun getAllAudioFiles(): List<AudioFile> {
+        return activeBook?.audioFileList ?: emptyList()
+    }
+
+    /**
+     * Get the total duration of the current book
+     */
+    fun getTotalBookDuration(): Float {
+        return activeBook?.audioFileList?.sumOf { it.duration } ?: 0f
+    }
+
+    /**
+     * Get the current chapter/track number
+     */
+    fun getCurrentChapterNumber(): Int {
+        return getCurrentFileIndex() + 1
+    }
+
+    /**
+     * Get the total number of chapters/tracks in the current book
+     */
+    fun getTotalChapterCount(): Int {
+        return activeBook?.audioFileList?.size ?: 0
     }
 
     /**

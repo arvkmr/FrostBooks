@@ -22,4 +22,7 @@ interface AudioFileDao {
     @Query("select * from audiofiles where audioBookId= :id")
     fun getAudioFiles(id:String): LiveData<List<AudioBookFileEntity>>
 
+    @Query("select * from audiofiles where audioBookId= :id")
+    suspend fun getAudioFilesSync(id:String): List<AudioBookFileEntity>
+
 }
