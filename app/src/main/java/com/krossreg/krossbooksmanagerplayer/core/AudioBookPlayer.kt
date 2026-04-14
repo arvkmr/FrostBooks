@@ -615,7 +615,7 @@ class AudioBookPlayer(private val mContext: Context) {
         val chapterIndex = getCurrentFileIndex()
         
         return Bookmark(
-            audioBookId = book.id,
+            audioBookId = book.audioBookId,
             audioFileId = file.id,
             timestamp = timestamp,
             note = note,
@@ -649,7 +649,7 @@ class AudioBookPlayer(private val mContext: Context) {
      * Get the total duration of the current book
      */
     fun getTotalBookDuration(): Float {
-        return activeBook?.audioFileList?.sumOf { it.duration } ?: 0f
+        return activeBook?.audioFileList?.sumOf { it.durationinSecs } ?: 0f
     }
 
     /**

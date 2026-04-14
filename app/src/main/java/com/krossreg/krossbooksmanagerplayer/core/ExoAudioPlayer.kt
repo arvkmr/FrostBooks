@@ -5,10 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
-import com.google.android.exoplayer2.*
-
-import com.google.android.exoplayer2.audio.AudioRendererEventListener
-import com.google.android.exoplayer2.decoder.DecoderCounters
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 
 import java.util.LinkedList
 
@@ -48,6 +47,12 @@ class ExoAudioPlayer
 
             field = newVolume
             mPlayer.player.volume = field
+        }
+
+    override var playbackRate = 1f
+        set(newRate) {
+            field = newRate
+            mPlayer.player.setPlaybackSpeed(newRate.toFloat())
         }
 
     /**
@@ -137,38 +142,26 @@ class ExoAudioPlayer
      * Listener that watches events coming from the primary player
      */
     private val primaryEventListener = object : Player.Listener {
-        override fun onLoadingChanged(isLoading: Boolean) {
+        override fun onPlaybackStateChanged(state: Int) {
             Log.d(
                 "ExoAudioPlayer",
-                "primary player is " + (if (isLoading) "still" else "done") + " loading"
-            )
-        }
-
-
-        override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) {
-            // 1 = idle
-            // 2 = buffering
-            // 3 = ready
-            // 4 = ended
-            Log.d(
-                "ExoAudioPlayer",
-                "Primary player state changed to " + exoplayerStateToString(playbackState) + " (exoplayer.playWhenReady = " + playWhenReady + ")"
+                "Primary player state changed to " + exoplayerStateToString(state)
             )
 
-            if (playbackState == Player.STATE_READY && playWhenReady) {
+            if (state == Player.STATE_READY) {
                 // player is beginning/resuming playback
 
                 // make sure we're watching the player elapse
                 mMainHandler.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
                 // Don't call update to state because we only want to set state not announce yet.
                 var bAnnounceStateChange = false
-                if (state != State.PLAYING) {
+                if (this@ExoAudioPlayer.state != State.PLAYING) {
                     bAnnounceStateChange = true
                     Log.d(
                         "ExoAudioPlayer",
-                        "Changing state " + stateToString(state) + " -> " + stateToString(State.PLAYING)
+                        "Changing state " + stateToString(this@ExoAudioPlayer.state) + " -> " + stateToString(State.PLAYING)
                     )
-                    state = State.PLAYING
+                    this@ExoAudioPlayer.state = State.PLAYING
 
                 }
 
@@ -184,32 +177,13 @@ class ExoAudioPlayer
                 }
                 //announce state has changed.
                 if (bAnnounceStateChange) {
-                    mEventListener?.onPlayerStateChanged(state)
+                    mEventListener?.onPlayerStateChanged(this@ExoAudioPlayer.state)
                 }
 
-            } else if (playbackState == Player.STATE_READY) {
-                if (bPaused) {
-                    updateToState(State.PAUSED)
-
-                } else {
-                    updateToState(State.READY_TO_PLAY)
-
-                    val primaryPlay = mPlayer.play
-
-                    if (primaryPlay != null) {
-                        mEventListener?.onPlayItemReadyForPlayback(primaryPlay)
-                    }
-                }
-
-            } else if (playbackState == Player.STATE_BUFFERING) {
+            } else if (state == Player.STATE_BUFFERING) {
                 updateToState(State.STALLED)
 
-            } else if (playbackState == Player.STATE_IDLE) {
-                if (bPaused) {
-                    updateToState(State.PAUSED)
-                }
-
-            } else if (playbackState == Player.STATE_ENDED) {
+            } else if (state == Player.STATE_ENDED) {
 
                 loadNextAndPlay()
 
@@ -217,8 +191,21 @@ class ExoAudioPlayer
 
         }
 
-        override fun onPlayerError(error: PlaybackException) {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) {
+                if (bPaused) {
+                    updateToState(State.PAUSED)
+                } else {
+                    updateToState(State.READY_TO_PLAY)
+                    val primaryPlay = mPlayer.play
+                    if (primaryPlay != null) {
+                        mEventListener?.onPlayItemReadyForPlayback(primaryPlay)
+                    }
+                }
+            }
+        }
 
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val play = mPlayer.play
             val err: java.lang.Exception? =
                 error ?: java.lang.Exception("Exoplayer failed to play this track")
@@ -229,20 +216,8 @@ class ExoAudioPlayer
             // a fake one and send it off to clients.
             if (!mPlayer.bStartHasBeenReported) {
                 mPlayer.bStartHasBeenReported = true
-
-                var waitingTime: Long = -1
-
-
                 mEventListener?.onPlayItemBeganPlayback(play!!)
             }
-
-
-
-
-        }
-
-        override fun onSeekProcessed() {
-
         }
     }
 
@@ -351,7 +326,7 @@ class ExoAudioPlayer
      * @param position Position in seconds
      */
     override fun seekTo(position: Float) {
-        mPlayer.player.seekTo(position.toLong())
+        mPlayer.player.seekTo((position * 1000).toLong())
     }
 
 
@@ -436,6 +411,17 @@ class ExoAudioPlayer
         bPaused = false
         mMainHandler.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
         loadNextAndPlay()
+    }
+
+    override fun seekToFile(fileIndex: Int) {
+        if (mQueuedAudioAssets.isNotEmpty() && fileIndex < mQueuedAudioAssets.size) {
+            val file = mQueuedAudioAssets.elementAt(fileIndex)
+            val source = createMediaSource(file.path)
+            mPlayer.play = file
+            mPlayer.player.setMediaItem(source)
+            mPlayer.player.prepare()
+            mPlayer.player.play()
+        }
     }
 
 

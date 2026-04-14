@@ -29,13 +29,27 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
 
     init {
         val dir = File(relativePath)
-        val files = dir.listFiles()?.toList()
-        files?.let {
-            for(file in files) {
-                addBook(file)
+        processDirectory(dir)
+    }
+
+    private fun processDirectory(dir: File) {
+        val children = dir.listFiles()?.toList() ?: return
+        
+        children.forEach { child ->
+            if (child.isDirectory) {
+                val subItems = child.listFiles()?.toList() ?: return@forEach
+                
+                if (hasOnlyDirectories(subItems)) {
+                    processDirectory(child)
+                } else {
+                    addBook(child)
+                }
             }
         }
+    }
 
+    private fun hasOnlyDirectories(items: List<File>): Boolean {
+        return items.all { it.isDirectory }
     }
 
     //function that return a newly created audiobook object

@@ -10,6 +10,8 @@ interface MixingAudioPlayer {
     val currentPlayTime:Float
     val currentPlay: AudioFile?
     val currentPlayDuration:Float
+    var playbackRate: Float
+    fun seekToFile(fileIndex: Int)
     /**
      *
      * Implement this listener to receive play controls from FeedAudioPlayer
