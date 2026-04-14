@@ -2,7 +2,11 @@ package com.krossreg.krossbooksmanagerplayer.core.db
 
 import androidx.lifecycle.LiveData
 
-class AudioRepository(private val audioBookDao: AudiobookDao, private val audioFileDao: AudioFileDao,) {
+class AudioRepository(
+    private val audioBookDao: AudiobookDao, 
+    private val audioFileDao: AudioFileDao,
+    private val bookmarkDao: BookmarkDao
+) {
 
 
     val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
@@ -30,6 +34,31 @@ class AudioRepository(private val audioBookDao: AudiobookDao, private val audioF
     suspend fun getAudioFilesFor(bookId: String): List<AudioBookFileEntity>
     {
         return audioFileDao.getAudioFilesSync(bookId)
+    }
+
+    // Bookmark operations
+    suspend fun insertBookmark(bookmark: BookmarkEntity): Long {
+        return bookmarkDao.insert(bookmark)
+    }
+
+    suspend fun deleteBookmark(bookmark: BookmarkEntity) {
+        bookmarkDao.delete(bookmark)
+    }
+
+    suspend fun deleteBookmarkById(bookmarkId: Long) {
+        bookmarkDao.deleteBookmarkById(bookmarkId)
+    }
+
+    fun getBookmarksForBook(audioBookId: Long): LiveData<List<BookmarkEntity>> {
+        return bookmarkDao.getBookmarksForBook(audioBookId)
+    }
+
+    fun getAllBookmarks(): LiveData<List<BookmarkEntity>> {
+        return bookmarkDao.getAllBookmarks()
+    }
+
+    suspend fun deleteBookmarksForBook(audioBookId: Long) {
+        bookmarkDao.deleteBookmarksForBook(audioBookId)
     }
 
 }

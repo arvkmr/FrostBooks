@@ -37,7 +37,11 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener {
         
         val database = (activity as? MainActivity)?.database
         if (database != null) {
-            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao())
+            val repository = AudioRepository(
+                database.getAudioBookDao(), 
+                database.getAudioFileDao(),
+                database.getBookmarkDao()
+            )
             viewModel = ViewModelProvider(this, BookShelfViewModelFactory(repository))[BookShelfViewModel::class.java]
             
             // Setup RecyclerView

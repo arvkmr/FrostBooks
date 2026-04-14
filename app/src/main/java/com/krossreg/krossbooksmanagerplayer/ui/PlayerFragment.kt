@@ -83,10 +83,19 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 Toast.LENGTH_SHORT
             ).show()
             
-            // TODO: Save bookmark to database
-            // val bookmark = player.createBookmark("My bookmark")
-            // val bookmarkDao = database.getBookmarkDao()
-            // bookmarkDao.insert(Bookmark.toEntity(bookmark))
+            val bookmark = player.createBookmark("My bookmark")
+            val bookmarkEntity = Bookmark.toEntity(bookmark)
+            
+            val database = AudioDatabase.getDatabase(requireContext())
+            val repository = AudioRepository(
+                database.getAudioBookDao(),
+                database.getAudioFileDao(),
+                database.getBookmarkDao()
+            )
+            
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                repository.insertBookmark(bookmarkEntity)
+            }
         }
     }
 
