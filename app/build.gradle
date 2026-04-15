@@ -5,12 +5,13 @@ apply plugin: "kotlin-kapt"
 apply plugin: 'kotlinx-serialization'
 
 android {
+    namespace 'com.krossreg.krossbooksmanagerplayer'
     compileSdkVersion 36
     buildToolsVersion "35.0.0"
 
     defaultConfig {
         applicationId "com.krossreg.krossbooksmanagerplayer"
-        minSdkVersion 21
+        minSdkVersion 23
         targetSdkVersion 35
         versionCode 1
         versionName "1.0"
@@ -60,7 +61,7 @@ def room_version = "2.7.0"
         androidTestImplementation 'androidx.test.ext:junit:1.2.1'
         androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
         implementation 'com.github.hedzr:android-file-chooser:v1.2.0-final'
-        implementation 'com.arthenica:ffmpeg-kit-full:6.0'
+        implementation 'io.github.jamaismagic.ffmpeg:ffmpeg-kit-lts-full-16kb:6.1.4'
         implementation 'com.google.code.gson:gson:2.11.0'
         implementation 'com.github.maxwen:jaudiotagger:2.2.3'
 
