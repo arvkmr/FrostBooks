@@ -7,10 +7,11 @@ import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.MainActivity
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
-import kotlinx.android.synthetic.main.bookmarks_fragment.*
+import com.krossreg.krossbooksmanagerplayer.core.Bookmark
 
 class BookmarksFragment : Fragment() {
 
@@ -36,13 +37,15 @@ class BookmarksFragment : Fragment() {
             val repository = AudioRepository(
                 database.getAudioBookDao(),
                 database.getAudioFileDao(),
-                database.getBookmarkDao()
+                database.getBookmarkDao(),
+                database.getCollectionDao()
             )
             viewModel = ViewModelProvider(this, BookmarksViewModelFactory(repository))[BookmarksViewModel::class.java]
             
-            bookmarksRecyclerView.layoutManager = LinearLayoutManager(context)
+            val recyclerView: RecyclerView = view.findViewById(R.id.bookmarkrecyclerview)
+            recyclerView.layoutManager = LinearLayoutManager(context)
             adapter = BookmarksRecyclerAdapter()
-            bookmarksRecyclerView.adapter = adapter
+            recyclerView.adapter = adapter
             
             viewModel.bookmarks.observe(viewLifecycleOwner) { bookmarkEntities ->
                 adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })

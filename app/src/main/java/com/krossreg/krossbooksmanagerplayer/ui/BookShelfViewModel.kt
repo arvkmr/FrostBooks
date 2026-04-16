@@ -1,24 +1,113 @@
 package com.krossreg.krossbooksmanagerplayer.ui
 
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity
 import kotlinx.coroutines.launch
+import androidx.lifecycle.ViewModelProvider
 
 class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() {
 
     val books: LiveData<List<AudioBookAndFiles>> = repository.books
+    val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
+    
+    private val _currentViewMode = MutableLiveData<ViewMode>(ViewMode.ROOT)
+    val currentViewMode: LiveData<ViewMode> = _currentViewMode
+    
+    private val _breadcrumbTrail = MutableLiveData<List<CollectionEntity>>(emptyList())
+    val breadcrumbTrail: LiveData<List<CollectionEntity>> = _breadcrumbTrail
+    
+    private val _filteredBooks = MutableLiveData<List<AudioBook>>()
+    val filteredBooks: LiveData<List<AudioBook>> = _filteredBooks
+    
+    private val _filteredCollections = MutableLiveData<List<CollectionEntity>>()
+    val filteredCollections: LiveData<List<CollectionEntity>> = _filteredCollections
 
     fun getAudioBooksAsDomainModels(audioBookAndFiles: List<AudioBookAndFiles>): List<AudioBook> {
         return audioBookAndFiles.map { it.toAudioBook() }
     }
+    
+    private var subCollectionsObserver: androidx.lifecycle.Observer<List<CollectionEntity>>? = null
+    
+    fun navigateToCollection(collection: CollectionEntity) {
+        viewModelScope.launch {
+            subCollectionsObserver = null
+            
+            _currentViewMode.value = ViewMode.COLLECTION
+            _breadcrumbTrail.value = _breadcrumbTrail.value?.plus(collection) ?: listOf(collection)
+            
+            val books = repository.getBooksInCollection(collection.id)
+            _filteredBooks.value = getAudioBooksAsDomainModels(books)
+            
+            val subCollections = repository.getCollectionsInCollection(collection.id)
+            subCollectionsObserver = androidx.lifecycle.Observer { collections ->
+                _filteredCollections.value = collections
+            }
+            subCollections.observeForever(subCollectionsObserver!!)
+        }
+    }
+    
+    fun navigateBack() {
+        viewModelScope.launch {
+            val currentTrail = _breadcrumbTrail.value ?: return@launch
+            if (currentTrail.size <= 1) {
+                subCollectionsObserver = null
+                _currentViewMode.value = ViewMode.ROOT
+                _breadcrumbTrail.value = emptyList()
+                _filteredBooks.value = null
+                _filteredCollections.value = null
+            } else {
+                val newTrail = currentTrail.dropLast(1)
+                _breadcrumbTrail.value = newTrail
+                val parentCollection = newTrail.lastOrNull()
+                if (parentCollection != null) {
+                    _currentViewMode.value = ViewMode.COLLECTION
+                    val books = repository.getBooksInCollection(parentCollection.id)
+                    _filteredBooks.value = getAudioBooksAsDomainModels(books)
+                    
+                    subCollectionsObserver = null
+                    
+                    val subCollections = repository.getCollectionsInCollection(parentCollection.id)
+                    subCollectionsObserver = androidx.lifecycle.Observer { collections ->
+                        _filteredCollections.value = collections
+                    }
+                    subCollections.observeForever(subCollectionsObserver!!)
+                } else {
+                    subCollectionsObserver = null
+                    _currentViewMode.value = ViewMode.ROOT
+                    _filteredBooks.value = null
+                    _filteredCollections.value = null
+                }
+            }
+        }
+    }
+    
+    fun navigateToRoot() {
+        subCollectionsObserver = null
+        _currentViewMode.value = ViewMode.ROOT
+        _breadcrumbTrail.value = emptyList()
+        _filteredBooks.value = null
+        _filteredCollections.value = null
+    }
+    
+    override fun onCleared() {
+        super.onCleared()
+        subCollectionsObserver = null
+    }
+}
+
+sealed class ViewMode {
+    object ROOT : ViewMode()
+    object COLLECTION : ViewMode()
 }
 
 // Extension function to convert entity to domain model
-fun AudioBookAndFiles.toAudioBook(): AudioBook {
+fun com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles.toAudioBook(): com.krossreg.krossbooksmanagerplayer.core.AudioBook {
     val audioBook = AudioBook()
     audioBook.audioBookId = book.audioBookId
     audioBook.name = book.name
@@ -33,9 +122,10 @@ fun AudioBookAndFiles.toAudioBook(): AudioBook {
     audioBook.isFinished = book.isFinished
     audioBook.albumArt = book.image
     audioBook.albumArtURL = book.imageURL
+    audioBook.collectionId = book.collectionId
     
     // Convert audio files
-    book.bookFiles.forEach { fileEntity ->
+    bookFiles.forEach { fileEntity ->
         val audioFile = com.krossreg.krossbooksmanagerplayer.core.AudioFile(
             id = fileEntity.id.toLong(),
             index = fileEntity.index ?: 0,

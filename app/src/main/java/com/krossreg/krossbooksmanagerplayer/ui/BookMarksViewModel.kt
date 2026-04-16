@@ -24,6 +24,12 @@ class BookmarksViewModel(private val repository: AudioRepository) : ViewModel() 
         }
     }
     
+    fun updateBookmark(bookmark: BookmarkEntity) {
+        viewModelScope.launch {
+            repository.updateBookmark(bookmark)
+        }
+    }
+    
     fun getBookmarksForBook(audioBookId: Long): LiveData<List<BookmarkEntity>> {
         return repository.getBookmarksForBook(audioBookId)
     }

@@ -18,6 +18,7 @@ import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilderSAF
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
 
 
 class MainActivity : AppCompatActivity() {
@@ -60,7 +61,7 @@ class MainActivity : AppCompatActivity() {
             val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val baseUri = sharedPref.getString(getString(R.string.books_directory),"");
 
-            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao())
+            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
             if(baseUri != ""){
                 val base:Uri = Uri.parse(baseUri)
                 LibraryBuilderSAF(base, applicationContext, repository)
@@ -93,7 +94,7 @@ class MainActivity : AppCompatActivity() {
             result?.data?.also { it1 ->
 
                 val database by lazy { AudioDatabase.getDatabase(this) }
-                val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+                val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao() ) }
                 //dumpDirData(it.data)
                 it1.data?.let {
 

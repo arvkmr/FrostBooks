@@ -6,10 +6,8 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
-import kotlinx.android.synthetic.main.book_tracks.*
 
 class BookTracksFragment : Fragment() {
 
@@ -30,14 +28,13 @@ class BookTracksFragment : Fragment() {
         return inflater.inflate(R.layout.book_tracks, container, false)
     }
 
-    //no idea how this fits in the rest of it.
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
 
-        chaprecycler_view.apply {
-            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.VERTICAL, false)
+        val chapRecyclerView = view.findViewById<RecyclerView>(R.id.chaprecycler_view)
+        chapRecyclerView.apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.VERTICAL, false)
             adapter = ChapterRecyclerAdapter()
         }
-
     }
 }

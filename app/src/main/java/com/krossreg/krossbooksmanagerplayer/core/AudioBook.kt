@@ -41,6 +41,7 @@ class AudioBook {
      * true if the book was finished, will be reset if the book is restarted again.
      */
     var isFinished = false
+    var collectionId: Long? = null
 
 
 }

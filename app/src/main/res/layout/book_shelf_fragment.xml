@@ -21,16 +21,28 @@
 
 
     <ImageButton
+        android:id="@+id/back_button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/ic_back"
+        android:background="@android:color/transparent"
+        android:layout_marginTop="28dp"
+        android:layout_marginStart="32dp"
+        android:visibility="gone"
+        />
+
+    <ImageButton
         android:id="@+id/menu"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-
-        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintStart_toEndOf="@+id/back_button"
         app:layout_constraintTop_toTopOf="parent"
         app:srcCompat="@drawable/ic_menu"
         android:background="@android:color/transparent"
         android:layout_marginTop="28dp"
-        android:layout_marginStart="32dp"
+        android:layout_marginStart="16dp"
         />
 
     <ImageButton
@@ -47,18 +59,32 @@
         />
 
     <TextView
-        android:id="@+id/bookshelf_title"
+        android:id="@+id/breadcrumb_trail"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/bookshel_title"
-        app:layout_constraintTop_toBottomOf="@+id/menu"
+        app:layout_constraintTop_toBottomOf="@+id/back_button"
         app:layout_constraintStart_toStartOf="parent"
         android:layout_marginTop="15dp"
         android:layout_marginStart="32dp"
         android:textSize="27sp"
         android:textAppearance="@style/TextStyleH2"
         android:textColor="@color/colorNeutral100"
+        />
 
+    <TextView
+        android:id="@+id/bookshelf_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/bookshel_title"
+        app:layout_constraintTop_toBottomOf="@+id/breadcrumb_trail"
+        app:layout_constraintStart_toStartOf="parent"
+        android:layout_marginTop="8dp"
+        android:layout_marginStart="32dp"
+        android:textSize="14sp"
+        android:textAppearance="@style/TextStyleH3"
+        android:textColor="@color/colorNeutral80"
+        android:visibility="gone"
         />
 
     <!-- Add Playlist -->

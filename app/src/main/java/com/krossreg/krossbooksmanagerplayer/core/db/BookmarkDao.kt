@@ -4,17 +4,6 @@ import androidx.room.*
 import androidx.lifecycle.LiveData
 import com.krossreg.krossbooksmanagerplayer.core.Bookmark
 
-@Entity(tableName = "bookmarks")
-data class BookmarkEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val audioBookId: Long,
-    val audioFileId: Long,
-    val timestamp: Float,
-    val note: String = "",
-    val chapterIndex: Int = 0,
-    val createdAt: Long = System.currentTimeMillis()
-)
-
 @Dao
 interface BookmarkDao {
     @Insert

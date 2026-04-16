@@ -16,4 +16,12 @@ interface AudiobookDao {
       @Transaction
       fun getAudioBooks():LiveData<List<AudioBookAndFiles>>
 
+      @Query("select * from audiobooks where collectionId = :collectionId")
+      @Transaction
+      fun getBooksInCollection(collectionId: Long): LiveData<List<AudioBookAndFiles>>
+
+      @Query("select * from audiobooks where collectionId IS NULL")
+      @Transaction
+      fun getRootLevelBooks(): LiveData<List<AudioBookAndFiles>>
+
 }

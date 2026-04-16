@@ -1,0 +1,41 @@
+package com.krossreg.krossbooksmanagerplayer.core.db
+
+import androidx.lifecycle.LiveData
+import androidx.room.*
+
+@Entity(tableName = "collections")
+data class CollectionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val path: String,
+    val bookCount: Int = 0,
+    val parentCollectionId: Long? = null,
+    val coverArt: ByteArray? = null
+)
+
+@Dao
+interface CollectionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(collection: CollectionEntity): Long
+
+    @Delete
+    suspend fun delete(collection: CollectionEntity)
+
+    @Query("SELECT * FROM collections WHERE parentCollectionId IS NULL ORDER BY name ASC")
+    fun getRootCollections(): LiveData<List<CollectionEntity>>
+
+    @Query("SELECT * FROM collections WHERE parentCollectionId = :parentCollectionId ORDER BY name ASC")
+    fun getCollectionsInCollection(parentCollectionId: Long): LiveData<List<CollectionEntity>>
+
+    @Query("SELECT * FROM collections WHERE id = :collectionId")
+    suspend fun getCollectionById(collectionId: Long): CollectionEntity?
+
+    @Query("SELECT * FROM collections ORDER BY name ASC")
+    fun getAllCollections(): LiveData<List<CollectionEntity>>
+
+    @Update
+    suspend fun update(collection: CollectionEntity)
+
+    @Query("DELETE FROM collections WHERE path = :path")
+    suspend fun deleteCollectionByPath(path: String)
+}

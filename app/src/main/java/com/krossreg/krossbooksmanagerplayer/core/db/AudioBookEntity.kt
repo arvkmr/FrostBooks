@@ -16,9 +16,8 @@ class AudioBookEntity(
     var currentIndex:Int,
     var image : ByteArray,
     var imageURL : String,
-    //all the audibles of a audiobook can have a single same id which we can store in this
     var audioBookId:Long,
-
+    var collectionId: Long? = null,
     var isLiked:Boolean,
     var addedOn:Long,
     var isFinished:Boolean

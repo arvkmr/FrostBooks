@@ -7,7 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Observer
-import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.gson.Gson
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
@@ -16,8 +16,6 @@ import com.krossreg.krossbooksmanagerplayer.core.AudioFile
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
-import kotlinx.android.synthetic.main.activity_main.*
-import kotlinx.android.synthetic.main.home_fragment.*
 import java.util.*
 
 
@@ -43,6 +41,11 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         fetchAudioBooks()
+
+        val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
+        val recyclerView2 = view.findViewById<RecyclerView>(R.id.recycler_view2)
+        val recyclerView3 = view.findViewById<RecyclerView>(R.id.recycler_view3)
+
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(book: AudioBook) {
                 PlayerInstance.getInstance().play(book)
@@ -50,22 +53,22 @@ class HomeFragment : Fragment() {
             }
         }
         //viewModel = ViewModelProvider(this)[HomeViewModel::class.java]
-        recently_added_view.apply {
-            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+        recentlyAddedView.apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterRecent = AudioRecyclerAdapter()
             adapterRecent!!.addOnClickListener(listener)
             adapter = adapterRecent
 
         }
-        recycler_view2.apply{
-            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+        recyclerView2.apply{
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterFavs = AudioRecyclerAdapter()
             adapterFavs!!.addOnClickListener(listener)
             adapter = adapterFavs
         }
 
-        recycler_view3.apply{
-            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+        recyclerView3.apply{
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterFinished = AudioRecyclerAdapter()
             adapterFinished!!.addOnClickListener(listener)
             adapter = adapterFinished
@@ -76,7 +79,7 @@ class HomeFragment : Fragment() {
     private fun fetchAudioBooks() {
 
         val database by lazy { AudioDatabase.getDatabase(requireContext()) }
-        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao() ) }
+        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao() ) }
         var audioBooks: List<AudioBookAndFiles>
 
         val allAudioBooks:MutableList<AudioBook> = mutableListOf()

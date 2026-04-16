@@ -5,7 +5,7 @@ import androidx.room.*
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 //database creation using singelton pattern
-@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class], version = 2, exportSchema = false)
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class], version = 3, exportSchema = false)
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao
@@ -13,6 +13,8 @@ abstract  class AudioDatabase  :RoomDatabase(){
     abstract fun getAudioFileDao(): AudioFileDao
 
     abstract fun getBookmarkDao(): BookmarkDao
+
+    abstract fun getCollectionDao(): CollectionDao
 
     companion object {
         // Singleton prevents multiple instances of database opening at the

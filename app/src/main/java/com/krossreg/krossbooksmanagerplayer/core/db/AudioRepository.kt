@@ -5,11 +5,37 @@ import androidx.lifecycle.LiveData
 class AudioRepository(
     private val audioBookDao: AudiobookDao, 
     private val audioFileDao: AudioFileDao,
-    private val bookmarkDao: BookmarkDao
+    private val bookmarkDao: BookmarkDao,
+    private val collectionDao: CollectionDao
 ) {
 
 
     val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
+    val rootCollections: LiveData<List<CollectionEntity>> = collectionDao.getRootCollections()
+
+    suspend fun getCollectionById(collectionId: Long): CollectionEntity? {
+        return collectionDao.getCollectionById(collectionId)
+    }
+
+    fun getCollectionsInCollection(parentCollectionId: Long): LiveData<List<CollectionEntity>> {
+        return collectionDao.getCollectionsInCollection(parentCollectionId)
+    }
+
+    suspend fun insertCollection(collection: CollectionEntity): Long {
+        return collectionDao.insert(collection)
+    }
+
+    suspend fun updateCollection(collection: CollectionEntity) {
+        collectionDao.update(collection)
+    }
+
+    suspend fun deleteCollection(collection: CollectionEntity) {
+        collectionDao.delete(collection)
+    }
+
+    suspend fun getBooksInCollection(collectionId: Long): List<AudioBookAndFiles> {
+        return audioBookDao.getBooksInCollection(collectionId).value ?: emptyList()
+    }
 
 
     suspend fun insertAudioBook(audioBookEntity: AudioBookEntity)
@@ -39,6 +65,10 @@ class AudioRepository(
     // Bookmark operations
     suspend fun insertBookmark(bookmark: BookmarkEntity): Long {
         return bookmarkDao.insert(bookmark)
+    }
+
+    suspend fun updateBookmark(bookmark: BookmarkEntity) {
+        bookmarkDao.update(bookmark)
     }
 
     suspend fun deleteBookmark(bookmark: BookmarkEntity) {

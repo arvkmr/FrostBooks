@@ -8,7 +8,7 @@ import com.krossreg.krossbooksmanagerplayer.core.db.BookmarkEntity
 data class Bookmark(
     val id: Long = 0,
     val audioBookId: Long,
-    val audioFileId: Long,
+    val audioFileId: String,
     val timestamp: Float, // Position in seconds within the audio file
     val note: String = "",
     val chapterIndex: Int = 0,

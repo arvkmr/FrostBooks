@@ -8,6 +8,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
+import com.krossreg.krossbooksmanagerplayer.core.Bookmark
 
 class BookmarksRecyclerAdapter : RecyclerView.Adapter<BookmarksRecyclerAdapter.ViewHolder>() {
     private var bookmarks: List<Bookmark> = emptyList()
