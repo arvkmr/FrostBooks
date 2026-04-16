@@ -1,28 +1,26 @@
 package com.krossreg.krossbooksmanagerplayer.core
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
-import com.google.gson.Gson
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.MetadataRetriever
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookEntity
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookFileEntity
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 import com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
-import org.jaudiotagger.audio.AudioFile
-import org.jaudiotagger.audio.AudioFileIO
-import org.jaudiotagger.tag.FieldKey
-import org.jaudiotagger.tag.Tag
-import org.jaudiotagger.tag.TagField
-import org.jaudiotagger.tag.id3.AbstractID3v2Frame
-import org.jaudiotagger.tag.id3.framebody.FrameBodyAPIC
-import org.jaudiotagger.tag.images.ArtworkFactory
-import org.jaudiotagger.tag.mp4.field.Mp4TagCoverField
 import java.io.File
 import kotlin.math.floor
 
 
-class LibraryBuilder(relativePath: String, private val repository: AudioRepository) {
+class LibraryBuilder(private val context: Context, relativePath: String, private val repository: AudioRepository) {
 
     private val ioScope = CoroutineScope(Dispatchers.IO)
 
@@ -83,30 +81,14 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
         return repository.insertCollection(collection)
     }
 
-    private fun extractCoverArtFromBooks(books: List<File>): ByteArray? {
+    private suspend fun extractCoverArtFromBooks(books: List<File>): ByteArray? {
         for (bookDir in books) {
             val files = bookDir.listFiles()?.toList()?.filter { isAudioFile(it) } ?: continue
             if (files.isNotEmpty()) {
                 for (file in files) {
-                    val audioFile = try { AudioFileIO.read(file) } catch (e: Exception) { null }
-                    audioFile?.tag?.let { tag ->
-                        val coverart = tag.getFields(FieldKey.COVER_ART).firstOrNull()
-                        if (coverart != null) {
-                            return if (file.extension == "m4a") {
-                                (coverart as Mp4TagCoverField).data
-                            } else {
-                                try {
-                                    val coverArtFrame = (coverart as AbstractID3v2Frame).body as FrameBodyAPIC
-                                    if (coverArtFrame.isImageUrl) {
-                                        null
-                                    } else {
-                                        coverArtFrame.imageData
-                                    }
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            }
-                        }
+                    val info = getMediaInfo(context, Uri.fromFile(file))
+                    if (info.artwork != null) {
+                        return info.artwork
                     }
                 }
             }
@@ -131,48 +113,66 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
             if (dir.exists()) {
                 val files = dir.listFiles()?.toList()?.filter { isAudioFile(it) } ?: return@launch
                 if (files.isEmpty()) return@launch
-                val audiobook = AudioBook()
-                val jBookTag: AudioFile? = try { AudioFileIO.read(files[0]) } catch (e: Exception) { null }
-                jBookTag?.let { it1 ->
-                    val tag: Tag = it1.tag
+                
+                val audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
+                var bookTitle = dir.name
+                var bookAuthor = ""
+                var bookYear = ""
+                var bookGenre = ""
+                var bookNarrator = ""
+                var bookImageUrl = ""
+                var firstTrackInfo: MediaInfo? = null
 
-                    audiobook.author = tag.getFirst(FieldKey.ARTIST)
-                    audiobook.year = tag.getFirst(FieldKey.YEAR)
-                    audiobook.genre = tag.getFirst(FieldKey.GENRE)
-                    audiobook.narrator = tag.getFirst(FieldKey.COMPOSER)
-                    audiobook.source = dir.absolutePath
-                    audiobook.audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
-                    var image: ByteArray = ByteArray(0)
-                    var imageUrl: String = ""
-                    val coverart: TagField? = tag.getFields(FieldKey.COVER_ART).firstOrNull()
-                    if (coverart != null) {
-                        if (files[0].name.endsWith("m4a")) {
-                            image = (coverart as Mp4TagCoverField).data
-                        } else if (files[0].name.endsWith("mp3")) {
+                for (file in files) {
+                    val info = getMediaInfo(context, Uri.fromFile(file))
+
+                    if (firstTrackInfo == null) {
+                        firstTrackInfo = info
+                        bookTitle = info.title ?: dir.name
+                        bookAuthor = info.artist ?: ""
+                        bookYear = info.year ?: ""
+                        bookGenre = info.genre ?: ""
+                        bookNarrator = info.composer ?: ""
+                        
+                        info.artwork?.let { artwork ->
+                            val imagesDir = File(context.filesDir, "images")
+                            imagesDir.mkdirs()
+                            val imageFile = File(imagesDir, "$audioBookId.jpg")
                             try {
-                                val coverArtFrame = (coverart as AbstractID3v2Frame).body as FrameBodyAPIC
-                                if (coverArtFrame.isImageUrl) {
-                                    imageUrl = coverArtFrame.imageUrl
-                                } else {
-                                    image = coverArtFrame.imageData
-                                }
-                            } catch (e: Exception) { }
+                                imageFile.writeBytes(artwork)
+                                bookImageUrl = imageFile.absolutePath
+                            } catch (e: Exception) {
+                                Log.e("LibraryBuilder", "Failed to write artwork", e)
+                            }
                         }
                     }
 
-                    audiobook.name = dir.name
+                    val audioFile = AudioBookFileEntity(
+                        id = 0,
+                        audioBookId = audioBookId,
+                        index = info.track ?: 0,
+                        path = file.absolutePath,
+                        name = info.title ?: file.name,
+                        durationInSecs = info.durationUs / 1000000f,
+                        elapsedSeconds = 0F,
+                        size = file.length() / 1024 / 1024
+                    )
+                    repository.insertAudioFile(audioFile)
+                }
+
+                if (firstTrackInfo != null) {
                     val audiobookEntity = AudioBookEntity(
                         id = 0,
-                        name = audiobook.name,
-                        author = audiobook.author,
-                        narrator = audiobook.narrator,
-                        year = audiobook.year,
+                        name = bookTitle,
+                        author = bookAuthor,
+                        narrator = bookNarrator,
+                        year = bookYear,
                         source = dir.absolutePath,
-                        genre = audiobook.genre,
+                        genre = bookGenre,
                         currentIndex = 0,
-                        image = image,
-                        imageURL = imageUrl,
-                        audioBookId = audiobook.audioBookId,
+                        image = ByteArray(0),
+                        imageURL = bookImageUrl,
+                        audioBookId = audioBookId,
                         collectionId = collectionId,
                         isLiked = false,
                         addedOn = System.currentTimeMillis(),
@@ -180,28 +180,98 @@ class LibraryBuilder(relativePath: String, private val repository: AudioReposito
                     )
                     repository.insertAudioBook(audiobookEntity)
                 }
+            }
+        }
+    }
 
-                for (file in files) {
-                    val jFile: AudioFile? = try { AudioFileIO.read(file) } catch (e: Exception) { null }
-                    jFile?.let { it1 ->
-                        val audioTag: Tag = it1.tag
-                        val audioFile = AudioBookFileEntity(
-                            id = 0,
-                            audioBookId = audiobook.audioBookId,
-                            index = try { audioTag.getFirst(FieldKey.TRACK).toInt() } catch (e: Exception) { 0 },
-                            path = file.absolutePath,
-                            name = audioTag.getFirst(FieldKey.TITLE),
-                            durationInSecs = it1.audioHeader.trackLength.toFloat(),
-                            elapsedSeconds = 0F,
-                            size = file.length()
-                        )
-                        repository.insertAudioFile(audioFile)
+    @OptIn(UnstableApi::class)
+    private suspend fun getMediaInfo(context: Context, uri: Uri): MediaInfo {
+        val mediaItem = MediaItem.fromUri(uri)
+        var durationUs = 0L
+
+        try {
+            val retriever = android.media.MediaMetadataRetriever()
+            retriever.setDataSource(context, uri)
+            val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+            durationUs = (durationStr?.toLong() ?: 0L) * 1000L
+            retriever.release()
+        } catch (e: Exception) {
+            Log.e("LibraryBuilder", "MediaMetadataRetriever failed for $uri", e)
+        }
+
+        return try {
+            val trackGroups = MetadataRetriever.retrieveMetadata(context, mediaItem).await()
+            val metadataBuilder = MediaMetadata.Builder()
+
+            for (i in 0 until trackGroups.length) {
+                val group = trackGroups.get(i)
+                for (j in 0 until group.length) {
+                    val format = group.getFormat(j)
+                    format.metadata?.let { metadata ->
+                        for (k in 0 until metadata.length()) {
+                            metadata.get(k).populateMediaMetadata(metadataBuilder)
+                        }
                     }
-                    val gson = Gson()
-                    val json = gson.toJson(audiobook)
-                    Log.e(this.javaClass.name, "Audio File object is  :${json}")
                 }
             }
+            val mm = metadataBuilder.build()
+            MediaInfo(
+                title = mm.title?.toString(),
+                artist = mm.artist?.toString() ?: mm.albumArtist?.toString(),
+                year = mm.recordingYear?.toString(),
+                genre = mm.genre?.toString(),
+                composer = mm.composer?.toString(),
+                track = mm.trackNumber,
+                durationUs = durationUs,
+                artwork = mm.artworkData
+            )
+        } catch (e: Exception) {
+            Log.e("LibraryBuilder", "MetadataRetriever failed for $uri", e)
+            MediaInfo(null, null, null, null, null, null, durationUs, null)
+        }
+    }
+
+    private data class MediaInfo(
+        val title: String?,
+        val artist: String?,
+        val year: String?,
+        val genre: String?,
+        val composer: String?,
+        val track: Int?,
+        val durationUs: Long,
+        val artwork: ByteArray?
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (javaClass != other?.javaClass) return false
+
+            other as MediaInfo
+
+            if (title != other.title) return false
+            if (artist != other.artist) return false
+            if (year != other.year) return false
+            if (genre != other.genre) return false
+            if (composer != other.composer) return false
+            if (track != other.track) return false
+            if (durationUs != other.durationUs) return false
+            if (artwork != null) {
+                if (other.artwork == null) return false
+                if (!artwork.contentEquals(other.artwork)) return false
+            } else if (other.artwork != null) return false
+
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = title?.hashCode() ?: 0
+            result = 31 * result + (artist?.hashCode() ?: 0)
+            result = 31 * result + (year?.hashCode() ?: 0)
+            result = 31 * result + (genre?.hashCode() ?: 0)
+            result = 31 * result + (composer?.hashCode() ?: 0)
+            result = 31 * result + (track ?: 0)
+            result = 31 * result + durationUs.hashCode()
+            result = 31 * result + (artwork?.contentHashCode() ?: 0)
+            return result
         }
     }
 }

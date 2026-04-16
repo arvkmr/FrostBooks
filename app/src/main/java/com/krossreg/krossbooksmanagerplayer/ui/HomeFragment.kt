@@ -119,7 +119,7 @@ class HomeFragment : Fragment() {
             Log.e("Files in db are", json)
 
             while (allAudioBooks.isNotEmpty()) {
-                val book = allAudioBooks.removeFirst()
+                val book = allAudioBooks.removeAt(0)
                 if(book.isLiked){
                     adapterRecent?.addAudioBook(book)
                 }

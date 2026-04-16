@@ -137,8 +137,8 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
 
         i.addFlags(Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-        return PendingIntent.getActivity(this.applicationContext, 0, i,
-                PendingIntent.FLAG_CANCEL_CURRENT)
+        val flags = PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getActivity(this.applicationContext, 0, i, flags)
 
     }
 

@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.os.Build
@@ -82,18 +83,20 @@ internal class MediaNotificationManager
 
     init {
         val pkg = mPlayerService.packageName
+        val flags = PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        
         mPauseIntent = PendingIntent.getBroadcast(mPlayerService, REQUEST_CODE,
-                Intent(ACTION_PAUSE).setPackage(pkg), PendingIntent.FLAG_CANCEL_CURRENT)
+                Intent(ACTION_PAUSE).setPackage(pkg), flags)
         mPlayIntent = PendingIntent.getBroadcast(mPlayerService, REQUEST_CODE,
-                Intent(ACTION_PLAY).setPackage(pkg), PendingIntent.FLAG_CANCEL_CURRENT)
+                Intent(ACTION_PLAY).setPackage(pkg), flags)
         mNextIntent = PendingIntent.getBroadcast(mPlayerService, REQUEST_CODE,
-                Intent(ACTION_NEXT).setPackage(pkg), PendingIntent.FLAG_CANCEL_CURRENT)
+                Intent(ACTION_NEXT).setPackage(pkg), flags)
         mCancelIntent = PendingIntent.getBroadcast(mPlayerService, REQUEST_CODE,
-                Intent(ACTION_CANCEL).setPackage(pkg), PendingIntent.FLAG_CANCEL_CURRENT)
+                Intent(ACTION_CANCEL).setPackage(pkg), flags)
         mLikeIntent = PendingIntent.getBroadcast(mPlayerService, REQUEST_CODE,
-                Intent(ACTION_LIKE).setPackage(pkg), PendingIntent.FLAG_CANCEL_CURRENT)
+                Intent(ACTION_LIKE).setPackage(pkg), flags)
         mDislikeIntent = PendingIntent.getBroadcast(mPlayerService, REQUEST_CODE,
-                Intent(ACTION_DISLIKE).setPackage(pkg), PendingIntent.FLAG_CANCEL_CURRENT)
+                Intent(ACTION_DISLIKE).setPackage(pkg), flags)
 
         mNotificationManager.cancelAll()
 
@@ -116,8 +119,11 @@ internal class MediaNotificationManager
 
         val notification = createNotification()
         if (notification != null) {
-
-            mPlayerService.startForeground(NOTIFICATION_ID, notification)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                mPlayerService.startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                mPlayerService.startForeground(NOTIFICATION_ID, notification)
+            }
         }
 
         updateNotification()
@@ -200,7 +206,11 @@ internal class MediaNotificationManager
         if (ongoing && !mForeground) {
             Log.d("NotifactionManager","mPlayerService.startForeground")
 
-            mPlayerService.startForeground(NOTIFICATION_ID, notification)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                mPlayerService.startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                mPlayerService.startForeground(NOTIFICATION_ID, notification)
+            }
 
             mForeground = true
 
