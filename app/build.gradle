@@ -6,7 +6,7 @@ apply plugin: 'kotlinx-serialization'
 
 android {
     namespace 'com.krossreg.krossbooksmanagerplayer'
-    compileSdkVersion 36
+    compileSdkVersion 35
     buildToolsVersion "35.0.0"
 
     defaultConfig {

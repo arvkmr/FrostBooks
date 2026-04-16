@@ -13,9 +13,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme"
-        android:name=".AudiobookApplication">
-        <service android:name=".AudioPlayerService" />
+        android:theme="@style/AppTheme">
+        <service android:name=".core.PlayerService" />
         <activity
             android:name=".MainActivity"
             android:label="@string/app_name"

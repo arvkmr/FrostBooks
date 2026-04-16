@@ -31,6 +31,7 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     AudioDatabase::class.java,
                     "audio_database"
                 )
+                .fallbackToDestructiveMigration()
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)

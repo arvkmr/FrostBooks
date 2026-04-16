@@ -15,7 +15,6 @@ import java.lang.Exception
 import java.lang.RuntimeException
 import java.util.*
 import kotlin.math.floor
-import com.arthenica.ffmpegkit.*
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.coroutines.resume
@@ -27,15 +26,28 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
     private val ioScope = CoroutineScope(Dispatchers.IO)
 
     init {
-        dumpDirData(uri,context)
+        ioScope.launch {
+            try {
+                dumpDirData(uri, context)
+            } catch (e: SecurityException) {
+                Log.e("LibraryBuilderSAF", "Permission denied for URI: $uri", e)
+            } catch (e: Exception) {
+                Log.e("LibraryBuilderSAF", "Error scanning library", e)
+            }
+        }
     }
 
     private fun dumpDirData(uri: Uri?, context: Context) {
         if (uri == null) return
-        var childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            uri,
+        
+        val treeId = try {
             DocumentsContract.getTreeDocumentId(uri)
-        )
+        } catch (e: Exception) {
+            Log.e("LibraryBuilderSAF", "Failed to get tree ID from $uri", e)
+            return
+        }
+
+        var childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, treeId)
         // Keep track of our directory hierarchy
         val dirNodes: MutableList<Uri> = LinkedList()
         dirNodes.add(childrenUri)
@@ -47,18 +59,23 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
 
 
             Log.d("TAG", "node uri: " + childrenUri)
-            val c = context.contentResolver.query(
-                childrenUri,
-                arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE
-                ),
-                null,
-                null,
+            val c = try {
+                context.contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE
+                    ),
+                    null,
+                    null,
+                    null
+                )
+            } catch (e: Exception) {
+                Log.e("LibraryBuilderSAF", "Query failed for $childrenUri", e)
                 null
-            )
+            }
             try {
 
 
@@ -133,69 +150,74 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
             dir,path)
         Log.d("TAG", "node uri: $childrenUri")
-        val c = context.contentResolver.query(
-            childrenUri,
-            arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE,
-                DocumentsContract.Document.COLUMN_SIZE
-            ),
-            null,
-            null,
+        val c = try {
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE
+                ),
+                null,
+                null,
+                null
+            )
+        } catch (e: Exception) {
+            Log.e("LibraryBuilderSAF", "Query failed for $childrenUri", e)
             null
-        )
+        }
+
         var info: MediaInformation? = null
         var newUri: Uri? = null
         try {
-            while (c!!.moveToNext()) {
+            if (c != null) {
+                while (c.moveToNext()) {
+                    val docId = c.getString(0)
+                    val name = c.getString(1) ?: ""
+                    val mime = c.getString(2) ?: ""
 
-                val docId = c.getString(0)
-                val name = c.getString(1)
-                val mime = c.getString(2)
+                    if (isDirectory(mime)) {
+                        // TODO Handle book collection
+                        // Do a recursive call ??
+                    } else if (name.contains(".mp3") || name.contains(".m4a") || name.contains(".aac")) {
 
+                        newUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
+                        info = probe(newUri, context)
 
-                if (isDirectory(mime)) {
-                    // TODO Handle book collection
-                    // Do a recursive call ??
-                } else if (name.contains(".mp3") || name.contains(".m4a") || name.contains(".aac")) {
+                        var track: Int? = null
+                        var title: String = ""
+                        info?.let {
+                            if (it.tags.has("track")) {
+                                track = try {
+                                    it.tags.get("track").toString().toInt()
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }
 
-                    newUri = DocumentsContract.buildDocumentUriUsingTree(dir,docId);
-                    info = probe(newUri, context)
+                            if (it.tags.has("title")) {
+                                title = (it.tags?.get("title").toString())
+                            }
 
-                    var track : Int? = null
-                    var title : String = ""
-                    info?.let {
-                        if (it.tags.has("track")) {
-                            track = try { it.tags.get("track").toString().toInt() } catch (e: Exception) { null }
+                            val audioFile = AudioBookFileEntity(
+                                id = 0,
+                                audioBookId = audiobook.audioBookId,
+                                index = track,
+                                path = newUri.toString(),
+                                name = title,
+                                durationInSecs = it.duration.toFloat(),
+                                elapsedSeconds = 0F,
+                                size = it.size.toLong() / 1024 / 1024
+                            )
+
+                            repository.insertAudioFile(audioFile)
                         }
-
-                        if (it.tags.has("title")) {
-                            title = (it.tags?.get("title").toString())
-                        }
-
-                        // TODO save info in Audiobook instead, at the end, look at the album field to decide how many books to create and then add everything to db
-
-                        val audioFile = AudioBookFileEntity(
-                            id = 0,
-                            audioBookId = audiobook.audioBookId,
-                            index = track,
-                            path = newUri.toString(),
-                            name = title,
-                            durationInSecs = it.duration.toFloat(),
-                            elapsedSeconds = 0F,
-                            size = it.size.toLong()/1024/1024
-                        )
-
-
-                        repository.insertAudioFile(audioFile);
-
                     }
-
-                    // TODO handle case when there is no info
-
                 }
             }
+        } catch (e: Exception) {
+            Log.e("LibraryBuilderSAF", "Error processing children of $dirName", e)
         } finally {
             closeQuietly(c)
 

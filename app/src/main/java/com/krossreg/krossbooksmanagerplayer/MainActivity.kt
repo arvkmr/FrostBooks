@@ -59,14 +59,23 @@ class MainActivity : AppCompatActivity() {
         }
         else {
             val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val baseUri = sharedPref.getString(getString(R.string.books_directory),"");
+            val baseUri = sharedPref.getString(getString(R.string.books_directory), "")
 
             val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
-            if(baseUri != ""){
-                val base:Uri = Uri.parse(baseUri)
-                LibraryBuilderSAF(base, applicationContext, repository)
-            }
-            else {
+            if (!baseUri.isNullOrEmpty()) {
+                val base: Uri = Uri.parse(baseUri)
+                // Check if we still have persisted permission to access this URI
+                val hasPermission = contentResolver.persistedUriPermissions.any { it.uri == base && (it.isReadPermission || it.isWritePermission) }
+                if (hasPermission) {
+                    try {
+                        LibraryBuilderSAF(base, applicationContext, repository)
+                    } catch (e: SecurityException) {
+                        selectFolderForResult()
+                    }
+                } else {
+                    selectFolderForResult()
+                }
+            } else {
                 selectFolderForResult()
             }
         }
