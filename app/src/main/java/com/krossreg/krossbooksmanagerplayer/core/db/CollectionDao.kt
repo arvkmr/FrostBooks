@@ -38,4 +38,7 @@ interface CollectionDao {
 
     @Query("DELETE FROM collections WHERE path = :path")
     suspend fun deleteCollectionByPath(path: String)
+
+    @Query("DELETE FROM collections")
+    suspend fun deleteAllCollections()
 }

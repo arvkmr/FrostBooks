@@ -208,11 +208,19 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
     //function that return a newly created audiobook object
     private suspend fun addBook(dir: Uri, context: Context, path:String, dirName:String) {
 
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+            dir,path)
+        
+        // Check if book already exists
+        val existingBook = repository.getAudioBookBySourceSync(childrenUri.toString())
+        if (existingBook != null) {
+            Log.d("LibraryBuilderSAF", "Book already exists: $dirName")
+            return
+        }
+
         val audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
 
 
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            dir,path)
         Log.d("LibraryBuilderSAF", "node uri: $childrenUri")
         val c = try {
             context.contentResolver.query(
@@ -232,13 +240,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             null
         }
 
-        var bookTitle = dirName
-        var bookAuthor = ""
-        var bookYear = ""
-        var bookGenre = ""
-        var bookNarrator = ""
-        var bookImageUrl = ""
-        var firstTrackInfo: MediaInfo? = null
+        val filesToProcess = mutableListOf<Triple<String, String, Long>>()
 
         try {
             if (c != null) {
@@ -248,51 +250,71 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
                     val mime = c.getString(2) ?: ""
 
                     if (!isDirectory(mime) && (name.lowercase().endsWith(".mp3") || name.lowercase().endsWith(".m4a") || name.lowercase().endsWith(".aac"))) {
-
-                        val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
-                        val info = getMediaInfo(context, fileUri)
-
-                        if (firstTrackInfo == null) {
-                            firstTrackInfo = info
-                            bookTitle = info.title ?: dirName
-                            bookAuthor = info.artist ?: ""
-                            bookYear = info.year ?: ""
-                            bookGenre = info.genre ?: ""
-                            bookNarrator = info.composer ?: ""
-                            
-                            info.artwork?.let { artwork ->
-                                val imagesDir = File(context.filesDir, "images")
-                                imagesDir.mkdirs()
-                                val imageFile = File(imagesDir, "$audioBookId.jpg")
-                                try {
-                                    imageFile.writeBytes(artwork)
-                                    bookImageUrl = imageFile.absolutePath
-                                } catch (e: Exception) {
-                                    Log.e("LibraryBuilderSAF", "Failed to write artwork", e)
-                                }
-                            }
-                        }
-
-                        val audioFile = AudioBookFileEntity(
-                            id = 0,
-                            audioBookId = audioBookId,
-                            index = info.track,
-                            path = fileUri.toString(),
-                            name = info.title ?: name,
-                            durationInSecs = info.durationUs / 1000000f,
-                            elapsedSeconds = 0F,
-                            size = c.getLong(3) / 1024 / 1024
-                        )
-
-                        repository.insertAudioFile(audioFile)
+                        filesToProcess.add(Triple(docId, name, c.getLong(3)))
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.e("LibraryBuilderSAF", "Error processing children of $dirName", e)
+            Log.e("LibraryBuilderSAF", "Error querying children of $dirName", e)
         } finally {
             closeQuietly(c)
+        }
 
+        // Sort files by name to ensure correct order
+        filesToProcess.sortBy { it.second.lowercase() }
+
+        // If multiple files exist, use directory name as book title
+        var bookTitle = if (filesToProcess.size > 1) dirName else dirName
+        var bookAuthor = ""
+        var bookYear = ""
+        var bookGenre = ""
+        var bookNarrator = ""
+        var bookImageUrl = ""
+        var firstTrackInfo: MediaInfo? = null
+
+        try {
+            for ((docId, name, size) in filesToProcess) {
+                val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
+                val info = getMediaInfo(context, fileUri)
+
+                if (firstTrackInfo == null) {
+                    firstTrackInfo = info
+                    // If multiple files, prefer dirName. If single file, prefer metadata title.
+                    bookTitle = if (filesToProcess.size > 1) dirName else (info.title ?: dirName)
+                    bookAuthor = info.artist ?: ""
+                    bookYear = info.year ?: ""
+                    bookGenre = info.genre ?: ""
+                    bookNarrator = info.composer ?: ""
+
+                    info.artwork?.let { artwork ->
+                        val imagesDir = File(context.filesDir, "images")
+                        imagesDir.mkdirs()
+                        val imageFile = File(imagesDir, "$audioBookId.jpg")
+                        try {
+                            imageFile.writeBytes(artwork)
+                            bookImageUrl = imageFile.absolutePath
+                        } catch (e: Exception) {
+                            Log.e("LibraryBuilderSAF", "Failed to write artwork", e)
+                        }
+                    }
+                }
+
+                val audioFile = AudioBookFileEntity(
+                    id = 0,
+                    audioBookId = audioBookId,
+                    index = info.track,
+                    path = fileUri.toString(),
+                    name = info.title ?: name,
+                    durationInSecs = info.durationUs / 1000000f,
+                    elapsedSeconds = 0F,
+                    size = size / 1024 / 1024
+                )
+
+                repository.insertAudioFile(audioFile)
+            }
+        } catch (e: Exception) {
+            Log.e("LibraryBuilderSAF", "Error processing children of $dirName", e)
+        } finally {
             if (firstTrackInfo != null) {
                 val audiobookEntity = AudioBookEntity(
                     id = 0,

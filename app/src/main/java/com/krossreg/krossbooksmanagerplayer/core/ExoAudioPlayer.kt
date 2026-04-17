@@ -52,53 +52,26 @@ class ExoAudioPlayer
     override var playbackRate = 1f
         set(newRate) {
             field = newRate
-            mPlayer.player.setPlaybackSpeed(newRate.toFloat())
+            mPlayer.player.setPlaybackSpeed(field)
         }
 
-    /**
-     * Creates new instance of, with a [Context] that is provided
-     * to the ExoPlayer instances. The player starts out in the
-     * READY_TO_PLAY state.
-     *
-     *
-     * This constructor additionally registers the given event listener
-     * with the new instance.
-     * @param context  Context provided to ExoPlayer instances
-     * @param listener event listener that is registered upon construction
-     * @param looper Looper to use
-     */
-
-    constructor(context: Context, listener: MixingAudioPlayer.EventListener, looper: Looper) : this(
-        context,
-        looper
-    ) {
+    constructor(
+        context: Context,
+        listener: MixingAudioPlayer.EventListener,
+        looper: Looper
+    ) : this(context, looper) {
         mEventListener = listener
     }
 
-    /**
-     * Event listener for Mixing Audio Player. Any previously assigned listener
-     * is removed.
-     *
-     *
-     * NOTE: at the moment, the onProgressUpdate callback will occur in a new
-     * thread.
-     *
-     * @param listener assign listener to receive events
-     */
     fun setMixingAudioPlayerEventListener(listener: MixingAudioPlayer.EventListener?) {
         mEventListener = listener
     }
 
 
-    private var mPlayer = PlayAndPlayer()
-    private val primaryPlayerListener: Player.Listener? = null
+    private var mPlayer: ExoAudioPlayer.PlayAndPlayer = PlayAndPlayer()
+    private var primaryPlayerListener: Player.Listener? = null
 
-    /**
-     * Get current state of ExoMixingAudio Player.
-     *
-     * @return current state of the player
-     */
-    override var state: State = State.READY_TO_PLAY
+    override var state = State.READY_TO_PLAY
 
     override var mEventListener: MixingAudioPlayer.EventListener? = null
 
@@ -106,41 +79,27 @@ class ExoAudioPlayer
     private var mContext: Context? = null
 
 
-    private lateinit var mMainHandler: Handler
+    private var mMainHandler: Handler? = null
 
-
-    /**
-     * Returns currently Playing Song or null
-     *
-     * @return currently playing song, or null
-     */
     override val currentPlay: AudioFile?
-        get() = mPlayer.play
+        get() {
+            return mPlayer.play
+        }
 
-    /**
-     * Get current play time in Seconds
-     *
-     * @return Current play time in seconds
-     */
     override val currentPlayTime: Float
-        get() = if (mPlayer.play == null) {
-            0.0f
-        } else mPlayer.player.currentPosition.toFloat() / 1000.0f
-
-    /**
-     * Get duration of current song
-     *
-     * @return duration of song, in seconds
-     */
+        get() {
+            return mPlayer.player.currentPosition.toFloat() / 1000f
+        }
 
     override val currentPlayDuration: Float
-        get() = if (mPlayer.play == null) {
-            0.0f
-        } else mPlayer.player.duration / 1000.0f
+        get() {
+            val d = mPlayer.player.duration
+            if (d < 0) {
+                return 0f
+            }
+            return d.toFloat() / 1000f
+        }
 
-    /**
-     * Listener that watches events coming from the primary player
-     */
     private val primaryEventListener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             Log.d(
@@ -152,76 +111,44 @@ class ExoAudioPlayer
                 // player is beginning/resuming playback
 
                 // make sure we're watching the player elapse
-                mMainHandler.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-                // Don't call update to state because we only want to set state not announce yet.
-                var bAnnounceStateChange = false
-                if (this@ExoAudioPlayer.state != State.PLAYING) {
-                    bAnnounceStateChange = true
-                    Log.d(
-                        "ExoAudioPlayer",
-                        "Changing state " + stateToString(this@ExoAudioPlayer.state) + " -> " + stateToString(State.PLAYING)
-                    )
-                    this@ExoAudioPlayer.state = State.PLAYING
-
+                mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+                
+                if (this@ExoAudioPlayer.state != State.PLAYING && !bPaused) {
+                    updateToState(State.PLAYING)
                 }
 
                 val primaryPlay = mPlayer.play
                 if (mEventListener != null && primaryPlay != null) {
-
                     if (!mPlayer.bStartHasBeenReported) {
                         mPlayer.bStartHasBeenReported = true
                         mEventListener?.onPlayItemBeganPlayback(primaryPlay)
-
                     }
-
                 }
-                //announce state has changed.
-                if (bAnnounceStateChange) {
-                    mEventListener?.onPlayerStateChanged(this@ExoAudioPlayer.state)
-                }
-
             } else if (state == Player.STATE_BUFFERING) {
                 updateToState(State.STALLED)
-
             } else if (state == Player.STATE_ENDED) {
-
+                val finishedPlay = mPlayer.play
+                if (finishedPlay != null) {
+                    mEventListener?.onPlayItemFinishedPlayback(finishedPlay, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                }
                 loadNextAndPlay()
-
             }
-
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (!isPlaying) {
+            if (isPlaying) {
+                updateToState(State.PLAYING)
+            } else {
                 if (bPaused) {
                     updateToState(State.PAUSED)
+                } else if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
+                    // ignore
                 } else {
                     updateToState(State.READY_TO_PLAY)
-                    val primaryPlay = mPlayer.play
-                    if (primaryPlay != null) {
-                        mEventListener?.onPlayItemReadyForPlayback(primaryPlay)
-                    }
                 }
             }
         }
-
-        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            val play = mPlayer.play
-            val err: java.lang.Exception? =
-                error ?: java.lang.Exception("Exoplayer failed to play this track")
-
-            // To unload the primary player, we're going to call 'skipCurrent', but
-            // that method kicks off an 'onPlayItemEndedPlayback' event. So, if we
-            // haven't reported an 'onPlayItemBeganPlayback' event by now, create
-            // a fake one and send it off to clients.
-            if (!mPlayer.bStartHasBeenReported) {
-                mPlayer.bStartHasBeenReported = true
-                mEventListener?.onPlayItemBeganPlayback(play!!)
-            }
-        }
     }
-
-
 
     override fun destroy() {
         mPlayer.player.release()
@@ -233,50 +160,42 @@ class ExoAudioPlayer
 
         Log.d("ExoAudioPlayer", "Exoplayer is Starting up")
         mPlayer.player = createSimpleExoPlayer(looper)
-        //mPrimaryPlayer.player.setAudioDebugListener(FeedAudioRendererEventListener("primary"))
         mPlayer.player.addListener(primaryEventListener)
 
 
         Log.d("ExoAudioPlayer", "Exoplayer is up")
         state = State.READY_TO_PLAY
         mMainHandler = object : Handler(looper) {
-
             override fun handleMessage(msg: Message) {
                 when (msg.what) {
                     UPDATE_MESSAGE -> {
+                        val currentPlay = mPlayer.play
+                        if (currentPlay != null && mPlayer.player.playbackState == Player.STATE_READY) {
+                            mEventListener?.onProgressUpdate(
+                                currentPlay,
+                                mPlayer.player.currentPosition.toFloat() / 1000f,
+                                mPlayer.player.duration.toFloat() / 1000f
+                            )
+                        }
                         removeMessages(UPDATE_MESSAGE)
                         sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
                     }
-
                     CANCEL_MESSAGE -> removeMessages(UPDATE_MESSAGE)
                 }
             }
-
         }
-
-
     }
 
-
-    /**
-     * Utility function that returns true if the current looper doesn't match mMainHandler's looper,
-     * or false if not. If the looper doesn't match, then the runnable is posted to the mMainHandler.
-     *
-     * @param r Runnable to execute in mMainHandler if current looper doesn't match mMainHandler's looper
-     * @return true if the Runnable was posted to mMainHandler's looper
-     */
-
-
     private fun enThread(r: Runnable): Boolean {
-        if (mMainHandler.looper != Looper.myLooper()) {
-            mMainHandler.post(r)
+        val handler = mMainHandler ?: return false
+        if (handler.looper != Looper.myLooper()) {
+            handler.post(r)
             Log.d("ExoAudioPlayer", "Switching thread to main for this call")
             return true
         } else {
             return false
         }
     }
-
 
     private fun updateToState(newState: State): Boolean {
         if (newState == state) {
@@ -287,73 +206,56 @@ class ExoAudioPlayer
             return false
         }
 
-
         Log.d(
             "ExoAudioPlayer",
             "Changing state " + stateToString(state) + " -> " + stateToString(newState)
         )
 
         state = newState
-
         mEventListener?.onPlayerStateChanged(newState)
-
         return true
     }
 
-
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createSimpleExoPlayer(looper: Looper): ExoPlayer {
         return ExoPlayer.Builder(mContext!!).setLooper(looper).build()
     }
 
-
     override fun flush() {
-
+        mQueuedAudioAssets.clear()
     }
 
     override fun flushAndIncludeCurrent(bTrue: Boolean) {
-
+        mQueuedAudioAssets.clear()
+        if (bTrue) {
+            mPlayer.player.stop()
+            mPlayer.play = null
+        }
     }
 
-
     private fun createMediaSource(url: String): MediaItem {
-
         return MediaItem.fromUri(url)
     }
 
-
-    /**
-     * Seek current song to this duration.
-     * @param position Position in seconds
-     */
-    override fun seekTo(position: Float) {
-        mPlayer.player.seekTo((position * 1000).toLong())
+    override fun seekTo(seconds: Float) {
+        mPlayer.player.seekTo((seconds * 1000).toLong())
     }
 
-
-    /**
-     * Add an Audio file to the playlist.
-     *
-     * @param audioFile new file to play
-     */
-
-    override fun addAudioAsset(audioFile: AudioFile) {
-
-        Log.d("ExoAudioPlayer", "adding new audio asset $audioFile")
-
-        mQueuedAudioAssets.add(audioFile)
-        loadNextAndPlay()
+    override fun addAudioAsset(play: AudioFile) {
+        Log.d("ExoAudioPlayer", "adding new audio asset $play")
+        mQueuedAudioAssets.add(play)
+        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
+            loadNextAndPlay()
+        }
     }
 
-    override fun addAudioAssets(files: List<AudioFile>) {
-        mQueuedAudioAssets.addAll(files)
-        loadNextAndPlay()
+    override fun addAudioAssets(play: List<AudioFile>) {
+        mQueuedAudioAssets.addAll(play)
+        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
+            loadNextAndPlay()
+        }
     }
 
-    /**
-     * Load the next available media in primary player
-     *
-     * @return false when there is no asset to load.
-     */
     private fun loadNextAndPlay(): Boolean {
         Log.d("ExoAudioPlayer", "trying to load primary player")
         if (mQueuedAudioAssets.size > 0) {
@@ -371,74 +273,37 @@ class ExoAudioPlayer
             Log.d("ExoAudioPlayer", "Nothing to load into primary player")
         }
         return false
-
     }
 
-
-    /**
-     * Starts or resumes playback
-     */
-
     override fun play() {
-
         Log.d("ExoAudioPlayer", "Play")
-
+        bPaused = false
+        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
         mPlayer.player.play()
     }
 
-
-    /**
-     * Pause current playback
-     */
     override fun pause() {
         Log.d("ExoAudioPlayer", "Pause")
-        if (state == State.READY_TO_PLAY || state == State.PAUSED) {
-            // nothing to pause
-            return
-        }
-
         bPaused = true
-        mMainHandler.sendEmptyMessage(CANCEL_MESSAGE)
-        mPlayer.player.playWhenReady = false
+        mMainHandler?.sendEmptyMessage(CANCEL_MESSAGE)
+        mPlayer.player.pause()
         updateToState(State.PAUSED)
     }
 
-    /**
-     * Skip current
-     */
     override fun skip() {
-
         bPaused = false
-        mMainHandler.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
         loadNextAndPlay()
     }
 
     override fun seekToFile(fileIndex: Int) {
-        if (mQueuedAudioAssets.isNotEmpty() && fileIndex < mQueuedAudioAssets.size) {
-            val file = mQueuedAudioAssets.elementAt(fileIndex)
-            val source = createMediaSource(file.path)
-            mPlayer.play = file
-            mPlayer.player.setMediaItem(source)
-            mPlayer.player.prepare()
-            mPlayer.player.play()
-        }
+        Log.e("ExoAudioPlayer", "seekToFile not fully implemented for Queue")
     }
 
-
-    /**
-     * This method runs on UI thread to:
-     * 1. periodically send out 'elapsed' events to clients
-     * 2. kick off loading of the next song once the current song has loaded
-     * enough bytes to ensure playback
-     * 3. begin fading out the current song
-     * 4. end the current song, due to endTrim
-     */
-
     inner class PlayAndPlayer {
-
         lateinit var player: ExoPlayer
-        var play: AudioFile? = null              // Play that matches object in SimpleExoPlayer
-        var bStartHasBeenReported = false   // true after we've sent out onPlayItemBeganPlayback()
+        var play: AudioFile? = null
+        var bStartHasBeenReported = false
 
         override fun toString(): String {
             val playerState = "{ state: \"" + exoplayerStateToString(player.playbackState) +
@@ -451,12 +316,11 @@ class ExoAudioPlayer
 
             return "{ play: " + play +
                     ", player: " + playerState +
-                    ", startHasBeenReported: " + bStartHasBeenReported +""
+                    ", startHasBeenReported: " + bStartHasBeenReported + " }"
         }
     }
 
     companion object {
-
         private const val UPDATE_MESSAGE = 1
         private const val CANCEL_MESSAGE = 2
         private const val UPDATE_INTERVAL = 500
@@ -469,7 +333,6 @@ class ExoAudioPlayer
                 State.STALLED -> return "STATE_STALLED"
                 State.COMPLETED -> return "STATE_COMPLETED"
             }
-
             return "** unknown state **"
         }
 
@@ -483,5 +346,4 @@ class ExoAudioPlayer
             return "** unknown state **"
         }
     }
-
 }

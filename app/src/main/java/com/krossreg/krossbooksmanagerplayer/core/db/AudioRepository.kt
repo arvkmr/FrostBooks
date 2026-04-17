@@ -42,9 +42,22 @@ class AudioRepository(
     {
         audioBookDao.insert(audioBookEntity)
     }
+
+    suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
+        return audioBookDao.getAllAudioBooksSync()
+    }
+
+    suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles? {
+        return audioBookDao.getAudioBookBySourceSync(source)
+    }
+
     suspend fun deleteAudioBook(audioBookEntity: AudioBookEntity)
     {
         audioBookDao.delete(audioBookEntity)
+    }
+
+    suspend fun updateBookFinishedStatus(audioBookId: Long, isFinished: Boolean) {
+        audioBookDao.updateFinishedStatus(audioBookId, isFinished)
     }
 
     suspend fun insertAudioFile(audioBookFileEntity: AudioBookFileEntity)
@@ -60,6 +73,13 @@ class AudioRepository(
     suspend fun getAudioFilesFor(bookId: String): List<AudioBookFileEntity>
     {
         return audioFileDao.getAudioFilesSync(bookId)
+    }
+
+    suspend fun deleteAllData() {
+        audioBookDao.deleteAllBooks()
+        audioFileDao.deleteAllFiles()
+        bookmarkDao.deleteAllBookmarks()
+        collectionDao.deleteAllCollections()
     }
 
     // Bookmark operations

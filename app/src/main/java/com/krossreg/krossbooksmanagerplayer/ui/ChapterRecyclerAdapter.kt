@@ -8,14 +8,21 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
+import com.krossreg.krossbooksmanagerplayer.core.AudioFile
 
 class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHolder>() {
-    //dummy data
-    private val chapters = arrayOf(1,2,3,4,5,6,7)
-    private val perCompleted = arrayOf(80,23,45,45,89,45,34)
-    private val timeleft = arrayOf(80,23,45,45,89,45,34) //in mins
-    private val chapprogress = arrayOf(80,23,45,45,89,45,34)
+    
+    private var chapters: List<AudioFile> = emptyList()
+    private var onItemClick: ((AudioFile) -> Unit)? = null
 
+    fun setChapters(newChapters: List<AudioFile>) {
+        this.chapters = newChapters
+        notifyDataSetChanged()
+    }
+
+    fun setOnItemClick(listener: (AudioFile) -> Unit) {
+        onItemClick = listener
+    }
 
     override fun onCreateViewHolder(
         parent: ViewGroup,
@@ -26,14 +33,28 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
     }
 
     override fun onBindViewHolder(holder: ChapterRecyclerAdapter.ViewHolder, position: Int) {
-           holder.chapterNo.text = chapters[position].toString()
-           holder.percCompleted.text = perCompleted[position].toString()
-           holder.timeLeft.text = timeleft[position].toString()
-           holder.chapProgress.progress =chapprogress[position]
+        val chapter = chapters[position]
+        holder.chapterNo.text = "Chapter ${chapter.index + 1}"
+        
+        val percent = if (chapter.durationinSecs > 0) {
+            (chapter.elapsedSeconds / chapter.durationinSecs * 100).toInt()
+        } else 0
+        
+        holder.percCompleted.text = "$percent%"
+        
+        val remaining = (chapter.durationinSecs - chapter.elapsedSeconds).toInt() / 60
+        holder.timeLeft.text = "$remaining mins left"
+        
+        holder.chapProgress.max = chapter.durationinSecs.toInt()
+        holder.chapProgress.progress = chapter.elapsedSeconds.toInt()
+
+        holder.itemView.setOnClickListener {
+            onItemClick?.invoke(chapter)
+        }
     }
 
     override fun getItemCount(): Int {
-        return chapters.size;
+        return chapters.size
     }
 
     class ViewHolder(itemView: View):RecyclerView.ViewHolder(itemView){

@@ -9,16 +9,36 @@ import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
-import androidx.navigation.findNavController
+import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.LibraryBuilderSAF
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import com.krossreg.krossbooksmanagerplayer.core.AudioBook
+import com.krossreg.krossbooksmanagerplayer.core.AudioFile
+import kotlinx.coroutines.launch
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookEntity
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookFileEntity
+
+
+import com.krossreg.krossbooksmanagerplayer.core.PlayListener
+import com.krossreg.krossbooksmanagerplayer.core.State
+import com.krossreg.krossbooksmanagerplayer.core.StateListener
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
+import android.provider.MediaStore
+import android.view.View
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.TextView
+import java.io.File
 
 
 class MainActivity : AppCompatActivity() {
@@ -26,15 +46,106 @@ class MainActivity : AppCompatActivity() {
     lateinit var database: AudioDatabase
         private set
 
+    private var playerListener: PlayListener? = null
+    private var stateListener: StateListener? = null
+
+    // Miniplayer views
+    private lateinit var miniPlayerContainer: View
+    private lateinit var miniPlayerRoot: View
+    private lateinit var miniPlayerImg: ImageView
+    private lateinit var miniPlayerTitle: TextView
+    private lateinit var miniPlayerAuthor: TextView
+    private lateinit var miniPlayBtn: ImageButton
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        database = AudioDatabase.getDatabase(this)
+        val repository = AudioRepository(
+            database.getAudioBookDao(),
+            database.getAudioFileDao(),
+            database.getBookmarkDao(),
+            database.getCollectionDao()
+        )
+
+        // Clean up duplicates and rescan on startup
+        kotlinx.coroutines.MainScope().launch {
+            val sharedPref = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val isFirstRunAfterFix = sharedPref.getBoolean("nuke_db_fix_v2", true)
+            if (isFirstRunAfterFix) {
+                repository.deleteAllData()
+                sharedPref.edit().putBoolean("nuke_db_fix_v2", false).apply()
+                // After nuke, we might want to trigger a rescan immediately if we have a baseUri
+                val baseUri = sharedPref.getString(getString(R.string.books_directory), "")
+                if (!baseUri.isNullOrEmpty()) {
+                    LibraryBuilderSAF(Uri.parse(baseUri), applicationContext, repository)
+                }
+            } else {
+                removeDuplicateBooks(repository)
+            }
+        }
+
+        PlayerInstance.initialize(
+            applicationContext,
+            database.getBookmarkDao(),
+            database.getAudioFileDao(),
+            database.getAudioBookDao()
+        )
+
+        // Check if there was a last playing book and resume it
+        val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val lastBookId = sharedPref.getLong("last_book_id", -1L)
+        if (lastBookId != -1L) {
+            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
+            kotlinx.coroutines.MainScope().launch {
+                val bookAndFiles = database.getAudioBookDao().getAudioBookSync(lastBookId)
+                if (bookAndFiles != null) {
+                    val book = AudioBook()
+                    book.audioBookId = bookAndFiles.book.audioBookId
+                    book.name = bookAndFiles.book.name
+                    book.author = bookAndFiles.book.author
+                    book.albumArtURL = bookAndFiles.book.imageURL
+                    book.narrator = bookAndFiles.book.narrator
+                    
+                    for (fileEntity in bookAndFiles.bookFiles) {
+                        book.audioFileList.add(AudioFile(
+                            fileEntity.id.toLong(),
+                            fileEntity.index ?: 0,
+                            fileEntity.path,
+                            fileEntity.name,
+                            fileEntity.durationInSecs,
+                            fileEntity.elapsedSeconds,
+                            fileEntity.audioBookId,
+                            fileEntity.size
+                        ))
+                    }
+                    
+                    val player = PlayerInstance.getInstance()
+                    player.activeBook = book
+                    
+                    // Resume at last file and position
+                    val lastFileIndex = bookAndFiles.book.currentIndex
+                    if (lastFileIndex >= 0 && lastFileIndex < book.audioFileList.size) {
+                        val lastFile = book.audioFileList[lastFileIndex]
+                        player.resume(lastFile, lastFile.elapsedSeconds)
+                        player.pause() // Don't start playing automatically
+                    } else if (book.audioFileList.isNotEmpty()) {
+                        player.resume(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
+                        player.pause()
+                    }
+                }
+            }
+        }
+
         setContentView(R.layout.activity_main)
 
-        PlayerInstance.initialize(applicationContext)
+        setupGlobalMiniPlayer()
 
         val navView: BottomNavigationView = findViewById(R.id.nav_view)
 
-        val navController = findNavController(R.id.nav_host_fragment)
+        val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+        val navController = navHostFragment.navController
+
         // Passing each menu ID as a set of Ids because each
         // menu should be considered as top level destinations.
         val appBarConfiguration = AppBarConfiguration(setOf(
@@ -43,8 +154,6 @@ class MainActivity : AppCompatActivity() {
       //  setupActionBarWithNavController(navController, appBarConfiguration)
         navView.setupWithNavController(navController)
         //to ask for user permission to access  storage on their phone
-
-        database = AudioDatabase.getDatabase(this)
 
 
 
@@ -80,6 +189,29 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    }
+
+    private suspend fun removeDuplicateBooks(repository: AudioRepository) {
+        val allBooks = repository.getAllAudioBooksSync()
+        val seenSources = mutableSetOf<String>()
+        val duplicates = mutableListOf<AudioBookAndFiles>()
+
+        for (bookAndFiles in allBooks) {
+            val source = bookAndFiles.book.source
+            if (seenSources.contains(source)) {
+                duplicates.add(bookAndFiles)
+            } else {
+                seenSources.add(source)
+            }
+        }
+
+        for (duplicate in duplicates) {
+            repository.deleteAudioBook(duplicate.book)
+            val files = repository.getAudioFilesFor(duplicate.book.audioBookId.toString())
+            for (file in files) {
+                repository.deleteAudioFile(file.path)
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -122,6 +254,125 @@ class MainActivity : AppCompatActivity() {
 
 
 
+
+    private fun setupGlobalMiniPlayer() {
+        miniPlayerContainer = findViewById(R.id.mini_player_container)
+        miniPlayerRoot = findViewById(R.id.mini_player_root)
+        miniPlayerImg = findViewById(R.id.miniplayerImg)
+        miniPlayerTitle = findViewById(R.id.mplayerTitle)
+        miniPlayerAuthor = findViewById(R.id.textView)
+        miniPlayBtn = findViewById(R.id.miniPlayBtn)
+
+        val player = PlayerInstance.getInstance()
+
+        miniPlayBtn.setOnClickListener {
+            if (player.isPlaying()) {
+                player.pause()
+            } else {
+                player.play()
+            }
+        }
+
+        miniPlayerRoot.setOnClickListener {
+            val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+            navHostFragment.navController.navigate(R.id.navigation_player)
+        }
+
+        playerListener = object : PlayListener {
+            override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {}
+            override fun onBookStarted(file: AudioFile, book: AudioBook) {
+                runOnUiThread { updateMiniPlayerUI(book, player.state) }
+            }
+        }
+
+        stateListener = StateListener { state ->
+            runOnUiThread { updateMiniPlayerUI(player.getCurrentBook(), state) }
+        }
+
+        player.addPlayListener(playerListener!!)
+        player.addStateListener(stateListener!!)
+
+        val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+        val navController = navHostFragment.navController
+
+        // Initial state
+        updateMiniPlayerVisibility(navController.currentDestination?.id)
+        updateMiniPlayerUI(player.getCurrentBook(), player.state)
+
+        navController.addOnDestinationChangedListener { _, destination, _ ->
+            updateMiniPlayerVisibility(destination.id)
+        }
+    }
+
+    private fun updateMiniPlayerVisibility(destinationId: Int?) {
+        val player = PlayerInstance.getInstance()
+        val isPlayerFragment = destinationId == R.id.navigation_player
+        val shouldShow = !isPlayerFragment && player.activeBook != null && 
+                (player.state == State.PLAYING || player.state == State.PAUSED)
+        
+        miniPlayerContainer.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        miniPlayerRoot.visibility = if (shouldShow) View.VISIBLE else View.GONE
+    }
+
+    private fun updateMiniPlayerUI(book: AudioBook?, state: State) {
+        val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+        updateMiniPlayerVisibility(navHostFragment.navController.currentDestination?.id)
+
+        if (book == null) {
+            return
+        }
+
+        miniPlayerTitle.text = book.name
+        miniPlayerAuthor.text = book.author
+        miniPlayBtn.setImageResource(
+            if (state == State.PLAYING) R.drawable.ic_btn_stop_m else R.drawable.ic_btn_play_m
+        )
+
+        loadCover(book.albumArtURL, miniPlayerImg)
+    }
+
+    private fun loadCover(url: String, imageView: ImageView) {
+        if (url.isEmpty()) {
+            imageView.setImageResource(R.drawable.book_default)
+            return
+        }
+
+        try {
+            val bitmap = if (url.startsWith("content://")) {
+                val uri = Uri.parse(url)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri))
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Images.Media.getBitmap(contentResolver, uri)
+                }
+            } else {
+                val filePath = if (url.startsWith("file://")) url.substring(7) else url
+                val file = File(filePath)
+                if (file.exists()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+                    } else {
+                        BitmapFactory.decodeFile(filePath)
+                    }
+                } else null
+            }
+
+            if (bitmap != null) {
+                imageView.setImageBitmap(bitmap)
+            } else {
+                imageView.setImageResource(R.drawable.book_default)
+            }
+        } catch (e: Exception) {
+            imageView.setImageResource(R.drawable.book_default)
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
+        stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
+    }
 
     private fun selectFolderForResult() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)

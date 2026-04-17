@@ -32,7 +32,7 @@
             android:text="Collection Name"
             android:textAppearance="@style/TextStyleH2"
             android:textColor="@color/colorNeutral100"
-            android:textSize="9sp"
+            android:textSize="12sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
             app:layout_constraintTop_toBottomOf="@+id/audioImg"
 
@@ -49,7 +49,7 @@
             android:layout_marginTop="0dp"
             android:text="5 books"
             android:textAppearance="@style/TextStyleH3"
-            android:textSize="8sp"
+            android:textSize="12sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
             app:layout_constraintTop_toBottomOf="@+id/audioTitle"
 
@@ -62,7 +62,7 @@
             android:layout_marginTop="2dp"
             android:text="5 books"
             android:textAppearance="@style/TextStyleH3"
-            android:textSize="7sp"
+            android:textSize="11sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
             app:layout_constraintTop_toBottomOf="@+id/audioAuthor"
 

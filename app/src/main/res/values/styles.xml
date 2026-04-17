@@ -1,37 +1,37 @@
 <resources>
-    <!-- Base application theme. -->
-    <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
-        <!-- Customize your theme here. -->
-        <item name="colorPrimary">@color/colorPrimary100</item>
-        <item name="colorPrimaryDark">@color/colorNeutral100</item>
-        <item name="colorAccent">@color/colorNeutral10</item>
-    </style>
-
-
-<style name="TextStyleH2" parent="@android:style/TextAppearance">
-    <item name="fontFamily">@font/hkgrotesk_semibold</item>
-    <item name="android:letterSpacing">0.02</item>
+    <!-- Base application theme. -->    <style name="AppTheme" parent="Theme.MaterialComponents.Light.NoActionBar">
+    <item name="colorPrimary">@color/colorPrimary100</item>
+    <item name="colorPrimaryDark">@color/colorNeutral100</item>
+    <item name="colorAccent">@color/colorNeutral10</item>
+    <!-- Set the default font for the whole app here -->
+    <item name="android:fontFamily">@font/hkgrotesk</item>
 </style>
 
-    <style name="TextStyleH1" parent="@android:style/TextAppearance">
-        <item name="fontFamily">@font/hkgrotesk_bold</item>
-        <item name="android:letterSpacing">0.02</item>
+    <!-- Base Style to avoid repetition -->
+    <style name="BaseTextStyle" parent="@android:style/TextAppearance">
+        <item name="android:fontFamily">@font/hkgrotesk</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:letterSpacing">0.01</item> <!-- Reduced slightly for better readability -->
+        <item name="android:textColor">@color/colorNeutral100</item> <!-- Ensure high contrast -->
     </style>
 
-    <style name="TextStyleH3" parent="@android:style/TextAppearance">
-        <item name="fontFamily">@font/hkgrotesk_medium</item>
-        <item name="android:letterSpacing">0.02</item>
+    <style name="TextStyleH1" parent="BaseTextStyle">
+        <item name="android:textSize">24sp</item>
     </style>
 
-    <style name="TextStyleH4" parent="@android:style/TextAppearance">
-        <item name="fontFamily">@font/hkgrotesk_regular</item>
-        <item name="android:letterSpacing">0.02</item>
+    <style name="TextStyleH2" parent="BaseTextStyle">
+        <item name="android:textSize">20sp</item>
     </style>
 
-    <style name="TextStyleLight" parent="@android:style/TextAppearance">
-        <item name="fontFamily">@font/hkgrotesk_light</item>
-        <item name="android:letterSpacing">0.02</item>
+    <style name="TextStyleH3" parent="BaseTextStyle">
+        <item name="android:textSize">18sp</item>
     </style>
 
+    <style name="TextStyleH4" parent="BaseTextStyle">
+        <item name="android:textSize">16sp</item>
+    </style>
 
-    </resources>
+    <style name="TextStyleLight" parent="BaseTextStyle">
+        <item name="android:textSize">14sp</item>
+    </style>
+</resources>

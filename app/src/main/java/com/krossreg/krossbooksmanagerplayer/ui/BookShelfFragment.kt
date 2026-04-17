@@ -63,6 +63,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Setup RecyclerView
             recyclerView?.layoutManager = LinearLayoutManager(context)
             adapter = AudioRecyclerAdapter()
+            adapter.setUseListLayout(true)
             recyclerView?.adapter = adapter
             adapter.addOnClickListener(this)
             adapter.addOnCollectionClickListener(this)

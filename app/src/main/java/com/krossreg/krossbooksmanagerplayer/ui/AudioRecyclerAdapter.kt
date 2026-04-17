@@ -32,6 +32,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     var audiobooks: MutableList<AudioBook> = ArrayList()
     var collections: MutableList<CollectionEntity> = ArrayList()
     private var viewType: ViewType = ViewType.MIXED
+    private var useListLayout: Boolean = false
 
     enum class ViewType {
         MIXED, BOOKS_ONLY, COLLECTIONS_ONLY
@@ -39,6 +40,10 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
 
     fun setViewType(viewType: ViewType) {
         this.viewType = viewType
+    }
+
+    fun setUseListLayout(useListLayout: Boolean) {
+        this.useListLayout = useListLayout
     }
 
     fun addOnClickListener(listener: OnItemClickListener?) {
@@ -52,6 +57,12 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     fun addAudioBook(book:AudioBook) {
         audiobooks.add(book)
         notifyItemInserted(audiobooks.indexOf(book))
+    }
+    
+    fun setAudioBooks(books: List<AudioBook>) {
+        this.audiobooks.clear()
+        this.audiobooks.addAll(books)
+        notifyDataSetChanged()
     }
     
     override fun getItemViewType(position: Int): Int {
@@ -69,9 +80,13 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     }
     
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-        val layoutId = when (viewType) {
-            VIEW_TYPE_COLLECTION -> R.layout.collection_item
-            else -> R.layout.audio_item
+        val layoutId = if (useListLayout) {
+            R.layout.bookshelf_item
+        } else {
+            when (viewType) {
+                VIEW_TYPE_COLLECTION -> R.layout.collection_item
+                else -> R.layout.audio_item
+            }
         }
         val view = LayoutInflater.from(parent.context).inflate(layoutId, parent, false)
         return ViewHolder(view, viewType)

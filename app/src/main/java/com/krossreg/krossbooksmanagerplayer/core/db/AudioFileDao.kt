@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 
 @Dao
 interface AudioFileDao {
@@ -24,5 +25,11 @@ interface AudioFileDao {
 
     @Query("select * from audiofiles where audioBookId= :id")
     suspend fun getAudioFilesSync(id:String): List<AudioBookFileEntity>
+
+    @Update
+    suspend fun update(audiobookEntityBook: AudioBookFileEntity)
+
+    @Query("DELETE FROM audiofiles")
+    suspend fun deleteAllFiles()
 
 }

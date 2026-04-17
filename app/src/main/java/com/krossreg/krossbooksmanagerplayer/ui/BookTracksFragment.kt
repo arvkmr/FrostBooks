@@ -7,20 +7,24 @@ import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.RecyclerView
+import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
+import com.krossreg.krossbooksmanagerplayer.core.AudioBookPlayer
 
 class BookTracksFragment : Fragment() {
 
-      //companion object is used to kinda have properties similar to the static object and can be used
-      // to perform preprocessing befor creating a instance
+    private lateinit var player: AudioBookPlayer
+    private var adapter: ChapterRecyclerAdapter? = null
+
     companion object{
           fun newInstance() = BookTracksFragment()
     }
 
-    private var layoutManager: RecyclerView.LayoutManager? = null
-    private var adapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHolder>? = null
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        player = PlayerInstance.getInstance()
+    }
 
-   //create the view /UI of the fragment using the structuring done in the .xml file
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
@@ -32,9 +36,25 @@ class BookTracksFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val chapRecyclerView = view.findViewById<RecyclerView>(R.id.chaprecycler_view)
+        adapter = ChapterRecyclerAdapter()
         chapRecyclerView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.VERTICAL, false)
-            adapter = ChapterRecyclerAdapter()
+            adapter = this@BookTracksFragment.adapter
+        }
+
+        val currentBook = player.getCurrentBook()
+        if (currentBook != null) {
+            adapter?.setChapters(currentBook.audioFileList)
+        }
+
+        adapter?.setOnItemClick { chapter ->
+            val book = player.getCurrentBook()
+            if (book != null) {
+                val index = book.audioFileList.indexOf(chapter)
+                if (index != -1) {
+                    player.playTrack(index)
+                }
+            }
         }
     }
 }

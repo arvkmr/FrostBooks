@@ -21,25 +21,21 @@
             android:layout_height="100dp"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-
             app:srcCompat="@drawable/book_default" />
 
         <TextView
             android:id="@+id/audioTitle"
-            android:layout_width="wrap_content"
+            android:layout_width="100dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="Pride and Prejudice"
             android:textAppearance="@style/TextStyleH2"
             android:textColor="@color/colorNeutral100"
-            android:textSize="9sp"
+            android:textSize="12sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
             app:layout_constraintTop_toBottomOf="@+id/audioImg"
-
-
-
-
-
+            android:maxLines="2"
+            android:ellipsize="end"
             />
 
         <TextView
@@ -49,10 +45,11 @@
             android:layout_marginTop="0dp"
             android:text="Jane Austen"
             android:textAppearance="@style/TextStyleH3"
-            android:textSize="8sp"
+            android:textSize="10sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
             app:layout_constraintTop_toBottomOf="@+id/audioTitle"
-
+            android:maxLines="1"
+            android:ellipsize="end"
             />
 
     </androidx.constraintlayout.widget.ConstraintLayout>

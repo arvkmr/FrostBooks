@@ -11,6 +11,7 @@ import com.krossreg.krossbooksmanagerplayer.core.AudioBookPlayer
 import com.krossreg.krossbooksmanagerplayer.core.PlayerService
 import com.krossreg.krossbooksmanagerplayer.core.State
 import com.krossreg.krossbooksmanagerplayer.core.StateListener
+import com.krossreg.krossbooksmanagerplayer.core.db.BookmarkDao
 
 @SuppressLint("StaticFieldLeak")
 object PlayerInstance {
@@ -35,13 +36,18 @@ object PlayerInstance {
         return audioBookPlayer!!;
     }
 
-    fun initialize(context: Context) {
+    fun initialize(
+        context: Context,
+        bookmarkDao: com.krossreg.krossbooksmanagerplayer.core.db.BookmarkDao? = null,
+        audioFileDao: com.krossreg.krossbooksmanagerplayer.core.db.AudioFileDao? = null,
+        audiobookDao: com.krossreg.krossbooksmanagerplayer.core.db.AudiobookDao? = null
+    ) {
         if (audioBookPlayer != null) {
             return
         }
 
         mContext = context.applicationContext
-        audioBookPlayer = AudioBookPlayer(mContext!!)
+        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao)
         audioBookPlayer!!.addStateListener { state ->
             if (state === State.PAUSED && mPlayerService != null) {
                 mPlayerService!!.stopForeground(false)

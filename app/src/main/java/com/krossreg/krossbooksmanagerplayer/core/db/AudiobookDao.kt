@@ -12,9 +12,30 @@ interface AudiobookDao {
       @Delete
       suspend fun delete(audioBookEntity: AudioBookEntity)
 
+      @Update
+      suspend fun update(audioBookEntity: AudioBookEntity)
+
+      @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
+      suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
+
+      @Query("select * from audiobooks where audioBookId = :audioBookId")
+      @Transaction
+      suspend fun getAudioBookSync(audioBookId: Long): AudioBookAndFiles?
+
       @Query("select * from audiobooks")
       @Transaction
       fun getAudioBooks():LiveData<List<AudioBookAndFiles>>
+
+      @Query("select * from audiobooks")
+      @Transaction
+      suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles>
+
+      @Query("select * from audiobooks where source = :source")
+      @Transaction
+      suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles?
+
+      @Query("DELETE FROM audiobooks")
+      suspend fun deleteAllBooks()
 
       @Query("select * from audiobooks where collectionId = :collectionId")
       @Transaction

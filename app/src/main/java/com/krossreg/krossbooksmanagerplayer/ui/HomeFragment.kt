@@ -1,35 +1,50 @@
 package com.krossreg.krossbooksmanagerplayer.ui
 
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.util.Log
+import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.Observer
+import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.RecyclerView
-import com.google.gson.Gson
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.AudioFile
-import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
+import com.krossreg.krossbooksmanagerplayer.core.PlayListener
+import com.krossreg.krossbooksmanagerplayer.core.State
+import com.krossreg.krossbooksmanagerplayer.core.StateListener
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
-import java.util.*
-
+import java.io.File
+import java.util.Locale
 
 class HomeFragment : Fragment() {
 
-    companion object {
-        fun newInstance() : HomeFragment{
-            return HomeFragment()
-        }
-    }
-
+    private lateinit var viewModel: HomeViewModel
     private var adapterRecent: AudioRecyclerAdapter? = null
     private var adapterFavs: AudioRecyclerAdapter? = null
     private var adapterFinished: AudioRecyclerAdapter? = null
+
+    private var playerListener: PlayListener? = null
+    private var stateListener: StateListener? = null
+
+    // Currently playing views
+    private lateinit var currentlyListeningContainer: View
+    private lateinit var currentImg: ImageView
+    private lateinit var currTitle: TextView
+    private lateinit var currAuthor: TextView
+    private lateinit var narrVal: TextView
+    private lateinit var lenVal: TextView
+
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -40,100 +55,185 @@ class HomeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        fetchAudioBooks()
+        
+        val database = AudioDatabase.getDatabase(requireContext())
+        val repository = AudioRepository(
+            database.getAudioBookDao(),
+            database.getAudioFileDao(),
+            database.getBookmarkDao(),
+            database.getCollectionDao()
+        )
+        viewModel = ViewModelProvider(this, HomeViewModelFactory(repository))[HomeViewModel::class.java]
 
         val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
-        val recyclerView2 = view.findViewById<RecyclerView>(R.id.recycler_view2)
-        val recyclerView3 = view.findViewById<RecyclerView>(R.id.recycler_view3)
+        val favoritesView = view.findViewById<RecyclerView>(R.id.recycler_fav)
+        val finishedView = view.findViewById<RecyclerView>(R.id.recycler_view3)
+
+        currentImg = view.findViewById(R.id.currentImg)
+        currTitle = view.findViewById(R.id.currTitle)
+        currAuthor = view.findViewById(R.id.currAuthor)
+        narrVal = view.findViewById(R.id.narrVal)
+        lenVal = view.findViewById(R.id.lenVal)
 
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(book: AudioBook) {
                 PlayerInstance.getInstance().play(book)
-
+                findNavController().navigate(R.id.navigation_player)
             }
         }
-        //viewModel = ViewModelProvider(this)[HomeViewModel::class.java]
+
         recentlyAddedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterRecent = AudioRecyclerAdapter()
             adapterRecent!!.addOnClickListener(listener)
             adapter = adapterRecent
-
         }
-        recyclerView2.apply{
+
+        favoritesView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterFavs = AudioRecyclerAdapter()
             adapterFavs!!.addOnClickListener(listener)
             adapter = adapterFavs
         }
 
-        recyclerView3.apply{
+        finishedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterFinished = AudioRecyclerAdapter()
             adapterFinished!!.addOnClickListener(listener)
             adapter = adapterFinished
         }
+
+        currentlyListeningContainer = view.findViewById(R.id.cc)
+        currentImg = view.findViewById(R.id.currentImg)
+
+        viewModel.recentlyAdded.observe(viewLifecycleOwner) { books ->
+            adapterRecent?.setAudioBooks(books)
+        }
+
+        viewModel.favorites.observe(viewLifecycleOwner) { books ->
+            adapterFavs?.setAudioBooks(books)
+        }
+
+        viewModel.finished.observe(viewLifecycleOwner) { books ->
+            adapterFinished?.setAudioBooks(books)
+        }
     }
 
-
-    private fun fetchAudioBooks() {
-
-        val database by lazy { AudioDatabase.getDatabase(requireContext()) }
-        val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao() ) }
-        var audioBooks: List<AudioBookAndFiles>
-
-        val allAudioBooks:MutableList<AudioBook> = mutableListOf()
-        repository.books.observe(viewLifecycleOwner, Observer {
-            audioBooks = repository.books.value!!
-
-            for(a_book in audioBooks)
-            {
-                val audBook = AudioBook()
-                audBook.audioBookId = a_book.book.audioBookId
-                audBook.author = a_book.book.author
-                audBook.genre = a_book.book.genre
-                audBook.albumArt = a_book.book.image
-                audBook.albumArtURL = a_book.book.imageURL
-                audBook.narrator = a_book.book.narrator
-                audBook.year = a_book.book.year
-                audBook.source = a_book.book.source
-                audBook.narrator = a_book.book.narrator
-                audBook.isLiked = a_book.book.isLiked
-                audBook.addedOn = a_book.book.addedOn
-                audBook.isFinished = a_book.book.isFinished
-                audBook.size = 0
-                //adding the necessary audiofiles
-                for(a_file in a_book.bookFiles)
-                {
-                    val audioFile = AudioFile(a_file.id.toLong(),
-                        a_file.index!!,a_file.path,a_file.name,a_file.durationInSecs,a_file.elapsedSeconds, a_file.audioBookId, a_file.size)
-                    audBook.audioFileList.add(audioFile)
-                    audBook.size = audBook.size + a_file.size
-                }
-                allAudioBooks.add(audBook)
-
-            }
-
-            val gson = Gson()
-            val json= gson.toJson(allAudioBooks)
-            Log.e("Files in db are", json)
-
-            while (allAudioBooks.isNotEmpty()) {
-                val book = allAudioBooks.removeAt(0)
-                if(book.isLiked){
-                    adapterRecent?.addAudioBook(book)
-                }
-                if (book.isFinished) {
-                    adapterFinished?.addAudioBook(book)
-                }
-                // 1 month old is not new
-                if(book.addedOn + 2592000000 > System.currentTimeMillis()){
-                    adapterRecent?.addAudioBook(book)
-                }
-
-            }
-
-        })
+    override fun onResume() {
+        super.onResume()
+        val player = PlayerInstance.getInstance()
+        updateUI(player.getCurrentBook(), player.state)
     }
 
+    private fun setupListeners() {
+        val player = PlayerInstance.getInstance()
+
+        playerListener = object : PlayListener {
+            override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {}
+
+            override fun onBookStarted(file: AudioFile, book: AudioBook) {
+                activity?.runOnUiThread {
+                    updateUI(book, player.state)
+                }
+            }
+        }
+
+        stateListener = StateListener { state ->
+            activity?.runOnUiThread {
+                updateUI(player.getCurrentBook(), state)
+            }
+        }
+
+        player.addPlayListener(playerListener!!)
+        player.addStateListener(stateListener!!)
+    }
+
+    private fun updateUI(book: AudioBook?, state: State) {
+        if (book == null) {
+            currentlyListeningContainer.visibility = View.GONE
+            return
+        }
+
+        currentlyListeningContainer.visibility = View.VISIBLE
+        // Update Currently Playing section
+        currTitle.text = book.name
+        currAuthor.text = book.author
+        narrVal.text = book.narrator
+        lenVal.text = formatDuration(book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat())
+
+        loadCover(book.albumArtURL, currentImg)
+    }
+
+    private fun loadCover(url: String, imageView: ImageView) {
+        if (url.isEmpty()) {
+            imageView.setImageResource(R.drawable.book_default)
+            return
+        }
+
+        try {
+            val bitmap = if (url.startsWith("content://")) {
+                val uri = Uri.parse(url)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(requireContext().contentResolver, uri))
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
+                }
+            } else {
+                val filePath = if (url.startsWith("file://")) url.substring(7) else url
+                val file = File(filePath)
+                if (file.exists()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+                    } else {
+                        BitmapFactory.decodeFile(filePath)
+                    }
+                } else null
+            }
+
+            if (bitmap != null) {
+                imageView.setImageBitmap(bitmap)
+            } else {
+                imageView.setImageResource(R.drawable.book_default)
+            }
+        } catch (e: Exception) {
+            imageView.setImageResource(R.drawable.book_default)
+        }
+    }
+
+    private fun formatDuration(seconds: Float): String {
+        val totalSeconds = seconds.toInt()
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        return if (hours > 0) "${hours}hr ${minutes}min" else "${minutes}min"
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        val digitGroups = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt()
+        return String.format(Locale.US, "%.1f %s", bytes / Math.pow(1024.0, digitGroups.toDouble()), units[digitGroups])
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
+        stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
+    }
+
+    class HomeViewModelFactory(private val repository: AudioRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+            if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
+                return HomeViewModel(repository) as T
+            }
+            throw IllegalArgumentException("Unknown ViewModel class")
+        }
+    }
+
+    companion object {
+        fun newInstance() : HomeFragment{
+            return HomeFragment()
+        }
+    }
 }

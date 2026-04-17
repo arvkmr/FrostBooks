@@ -1,0 +1,65 @@
+package com.krossreg.krossbooksmanagerplayer.ui
+
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.map
+import com.krossreg.krossbooksmanagerplayer.core.AudioBook
+import com.krossreg.krossbooksmanagerplayer.core.AudioFile
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
+import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+
+class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
+
+    val allBooks: LiveData<List<AudioBook>> = repository.books.map { list ->
+        list.map { transform(it) }
+    }
+
+    val favorites: LiveData<List<AudioBook>> = allBooks.map { list ->
+        list.filter { it.isLiked }
+    }
+
+    val finished: LiveData<List<AudioBook>> = allBooks.map { list ->
+        list.filter { it.isFinished }
+    }
+
+    val recentlyAdded: LiveData<List<AudioBook>> = allBooks.map { list ->
+        // Last 30 days
+        val oneMonthAgo = System.currentTimeMillis() - 2592000000L
+        list.filter { it.addedOn > oneMonthAgo }.sortedByDescending { it.addedOn }
+    }
+
+    private fun transform(entity: AudioBookAndFiles): AudioBook {
+        val book = AudioBook()
+        book.audioBookId = entity.book.audioBookId
+        book.name = entity.book.name
+        book.author = entity.book.author
+        book.genre = entity.book.genre
+        book.albumArt = entity.book.image
+        book.albumArtURL = entity.book.imageURL
+        book.narrator = entity.book.narrator
+        book.year = entity.book.year
+        book.source = entity.book.source
+        book.isLiked = entity.book.isLiked
+        book.addedOn = entity.book.addedOn
+        book.isFinished = entity.book.isFinished
+        
+        var totalSize = 0L
+        for (fileEntity in entity.bookFiles) {
+            val audioFile = AudioFile(
+                fileEntity.id.toLong(),
+                fileEntity.index ?: 0,
+                fileEntity.path,
+                fileEntity.name,
+                fileEntity.durationInSecs,
+                fileEntity.elapsedSeconds,
+                fileEntity.audioBookId,
+                fileEntity.size
+            )
+            book.audioFileList.add(audioFile)
+            totalSize += fileEntity.size
+        }
+        book.size = totalSize
+        return book
+    }
+}

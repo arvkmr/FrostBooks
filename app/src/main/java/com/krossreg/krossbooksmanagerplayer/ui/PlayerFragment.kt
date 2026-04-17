@@ -1,12 +1,14 @@
 package com.krossreg.krossbooksmanagerplayer.ui
 
 import android.app.AlertDialog
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.LayoutInflater
+import java.io.File
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -17,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
@@ -78,7 +81,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val leftRotate = view.findViewById<ImageButton>(R.id.leftRotate)
         val rightRotate = view.findViewById<ImageButton>(R.id.rightRotate)
         val bookmarkBtn = view.findViewById<ImageButton>(R.id.bookmark)
-        
+        val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
+        val sleepBtn = view.findViewById<ImageButton>(R.id.sleepTimerButton)
+        val castBtn = view.findViewById<ImageButton>(R.id.imageButton6)
+        val downBtn = view.findViewById<ImageButton>(R.id.imageButton2)
+
         val database = AudioDatabase.getDatabase(requireContext())
         val repository = AudioRepository(
             database.getAudioBookDao(),
@@ -109,26 +116,223 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
         
         backBtn.setOnClickListener {
-            player.seekCurrentBookBy(-15f)
+            player.previous()
         }
         
         forwardBtn.setOnClickListener {
-            player.seekCurrentBookBy(15f)
-        }
-        
-        // Skip button (leftRotate) is used for skipping
-        leftRotate.setOnClickListener {
             player.skip()
         }
         
+        leftRotate.setOnClickListener {
+            player.seekCurrentBookBy(-30f)
+        }
+        
         rightRotate.setOnClickListener {
-            // Previous track functionality
-            player.previous()
+            player.seekCurrentBookBy(30f)
+        }
+
+        val dotsBtn = view.findViewById<ImageButton>(R.id.dots)
+        dotsBtn.setOnClickListener {
+            showExtraOptions()
         }
         
         bookmarkBtn.setOnClickListener {
             showBookmarkOptions()
         }
+
+        speedBtn.setOnClickListener {
+            showSpeedDialog()
+        }
+
+        sleepBtn.setOnClickListener {
+            showSleepTimerDialog()
+        }
+
+        castBtn.setOnClickListener {
+            Toast.makeText(context, "Chromecast support coming soon", Toast.LENGTH_SHORT).show()
+        }
+
+        downBtn.setOnClickListener {
+            requireActivity().onBackPressedDispatcher.onBackPressed()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Refresh UI state on resume
+        updateUI(player.getCurrentBook(), player.state)
+        val currentFile = player.getCurrentFile()
+        if (currentFile != null) {
+            onProgressUpdate(currentFile, player.getCurrentBook()!!, player.currentPlaybackTime, player.currentPlayDuration)
+        }
+    }
+
+    private fun updateUI(book: AudioBook?, state: State) {
+        if (book == null) return
+        
+        bookTitle.text = book.name
+        author.text = book.author
+        
+        // Update play/pause button based on state
+        stopBtn.setImageResource(
+            if (state == State.PLAYING) R.drawable.ic_btn_stop else R.drawable.ic_btn_play
+        )
+
+        loadCover(book.albumArtURL)
+    }
+
+    private fun loadCover(albumArtURL: String) {
+        if (albumArtURL.isEmpty()) {
+            coverImg.setImageResource(R.drawable.book_default)
+            return
+        }
+
+        try {
+            val uri = Uri.parse(albumArtURL)
+            if (albumArtURL.startsWith("content://") || albumArtURL.startsWith("file://")) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val source = ImageDecoder.createSource(requireContext().contentResolver, uri)
+                    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                        decoder.setTargetSize(800, 800) // Scale to a reasonable size
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                    coverImg.setImageBitmap(bitmap)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val bitmap = MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
+                    coverImg.setImageBitmap(bitmap)
+                }
+            } else {
+                val imgFile = File(albumArtURL)
+                if (imgFile.exists()) {
+                    val options = BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    BitmapFactory.decodeFile(albumArtURL, options)
+                    
+                    options.inSampleSize = calculateInSampleSize(options, 800, 800)
+                    options.inJustDecodeBounds = false
+                    
+                    val bitmap = BitmapFactory.decodeFile(albumArtURL, options)
+                    coverImg.setImageBitmap(bitmap)
+                } else {
+                    coverImg.setImageResource(R.drawable.book_default)
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            coverImg.setImageResource(R.drawable.book_default)
+        }
+    }
+
+    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+        val (height: Int, width: Int) = options.outHeight to options.outWidth
+        var inSampleSize = 1
+
+        if (height > reqHeight || width > reqWidth) {
+            val halfHeight: Int = height / 2
+            val halfWidth: Int = width / 2
+            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
+    }
+
+    private fun showSpeedDialog() {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
+        val slider = dialogView.findViewById<com.google.android.material.slider.Slider>(R.id.slider)
+        val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
+
+        val currentSpeed = player.getPlaybackSpeed()
+        slider.valueFrom = 0.5f
+        slider.valueTo = 3.0f
+        slider.stepSize = 0.05f
+        slider.value = currentSpeed.coerceIn(0.5f, 3.0f)
+        valueText.text = String.format("%.2fx", slider.value)
+
+        slider.addOnChangeListener { _, value, _ ->
+            valueText.text = String.format("%.2fx", value)
+        }
+
+        AlertDialog.Builder(context)
+            .setTitle("Playback Speed")
+            .setView(dialogView)
+            .setPositiveButton("Set") { _, _ ->
+                player.setPlaybackSpeed(slider.value)
+                Toast.makeText(context, "Speed set to ${String.format("%.2fx", slider.value)}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSleepTimerDialog() {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
+        val slider = dialogView.findViewById<com.google.android.material.slider.Slider>(R.id.slider)
+        val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
+
+        slider.valueFrom = 0f
+        slider.valueTo = 120f
+        slider.stepSize = 1f
+        slider.value = 30f
+        valueText.text = "30 min"
+
+        slider.addOnChangeListener { _, value, _ ->
+            if (value == 0f) {
+                valueText.text = "Off"
+            } else if (value == 120f) {
+                valueText.text = "End of Chapter"
+            } else {
+                valueText.text = "${value.toInt()} min"
+            }
+        }
+
+        AlertDialog.Builder(context)
+            .setTitle("Sleep Timer")
+            .setView(dialogView)
+            .setPositiveButton("Set") { _, _ ->
+                val value = slider.value
+                when (value) {
+                    0f -> {
+                        player.cancelSleepTimer()
+                        Toast.makeText(context, "Sleep timer cancelled", Toast.LENGTH_SHORT).show()
+                    }
+                    120f -> {
+                        player.setSleepTimerEndOfChapter()
+                        Toast.makeText(context, "Sleep timer set for end of chapter", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        player.setSleepTimer(value.toInt())
+                        Toast.makeText(context, "Sleep timer set for ${value.toInt()} minutes", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showExtraOptions() {
+        val options = arrayOf("View Chapters", "View All Bookmarks", "Mark as Finished", "Go to Library", "Cancel")
+        
+        AlertDialog.Builder(context)
+            .setTitle("Options")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        findNavController().navigate(R.id.navigation_tracks)
+                    }
+                    1 -> findNavController().navigate(R.id.navigation_bookmark)
+                    2 -> {
+                        val book = player.getCurrentBook()
+                        if (book != null) {
+                            viewModel.markBookAsFinished(book.audioBookId, true)
+                            Toast.makeText(context, "Book marked as finished", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    3 -> findNavController().navigate(R.id.navigation_bookshelf)
+                }
+            }
+            .show()
     }
 
     override fun onDestroyView() {
@@ -265,41 +469,29 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         elapsedTime: Float,
         duration: Float
     ) {
+        if (!isAdded) return
+        
         progressBar.progress = elapsedTime.toInt()
         progressBar.max = duration.toInt()
         
-        // Update time display
+        // Elapsed time is elapsedTime
         trackStart.text = formatTime(elapsedTime)
-        trackEnd.text = formatTime(duration)
+        
+        // Remaining time is duration - elapsedTime
+        val remainingTime = duration - elapsedTime
+        trackEnd.text = "-" + formatTime(remainingTime)
     }
 
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
-        bookTitle.text = book.name
-        author.text = book.author
-        
-        if (book.albumArtURL.isNotEmpty()) {
-            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ImageDecoder.decodeBitmap(
-                    ImageDecoder.createSource(
-                        requireContext().contentResolver,
-                        Uri.parse(book.albumArtURL)
-                    )
-                )
-            } else {
-                MediaStore.Images.Media.getBitmap(
-                    requireContext().contentResolver,
-                    Uri.parse(book.albumArtURL)
-                )
-            }
-            coverImg.setImageBitmap(bitmap)
+        activity?.runOnUiThread {
+            updateUI(book, player.state)
         }
     }
 
     override fun onStateChanged(state: State) {
-        // Update play/pause button based on state
-        stopBtn.setImageResource(
-            if (state == State.PLAYING) R.drawable.ic_btn_stop else R.drawable.ic_btn_play
-        )
+        activity?.runOnUiThread {
+            updateUI(player.getCurrentBook(), state)
+        }
     }
 
     private fun formatTime(seconds: Float): String {

@@ -82,6 +82,9 @@ internal class MediaNotificationManager
     }
 
     init {
+        if (mNotificationStyle == null) {
+            mNotificationStyle = NotificationStyle()
+        }
         val pkg = mPlayerService.packageName
         val flags = PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
         
@@ -109,7 +112,12 @@ internal class MediaNotificationManager
         filter.addAction(ACTION_CANCEL)
         filter.addAction(ACTION_LIKE)
         filter.addAction(ACTION_DISLIKE)
-        mPlayerService.registerReceiver(this, filter)
+        
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mPlayerService.registerReceiver(this, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            mPlayerService.registerReceiver(this, filter)
+        }
 
         mForeground = true
         if (Build.VERSION.SDK_INT >= 26) {
@@ -667,12 +675,12 @@ internal class MediaNotificationManager
 
         private const val CHANNEL_ID = "media_playback_channel"
 
-        const val ACTION_PAUSE = "com.adaptr.android.playersdk.pause"
-        const val ACTION_PLAY = "com.adaptr.android.playersdk.play"
-        const val ACTION_NEXT = "com.adaptr.android.playersdk.next"
-        const val ACTION_CANCEL = "com.adaptr.android.playersdk.cancel"
-        const val ACTION_LIKE = "com.adaptr.android.playersdk.like"
-        const val ACTION_DISLIKE = "com.adaptr.android.playersdk.dislike"
+        const val ACTION_PAUSE = "com.krossreg.krossbooksmanagerplayer.pause"
+        const val ACTION_PLAY = "com.krossreg.krossbooksmanagerplayer.play"
+        const val ACTION_NEXT = "com.krossreg.krossbooksmanagerplayer.next"
+        const val ACTION_CANCEL = "com.krossreg.krossbooksmanagerplayer.cancel"
+        const val ACTION_LIKE = "com.krossreg.krossbooksmanagerplayer.like"
+        const val ACTION_DISLIKE = "com.krossreg.krossbooksmanagerplayer.dislike"
 
         private const val NOTIFICATION_ID = 53376
         private const val REQUEST_CODE = 808
