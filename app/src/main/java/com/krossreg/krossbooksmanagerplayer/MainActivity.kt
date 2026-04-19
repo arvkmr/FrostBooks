@@ -70,19 +70,9 @@ class MainActivity : AppCompatActivity() {
 
         // Clean up duplicates and rescan on startup
         kotlinx.coroutines.MainScope().launch {
-            val sharedPref = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val isFirstRunAfterFix = sharedPref.getBoolean("nuke_db_fix_v2", true)
-            if (isFirstRunAfterFix) {
-                repository.deleteAllData()
-                sharedPref.edit().putBoolean("nuke_db_fix_v2", false).apply()
-                // After nuke, we might want to trigger a rescan immediately if we have a baseUri
-                val baseUri = sharedPref.getString(getString(R.string.books_directory), "")
-                if (!baseUri.isNullOrEmpty()) {
-                    LibraryBuilderSAF(Uri.parse(baseUri), applicationContext, repository)
-                }
-            } else {
+
                 removeDuplicateBooks(repository)
-            }
+
         }
 
         PlayerInstance.initialize(

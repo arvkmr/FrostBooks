@@ -29,6 +29,14 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         list.filter { it.addedOn > oneMonthAgo }.sortedByDescending { it.addedOn }
     }
 
+    val lastPlayed: LiveData<AudioBook?> = allBooks.map { list ->
+        list.filter { !it.isFinished }
+            .flatMap { it.audioFileList }
+            .filter { it.elapsedSeconds > 0 }
+            .maxByOrNull { it.id } // This is a rough proxy, ideally we'd have a 'lastPlayed' timestamp
+            ?.let { file -> list.find { it.audioBookId == file.audioBookId } }
+    }
+
     private fun transform(entity: AudioBookAndFiles): AudioBook {
         val book = AudioBook()
         book.audioBookId = entity.book.audioBookId

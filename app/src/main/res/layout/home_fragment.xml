@@ -10,7 +10,6 @@
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/cc"
-        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
         <ImageButton
@@ -121,7 +120,7 @@
             app:layout_constraintStart_toStartOf="@+id/currTitle"
             app:layout_constraintTop_toBottomOf="@+id/narr"
             android:layout_marginTop="0dp"
-            android:text="@string/length"
+            android:text="Remaining"
             android:textSize="13sp"
             android:textAppearance="@style/TextStyleH4"
             />
@@ -130,7 +129,7 @@
             android:id="@+id/lenVal"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            app:layout_constraintStart_toStartOf="@+id/narrVal"
+            app:layout_constraintStart_toEndOf="@+id/length"
             app:layout_constraintTop_toBottomOf="@+id/narrVal"
 
             android:textSize="13sp"
@@ -177,7 +176,6 @@
                 android:id="@+id/recent"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-
                 app:layout_constraintTop_toTopOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 android:text="@string/recently_added"
@@ -187,6 +185,17 @@
                 android:textColor="@color/colorNeutral100"
                 />
 
+            <TextView
+                android:id="@+id/recent_nothing"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintTop_toBottomOf="@+id/recent"
+                app:layout_constraintStart_toStartOf="@+id/recent"
+                android:text="Nothing yet"
+                android:textSize="14sp"
+                android:textAppearance="@style/TextStyleH4"
+                android:visibility="gone"
+                />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recently_added_view"
@@ -212,6 +221,18 @@
                 android:textColor="@color/colorNeutral100"
                 />
 
+            <TextView
+                android:id="@+id/fav_nothing"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintTop_toBottomOf="@+id/favourites"
+                app:layout_constraintStart_toStartOf="@+id/favourites"
+                android:text="Nothing yet"
+                android:textSize="14sp"
+                android:textAppearance="@style/TextStyleH4"
+                android:visibility="gone"
+                />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recycler_fav"
                 android:layout_width="wrap_content"
@@ -235,6 +256,18 @@
                 android:textSize="20sp"
                 android:textAppearance="@style/TextStyleH2"
                 android:textColor="@color/colorNeutral100"
+                />
+
+            <TextView
+                android:id="@+id/finished_nothing"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintTop_toBottomOf="@+id/finished"
+                app:layout_constraintStart_toStartOf="@+id/finished"
+                android:text="Nothing yet"
+                android:textSize="14sp"
+                android:textAppearance="@style/TextStyleH4"
+                android:visibility="gone"
                 />
 
             <androidx.recyclerview.widget.RecyclerView

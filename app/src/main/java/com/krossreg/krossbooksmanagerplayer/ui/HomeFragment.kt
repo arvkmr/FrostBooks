@@ -39,6 +39,13 @@ class HomeFragment : Fragment() {
 
     // Currently playing views
     private lateinit var currentlyListeningContainer: View
+    private lateinit var noContentText: View
+    private lateinit var recentTitle: View
+    private lateinit var favTitle: View
+    private lateinit var finishedTitle: View
+    private lateinit var recentNothing: View
+    private lateinit var favNothing: View
+    private lateinit var finishedNothing: View
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
     private lateinit var currAuthor: TextView
@@ -104,19 +111,45 @@ class HomeFragment : Fragment() {
         }
 
         currentlyListeningContainer = view.findViewById(R.id.cc)
+        noContentText = view.findViewById(R.id.no_content_text)
+        recentTitle = view.findViewById(R.id.recent)
+        favTitle = view.findViewById(R.id.favourites)
+        finishedTitle = view.findViewById(R.id.finished)
+        recentNothing = view.findViewById(R.id.recent_nothing)
+        favNothing = view.findViewById(R.id.fav_nothing)
+        finishedNothing = view.findViewById(R.id.finished_nothing)
         currentImg = view.findViewById(R.id.currentImg)
 
         viewModel.recentlyAdded.observe(viewLifecycleOwner) { books ->
             adapterRecent?.setAudioBooks(books)
+            recentlyAddedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
+            recentNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
         }
 
         viewModel.favorites.observe(viewLifecycleOwner) { books ->
             adapterFavs?.setAudioBooks(books)
+            favoritesView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
+            favNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
         }
 
         viewModel.finished.observe(viewLifecycleOwner) { books ->
             adapterFinished?.setAudioBooks(books)
+            finishedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
+            finishedNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
         }
+
+        viewModel.lastPlayed.observe(viewLifecycleOwner) { book ->
+            val player = PlayerInstance.getInstance()
+            if (player.getCurrentBook() == null && book != null) {
+                updateUI(book, State.READY_TO_PLAY)
+            }
+        }
+        
+        setupListeners()
+    }
+
+    private fun checkEmptyState() {
+        // Removed as per request to keep titles visible and show "Nothing yet" instead of global empty state
     }
 
     override fun onResume() {
@@ -129,7 +162,11 @@ class HomeFragment : Fragment() {
         val player = PlayerInstance.getInstance()
 
         playerListener = object : PlayListener {
-            override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {}
+            override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {
+                activity?.runOnUiThread {
+                    updateRemainingTime(book)
+                }
+            }
 
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
                 activity?.runOnUiThread {
@@ -159,9 +196,35 @@ class HomeFragment : Fragment() {
         currTitle.text = book.name
         currAuthor.text = book.author
         narrVal.text = book.narrator
-        lenVal.text = formatDuration(book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat())
+        updateRemainingTime(book)
 
         loadCover(book.albumArtURL, currentImg)
+    }
+
+    private fun updateRemainingTime(book: AudioBook) {
+        val player = PlayerInstance.getInstance()
+        val currentFile = player.getCurrentFile()
+        val currentPos = player.getCurrentPosition()
+
+        var totalRemaining = 0f
+        var foundCurrent = false
+
+        for (file in book.audioFileList) {
+            if (foundCurrent) {
+                totalRemaining += file.durationinSecs
+            } else if (currentFile != null && file.path == currentFile.path) {
+                val remainingInFile = file.durationinSecs - currentPos
+                totalRemaining += if (remainingInFile > 0) remainingInFile else 0f
+                foundCurrent = true
+            }
+        }
+
+        // If not found (maybe not started yet), show total duration
+        if (!foundCurrent) {
+            totalRemaining = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+        }
+
+        lenVal.text = formatDuration(totalRemaining)
     }
 
     private fun loadCover(url: String, imageView: ImageView) {

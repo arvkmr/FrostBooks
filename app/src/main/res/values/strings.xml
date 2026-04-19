@@ -63,7 +63,7 @@
     <string name="currently_listening">Currently Listening</string>
 
     <!-- Bookshelf -->
-    <string name="bookshel_title"> My Bookshelf</string>
+    <string name="bookshel_title"> Bookshelf</string>
     <string name="playlist_add"> Create Playlist</string>
 
     <string name="playlistName">Fantasy Fiction</string>
