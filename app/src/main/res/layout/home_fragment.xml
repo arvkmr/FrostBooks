@@ -60,7 +60,18 @@
             app:layout_constraintStart_toStartOf="@+id/menu"
             app:layout_constraintTop_toBottomOf="@+id/menu"
              />
-
+        <!-- Add a Progress Bar under the length text -->
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/currentProgress"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            app:layout_constraintTop_toBottomOf="@+id/currentImg"
+            app:layout_constraintStart_toStartOf="@+id/currentImg"
+            app:layout_constraintEnd_toEndOf="@+id/currentImg"
+            android:progress="65"
+            app:trackCornerRadius="4dp"
+            app:trackThickness="4dp"
+            app:indicatorColor="@color/colorPrimary100" />
         <TextView
             android:id="@+id/currTitle"
             android:layout_width="wrap_content"

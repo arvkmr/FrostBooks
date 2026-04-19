@@ -33,7 +33,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:background="@android:color/white"
+        android:background="?android:attr/windowBackground"
         android:paddingTop="8dp"
         android:paddingBottom="8dp"
         app:itemIconTint="@drawable/nav_item_color_state"

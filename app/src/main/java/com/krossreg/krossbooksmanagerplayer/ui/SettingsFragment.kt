@@ -17,6 +17,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import androidx.appcompat.app.AppCompatDelegate
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -237,7 +238,12 @@ class SettingsFragment : Fragment() {
                     else -> "system"
                 }
                 sharedPrefs.edit { putString("app_theme", selectedTheme) }
-                // Note: Actual theme switching logic would go here (e.g., AppCompatDelegate.setDefaultNightMode)
+                
+                when (selectedTheme) {
+                    "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                    "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                    "system" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+                }
             }
         }
     }

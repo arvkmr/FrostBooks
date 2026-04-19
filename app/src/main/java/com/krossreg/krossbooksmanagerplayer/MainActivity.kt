@@ -1,5 +1,6 @@
 package com.krossreg.krossbooksmanagerplayer
 
+import androidx.appcompat.app.AppCompatDelegate
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -58,6 +59,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniPlayBtn: ImageButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val theme = sharedPref.getString("app_theme", "system")
+        when (theme) {
+            "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+            "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+            "system" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        }
+
         super.onCreate(savedInstanceState)
 
         database = AudioDatabase.getDatabase(this)
@@ -83,7 +92,6 @@ class MainActivity : AppCompatActivity() {
         )
 
         // Check if there was a last playing book and resume it
-        val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val lastBookId = sharedPref.getLong("last_book_id", -1L)
         if (lastBookId != -1L) {
             val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())

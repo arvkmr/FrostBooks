@@ -1,0 +1,11 @@
+<resources>
+    <!-- Base application theme for Dark Mode -->
+    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/colorPrimary100</item>
+        <item name="colorPrimaryDark">#000000</item>
+        <item name="colorAccent">@color/colorNeutral10</item>
+        <!-- Set the default font for the whole app here -->
+        <item name="android:fontFamily">@font/hkgrotesk</item>
+        <item name="android:windowBackground">@color/colorBG_light</item>
+    </style>
+</resources>
