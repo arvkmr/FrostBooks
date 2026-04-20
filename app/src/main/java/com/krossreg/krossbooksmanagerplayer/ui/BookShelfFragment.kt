@@ -80,12 +80,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                         adapter.collections.clear()
                         adapter.collections.addAll(it)
                     }
-                    // Update books
+                    // Update books - use setAudioBooks instead of notifyDataSetChanged for smooth updates
                     viewModel.rootLevelBooks.value?.let {
-                        adapter.audiobooks.clear()
-                        adapter.audiobooks.addAll(viewModel.getAudioBooksAsDomainModels(it))
+                        adapter.setAudioBooks(viewModel.getAudioBooksAsDomainModels(it))
                     }
-                    adapter.notifyDataSetChanged()
                 }
             }
             
@@ -94,44 +92,38 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 updateBreadcrumbUI(trail)
             }
             
-            // Observe filtered books
+            // Observe filtered books - use setAudioBooks for smooth updates
             viewModel.filteredBooks.observe(viewLifecycleOwner) { books ->
                 if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
-                    adapter.audiobooks.clear()
                     if (books != null) {
-                        adapter.audiobooks.addAll(books)
+                        adapter.setAudioBooks(books)
                     }
-                    adapter.notifyDataSetChanged()
                 }
             }
             
             // Observe filtered collections
             viewModel.filteredCollections.observe(viewLifecycleOwner) { collections ->
                 if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
-                    adapter.collections.clear()
                     if (collections != null) {
+                        adapter.collections.clear()
                         adapter.collections.addAll(collections)
                     }
-                    adapter.notifyDataSetChanged()
                 }
             }
             
-            // Observe root collections
+            // Observe root collections - use setAudioBooks for smooth updates
             viewModel.rootCollections.observe(viewLifecycleOwner) { collections ->
                 if (viewModel.currentViewMode.value == ViewMode.ROOT && collections != null) {
                     adapter.collections.clear()
                     adapter.collections.addAll(collections)
-                    adapter.notifyDataSetChanged()
                 }
             }
             
-            // Observe books from ViewModel
+            // Observe books from ViewModel - use setAudioBooks instead of notifyDataSetChanged
             viewModel.rootLevelBooks.observe(viewLifecycleOwner) { audioBookAndFiles ->
                 if (viewModel.currentViewMode.value == ViewMode.ROOT && audioBookAndFiles != null) {
                     val audioBooks = viewModel.getAudioBooksAsDomainModels(audioBookAndFiles)
-                    adapter.audiobooks.clear()
-                    adapter.audiobooks.addAll(audioBooks)
-                    adapter.notifyDataSetChanged()
+                    adapter.setAudioBooks(audioBooks)
                 }
             }
         }

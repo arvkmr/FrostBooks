@@ -159,6 +159,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
             itemView.tag = book
             
             // Calculate and set progress from database values (not player state)
+            // Progress bar is only updated when view is generated, not linked to player updates
             if (showProgress) {
                 bookProgress?.visibility = View.VISIBLE
                 val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
@@ -234,6 +235,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
 
 /**
  * DiffUtil callback for efficient RecyclerView updates
+ * Does NOT compare playback-related fields (currentIndex, elapsedSeconds) to avoid flickering during playback
  */
 class AudioBookDiffCallback(
     private val oldList: List<AudioBook>,
@@ -251,12 +253,14 @@ class AudioBookDiffCallback(
     override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
         val oldBook = oldList[oldItemPosition]
         val newBook = newList[newItemPosition]
+        
+        // Only compare static content fields that don't change during playback
+        // EXCLUDE currentIndex and elapsedSeconds - these change during playback and cause flickering
         return oldBook.audioBookId == newBook.audioBookId &&
                oldBook.name == newBook.name &&
                oldBook.author == newBook.author &&
                oldBook.narrator == newBook.narrator &&
                oldBook.isFinished == newBook.isFinished &&
-               oldBook.currentIndex == newBook.currentIndex &&
                oldBook.albumArtURL == newBook.albumArtURL
     }
 }

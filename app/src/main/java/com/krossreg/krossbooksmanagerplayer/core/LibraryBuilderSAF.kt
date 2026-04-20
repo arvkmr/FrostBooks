@@ -57,8 +57,62 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         Log.d(TAG, "Root Tree ID: $treeId")
         scanDirectory(uri, context, treeId, null, isRoot = true)
         
+        // Update book counts for all collections after scanning completes
+        updateAllCollectionBookCounts()
+        
         // Final database dump
         logDatabaseContents()
+    }
+
+    /**
+     * After scanning completes, update bookCount for all collections.
+     * For parent collections, this includes books from all sub-collections.
+     */
+    private suspend fun updateAllCollectionBookCounts() {
+        Log.d(TAG, "Updating book counts for all collections...")
+        
+        // Get all collections
+        val allCollections = withContext(Dispatchers.IO) {
+            repository.rootCollections.value ?: emptyList()
+        }
+        
+        // Also get non-root collections
+        val allCollectionsList = withContext(Dispatchers.IO) {
+            getAllCollectionsRecursive()
+        }
+        
+        // Update counts for each collection (including root collections)
+        val collectionsToUpdate = allCollectionsList + allCollections
+        
+        for (collection in collectionsToUpdate) {
+            val subCollectionIds = repository.getAllSubCollectionIds(collection.id)
+            val totalBooks = subCollectionIds.sumOf { subId ->
+                repository.getBooksInCollection(subId).size
+            }
+            
+            val updated = collection.copy(bookCount = totalBooks)
+            repository.updateCollection(updated)
+            Log.d(TAG, "  - Collection '${collection.name}' (id: ${collection.id}): ${totalBooks} books")
+        }
+        
+        Log.d(TAG, "Book count update complete")
+    }
+    
+    /**
+     * Recursively get all collections (root and nested)
+     */
+    private suspend fun getAllCollectionsRecursive(): List<CollectionEntity> {
+        val allCollections = mutableListOf<CollectionEntity>()
+        val rootCollections = repository.rootCollections.value ?: emptyList()
+        
+        fun collectChildren(parentId: Long) {
+            val children = repository.getCollectionsInCollection(parentId).value ?: emptyList()
+            allCollections.addAll(children)
+            children.forEach { collectChildren(it.id) }
+        }
+        
+        rootCollections.forEach { collectChildren(it.id) }
+        return allCollections
     }
 
     private suspend fun scanDirectory(baseUri: Uri, context: Context, docId: String, parentCollectionId: Long?, isRoot: Boolean = false) {
@@ -190,7 +244,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         }
         Log.d(TAG, "COLLECTIONS (Root): ${collections.size}")
         collections.forEach { c ->
-            Log.d(TAG, "  [COLLECTION] ID: ${c.id}, Name: ${c.name}, Parent: ${c.parentCollectionId}")
+            Log.d(TAG, "  [COLLECTION] ID: ${c.id}, Name: ${c.name}, Parent: ${c.parentCollectionId}, BookCount: ${c.bookCount}")
         }
         Log.d(TAG, "=== END DUMP ===")
     }

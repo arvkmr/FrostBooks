@@ -44,4 +44,16 @@ interface CollectionDao {
 
     @Query("DELETE FROM collections")
     suspend fun deleteAllCollections()
+
+    // Get all sub-collection IDs for a given collection (recursive)
+    @Query("""
+        WITH RECURSIVE sub_collections AS (
+            SELECT id FROM collections WHERE id = :collectionId
+            UNION
+            SELECT c.id FROM collections c
+            INNER JOIN sub_collections sc ON c.parentCollectionId = sc.id
+        )
+        SELECT id FROM sub_collections
+    """)
+    suspend fun getAllSubCollectionIds(collectionId: Long): List<Long>
 }

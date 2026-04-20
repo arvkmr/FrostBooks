@@ -46,6 +46,10 @@ class AudioRepository(
         return audioBookDao.getRootLevelBooksSync()
     }
 
+    // Get all sub-collection IDs (including the collection itself)
+    suspend fun getAllSubCollectionIds(collectionId: Long): List<Long> {
+        return collectionDao.getAllSubCollectionIds(collectionId)
+    }
 
     suspend fun getAudioBookById(bookId: Long): AudioBookAndFiles? {
         return audioBookDao.getAudioBookSync(bookId)
