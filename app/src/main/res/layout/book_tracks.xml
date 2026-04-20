@@ -144,7 +144,6 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
         <ScrollView
-            android:layout_marginBottom="60dp"
             android:overScrollMode="always"
             android:scrollbars="none"
             android:layout_width="match_parent"

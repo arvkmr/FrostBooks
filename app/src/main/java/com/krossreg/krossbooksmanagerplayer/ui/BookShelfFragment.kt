@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.navigation.fragment.findNavController
 import com.krossreg.krossbooksmanagerplayer.MainActivity
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
@@ -106,7 +107,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             }
             
             // Observe books from ViewModel
-            viewModel.books.observe(viewLifecycleOwner) { audioBookAndFiles ->
+            viewModel.rootLevelBooks.observe(viewLifecycleOwner) { audioBookAndFiles ->
                 if (viewModel.currentViewMode.value == ViewMode.ROOT) {
                     val audioBooks = viewModel.getAudioBooksAsDomainModels(audioBookAndFiles)
                     adapter.audiobooks.clear()
@@ -157,11 +158,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         val player = PlayerInstance.getInstance()
         player.play(book)
         
-        // Navigate to player fragment
-        activity?.supportFragmentManager?.beginTransaction()
-            ?.replace(R.id.nav_host_fragment, PlayerFragment.newInstance())
-            ?.addToBackStack(null)
-            ?.commit()
+        // Navigate to player fragment using Navigation Component
+        try {
+            findNavController().navigate(R.id.navigation_player)
+        } catch (e: Exception) {
+            // Fallback or log if needed
+        }
     }
     
     override fun onCollectionClick(collection: CollectionEntity) {

@@ -13,7 +13,7 @@ import androidx.lifecycle.ViewModelProvider
 
 class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() {
 
-    val books: LiveData<List<AudioBookAndFiles>> = repository.books
+    val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
     
     private val _currentViewMode = MutableLiveData<ViewMode>(ViewMode.ROOT)

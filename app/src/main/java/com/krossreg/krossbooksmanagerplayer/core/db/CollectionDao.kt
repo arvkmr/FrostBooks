@@ -33,6 +33,9 @@ interface CollectionDao {
     @Query("SELECT * FROM collections ORDER BY name ASC")
     fun getAllCollections(): LiveData<List<CollectionEntity>>
 
+    @Query("SELECT * FROM collections WHERE path = :path")
+    suspend fun getCollectionByPath(path: String): CollectionEntity?
+
     @Update
     suspend fun update(collection: CollectionEntity)
 

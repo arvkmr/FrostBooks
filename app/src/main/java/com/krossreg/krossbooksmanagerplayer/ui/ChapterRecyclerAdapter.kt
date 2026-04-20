@@ -40,10 +40,11 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
             (chapter.elapsedSeconds / chapter.durationinSecs * 100).toInt()
         } else 0
         
-        holder.percCompleted.text = "$percent%"
+        holder.percCompleted.text = "$percent %"
         
-        val remaining = (chapter.durationinSecs - chapter.elapsedSeconds).toInt() / 60
-        holder.timeLeft.text = "$remaining mins left"
+        val remainingSecs = (chapter.durationinSecs - chapter.elapsedSeconds).toInt()
+        val remainingMins = remainingSecs / 60
+        holder.timeLeft.text = "$remainingMins mins left"
         
         holder.chapProgress.max = chapter.durationinSecs.toInt()
         holder.chapProgress.progress = chapter.elapsedSeconds.toInt()

@@ -11,10 +11,15 @@ class AudioRepository(
 
 
     val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
+    val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = audioBookDao.getRootLevelBooks()
     val rootCollections: LiveData<List<CollectionEntity>> = collectionDao.getRootCollections()
 
     suspend fun getCollectionById(collectionId: Long): CollectionEntity? {
         return collectionDao.getCollectionById(collectionId)
+    }
+
+    suspend fun getCollectionByPathSync(path: String): CollectionEntity? {
+        return collectionDao.getCollectionByPath(path)
     }
 
     fun getCollectionsInCollection(parentCollectionId: Long): LiveData<List<CollectionEntity>> {
@@ -34,13 +39,21 @@ class AudioRepository(
     }
 
     suspend fun getBooksInCollection(collectionId: Long): List<AudioBookAndFiles> {
-        return audioBookDao.getBooksInCollection(collectionId).value ?: emptyList()
+        return audioBookDao.getBooksInCollectionSync(collectionId)
+    }
+
+    suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles> {
+        return audioBookDao.getRootLevelBooksSync()
     }
 
 
     suspend fun insertAudioBook(audioBookEntity: AudioBookEntity)
     {
         audioBookDao.insert(audioBookEntity)
+    }
+
+    suspend fun updateAudioBook(audioBookEntity: AudioBookEntity) {
+        audioBookDao.update(audioBookEntity)
     }
 
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
