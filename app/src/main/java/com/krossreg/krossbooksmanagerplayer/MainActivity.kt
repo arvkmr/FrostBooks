@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
 
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
+    private var libraryLoaded = false
 
     // Miniplayer views
     private lateinit var miniPlayerContainer: View
@@ -80,9 +81,7 @@ class MainActivity : AppCompatActivity() {
 
         // Clean up duplicates and rescan on startup
         kotlinx.coroutines.MainScope().launch {
-
-                removeDuplicateBooks(repository)
-
+            removeDuplicateBooks(repository)
         }
 
         PlayerInstance.initialize(
@@ -159,42 +158,71 @@ class MainActivity : AppCompatActivity() {
         ))
       //  setupActionBarWithNavController(navController, appBarConfiguration)
         navView.setupWithNavController(navController)
-        //to ask for user permission to access  storage on their phone
 
+        // SAF (Storage Access Framework) doesn't require READ/WRITE_EXTERNAL_STORAGE permissions
+        // So we can directly check and load the library
+        checkAndLoadLibrary()
+    }
 
-
-        if ( ContextCompat.checkSelfPermission( this, Manifest.permission.WRITE_EXTERNAL_STORAGE ) != PackageManager.PERMISSION_GRANTED &&
-                ContextCompat.checkSelfPermission( this, Manifest.permission.READ_EXTERNAL_STORAGE ) != PackageManager.PERMISSION_GRANTED ) {
-
-            ActivityCompat.requestPermissions(
-                this, arrayOf(
-                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                ), 1001 )
+    /**
+     * Checks if a library URI exists and has valid permissions, then loads it.
+     * Only shows file picker if no valid library exists.
+     */
+    private fun checkAndLoadLibrary() {
+        if (libraryLoaded) {
+            android.util.Log.d("MainActivity", "Library already loaded, skipping")
+            return
         }
-        else {
-            val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val baseUri = sharedPref.getString(getString(R.string.books_directory), "")
 
-            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
+        val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val baseUri = sharedPref.getString(getString(R.string.books_directory), "")
+        val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
+        
+        // First check if database already has books - if so, library is already loaded
+        kotlinx.coroutines.MainScope().launch {
+            val existingBooks = repository.getAllAudioBooksSync()
+            if (existingBooks.isNotEmpty()) {
+                android.util.Log.d("MainActivity", "Database already has ${existingBooks.size} books, library is loaded")
+                libraryLoaded = true
+                return@launch
+            }
+            
+            // Database is empty, try to load from stored URI
             if (!baseUri.isNullOrEmpty()) {
                 val base: Uri = Uri.parse(baseUri)
+                android.util.Log.d("MainActivity", "Checking library URI: $baseUri")
+                
                 // Check if we still have persisted permission to access this URI
-                val hasPermission = contentResolver.persistedUriPermissions.any { it.uri == base && (it.isReadPermission || it.isWritePermission) }
+                // Compare URI strings for reliable matching
+                val hasPermission = contentResolver.persistedUriPermissions.any { 
+                    it.uri.toString() == base.toString() && (it.isReadPermission || it.isWritePermission) 
+                }
+                
+                android.util.Log.d("MainActivity", "Has permission: $hasPermission")
+                android.util.Log.d("MainActivity", "Persisted permissions count: ${contentResolver.persistedUriPermissions.size}")
+                
                 if (hasPermission) {
                     try {
+                        android.util.Log.d("MainActivity", "Loading library from persisted URI")
                         LibraryBuilderSAF(base, applicationContext, repository)
-                    } catch (e: SecurityException) {
-                        selectFolderForResult()
+                        libraryLoaded = true
+                    } catch (e: Exception) {
+                        // Any exception means we can't load the library
+                        android.util.Log.e("MainActivity", "Failed to load library from persisted URI", e)
                     }
                 } else {
-                    selectFolderForResult()
+                    android.util.Log.d("MainActivity", "No persisted permissions found for library URI: $baseUri")
                 }
             } else {
+                android.util.Log.d("MainActivity", "No library URI found in shared preferences")
+            }
+            
+            // If library still not loaded, show file picker
+            if (!libraryLoaded) {
+                android.util.Log.d("MainActivity", "Showing file picker for library selection")
                 selectFolderForResult()
             }
         }
-
     }
 
     private suspend fun removeDuplicateBooks(repository: AudioRepository) {
@@ -226,40 +254,35 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-
-        if(requestCode == 1001) {
-
-            selectFolderForResult()
-
-        }
+        // Permission result handling removed - SAF doesn't need these permissions
     }
 
 
     private var resultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            // There are no request codes
-            result?.data?.also { it1 ->
+            val uri = result.data?.data
+            if (uri != null) {
+                val database = AudioDatabase.getDatabase(this)
+                val repository = AudioRepository(
+                    database.getAudioBookDao(),
+                    database.getAudioFileDao(),
+                    database.getBookmarkDao(),
+                    database.getCollectionDao()
+                )
 
-                val database by lazy { AudioDatabase.getDatabase(this) }
-                val repository by lazy { AudioRepository( database.getAudioBookDao() , database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao() ) }
-                //dumpDirData(it.data)
-                it1.data?.let {
+                val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                contentResolver.takePersistableUriPermission(uri, takeFlags)
 
-                    val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    contentResolver.takePersistableUriPermission(it, takeFlags)
-
-                    val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                    sharedPref.edit().putString(getString(R.string.books_directory), it.toString()).apply()
-                    LibraryBuilderSAF(it, applicationContext, repository) }
+                val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                sharedPref.edit().putString(getString(R.string.books_directory), uri.toString()).apply()
+                
+                android.util.Log.d("MainActivity", "Library selected and persisted: $uri")
+                LibraryBuilderSAF(uri, applicationContext, repository)
+                libraryLoaded = true
             }
-
         }
     }
-
-
-
-
 
     private fun setupGlobalMiniPlayer() {
         miniPlayerContainer = findViewById(R.id.mini_player_container)
