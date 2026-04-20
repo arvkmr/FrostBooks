@@ -112,8 +112,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             val currentBook = player.getCurrentBook()
             if (currentBook != null) {
                 // Update specific file progress in the list
+                // For M4B chapters, we must check both path and startTimeMs as they share the same path
                 val updatedList = currentBook.audioFileList.map { 
-                    if (it.path == file.path) {
+                    if (it.path == file.path && it.startTimeMs == file.startTimeMs) {
                         it.elapsedSeconds = elapsedTime
                     }
                     it

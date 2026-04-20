@@ -256,12 +256,27 @@ class ExoAudioPlayer
         }
     }
 
+    private fun createMediaSource(file: AudioFile): MediaItem {
+        val builder = MediaItem.Builder()
+            .setUri(file.path)
+            .setMediaId(file.id.toString())
+        
+        // Always apply clipping if startTimeMs is set or if duration is defined (and shorter than the full file potentially)
+        // For M4B chapters, startTimeMs will be the offset.
+        val clippingBuilder = MediaItem.ClippingConfiguration.Builder()
+        clippingBuilder.setStartPositionMs(file.startTimeMs)
+        clippingBuilder.setEndPositionMs(file.startTimeMs + (file.durationinSecs * 1000).toLong())
+        builder.setClippingConfiguration(clippingBuilder.build())
+        
+        return builder.build()
+    }
+
     private fun loadNextAndPlay(): Boolean {
         Log.d("ExoAudioPlayer", "trying to load primary player")
         if (mQueuedAudioAssets.size > 0) {
             val file = mQueuedAudioAssets.poll()
             if (file != null) {
-                val source = createMediaSource(file.path)
+                val source = createMediaSource(file)
                 mPlayer.play = file
                 mPlayer.player.setMediaItem(source)
                 mPlayer.player.prepare()

@@ -74,8 +74,10 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
                 fileEntity.durationInSecs,
                 fileEntity.elapsedSeconds,
                 fileEntity.audioBookId,
+                fileEntity.startTimeMs,
                 fileEntity.size
             )
+            audioFile.startTimeMs = fileEntity.startTimeMs
             book.audioFileList.add(audioFile)
             totalSize += fileEntity.size
         }

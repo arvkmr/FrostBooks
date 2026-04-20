@@ -34,6 +34,12 @@ class AudioFile(
      */
 
     var audioBookId:Long,
+
+    /**
+     * Start time in milliseconds (for chapters within a single file)
+     */
+    var startTimeMs: Long = 0,
+
     /**
      *
     size of the file

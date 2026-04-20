@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
                             fileEntity.durationInSecs,
                             fileEntity.elapsedSeconds,
                             fileEntity.audioBookId,
+                            fileEntity.startTimeMs,
                             fileEntity.size
                         ))
                     }

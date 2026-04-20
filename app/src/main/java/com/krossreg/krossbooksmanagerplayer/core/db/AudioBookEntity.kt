@@ -34,6 +34,7 @@ data class AudioBookFileEntity(
     @ColumnInfo(defaultValue ="")var name:String,
     @ColumnInfo(defaultValue ="")var durationInSecs:Float,
     @ColumnInfo(defaultValue ="")var elapsedSeconds:Float,
+    @ColumnInfo(defaultValue ="0")var startTimeMs:Long = 0,
     @ColumnInfo(defaultValue ="")var size:Long,
 
     ) {

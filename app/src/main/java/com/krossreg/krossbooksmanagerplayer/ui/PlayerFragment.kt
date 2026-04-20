@@ -84,7 +84,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
         val sleepBtn = view.findViewById<ImageButton>(R.id.sleepTimerButton)
         val castBtn = view.findViewById<ImageButton>(R.id.imageButton6)
-        val downBtn = view.findViewById<ImageButton>(R.id.imageButton2)
+        val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
+        val downBtn = view.findViewById<ImageButton>(R.id.down)
 
         val database = AudioDatabase.getDatabase(requireContext())
         val repository = AudioRepository(
@@ -150,6 +151,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         castBtn.setOnClickListener {
             Toast.makeText(context, "Chromecast support coming soon", Toast.LENGTH_SHORT).show()
+        }
+
+        chaptersBtn.setOnClickListener {
+            val navHostFragment = requireActivity().supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? androidx.navigation.fragment.NavHostFragment
+            navHostFragment?.navController?.navigate(R.id.navigation_tracks)
         }
 
         downBtn.setOnClickListener {

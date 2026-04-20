@@ -99,7 +99,7 @@ class AudioBookPlayer(
         override fun onPlayItemReadyForPlayback(play: AudioFile) {}
         override fun onPlayItemBeganPlayback(play: AudioFile) {
             activeBook?.let { book ->
-                val index = book.audioFileList.indexOfFirst { it.path == play.path }
+                val index = book.audioFileList.indexOfFirst { it.path == play.path && it.startTimeMs == play.startTimeMs }
                 if (index != -1) {
                     book.currentIndex = index
                     persistBookIndex(book.audioBookId, index)
@@ -243,7 +243,7 @@ class AudioBookPlayer(
     fun previous() {
         val book = activeBook ?: return
         val currentFile = mPlayer.currentPlay ?: return
-        val index = book.audioFileList.indexOfFirst { it.path == currentFile.path }
+        val index = book.audioFileList.indexOfFirst { it.path == currentFile.path && it.startTimeMs == currentFile.startTimeMs }
         if (index > 0) {
             playTrack(index - 1)
         } else {
@@ -253,7 +253,7 @@ class AudioBookPlayer(
 
     fun resume(file: AudioFile, position: Float) {
         val book = activeBook ?: return
-        val index = book.audioFileList.indexOfFirst { it.path == file.path }
+        val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
         if (index != -1) {
             playTrack(index, position)
         } else {
@@ -266,7 +266,7 @@ class AudioBookPlayer(
 
     fun resumeRestored(file: AudioFile, position: Float) {
         val book = activeBook ?: return
-        val index = book.audioFileList.indexOfFirst { it.path == file.path }
+        val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
         
         mPlayer.flushAndIncludeCurrent(true)
         if (index != -1) {
@@ -366,7 +366,7 @@ class AudioBookPlayer(
         audioFileDao?.let { dao ->
             ioScope.launch {
                 val files = dao.getAudioFilesSync(file.audioBookId.toString())
-                val fileEntity = files.find { it.path == file.path }
+                val fileEntity = files.find { it.path == file.path && it.startTimeMs == file.startTimeMs }
                 fileEntity?.let {
                     it.elapsedSeconds = elapsedTime
                     dao.update(it)

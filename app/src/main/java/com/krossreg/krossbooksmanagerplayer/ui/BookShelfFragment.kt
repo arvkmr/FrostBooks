@@ -32,6 +32,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private var breadcrumbTrail: TextView? = null
     private var bookshelfTitle: TextView? = null
     private var recyclerView: RecyclerView? = null
+    private var playlistStart: View? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -47,6 +48,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
         bookshelfTitle = view.findViewById(R.id.bookshelf_title)
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
+        playlistStart = view.findViewById(R.id.playlistStart)
         
         val database = (activity as? MainActivity)?.database
         if (database != null) {
@@ -72,6 +74,19 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Observe view mode changes
             viewModel.currentViewMode.observe(viewLifecycleOwner) { viewMode ->
                 updateUIForViewMode(viewMode)
+                if (viewMode == ViewMode.ROOT) {
+                    // Update collections
+                    viewModel.rootCollections.value?.let {
+                        adapter.collections.clear()
+                        adapter.collections.addAll(it)
+                    }
+                    // Update books
+                    viewModel.rootLevelBooks.value?.let {
+                        adapter.audiobooks.clear()
+                        adapter.audiobooks.addAll(viewModel.getAudioBooksAsDomainModels(it))
+                    }
+                    adapter.notifyDataSetChanged()
+                }
             }
             
             // Observe breadcrumb trail
@@ -81,25 +96,29 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             
             // Observe filtered books
             viewModel.filteredBooks.observe(viewLifecycleOwner) { books ->
-                books?.let {
+                if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
                     adapter.audiobooks.clear()
-                    adapter.audiobooks.addAll(it)
+                    if (books != null) {
+                        adapter.audiobooks.addAll(books)
+                    }
                     adapter.notifyDataSetChanged()
                 }
             }
             
             // Observe filtered collections
             viewModel.filteredCollections.observe(viewLifecycleOwner) { collections ->
-                collections?.let {
+                if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
                     adapter.collections.clear()
-                    adapter.collections.addAll(it)
+                    if (collections != null) {
+                        adapter.collections.addAll(collections)
+                    }
                     adapter.notifyDataSetChanged()
                 }
             }
             
             // Observe root collections
             viewModel.rootCollections.observe(viewLifecycleOwner) { collections ->
-                if (viewModel.currentViewMode.value == ViewMode.ROOT) {
+                if (viewModel.currentViewMode.value == ViewMode.ROOT && collections != null) {
                     adapter.collections.clear()
                     adapter.collections.addAll(collections)
                     adapter.notifyDataSetChanged()
@@ -108,7 +127,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             
             // Observe books from ViewModel
             viewModel.rootLevelBooks.observe(viewLifecycleOwner) { audioBookAndFiles ->
-                if (viewModel.currentViewMode.value == ViewMode.ROOT) {
+                if (viewModel.currentViewMode.value == ViewMode.ROOT && audioBookAndFiles != null) {
                     val audioBooks = viewModel.getAudioBooksAsDomainModels(audioBookAndFiles)
                     adapter.audiobooks.clear()
                     adapter.audiobooks.addAll(audioBooks)
@@ -122,15 +141,15 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         when (viewMode) {
             is ViewMode.ROOT -> {
                 adapter.setViewType(AudioRecyclerAdapter.ViewType.MIXED)
+                backButton?.visibility = View.GONE
+                bookshelfTitle?.visibility = View.GONE
+                playlistStart?.visibility = View.VISIBLE
             }
             is ViewMode.COLLECTION -> {
-                val hasCollections = adapter.collections.isNotEmpty()
-                val hasBooks = adapter.audiobooks.isNotEmpty()
-                when {
-                    hasCollections && hasBooks -> adapter.setViewType(AudioRecyclerAdapter.ViewType.MIXED)
-                    hasCollections -> adapter.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
-                    else -> adapter.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
-                }
+                adapter.setViewType(AudioRecyclerAdapter.ViewType.MIXED)
+                backButton?.visibility = View.VISIBLE
+                bookshelfTitle?.visibility = View.VISIBLE
+                playlistStart?.visibility = View.VISIBLE
             }
         }
     }

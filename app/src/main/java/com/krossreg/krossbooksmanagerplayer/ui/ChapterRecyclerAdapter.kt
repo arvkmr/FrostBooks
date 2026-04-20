@@ -34,7 +34,7 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
 
     override fun onBindViewHolder(holder: ChapterRecyclerAdapter.ViewHolder, position: Int) {
         val chapter = chapters[position]
-        holder.chapterNo.text = "Chapter ${chapter.index + 1}"
+        holder.chapterNo.text = chapter.name
         
         val percent = if (chapter.durationinSecs > 0) {
             (chapter.elapsedSeconds / chapter.durationinSecs * 100).toInt()

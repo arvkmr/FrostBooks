@@ -10,6 +10,7 @@ import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 import com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity
 import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModelProvider
+import java.io.File
 
 class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() {
 
@@ -44,6 +45,29 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             val books = repository.getBooksInCollection(collection.id)
             _filteredBooks.value = getAudioBooksAsDomainModels(books)
             
+            // Check if collection needs a cover art update
+            if (collection.coverArt == null || collection.coverArt.isEmpty()) {
+                if (books.isNotEmpty()) {
+                    val firstBook = books[0]
+                    if (firstBook.book.image.isNotEmpty()) {
+                        val updatedCollection = collection.copy(coverArt = firstBook.book.image, bookCount = books.size)
+                        repository.updateCollection(updatedCollection)
+                    } else if (firstBook.book.imageURL.isNotEmpty()) {
+                        try {
+                            val file = File(firstBook.book.imageURL)
+                            if (file.exists()) {
+                                val bytes = file.readBytes()
+                                val updatedCollection = collection.copy(coverArt = bytes, bookCount = books.size)
+                                repository.updateCollection(updatedCollection)
+                            }
+                        } catch (e: Exception) {}
+                    }
+                }
+            } else if (collection.bookCount != books.size) {
+                 val updatedCollection = collection.copy(bookCount = books.size)
+                 repository.updateCollection(updatedCollection)
+            }
+            
             val subCollections = repository.getCollectionsInCollection(collection.id)
             subCollectionsObserver = androidx.lifecycle.Observer { collections ->
                 _filteredCollections.value = collections
@@ -55,34 +79,28 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     fun navigateBack() {
         viewModelScope.launch {
             val currentTrail = _breadcrumbTrail.value ?: return@launch
-            if (currentTrail.size <= 1) {
-                subCollectionsObserver = null
-                _currentViewMode.value = ViewMode.ROOT
-                _breadcrumbTrail.value = emptyList()
-                _filteredBooks.value = null
-                _filteredCollections.value = null
+            if (currentTrail.isEmpty()) {
+                navigateToRoot()
+                return@launch
+            }
+            
+            val newTrail = currentTrail.dropLast(1)
+            _breadcrumbTrail.value = newTrail
+            
+            if (newTrail.isEmpty()) {
+                navigateToRoot()
             } else {
-                val newTrail = currentTrail.dropLast(1)
-                _breadcrumbTrail.value = newTrail
-                val parentCollection = newTrail.lastOrNull()
-                if (parentCollection != null) {
-                    _currentViewMode.value = ViewMode.COLLECTION
-                    val books = repository.getBooksInCollection(parentCollection.id)
-                    _filteredBooks.value = getAudioBooksAsDomainModels(books)
-                    
-                    subCollectionsObserver = null
-                    
-                    val subCollections = repository.getCollectionsInCollection(parentCollection.id)
-                    subCollectionsObserver = androidx.lifecycle.Observer { collections ->
-                        _filteredCollections.value = collections
-                    }
-                    subCollections.observeForever(subCollectionsObserver!!)
-                } else {
-                    subCollectionsObserver = null
-                    _currentViewMode.value = ViewMode.ROOT
-                    _filteredBooks.value = null
-                    _filteredCollections.value = null
+                val parentCollection = newTrail.last()
+                _currentViewMode.value = ViewMode.COLLECTION
+                val books = repository.getBooksInCollection(parentCollection.id)
+                _filteredBooks.value = getAudioBooksAsDomainModels(books)
+                
+                subCollectionsObserver = null
+                val subCollections = repository.getCollectionsInCollection(parentCollection.id)
+                subCollectionsObserver = androidx.lifecycle.Observer { collections ->
+                    _filteredCollections.value = collections
                 }
+                subCollections.observeForever(subCollectionsObserver!!)
             }
         }
     }

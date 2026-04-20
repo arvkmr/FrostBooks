@@ -8,7 +8,10 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.MdtaMetadataEntry
 import androidx.media3.exoplayer.MetadataRetriever
+ import androidx.media3.extractor.metadata.id3.ChapterFrame
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookEntity
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookFileEntity
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
@@ -18,9 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.Closeable
 import java.io.File
-import java.util.*
 import kotlin.math.floor
 
 
@@ -106,7 +107,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             Log.d(TAG, "  - Treating '$dirName' as a BOOK")
             addBook(baseUri, context, docId, dirName, parentCollectionId)
             
-            // Scan subdirectories (like 'images' or 'metadata') but don't create new collections for them
+            // Still scan sub-directories for books inside books or multi-disc folders
             for ((subDocId, subName) in subDirs) {
                 Log.d(TAG, "    - Scanning sub-item of book '$dirName': $subName")
                 scanDirectory(baseUri, context, subDocId, parentCollectionId, false)
@@ -154,54 +155,6 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         return newId
     }
 
-    private data class FolderSummary(val hasAudioDirectly: Boolean, val hasAudioDeeply: Boolean)
-
-    private fun checkAudioContent(context: Context, baseUri: Uri, docId: String, depth: Int): FolderSummary {
-        if (depth > 4) return FolderSummary(false, false)
-        
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId)
-        val c = try {
-            context.contentResolver.query(
-                childrenUri,
-                arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID),
-                null, null, null
-            )
-        } catch (e: Exception) { null }
-
-        var hasDirect = false
-        var hasDeep = false
-        val subDirs = mutableListOf<String>()
-
-        try {
-            if (c != null) {
-                while (c.moveToNext()) {
-                    val mime = c.getString(0)
-                    val name = c.getString(1)
-                    if (isDirectory(mime)) {
-                        subDirs.add(c.getString(2))
-                    } else if (isAudioFile(name)) {
-                        hasDirect = true
-                        hasDeep = true
-                        break
-                    }
-                }
-            }
-        } finally {
-            closeQuietly(c)
-        }
-
-        if (!hasDeep) {
-            for (subId in subDirs) {
-                val res = checkAudioContent(context, baseUri, subId, depth + 1)
-                if (res.hasAudioDeeply) {
-                    hasDeep = true
-                    break
-                }
-            }
-        }
-        return FolderSummary(hasDirect, hasDeep)
-    }
-
     private fun isAudioFile(name: String?): Boolean {
         if (name == null) return false
         val low = name.lowercase()
@@ -232,11 +185,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             Log.d(TAG, "  [BOOK] ID: ${b.audioBookId}, Name: ${b.name}, CollectionId: ${b.collectionId}, Files: ${bookAndFiles.bookFiles.size}")
         }
         
-        // Note: getAllCollections is LiveData, we need a sync way or use repo
-        // For debugging, let's just log the count and some info if we can.
-        // Assuming repository has access to DAO
         val collections = withContext(Dispatchers.IO) {
-            // This is a bit hacky but for logging it's fine
             repository.rootCollections.value ?: emptyList() 
         }
         Log.d(TAG, "COLLECTIONS (Root): ${collections.size}")
@@ -250,70 +199,219 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
     private suspend fun getMediaInfo(context: Context, uri: Uri): MediaInfo {
         val mediaItem = MediaItem.fromUri(uri)
         var durationUs = 0L
+        val chapters = mutableListOf<ChapterInfo>()
+        
+        // Use standard MediaMetadataRetriever for basic tags as fallback/augment
+        var fallbackTitle: String? = null
+        var fallbackArtist: String? = null
+        var fallbackAlbum: String? = null
+        var fallbackGenre: String? = null
+        var fallbackYear: String? = null
+        var fallbackComposer: String? = null
+        var fallbackAuthor: String? = null
+        var fallbackDescription: String? = null
+        var artworkBytes: ByteArray? = null
 
         try {
             val retriever = android.media.MediaMetadataRetriever()
             retriever.setDataSource(context, uri)
-            val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-            durationUs = (durationStr?.toLong() ?: 0L) * 1000L
+            durationUs = (retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L) * 1000L
+            fallbackTitle = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
+            fallbackArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            fallbackAlbum = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            fallbackGenre = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_GENRE)
+            fallbackYear = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE)
+            fallbackComposer = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+            fallbackAuthor = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_AUTHOR)
+            fallbackDescription = retriever.extractMetadata(5) // METADATA_KEY_COMMENT
+            
+            val fallbackAlbumArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+            if (fallbackArtist == null) fallbackArtist = fallbackAlbumArtist
+            
+            artworkBytes = retriever.embeddedPicture
             retriever.release()
         } catch (e: Exception) {
-            Log.e(TAG, "MediaMetadataRetriever failed for $uri", e)
+            Log.e(TAG, "MediaMetadataRetriever fallback failed for $uri", e)
         }
 
-        return try {
+        try {
             val trackGroups = MetadataRetriever.retrieveMetadata(context, mediaItem).await()
             val metadataBuilder = MediaMetadata.Builder()
+            
+            Log.d(TAG, "MetadataRetriever returned ${trackGroups.length} track groups for $uri")
 
             for (i in 0 until trackGroups.length) {
                 val group = trackGroups.get(i)
                 for (j in 0 until group.length) {
                     val format = group.getFormat(j)
+                    Log.d(TAG, "  Group $i, Format $j: mime=${format.sampleMimeType}, metadata=${format.metadata?.length() ?: 0}")
+                    
                     format.metadata?.let { metadata ->
                         for (k in 0 until metadata.length()) {
-                            metadata.get(k).populateMediaMetadata(metadataBuilder)
+                            val entry = metadata.get(k)
+                            Log.d(TAG, "    Entry $k: ${entry.javaClass.simpleName} - $entry")
+                            entry.populateMediaMetadata(metadataBuilder)
+                            
+                            when (entry) {
+                                is ChapterFrame -> {
+                                    var chapterTitle = entry.chapterId
+                                    for (idx in 0 until entry.subFrameCount) {
+                                        val subFrame = entry.getSubFrame(idx)
+                                        if (subFrame is TextInformationFrame && 
+                                            (subFrame.id == "TIT2" || subFrame.id == "TIT1")) {
+                                            chapterTitle = subFrame.values[0]
+                                            break
+                                        }
+                                    }
+                                    chapters.add(ChapterInfo(chapterTitle, entry.startTimeMs.toLong(), entry.endTimeMs.toLong()))
+                                }
+                                is MdtaMetadataEntry -> {
+                                    val valueString = entry.value.decodeToString()
+                                    Log.d(TAG, "      Mdta Key: ${entry.key}, Value: $valueString")
+                                    when (entry.key) {
+                                        "com.apple.quicktime.author" -> metadataBuilder.setArtist(valueString)
+                                        "com.apple.quicktime.narrator" -> metadataBuilder.setComposer(valueString)
+                                        "com.apple.quicktime.description" -> metadataBuilder.setDescription(valueString)
+                                        "com.apple.quicktime.album" -> metadataBuilder.setAlbumTitle(valueString)
+                                        "com.apple.quicktime.title" -> metadataBuilder.setTitle(valueString)
+                                        "\u00a9nrt" -> metadataBuilder.setComposer(valueString)
+                                        "\u00a9des" -> metadataBuilder.setDescription(valueString)
+                                        "\u00a9alb" -> metadataBuilder.setAlbumTitle(valueString)
+                                        "\u00a9nam" -> metadataBuilder.setTitle(valueString)
+                                        "\u00a9ART" -> metadataBuilder.setArtist(valueString)
+                                        "\u00a9day" -> metadataBuilder.setRecordingYear(valueString.take(4).toIntOrNull())
+                                        "\u00a9gen" -> metadataBuilder.setGenre(valueString)
+                                    }
+                                }
+                                is TextInformationFrame -> {
+                                    when (entry.id) {
+                                        "TPE1" -> metadataBuilder.setArtist(entry.values[0])
+                                        "TALB" -> metadataBuilder.setAlbumTitle(entry.values[0])
+                                        "TIT2" -> metadataBuilder.setTitle(entry.values[0])
+                                        "TCON" -> metadataBuilder.setGenre(entry.values[0])
+                                        "TCOM" -> metadataBuilder.setComposer(entry.values[0])
+                                        "TYER", "TDRC" -> metadataBuilder.setRecordingYear(entry.values[0].take(4).toIntOrNull())
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
             val mm = metadataBuilder.build()
-            MediaInfo(
-                title = mm.title?.toString(),
-                artist = mm.artist?.toString() ?: mm.albumArtist?.toString(),
-                year = mm.recordingYear?.toString(),
-                genre = mm.genre?.toString(),
-                composer = mm.composer?.toString(),
+            
+            // If Media3 found no chapters, try the manual extraction fallback for M4B/MP4 chapter tracks
+            if (chapters.isEmpty()) {
+                Log.d(TAG, "  No chapters found by Media3, trying manual extraction...")
+                chapters.addAll(extractChaptersManually(context, uri, durationUs / 1000))
+            }
+
+            return MediaInfo(
+                title = mm.title?.toString() ?: fallbackTitle,
+                album = mm.albumTitle?.toString() ?: fallbackAlbum,
+                artist = mm.artist?.toString() ?: mm.albumArtist?.toString() ?: fallbackArtist ?: fallbackAuthor,
+                year = mm.recordingYear?.toString() ?: fallbackYear?.take(4),
+                genre = mm.genre?.toString() ?: fallbackGenre,
+                composer = mm.composer?.toString() ?: fallbackComposer,
                 track = mm.trackNumber,
                 durationUs = durationUs,
-                artwork = mm.artworkData
+                artwork = mm.artworkData ?: artworkBytes,
+                chapters = chapters
             )
         } catch (e: Exception) {
             Log.e(TAG, "MetadataRetriever failed for $uri", e)
-            MediaInfo(null, null, null, null, null, null, durationUs, null)
+            val finalChapters = if (chapters.isEmpty()) extractChaptersManually(context, uri, durationUs / 1000) else chapters
+            return MediaInfo(fallbackTitle, fallbackAlbum, fallbackArtist ?: fallbackAuthor, fallbackYear?.take(4), fallbackGenre, fallbackComposer, null, durationUs, artworkBytes, finalChapters)
         }
     }
 
-    private fun isDirectory(mimeType: String?): Boolean {
-        return DocumentsContract.Document.MIME_TYPE_DIR == mimeType
-    }
-
-    private fun closeQuietly(closeable: Closeable?) {
+    private fun extractChaptersManually(context: Context, uri: Uri, totalDurationMs: Long): List<ChapterInfo> {
+        val chapters = mutableListOf<ChapterInfo>()
+        val extractor = android.media.MediaExtractor()
         try {
-            closeable?.close()
+            extractor.setDataSource(context, uri, null)
+            Log.d(TAG, "Manual Extraction: total tracks = ${extractor.trackCount}")
+            var chapterTrackIndex = -1
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(android.media.MediaFormat.KEY_MIME)
+                Log.d(TAG, "  Track $i: mime=$mime")
+                // Chapter tracks can be text/3gpp, text/x-unknown, or application/x-quicktime-tx3g
+                if (mime?.startsWith("text/") == true || mime?.contains("quicktime") == true || mime?.contains("tx3g") == true) {
+                    chapterTrackIndex = i
+                    Log.d(TAG, "  Selected track $i as chapter track")
+                    break
+                }
+            }
+
+            if (chapterTrackIndex >= 0) {
+                extractor.selectTrack(chapterTrackIndex)
+                val buffer = java.nio.ByteBuffer.allocate(4096)
+                while (true) {
+                    val sampleTime = extractor.sampleTime
+                    if (sampleTime < 0) break
+                    
+                    buffer.clear()
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size > 0) {
+                        val bytes = ByteArray(size)
+                        buffer.position(0)
+                        buffer.get(bytes)
+                        
+                        var title = ""
+                        if (size > 2) {
+                            val len = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
+                            if (len > 0 && len <= size - 2) {
+                                title = String(bytes, 2, len, Charsets.UTF_8)
+                            }
+                        }
+                        
+                        if (title.isBlank()) {
+                            title = String(bytes, Charsets.UTF_8).filter { it.code in 32..126 }.trim()
+                        }
+                        
+                        val startTimeMs = sampleTime / 1000
+                        if (chapters.isNotEmpty()) {
+                            val lastIdx = chapters.size - 1
+                            if (chapters[lastIdx].startTimeMs == startTimeMs) {
+                                if (title.length > chapters[lastIdx].title.length) {
+                                    chapters[lastIdx] = chapters[lastIdx].copy(title = title)
+                                }
+                            } else {
+                                chapters[lastIdx] = chapters[lastIdx].copy(endTimeMs = startTimeMs)
+                                chapters.add(ChapterInfo(title.ifBlank { "Chapter ${chapters.size + 1}" }, startTimeMs, totalDurationMs))
+                            }
+                        } else {
+                            chapters.add(ChapterInfo(title.ifBlank { "Chapter ${chapters.size + 1}" }, startTimeMs, totalDurationMs))
+                        }
+                        Log.d(TAG, "    Extracted chapter: $title at $startTimeMs ms")
+                    }
+                    if (!extractor.advance()) break
+                }
+            } else {
+                Log.d(TAG, "  No chapter track found in $uri")
+            }
         } catch (e: Exception) {
-            // Ignore
+            Log.e(TAG, "Manual chapter extraction failed", e)
+        } finally {
+            try { extractor.release() } catch (e: Exception) {}
         }
+        return chapters
     }
+
+    private data class ChapterInfo(val title: String, val startTimeMs: Long, val endTimeMs: Long)
 
     private data class MediaInfo(
         val title: String?,
+        val album: String?,
         val artist: String?,
         val year: String?,
         val genre: String?,
         val composer: String?,
         val track: Int?,
         val durationUs: Long,
-        val artwork: ByteArray?
+        val artwork: ByteArray?,
+        val chapters: List<ChapterInfo> = emptyList()
     )
 
     private suspend fun addBook(dir: Uri, context: Context, path:String, dirName:String, parentCollectionId: Long? = null) {
@@ -321,6 +419,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         
         val existingBook = repository.getAudioBookBySourceSync(childrenUri.toString())
         if (existingBook != null) {
+            Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $dirName")
             if (existingBook.book.collectionId != parentCollectionId) {
                 Log.d(TAG, "    - Updating book '$dirName' collectionId to $parentCollectionId")
                 existingBook.book.collectionId = parentCollectionId
@@ -373,31 +472,78 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         var bookImageUrl = ""
         var firstTrackInfo: MediaInfo? = null
 
-        for ((index, fileData) in filesToProcess.withIndex()) {
-            val (docId, fileName, size) = fileData
+        // If it's a single file (like .m4b), it might have internal chapters
+        if (filesToProcess.size == 1) {
+            val (docId, fileName, size) = filesToProcess[0]
             val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
             val info = getMediaInfo(context, fileUri)
-
-            if (firstTrackInfo == null) {
-                firstTrackInfo = info
-                bookTitle = if (filesToProcess.size > 1) dirName else (info.title ?: dirName)
-                bookAuthor = info.artist ?: ""
-                bookYear = info.year ?: ""
-                bookGenre = info.genre ?: ""
-                bookNarrator = info.composer ?: ""
-                info.artwork?.let { artwork ->
-                    val imagesDir = File(context.filesDir, "images")
-                    imagesDir.mkdirs()
-                    val imageFile = File(imagesDir, "$audioBookId.jpg")
-                    try { imageFile.writeBytes(artwork); bookImageUrl = imageFile.absolutePath } catch (e: Exception) {}
-                }
+            
+            bookTitle = info.album ?: info.title ?: dirName
+            bookAuthor = info.artist ?: ""
+            bookYear = info.year ?: ""
+            bookGenre = info.genre ?: ""
+            bookNarrator = info.composer ?: ""
+            info.artwork?.let { artwork ->
+                val imagesDir = File(context.filesDir, "images")
+                imagesDir.mkdirs()
+                val imageFile = File(imagesDir, "$audioBookId.jpg")
+                try { imageFile.writeBytes(artwork); bookImageUrl = imageFile.absolutePath } catch (e: Exception) {}
             }
 
-            val chapterName = if (info.title.isNullOrBlank() || info.title.toDoubleOrNull() != null) fileName.substringBeforeLast(".") else info.title
-            repository.insertAudioFile(AudioBookFileEntity(
-                id = 0, audioBookId = audioBookId, index = index, path = fileUri.toString(),
-                name = chapterName, durationInSecs = info.durationUs / 1000000f, elapsedSeconds = 0F, size = size / 1024 / 1024
-            ))
+            if (info.chapters.isNotEmpty()) {
+                Log.d(TAG, "    - Single file book with ${info.chapters.size} internal chapters")
+                for ((index, chapter) in info.chapters.withIndex()) {
+                    val rawDurationMs = if (chapter.endTimeMs > chapter.startTimeMs) {
+                        chapter.endTimeMs - chapter.startTimeMs
+                    } else {
+                        (info.durationUs / 1000L) - chapter.startTimeMs
+                    }
+                    val durationMs = Math.max(0L, rawDurationMs)
+                    
+                    val chapterTitle = if (chapter.title.isNotBlank()) chapter.title else "Chapter ${index + 1}"
+                    
+                    repository.insertAudioFile(AudioBookFileEntity(
+                        id = 0, audioBookId = audioBookId, index = index, path = fileUri.toString(),
+                        name = chapterTitle, durationInSecs = durationMs / 1000f,
+                        elapsedSeconds = 0F, startTimeMs = chapter.startTimeMs, size = size / 1024 / 1024
+                    ))
+                }
+            } else {
+                val fileTitle = info.title ?: fileName.substringBeforeLast(".")
+                repository.insertAudioFile(AudioBookFileEntity(
+                    id = 0, audioBookId = audioBookId, index = 0, path = fileUri.toString(),
+                    name = fileTitle, durationInSecs = info.durationUs / 1000000f,
+                    elapsedSeconds = 0F, startTimeMs = 0, size = size / 1024 / 1024
+                ))
+            }
+        } else {
+            // Multiple files case
+            for ((index, fileData) in filesToProcess.withIndex()) {
+                val (docId, fileName, size) = fileData
+                val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
+                val info = getMediaInfo(context, fileUri)
+
+                if (firstTrackInfo == null) {
+                    firstTrackInfo = info
+                    bookTitle = info.album ?: dirName
+                    bookAuthor = info.artist ?: ""
+                    bookYear = info.year ?: ""
+                    bookGenre = info.genre ?: ""
+                    bookNarrator = info.composer ?: ""
+                    info.artwork?.let { artwork ->
+                        val imagesDir = File(context.filesDir, "images")
+                        imagesDir.mkdirs()
+                        val imageFile = File(imagesDir, "$audioBookId.jpg")
+                        try { imageFile.writeBytes(artwork); bookImageUrl = imageFile.absolutePath } catch (e: Exception) {}
+                    }
+                }
+
+                val chapterName = if (info.title.isNullOrBlank() || info.title.toDoubleOrNull() != null) fileName.substringBeforeLast(".") else info.title
+                repository.insertAudioFile(AudioBookFileEntity(
+                    id = 0, audioBookId = audioBookId, index = index, path = fileUri.toString(),
+                    name = chapterName, durationInSecs = info.durationUs / 1000000f, elapsedSeconds = 0F, startTimeMs = 0, size = size / 1024 / 1024
+                ))
+            }
         }
 
         repository.insertAudioBook(AudioBookEntity(
@@ -407,5 +553,17 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             isLiked = false, addedOn = System.currentTimeMillis(), isFinished = false
         ))
         Log.d(TAG, "    - Successfully added book: $bookTitle (files: ${filesToProcess.size})")
+    }
+
+    private fun isDirectory(mimeType: String?): Boolean {
+        return DocumentsContract.Document.MIME_TYPE_DIR == mimeType
+    }
+
+    private fun closeQuietly(closeable: java.io.Closeable?) {
+        try {
+            closeable?.close()
+        } catch (e: Exception) {
+            // ignore
+        }
     }
 }

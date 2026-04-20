@@ -40,6 +40,7 @@ class HomeFragment : Fragment() {
 
     // Currently playing views
     private lateinit var currentlyListeningContainer: View
+    private lateinit var currentlyPlayingSection: View
     private lateinit var noContentText: View
     private lateinit var recentTitle: View
     private lateinit var startedTitle: View
@@ -115,6 +116,7 @@ class HomeFragment : Fragment() {
         }
 
         currentlyListeningContainer = view.findViewById(R.id.cc)
+        currentlyPlayingSection = view.findViewById(R.id.currently_playing_container)
         noContentText = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
         startedTitle = view.findViewById(R.id.started)
@@ -202,11 +204,11 @@ class HomeFragment : Fragment() {
 
     private fun updateUI(book: AudioBook?, state: State) {
         if (book == null) {
-            currentlyListeningContainer.visibility = View.GONE
+            currentlyPlayingSection.visibility = View.GONE
             return
         }
 
-        currentlyListeningContainer.visibility = View.VISIBLE
+        currentlyPlayingSection.visibility = View.VISIBLE
         // Update Currently Playing section
         currTitle.text = book.name
         currAuthor.text = book.author
