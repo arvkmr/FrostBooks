@@ -77,8 +77,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 if (viewMode == ViewMode.ROOT) {
                     // Update collections
                     viewModel.rootCollections.value?.let {
-                        adapter.collections.clear()
-                        adapter.collections.addAll(it)
+                        adapter.setCollections(it)
                     }
                     // Update books - use setAudioBooks instead of notifyDataSetChanged for smooth updates
                     viewModel.rootLevelBooks.value?.let {
@@ -105,8 +104,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             viewModel.filteredCollections.observe(viewLifecycleOwner) { collections ->
                 if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
                     if (collections != null) {
-                        adapter.collections.clear()
-                        adapter.collections.addAll(collections)
+                        adapter.setCollections(collections)
                     }
                 }
             }
@@ -114,8 +112,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Observe root collections - use setAudioBooks for smooth updates
             viewModel.rootCollections.observe(viewLifecycleOwner) { collections ->
                 if (viewModel.currentViewMode.value == ViewMode.ROOT && collections != null) {
-                    adapter.collections.clear()
-                    adapter.collections.addAll(collections)
+                    adapter.setCollections(collections)
                 }
             }
             

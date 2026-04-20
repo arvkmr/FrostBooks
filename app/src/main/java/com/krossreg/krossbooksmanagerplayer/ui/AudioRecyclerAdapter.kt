@@ -33,8 +33,8 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
 
     private var listener: OnItemClickListener? = null
     private var collectionListener: OnCollectionClickListener? = null
-    var audiobooks: MutableList<AudioBook> = ArrayList()
-    var collections: MutableList<CollectionEntity> = ArrayList()
+    private var audiobooks: MutableList<AudioBook> = ArrayList()
+    private var collections: MutableList<CollectionEntity> = ArrayList()
     private var viewType: ViewType = ViewType.MIXED
     private var useListLayout: Boolean = false
     private var showProgress: Boolean = false
@@ -44,15 +44,24 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     }
 
     fun setShowProgress(show: Boolean) {
-        this.showProgress = show
+        if (this.showProgress != show) {
+            this.showProgress = show
+            notifyDataSetChanged()
+        }
     }
 
     fun setViewType(viewType: ViewType) {
-        this.viewType = viewType
+        if (this.viewType != viewType) {
+            this.viewType = viewType
+            notifyDataSetChanged()
+        }
     }
 
     fun setUseListLayout(useListLayout: Boolean) {
-        this.useListLayout = useListLayout
+        if (this.useListLayout != useListLayout) {
+            this.useListLayout = useListLayout
+            notifyDataSetChanged()
+        }
     }
 
     fun addOnClickListener(listener: OnItemClickListener?) {
@@ -65,15 +74,44 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
 
     fun addAudioBook(book:AudioBook) {
         audiobooks.add(book)
-        notifyItemInserted(audiobooks.indexOf(book))
+        if (viewType != ViewType.COLLECTIONS_ONLY) {
+            val offset = if (viewType == ViewType.MIXED) collections.size else 0
+            notifyItemInserted(offset + audiobooks.size - 1)
+        }
     }
     
     fun setAudioBooks(books: List<AudioBook>) {
-        val diffCallback = AudioBookDiffCallback(this.audiobooks, books)
-        val diffResult = DiffUtil.calculateDiff(diffCallback)
+        val oldBooks = ArrayList(this.audiobooks)
         this.audiobooks.clear()
         this.audiobooks.addAll(books)
-        diffResult.dispatchUpdatesTo(this)
+
+        if (viewType == ViewType.COLLECTIONS_ONLY) return
+
+        val diffCallback = AudioBookDiffCallback(oldBooks, books)
+        val diffResult = DiffUtil.calculateDiff(diffCallback)
+        
+        val offset = if (viewType == ViewType.MIXED) collections.size else 0
+        
+        diffResult.dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
+            override fun onInserted(position: Int, count: Int) {
+                notifyItemRangeInserted(position + offset, count)
+            }
+            override fun onRemoved(position: Int, count: Int) {
+                notifyItemRangeRemoved(position + offset, count)
+            }
+            override fun onMoved(fromPosition: Int, toPosition: Int) {
+                notifyItemMoved(fromPosition + offset, toPosition + offset)
+            }
+            override fun onChanged(position: Int, count: Int, payload: Any?) {
+                notifyItemRangeChanged(position + offset, count, payload)
+            }
+        })
+    }
+
+    fun setCollections(collections: List<CollectionEntity>) {
+        this.collections.clear()
+        this.collections.addAll(collections)
+        notifyDataSetChanged()
     }
     
     override fun getItemViewType(position: Int): Int {
