@@ -115,7 +115,7 @@
                     android:layout_weight="1"
                     android:text="Sync Library"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorNeutral80"
+                    android:backgroundTint="@color/colorPrimary80"
                     android:textColor="@android:color/white"
                     android:layout_marginEnd="8dp"/>
 
@@ -126,7 +126,7 @@
                     android:layout_weight="1"
                     android:text="Change Folder"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorNeutral80"
+                    android:backgroundTint="@color/colorPrimary80"
                     android:textColor="@android:color/white" />
             </LinearLayout>
 

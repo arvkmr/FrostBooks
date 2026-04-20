@@ -4,6 +4,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.map
+import androidx.lifecycle.switchMap
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.AudioFile
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
@@ -11,12 +12,23 @@ import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 
 class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
 
-    val allBooks: LiveData<List<AudioBook>> = repository.books.map { list ->
-        list.map { transform(it) }
+    private val refreshTrigger = MutableLiveData(Unit)
+
+    val allBooks: LiveData<List<AudioBook>> = refreshTrigger.switchMap {
+        repository.books.map { list ->
+            list.map { transform(it) }
+        }
     }
 
-    val favorites: LiveData<List<AudioBook>> = allBooks.map { list ->
-        list.filter { it.isLiked }
+    fun refresh() {
+        refreshTrigger.value = Unit
+    }
+
+    val started: LiveData<List<AudioBook>> = allBooks.map { list ->
+        list.filter { book ->
+            val hasProgress = book.audioFileList.any { it.elapsedSeconds > 0 }
+            hasProgress && !book.isFinished
+        }
     }
 
     val finished: LiveData<List<AudioBook>> = allBooks.map { list ->

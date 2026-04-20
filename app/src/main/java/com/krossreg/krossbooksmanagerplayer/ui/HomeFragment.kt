@@ -24,6 +24,7 @@ import com.krossreg.krossbooksmanagerplayer.core.State
 import com.krossreg.krossbooksmanagerplayer.core.StateListener
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.io.File
 import java.util.Locale
 
@@ -31,7 +32,7 @@ class HomeFragment : Fragment() {
 
     private lateinit var viewModel: HomeViewModel
     private var adapterRecent: AudioRecyclerAdapter? = null
-    private var adapterFavs: AudioRecyclerAdapter? = null
+    private var adapterStarted: AudioRecyclerAdapter? = null
     private var adapterFinished: AudioRecyclerAdapter? = null
 
     private var playerListener: PlayListener? = null
@@ -41,16 +42,17 @@ class HomeFragment : Fragment() {
     private lateinit var currentlyListeningContainer: View
     private lateinit var noContentText: View
     private lateinit var recentTitle: View
-    private lateinit var favTitle: View
+    private lateinit var startedTitle: View
     private lateinit var finishedTitle: View
     private lateinit var recentNothing: View
-    private lateinit var favNothing: View
+    private lateinit var startedNothing: View
     private lateinit var finishedNothing: View
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
     private lateinit var currAuthor: TextView
     private lateinit var narrVal: TextView
     private lateinit var lenVal: TextView
+    private lateinit var currentProgress: LinearProgressIndicator
 
 
     override fun onCreateView(
@@ -73,10 +75,11 @@ class HomeFragment : Fragment() {
         viewModel = ViewModelProvider(this, HomeViewModelFactory(repository))[HomeViewModel::class.java]
 
         val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
-        val favoritesView = view.findViewById<RecyclerView>(R.id.recycler_fav)
+        val startedView = view.findViewById<RecyclerView>(R.id.recycler_started)
         val finishedView = view.findViewById<RecyclerView>(R.id.recycler_view3)
 
         currentImg = view.findViewById(R.id.currentImg)
+        currentProgress = view.findViewById(R.id.currentProgress)
         currTitle = view.findViewById(R.id.currTitle)
         currAuthor = view.findViewById(R.id.currAuthor)
         narrVal = view.findViewById(R.id.narrVal)
@@ -96,11 +99,12 @@ class HomeFragment : Fragment() {
             adapter = adapterRecent
         }
 
-        favoritesView.apply {
+        startedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
-            adapterFavs = AudioRecyclerAdapter()
-            adapterFavs!!.addOnClickListener(listener)
-            adapter = adapterFavs
+            adapterStarted = AudioRecyclerAdapter()
+            adapterStarted!!.setShowProgress(true)
+            adapterStarted!!.addOnClickListener(listener)
+            adapter = adapterStarted
         }
 
         finishedView.apply {
@@ -113,10 +117,10 @@ class HomeFragment : Fragment() {
         currentlyListeningContainer = view.findViewById(R.id.cc)
         noContentText = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
-        favTitle = view.findViewById(R.id.favourites)
+        startedTitle = view.findViewById(R.id.started)
         finishedTitle = view.findViewById(R.id.finished)
         recentNothing = view.findViewById(R.id.recent_nothing)
-        favNothing = view.findViewById(R.id.fav_nothing)
+        startedNothing = view.findViewById(R.id.started_nothing)
         finishedNothing = view.findViewById(R.id.finished_nothing)
         currentImg = view.findViewById(R.id.currentImg)
 
@@ -126,10 +130,10 @@ class HomeFragment : Fragment() {
             recentNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
         }
 
-        viewModel.favorites.observe(viewLifecycleOwner) { books ->
-            adapterFavs?.setAudioBooks(books)
-            favoritesView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            favNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
+        viewModel.started.observe(viewLifecycleOwner) { books ->
+            adapterStarted?.setAudioBooks(books)
+            startedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
+            startedNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
         }
 
         viewModel.finished.observe(viewLifecycleOwner) { books ->
@@ -154,8 +158,19 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.refresh()
         val player = PlayerInstance.getInstance()
-        updateUI(player.getCurrentBook(), player.state)
+        val currentBook = player.getCurrentBook()
+        if (currentBook != null) {
+            updateUI(currentBook, player.state)
+        } else {
+            // If player has no active book, check if ViewModel has one (e.g. from DB on startup)
+            viewModel.lastPlayed.observe(viewLifecycleOwner) { book ->
+                if (player.getCurrentBook() == null && book != null) {
+                    updateUI(book, State.READY_TO_PLAY)
+                }
+            }
+        }
     }
 
     private fun setupListeners() {
@@ -225,6 +240,15 @@ class HomeFragment : Fragment() {
         }
 
         lenVal.text = formatDuration(totalRemaining)
+        
+        // Update Progress Bar
+        val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+        if (totalDuration > 0) {
+            val progress = ((totalDuration - totalRemaining) / totalDuration * 100).toInt()
+            currentProgress.progress = progress
+        } else {
+            currentProgress.progress = 0
+        }
     }
 
     private fun loadCover(url: String, imageView: ImageView) {

@@ -3,12 +3,12 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:padding="5dp"
     android:layout_marginEnd="16dp"
     app:cardBackgroundColor="@android:color/transparent"
     app:cardElevation="0dp"
-    android:background="@android:color/transparent"
-    >
+    android:background="@android:color/transparent">
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:background="@android:color/transparent"
@@ -23,6 +23,22 @@
             app:layout_constraintTop_toTopOf="parent"
             app:srcCompat="@drawable/book_default" />
 
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/bookProgress"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            app:layout_constraintTop_toBottomOf="@+id/audioImg"
+            app:layout_constraintStart_toStartOf="@+id/audioImg"
+            app:layout_constraintEnd_toEndOf="@+id/audioImg"
+            android:progress="0"
+            app:trackCornerRadius="4dp"
+            app:trackThickness="4dp"
+            app:indicatorColor="@color/colorPrimary100"
+            android:visibility="gone"
+            tools:visibility="visible"
+            tools:progress="65"
+            />
+
         <TextView
             android:id="@+id/audioTitle"
             android:layout_width="100dp"
@@ -33,7 +49,7 @@
             android:textColor="@color/colorNeutral100"
             android:textSize="12sp"
             app:layout_constraintStart_toStartOf="@+id/audioImg"
-            app:layout_constraintTop_toBottomOf="@+id/audioImg"
+            app:layout_constraintTop_toBottomOf="@+id/bookProgress"
             android:maxLines="2"
             android:ellipsize="end"
             />

@@ -22,6 +22,7 @@
             android:background="@android:color/transparent"
             android:layout_marginTop="28dp"
             android:layout_marginStart="32dp"
+            app:tint="?android:attr/textColorPrimary"
             />
 
         <ImageButton
@@ -34,7 +35,7 @@
             android:background="@android:color/transparent"
             android:layout_marginTop="28dp"
             android:layout_marginEnd="32dp"
-
+            app:tint="?android:attr/textColorPrimary"
             />
 
         <TextView
@@ -220,12 +221,12 @@
                 tools:listitem="@layout/audio_item" />
 
             <TextView
-                android:id="@+id/favourites"
+                android:id="@+id/started"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/recently_added_view"
-                android:text="@string/my_favourites"
+                android:text="Started"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"
                 android:textAppearance="@style/TextStyleH2"
@@ -233,11 +234,11 @@
                 />
 
             <TextView
-                android:id="@+id/fav_nothing"
+                android:id="@+id/started_nothing"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/favourites"
-                app:layout_constraintStart_toStartOf="@+id/favourites"
+                app:layout_constraintTop_toBottomOf="@+id/started"
+                app:layout_constraintStart_toStartOf="@+id/started"
                 android:text="Nothing yet"
                 android:textSize="14sp"
                 android:textAppearance="@style/TextStyleH4"
@@ -245,12 +246,12 @@
                 />
 
             <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_fav"
+                android:id="@+id/recycler_started"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintTop_toBottomOf="@+id/favourites"
+                app:layout_constraintTop_toBottomOf="@+id/started"
                 app:layout_constraintStart_toStartOf="@+id/recent"
                 android:layout_marginTop="13dp"
                 tools:listitem="@layout/audio_item"
@@ -261,7 +262,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/recycler_fav"
+                app:layout_constraintTop_toBottomOf="@+id/recycler_started"
                 android:text="@string/finished"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"

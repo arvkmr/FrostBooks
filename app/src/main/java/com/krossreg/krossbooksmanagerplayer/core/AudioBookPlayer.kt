@@ -264,6 +264,24 @@ class AudioBookPlayer(
         }
     }
 
+    fun resumeRestored(file: AudioFile, position: Float) {
+        val book = activeBook ?: return
+        val index = book.audioFileList.indexOfFirst { it.path == file.path }
+        
+        mPlayer.flushAndIncludeCurrent(true)
+        if (index != -1) {
+            val remainingFiles = book.audioFileList.subList(index, book.audioFileList.size)
+            mPlayer.addAudioAssets(remainingFiles)
+        } else {
+            mPlayer.addAudioAsset(file)
+        }
+        
+        if (position > 0) {
+            mPlayer.seekTo(position)
+        }
+        state = State.PAUSED
+    }
+
     fun playTrack(index: Int, position: Float = 0f) {
         val book = activeBook ?: return
         if (index < 0 || index >= book.audioFileList.size) return

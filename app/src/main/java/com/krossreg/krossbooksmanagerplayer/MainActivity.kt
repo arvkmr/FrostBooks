@@ -125,11 +125,17 @@ class MainActivity : AppCompatActivity() {
                     val lastFileIndex = bookAndFiles.book.currentIndex
                     if (lastFileIndex >= 0 && lastFileIndex < book.audioFileList.size) {
                         val lastFile = book.audioFileList[lastFileIndex]
-                        player.resume(lastFile, lastFile.elapsedSeconds)
-                        player.pause() // Don't start playing automatically
+                        player.resumeRestored(lastFile, lastFile.elapsedSeconds)
+                        
+                        // Force UI update for miniplayer
+                        runOnUiThread {
+                            updateMiniPlayerUI(book, State.PAUSED)
+                        }
                     } else if (book.audioFileList.isNotEmpty()) {
-                        player.resume(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
-                        player.pause()
+                        player.resumeRestored(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
+                        runOnUiThread {
+                            updateMiniPlayerUI(book, State.PAUSED)
+                        }
                     }
                 }
             }
@@ -305,8 +311,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateMiniPlayerVisibility(destinationId: Int?) {
         val player = PlayerInstance.getInstance()
         val isPlayerFragment = destinationId == R.id.navigation_player
-        val shouldShow = !isPlayerFragment && player.activeBook != null && 
-                (player.state == State.PLAYING || player.state == State.PAUSED)
+        val shouldShow = !isPlayerFragment && player.activeBook != null
         
         miniPlayerContainer.visibility = if (shouldShow) View.VISIBLE else View.GONE
         miniPlayerRoot.visibility = if (shouldShow) View.VISIBLE else View.GONE

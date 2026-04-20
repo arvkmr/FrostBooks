@@ -17,7 +17,7 @@ class CoverApi {
 
     internal data class SearchQuery(val bookName: String, val author: String? = null) {
         fun toSearchString(): String {
-            return if (author != null && author.isNotBlank()) "$bookName by $author" else bookName.trim()
+            return if (!author.isNullOrBlank()) "$bookName by $author" else bookName.trim()
         }
     }
 

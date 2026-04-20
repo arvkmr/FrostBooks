@@ -33,9 +33,14 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     var collections: MutableList<CollectionEntity> = ArrayList()
     private var viewType: ViewType = ViewType.MIXED
     private var useListLayout: Boolean = false
+    private var showProgress: Boolean = false
 
     enum class ViewType {
         MIXED, BOOKS_ONLY, COLLECTIONS_ONLY
+    }
+
+    fun setShowProgress(show: Boolean) {
+        this.showProgress = show
     }
 
     fun setViewType(viewType: ViewType) {
@@ -106,7 +111,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
                 }
                 if (bookPosition in audiobooks.indices) {
                     val book = audiobooks[bookPosition]
-                    holder.bindBook(book, defaultImage, listener)
+                    holder.bindBook(book, defaultImage, listener, showProgress)
                 }
             }
         }
@@ -133,12 +138,27 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
         var bookImage: ImageView = itemView.findViewById(R.id.audioImg)
         var bookTitle: TextView = itemView.findViewById(R.id.audioTitle)
         var bookAuthor: TextView = itemView.findViewById(R.id.audioAuthor)
+        var bookProgress: com.google.android.material.progressindicator.LinearProgressIndicator? = itemView.findViewById(R.id.bookProgress)
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
 
-        fun bindBook(book: AudioBook, defaultImage: Int, listener: OnItemClickListener?) {
+        fun bindBook(book: AudioBook, defaultImage: Int, listener: OnItemClickListener?, showProgress: Boolean = false) {
             bookAuthor.text = book.author
             bookTitle.text = book.name
             bookImage.setImageResource(defaultImage)
+            
+            if (showProgress) {
+                bookProgress?.visibility = View.VISIBLE
+                val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                if (totalDuration > 0) {
+                    bookProgress?.progress = ((totalElapsed / totalDuration) * 100).toInt()
+                } else {
+                    bookProgress?.progress = 0
+                }
+            } else {
+                bookProgress?.visibility = View.GONE
+            }
+
             if (book.albumArt?.size != 0) {
                 book.albumArt?.let {
                     val bitmap = byteArrayToBitmap(it)

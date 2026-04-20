@@ -17,4 +17,7 @@
     <color name="colorNeutral60">#CCD5F1</color>
     <color name="colorNeutral80">#DFE8FF</color>
     <color name="colorNeutral100">#FFFFFF</color>
+
+    <!-- Themed Tints -->
+    <color name="icon_tint">#FFFFFF</color>
 </resources>

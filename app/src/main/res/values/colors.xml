@@ -19,4 +19,7 @@
     <color name="colorNeutral80">#273565</color>
     <color name="colorNeutral100">#0F1E53</color>
 
+    <!-- Themed Tints -->
+    <color name="icon_tint">@color/colorNeutral100</color>
+
 </resources>

@@ -199,8 +199,7 @@
         app:layout_constraintEnd_toStartOf="@+id/imageButton6"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toStartOf="parent"
-        app:srcCompat="@drawable/ic_bookmark"
-        tools:layout_editor_absoluteY="757dp" />
+        app:srcCompat="@drawable/ic_bookmark" />
 
 
     <ImageButton
@@ -246,6 +245,5 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/sleepTimerButton"
-        app:srcCompat="@drawable/ic__x"
-        tools:layout_editor_absoluteY="757dp" />
+        app:srcCompat="@drawable/ic__x" />
 </androidx.constraintlayout.widget.ConstraintLayout>
