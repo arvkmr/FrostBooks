@@ -34,6 +34,10 @@ class AudioRepository(
         collectionDao.update(collection)
     }
 
+    suspend fun getAllCollectionsSync(): List<CollectionEntity> {
+        return collectionDao.getAllCollectionsSync()
+    }
+
     suspend fun deleteCollection(collection: CollectionEntity) {
         collectionDao.delete(collection)
     }

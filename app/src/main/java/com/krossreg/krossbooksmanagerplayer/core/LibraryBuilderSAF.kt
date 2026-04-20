@@ -65,54 +65,62 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
     }
 
     /**
-     * After scanning completes, update bookCount for all collections.
-     * For parent collections, this includes books from all sub-collections.
+     * After scanning completes, update bookCount and coverArt for all collections.
+     * For parent collections, the count includes books from all sub-collections,
+     * and the cover is set to the first book found in the hierarchy.
      */
     private suspend fun updateAllCollectionBookCounts() {
-        Log.d(TAG, "Updating book counts for all collections...")
+        Log.d(TAG, "Updating book counts and covers for all collections...")
         
-        // Get all collections
+        // Get all collections synchronously from the repository
         val allCollections = withContext(Dispatchers.IO) {
-            repository.rootCollections.value ?: emptyList()
+            repository.getAllCollectionsSync()
         }
         
-        // Also get non-root collections
-        val allCollectionsList = withContext(Dispatchers.IO) {
-            getAllCollectionsRecursive()
-        }
-        
-        // Update counts for each collection (including root collections)
-        val collectionsToUpdate = allCollectionsList + allCollections
-        
-        for (collection in collectionsToUpdate) {
-            val subCollectionIds = repository.getAllSubCollectionIds(collection.id)
-            val totalBooks = subCollectionIds.sumOf { subId ->
-                repository.getBooksInCollection(subId).size
+        for (collection in allCollections) {
+            // This returns all sub-collection IDs AND the current collection ID
+            val allAffectedCollectionIds = repository.getAllSubCollectionIds(collection.id)
+            
+            var totalBooks = 0
+            var firstBookWithCover: AudioBookEntity? = null
+            
+            for (id in allAffectedCollectionIds) {
+                val booksInColl = repository.getBooksInCollection(id)
+                totalBooks += booksInColl.size
+                
+                // If we haven't found a cover yet, check the books in this sub-collection
+                if (firstBookWithCover == null) {
+                    firstBookWithCover = booksInColl.firstOrNull { 
+                        it.book.image.isNotEmpty() || it.book.imageURL.isNotEmpty() 
+                    }?.book
+                }
             }
             
-            val updated = collection.copy(bookCount = totalBooks)
+            var updated = collection.copy(bookCount = totalBooks)
+            
+            // Automatically set collection cover if it doesn't have one
+            if (updated.coverArt == null || updated.coverArt.isEmpty()) {
+                firstBookWithCover?.let { book ->
+                    if (book.image.isNotEmpty()) {
+                        updated = updated.copy(coverArt = book.image)
+                    } else if (book.imageURL.isNotEmpty()) {
+                        try {
+                            val file = File(book.imageURL)
+                            if (file.exists()) {
+                                updated = updated.copy(coverArt = file.readBytes())
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed to read cover art from ${book.imageURL}", e)
+                        }
+                    }
+                }
+            }
+            
             repository.updateCollection(updated)
-            Log.d(TAG, "  - Collection '${collection.name}' (id: ${collection.id}): ${totalBooks} books")
+            Log.d(TAG, "  - Collection '${collection.name}' (id: ${collection.id}): $totalBooks books, cover set: ${updated.coverArt != null}")
         }
         
-        Log.d(TAG, "Book count update complete")
-    }
-    
-    /**
-     * Recursively get all collections (root and nested)
-     */
-    private suspend fun getAllCollectionsRecursive(): List<CollectionEntity> {
-        val allCollections = mutableListOf<CollectionEntity>()
-        val rootCollections = repository.rootCollections.value ?: emptyList()
-        
-        fun collectChildren(parentId: Long) {
-            val children = repository.getCollectionsInCollection(parentId).value ?: emptyList()
-            allCollections.addAll(children)
-            children.forEach { collectChildren(it.id) }
-        }
-        
-        rootCollections.forEach { collectChildren(it.id) }
-        return allCollections
+        Log.d(TAG, "Book count and cover update complete")
     }
 
     private suspend fun scanDirectory(baseUri: Uri, context: Context, docId: String, parentCollectionId: Long?, isRoot: Boolean = false) {

@@ -45,27 +45,24 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             val books = repository.getBooksInCollection(collection.id)
             _filteredBooks.value = getAudioBooksAsDomainModels(books)
             
-            // Check if collection needs a cover art update
+            // Update collection if needed (cover art or count check)
             if (collection.coverArt == null || collection.coverArt.isEmpty()) {
                 if (books.isNotEmpty()) {
                     val firstBook = books[0]
                     if (firstBook.book.image.isNotEmpty()) {
-                        val updatedCollection = collection.copy(coverArt = firstBook.book.image, bookCount = books.size)
+                        val updatedCollection = collection.copy(coverArt = firstBook.book.image)
                         repository.updateCollection(updatedCollection)
                     } else if (firstBook.book.imageURL.isNotEmpty()) {
                         try {
                             val file = File(firstBook.book.imageURL)
                             if (file.exists()) {
                                 val bytes = file.readBytes()
-                                val updatedCollection = collection.copy(coverArt = bytes, bookCount = books.size)
+                                val updatedCollection = collection.copy(coverArt = bytes)
                                 repository.updateCollection(updatedCollection)
                             }
                         } catch (e: Exception) {}
                     }
                 }
-            } else if (collection.bookCount != books.size) {
-                 val updatedCollection = collection.copy(bookCount = books.size)
-                 repository.updateCollection(updatedCollection)
             }
             
             val subCollections = repository.getCollectionsInCollection(collection.id)
