@@ -15,6 +15,7 @@
         android:layout_height="match_parent"
         android:layout_above="@+id/mini_player_container"
         android:layout_alignParentTop="true"
+        android:layout_marginTop="32dp"
         app:defaultNavHost="true"
         app:navGraph="@navigation/mobile_navigation" />
 

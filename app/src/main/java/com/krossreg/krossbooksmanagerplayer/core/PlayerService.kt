@@ -164,7 +164,15 @@ internal class PlayerService : Service(), StateListener, LikeStatusChangeListene
 
             val receiver = ComponentName(this.packageName, RemoteReceiver::class.java.name)
 
-            mMediaSession = MediaSessionCompat(this, "AudioBook Player", receiver, null)
+            // Create PendingIntent with FLAG_IMMUTABLE to fix Android S+ crash
+            val pendingIntent = PendingIntent.getBroadcast(
+                this,
+                0,
+                Intent(this, RemoteReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+            mMediaSession = MediaSessionCompat(this, "AudioBook Player", receiver, pendingIntent)
             mMediaSession!!.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
             mMediaSession!!.setCallback(mCallback)
             mMediaSession!!.isActive = true
