@@ -31,6 +31,8 @@ import com.krossreg.krossbooksmanagerplayer.core.StateListener
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 import com.krossreg.krossbooksmanagerplayer.core.Bookmark
+import android.content.Context
+import androidx.core.content.edit
 
 /**
  * A simple [Fragment] subclass.
@@ -121,15 +123,21 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
         
         forwardBtn.setOnClickListener {
-            player.skip()
+            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val skipForward = sharedPref.getInt("skip_forward", 30)
+            player.seekCurrentBookBy(skipForward.toFloat())
         }
         
         leftRotate.setOnClickListener {
-            player.seekCurrentBookBy(-30f)
+            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val skipBackward = sharedPref.getInt("skip_backward", 15)
+            player.seekCurrentBookBy(-skipBackward.toFloat())
         }
-        
+
         rightRotate.setOnClickListener {
-            player.seekCurrentBookBy(30f)
+            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val skipForward = sharedPref.getInt("skip_forward", 30)
+            player.seekCurrentBookBy(skipForward.toFloat())
         }
 
         val dotsBtn = view.findViewById<ImageButton>(R.id.dots)
@@ -274,6 +282,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .setView(dialogView)
             .setPositiveButton("Set") { _, _ ->
                 player.setPlaybackSpeed(slider.value)
+                val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                sharedPref.edit { putFloat("default_speed", slider.value) }
                 Toast.makeText(context, "Speed set to ${String.format("%.2fx", slider.value)}", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)

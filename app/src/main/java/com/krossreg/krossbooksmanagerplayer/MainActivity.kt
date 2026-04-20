@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniPlayerTitle: TextView
     private lateinit var miniPlayerAuthor: TextView
     private lateinit var miniPlayBtn: ImageButton
+    private lateinit var miniRewindBtn: ImageButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -267,6 +268,7 @@ class MainActivity : AppCompatActivity() {
         miniPlayerTitle = findViewById(R.id.mplayerTitle)
         miniPlayerAuthor = findViewById(R.id.textView)
         miniPlayBtn = findViewById(R.id.miniPlayBtn)
+        miniRewindBtn = findViewById(R.id.miniRewindBtn)
 
         val player = PlayerInstance.getInstance()
 
@@ -276,6 +278,12 @@ class MainActivity : AppCompatActivity() {
             } else {
                 player.play()
             }
+        }
+
+        miniRewindBtn.setOnClickListener {
+            val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val skipBackward = sharedPref.getInt("skip_backward", 15)
+            player.seekCurrentBookBy(-skipBackward.toFloat())
         }
 
         miniPlayerRoot.setOnClickListener {
