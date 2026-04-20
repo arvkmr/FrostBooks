@@ -29,18 +29,44 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     private val _filteredCollections = MutableLiveData<List<CollectionEntity>>()
     val filteredCollections: LiveData<List<CollectionEntity>> = _filteredCollections
 
+    fun refreshData() {
+        viewModelScope.launch {
+            val viewMode = _currentViewMode.value
+            if (viewMode is ViewMode.COLLECTION) {
+                val currentTrail = _breadcrumbTrail.value
+                if (currentTrail != null && currentTrail.isNotEmpty()) {
+                    val currentCollection = currentTrail.last()
+                    val books = repository.getBooksInCollection(currentCollection.id)
+                    _filteredBooks.value = getAudioBooksAsDomainModels(books)
+                    
+                    // The collections observer will automatically pick up changes to sub-collections
+                    // because it's observing a LiveData from Room.
+                }
+            }
+            // For ROOT mode, the LiveData in repository (rootLevelBooks and rootCollections)
+            // are already being observed by the Fragment, and Room will auto-update them.
+        }
+    }
+
     fun getAudioBooksAsDomainModels(audioBookAndFiles: List<AudioBookAndFiles>): List<AudioBook> {
         return audioBookAndFiles.map { it.toAudioBook() }
     }
     
+    private var subCollectionsLiveData: LiveData<List<CollectionEntity>>? = null
     private var subCollectionsObserver: androidx.lifecycle.Observer<List<CollectionEntity>>? = null
     
     fun navigateToCollection(collection: CollectionEntity) {
         viewModelScope.launch {
-            subCollectionsObserver = null
+            // Remove old observer if exists
+            subCollectionsLiveData?.let { liveData ->
+                subCollectionsObserver?.let { observer ->
+                    liveData.removeObserver(observer)
+                }
+            }
             
             _currentViewMode.value = ViewMode.COLLECTION
-            _breadcrumbTrail.value = _breadcrumbTrail.value?.plus(collection) ?: listOf(collection)
+            val currentTrail = _breadcrumbTrail.value ?: emptyList()
+            _breadcrumbTrail.value = currentTrail + collection
             
             val books = repository.getBooksInCollection(collection.id)
             _filteredBooks.value = getAudioBooksAsDomainModels(books)
@@ -49,7 +75,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             if (collection.coverArt == null || collection.coverArt.isEmpty()) {
                 if (books.isNotEmpty()) {
                     val firstBook = books[0]
-                    if (firstBook.book.image.isNotEmpty()) {
+                    if (firstBook.book.image?.isNotEmpty() == true) {
                         val updatedCollection = collection.copy(coverArt = firstBook.book.image)
                         repository.updateCollection(updatedCollection)
                     } else if (firstBook.book.imageURL.isNotEmpty()) {
@@ -65,11 +91,11 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 }
             }
             
-            val subCollections = repository.getCollectionsInCollection(collection.id)
+            subCollectionsLiveData = repository.getCollectionsInCollection(collection.id)
             subCollectionsObserver = androidx.lifecycle.Observer { collections ->
                 _filteredCollections.value = collections
             }
-            subCollections.observeForever(subCollectionsObserver!!)
+            subCollectionsLiveData?.observeForever(subCollectionsObserver!!)
         }
     }
     
@@ -84,6 +110,15 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             val newTrail = currentTrail.dropLast(1)
             _breadcrumbTrail.value = newTrail
             
+            // Remove old observer
+            subCollectionsLiveData?.let { liveData ->
+                subCollectionsObserver?.let { observer ->
+                    liveData.removeObserver(observer)
+                }
+            }
+            subCollectionsLiveData = null
+            subCollectionsObserver = null
+            
             if (newTrail.isEmpty()) {
                 navigateToRoot()
             } else {
@@ -92,27 +127,38 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 val books = repository.getBooksInCollection(parentCollection.id)
                 _filteredBooks.value = getAudioBooksAsDomainModels(books)
                 
-                subCollectionsObserver = null
-                val subCollections = repository.getCollectionsInCollection(parentCollection.id)
+                subCollectionsLiveData = repository.getCollectionsInCollection(parentCollection.id)
                 subCollectionsObserver = androidx.lifecycle.Observer { collections ->
                     _filteredCollections.value = collections
                 }
-                subCollections.observeForever(subCollectionsObserver!!)
+                subCollectionsLiveData?.observeForever(subCollectionsObserver!!)
             }
         }
     }
     
     fun navigateToRoot() {
+        // Remove old observer
+        subCollectionsLiveData?.let { liveData ->
+            subCollectionsObserver?.let { observer ->
+                liveData.removeObserver(observer)
+            }
+        }
+        subCollectionsLiveData = null
         subCollectionsObserver = null
+        
         _currentViewMode.value = ViewMode.ROOT
         _breadcrumbTrail.value = emptyList()
-        _filteredBooks.value = null
-        _filteredCollections.value = null
+        _filteredBooks.value = emptyList()
+        _filteredCollections.value = emptyList()
     }
     
     override fun onCleared() {
         super.onCleared()
-        subCollectionsObserver = null
+        subCollectionsLiveData?.let { liveData ->
+            subCollectionsObserver?.let { observer ->
+                liveData.removeObserver(observer)
+            }
+        }
     }
 }
 
