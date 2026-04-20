@@ -2,17 +2,21 @@ package com.krossreg.krossbooksmanagerplayer.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity
-import java.util.ArrayList
 import java.io.File
+import java.util.ArrayList
+import java.util.concurrent.Executors
 
 
 class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
@@ -65,9 +69,11 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     }
     
     fun setAudioBooks(books: List<AudioBook>) {
+        val diffCallback = AudioBookDiffCallback(this.audiobooks, books)
+        val diffResult = DiffUtil.calculateDiff(diffCallback)
         this.audiobooks.clear()
         this.audiobooks.addAll(books)
-        notifyDataSetChanged()
+        diffResult.dispatchUpdatesTo(this)
     }
     
     override fun getItemViewType(position: Int): Int {
@@ -117,7 +123,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
         }
     }
 
-    private fun byteArrayToBitmap(data: ByteArray): Bitmap {
+    private fun byteArrayToBitmap(data: ByteArray): Bitmap? {
         return BitmapFactory.decodeByteArray(data, 0, data.size)
     }
 
@@ -132,6 +138,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
     companion object {
         private const val VIEW_TYPE_BOOK = 0
         private const val VIEW_TYPE_COLLECTION = 1
+        private val ioExecutor = Executors.newSingleThreadExecutor()
     }
 
     class ViewHolder(itemView: View, val viewType: Int): RecyclerView.ViewHolder(itemView) {
@@ -144,8 +151,14 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
         fun bindBook(book: AudioBook, defaultImage: Int, listener: OnItemClickListener?, showProgress: Boolean = false) {
             bookAuthor.text = book.author
             bookTitle.text = book.name
+            
+            // Show default image initially
             bookImage.setImageResource(defaultImage)
             
+            // Set the book as tag for view recycling check
+            itemView.tag = book
+            
+            // Calculate and set progress from database values (not player state)
             if (showProgress) {
                 bookProgress?.visibility = View.VISIBLE
                 val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
@@ -159,17 +172,43 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
                 bookProgress?.visibility = View.GONE
             }
 
+            // Decode bitmap on background thread to avoid UI thread blocking
             if (book.albumArt?.size != 0) {
-                book.albumArt?.let {
-                    val bitmap = byteArrayToBitmap(it)
-                    bookImage.setImageBitmap(bitmap)
+                val artData = book.albumArt
+                Companion.ioExecutor.execute {
+                    val bitmap = byteArrayToBitmap(artData!!)
+                    if (bitmap != null) {
+                        val activity = itemView.context as? android.app.Activity
+                        activity?.runOnUiThread {
+                            if (itemView.tag == book) {
+                                bookImage.setImageBitmap(bitmap)
+                            }
+                        }
+                    }
                 }
             } else if (book.albumArtURL.isNotEmpty()) {
-                if (File(book.albumArtURL).exists()) {
-                    val myBitmap = BitmapFactory.decodeFile(book.albumArtURL)
-                    bookImage.setImageBitmap(myBitmap)
+                val filePath = book.albumArtURL
+                Companion.ioExecutor.execute {
+                    val file = File(filePath)
+                    var bitmap: Bitmap? = null
+                    if (file.exists()) {
+                        bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+                        } else {
+                            BitmapFactory.decodeFile(filePath)
+                        }
+                    }
+                    if (bitmap != null) {
+                        val activity = itemView.context as? android.app.Activity
+                        activity?.runOnUiThread {
+                            if (itemView.tag == book) {
+                                bookImage.setImageBitmap(bitmap)
+                            }
+                        }
+                    }
                 }
             }
+            
             itemView.setOnClickListener { listener?.onItemClick(book) }
         }
 
@@ -187,8 +226,37 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
             itemView.setOnClickListener { listener?.onCollectionClick(collection) }
         }
 
-        private fun byteArrayToBitmap(data: ByteArray): Bitmap {
+        private fun byteArrayToBitmap(data: ByteArray): Bitmap? {
             return BitmapFactory.decodeByteArray(data, 0, data.size)
         }
+    }
+}
+
+/**
+ * DiffUtil callback for efficient RecyclerView updates
+ */
+class AudioBookDiffCallback(
+    private val oldList: List<AudioBook>,
+    private val newList: List<AudioBook>
+) : DiffUtil.Callback() {
+    
+    override fun getOldListSize(): Int = oldList.size
+    
+    override fun getNewListSize(): Int = newList.size
+    
+    override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+        return oldList[oldItemPosition].audioBookId == newList[newItemPosition].audioBookId
+    }
+    
+    override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+        val oldBook = oldList[oldItemPosition]
+        val newBook = newList[newItemPosition]
+        return oldBook.audioBookId == newBook.audioBookId &&
+               oldBook.name == newBook.name &&
+               oldBook.author == newBook.author &&
+               oldBook.narrator == newBook.narrator &&
+               oldBook.isFinished == newBook.isFinished &&
+               oldBook.currentIndex == newBook.currentIndex &&
+               oldBook.albumArtURL == newBook.albumArtURL
     }
 }
