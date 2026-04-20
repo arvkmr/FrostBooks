@@ -47,6 +47,10 @@ class AudioRepository(
     }
 
 
+    suspend fun getAudioBookById(bookId: Long): AudioBookAndFiles? {
+        return audioBookDao.getAudioBookSync(bookId)
+    }
+
     suspend fun insertAudioBook(audioBookEntity: AudioBookEntity)
     {
         audioBookDao.insert(audioBookEntity)

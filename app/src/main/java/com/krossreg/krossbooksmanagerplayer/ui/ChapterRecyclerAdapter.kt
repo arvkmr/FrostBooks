@@ -36,9 +36,18 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
         val chapter = chapters[position]
         holder.chapterNo.text = chapter.name
         
-        val percent = if (chapter.durationinSecs > 0) {
+        var percent = if (chapter.durationinSecs > 0) {
             (chapter.elapsedSeconds / chapter.durationinSecs * 100).toInt()
         } else 0
+
+        if (percent >= 99 && chapter.elapsedSeconds < chapter.durationinSecs) {
+            // Check if it's really close, e.g., within 2 seconds of the end
+            if (chapter.durationinSecs - chapter.elapsedSeconds < 2) {
+                percent = 100
+            }
+        } else if (chapter.elapsedSeconds >= chapter.durationinSecs && chapter.durationinSecs > 0) {
+            percent = 100
+        }
         
         holder.percCompleted.text = "$percent %"
         

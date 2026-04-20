@@ -244,15 +244,15 @@ class ExoAudioPlayer
     override fun addAudioAsset(play: AudioFile) {
         Log.d("ExoAudioPlayer", "adding new audio asset $play")
         mQueuedAudioAssets.add(play)
-        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
-            loadNextAndPlay()
+        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED || mPlayer.play == null) {
+            loadNextAndPlay(false)
         }
     }
 
     override fun addAudioAssets(play: List<AudioFile>) {
         mQueuedAudioAssets.addAll(play)
-        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
-            loadNextAndPlay()
+        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED || mPlayer.play == null) {
+            loadNextAndPlay(false)
         }
     }
 
@@ -271,7 +271,7 @@ class ExoAudioPlayer
         return builder.build()
     }
 
-    private fun loadNextAndPlay(): Boolean {
+    private fun loadNextAndPlay(playWhenReady: Boolean = true): Boolean {
         Log.d("ExoAudioPlayer", "trying to load primary player")
         if (mQueuedAudioAssets.size > 0) {
             val file = mQueuedAudioAssets.poll()
@@ -280,8 +280,8 @@ class ExoAudioPlayer
                 mPlayer.play = file
                 mPlayer.player.setMediaItem(source)
                 mPlayer.player.prepare()
-                mPlayer.player.playWhenReady = true
-                Log.d("ExoAudioPlayer", "Loaded a song into player, and playing when ready")
+                mPlayer.player.playWhenReady = playWhenReady
+                Log.d("ExoAudioPlayer", "Loaded a song into player, playWhenReady=$playWhenReady")
                 return true
             }
         } else {
@@ -294,7 +294,12 @@ class ExoAudioPlayer
         Log.d("ExoAudioPlayer", "Play")
         bPaused = false
         mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-        mPlayer.player.play()
+        
+        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
+            loadNextAndPlay(true)
+        } else {
+            mPlayer.player.play()
+        }
     }
 
     override fun pause() {

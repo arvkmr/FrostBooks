@@ -16,6 +16,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
 import com.krossreg.krossbooksmanagerplayer.R
+import androidx.fragment.app.viewModels
+import androidx.navigation.fragment.findNavController
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.AudioBookPlayer
 import com.krossreg.krossbooksmanagerplayer.core.AudioFile
@@ -28,6 +30,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
     private lateinit var player: AudioBookPlayer
     private var adapter: ChapterRecyclerAdapter? = null
+    private val viewModel: BookTracksViewModel by viewModels()
+
+    private var bookId: Long = -1
 
     companion object{
           fun newInstance() = BookTracksFragment()
@@ -38,6 +43,10 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         player = PlayerInstance.getInstance()
         player.addPlayListener(this)
         player.addStateListener(this)
+        
+        arguments?.let {
+            bookId = it.getLong("bookId", -1)
+        }
     }
 
     override fun onCreateView(
@@ -64,41 +73,83 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         val totalChapTime = view.findViewById<TextView>(R.id.totalChapTime)
         val chapCompleted = view.findViewById<TextView>(R.id.chapCompleted)
         val totalCompTime = view.findViewById<TextView>(R.id.totalCompTime)
+        val playOnCover = view.findViewById<ImageView>(R.id.playOnCover)
 
-        val currentBook = player.getCurrentBook()
-        if (currentBook != null) {
-            trackTitle.text = currentBook.name
-            trackAuthor.text = currentBook.author
-            loadCover(currentBook.albumArtURL, trackCover)
+        viewModel.bookTracks.observe(viewLifecycleOwner) { currentBook ->
+            if (currentBook != null) {
+                trackTitle.text = currentBook.name
+                trackAuthor.text = currentBook.author
+                loadCover(currentBook.albumArtURL, trackCover)
 
-            val fileList = currentBook.audioFileList
-            adapter?.setChapters(fileList)
+                val fileList = currentBook.audioFileList
+                adapter?.setChapters(fileList)
 
-            totalChapters.text = "${fileList.size} Chapters"
+                totalChapters.text = "${fileList.size} Chapters"
 
-            val totalDurationSecs = fileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-            totalChapTime.text = formatDuration(totalDurationSecs)
+                val totalDurationSecs = fileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                totalChapTime.text = formatDuration(totalDurationSecs)
 
-            val completedCount = fileList.count { it.elapsedSeconds >= it.durationinSecs && it.durationinSecs > 0 }
-            chapCompleted.text = "$completedCount Completed"
+                val completedCount = fileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
+                chapCompleted.text = "$completedCount Completed"
 
-            val elapsedTotal = fileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-            val remainingTotal = totalDurationSecs - elapsedTotal
-            totalCompTime.text = "${formatDuration(remainingTotal)} left"
+                val elapsedTotal = fileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                val remainingTotal = totalDurationSecs - elapsedTotal
+                totalCompTime.text = "${formatDuration(remainingTotal)} left"
+                
+                updatePlayButtonVisibility(currentBook, playOnCover)
+            }
+        }
+
+        if (bookId != -1L) {
+            viewModel.loadBookTracks(bookId)
+        } else {
+            // Fallback to current player book if no ID passed (for backward compatibility during transition)
+            player.getCurrentBook()?.let {
+                viewModel.loadBookTracks(it.audioBookId)
+            }
         }
 
         adapter?.setOnItemClick { chapter ->
-            val book = player.getCurrentBook()
+            val book = viewModel.bookTracks.value
             if (book != null) {
                 val index = book.audioFileList.indexOf(chapter)
                 if (index != -1) {
+                    player.play(book)
                     player.playTrack(index)
+                    findNavController().navigate(R.id.navigation_player)
                 }
             }
         }
 
         view.findViewById<View>(R.id.previous).setOnClickListener {
             requireActivity().onBackPressedDispatcher.onBackPressed()
+        }
+
+        val startPlayback = {
+            val book = viewModel.bookTracks.value
+            if (book != null) {
+                player.play(book)
+                findNavController().navigate(R.id.navigation_player)
+            }
+        }
+
+        playOnCover.setOnClickListener { startPlayback() }
+        trackCover.setOnClickListener { startPlayback() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.bookTracks.value?.let { currentBook ->
+            view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }
+        }
+    }
+
+    private fun updatePlayButtonVisibility(book: AudioBook, playButton: ImageView) {
+        val activeBook = player.getCurrentBook()
+        if (activeBook != null && activeBook.audioBookId == book.audioBookId && player.state == State.PLAYING) {
+            playButton.visibility = View.GONE
+        } else {
+            playButton.visibility = View.VISIBLE
         }
     }
 
@@ -109,10 +160,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         duration: Float
     ) {
         activity?.runOnUiThread {
-            val currentBook = player.getCurrentBook()
-            if (currentBook != null) {
+            val currentBook = viewModel.bookTracks.value
+            if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
                 // Update specific file progress in the list
-                // For M4B chapters, we must check both path and startTimeMs as they share the same path
                 val updatedList = currentBook.audioFileList.map { 
                     if (it.path == file.path && it.startTimeMs == file.startTimeMs) {
                         it.elapsedSeconds = elapsedTime
@@ -128,7 +178,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 
                 view?.findViewById<TextView>(R.id.totalCompTime)?.text = "${formatDuration(remainingTotal)} left"
                 
-                val completedCount = updatedList.count { it.elapsedSeconds >= it.durationinSecs && it.durationinSecs > 0 }
+                val completedCount = updatedList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
                 view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"
             }
         }
@@ -136,11 +186,26 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
         activity?.runOnUiThread {
-            adapter?.setChapters(book.audioFileList)
+            val currentBook = viewModel.bookTracks.value
+            if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
+                adapter?.setChapters(book.audioFileList)
+                
+                // Update the completed count when a new chapter starts
+                val completedCount = book.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
+                view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"
+
+                view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }
+            }
         }
     }
 
     override fun onStateChanged(state: State) {
+        activity?.runOnUiThread {
+            val currentBook = viewModel.bookTracks.value
+            if (currentBook != null) {
+                view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }
+            }
+        }
     }
 
     override fun onDestroy() {

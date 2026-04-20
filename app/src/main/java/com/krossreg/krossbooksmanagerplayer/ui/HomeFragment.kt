@@ -56,6 +56,8 @@ class HomeFragment : Fragment() {
     private lateinit var currentProgress: LinearProgressIndicator
 
 
+    private var displayedBook: AudioBook? = null
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
@@ -88,8 +90,18 @@ class HomeFragment : Fragment() {
 
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(book: AudioBook) {
-                PlayerInstance.getInstance().play(book)
-                findNavController().navigate(R.id.navigation_player)
+                val player = PlayerInstance.getInstance()
+                val currentBook = player.getCurrentBook()
+                
+                if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
+                    player.play(book)
+                    findNavController().navigate(R.id.navigation_player)
+                } else {
+                    val bundle = Bundle().apply {
+                        putLong("bookId", book.audioBookId)
+                    }
+                    findNavController().navigate(R.id.navigation_tracks, bundle)
+                }
             }
         }
 
@@ -117,6 +129,14 @@ class HomeFragment : Fragment() {
 
         currentlyListeningContainer = view.findViewById(R.id.cc)
         currentlyPlayingSection = view.findViewById(R.id.currently_playing_container)
+        currentlyPlayingSection.setOnClickListener {
+            val player = PlayerInstance.getInstance()
+            val bookToPlay = player.getCurrentBook() ?: displayedBook
+            if (bookToPlay != null) {
+                player.play(bookToPlay)
+                findNavController().navigate(R.id.navigation_player)
+            }
+        }
         noContentText = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
         startedTitle = view.findViewById(R.id.started)
@@ -203,6 +223,7 @@ class HomeFragment : Fragment() {
     }
 
     private fun updateUI(book: AudioBook?, state: State) {
+        displayedBook = book
         if (book == null) {
             currentlyPlayingSection.visibility = View.GONE
             return

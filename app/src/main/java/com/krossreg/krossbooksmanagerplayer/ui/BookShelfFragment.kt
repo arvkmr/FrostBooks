@@ -173,15 +173,23 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
     
     override fun onItemClick(book: AudioBook) {
-        // Play the selected book
         val player = PlayerInstance.getInstance()
-        player.play(book)
+        val currentBook = player.getCurrentBook()
         
-        // Navigate to player fragment using Navigation Component
-        try {
+        if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
+            player.play()
             findNavController().navigate(R.id.navigation_player)
-        } catch (e: Exception) {
-            // Fallback or log if needed
+        } else {
+            player.setBook(book)
+            // Navigate to chapters fragment with bookId
+            val bundle = Bundle().apply {
+                putLong("bookId", book.audioBookId)
+            }
+            try {
+                findNavController().navigate(R.id.navigation_tracks, bundle)
+            } catch (e: Exception) {
+                // Fallback or log if needed
+            }
         }
     }
     

@@ -12,10 +12,10 @@ import com.krossreg.krossbooksmanagerplayer.core.db.AudioDatabase
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.LinkedList
 
 class BookTracksViewModel(application: Application) : AndroidViewModel(application) {
 
-    /*
     private val database = AudioDatabase.getDatabase(application)
     private val repository = AudioRepository(
         database.getAudioBookDao(),
@@ -24,8 +24,8 @@ class BookTracksViewModel(application: Application) : AndroidViewModel(applicati
         database.getCollectionDao()
     )
 
-    private val _bookTracks = MutableLiveData<AudioBook>()
-    val bookTracks: LiveData<AudioBook> = _bookTracks
+    private val _bookTracks = MutableLiveData<AudioBook?>()
+    val bookTracks: LiveData<AudioBook?> = _bookTracks
 
     private val _isLoading = MutableLiveData<Boolean>()
     val isLoading: LiveData<Boolean> = _isLoading
@@ -52,6 +52,7 @@ class BookTracksViewModel(application: Application) : AndroidViewModel(applicati
                     this.collectionId = bookAndFiles.book.collectionId
                     this.size = bookAndFiles.bookFiles.sumOf { it.size }
 
+                    val list = LinkedList<AudioFile>()
                     for (a_file in bookAndFiles.bookFiles) {
                         val audioFile = AudioFile(
                             id = a_file.id.toLong(),
@@ -61,26 +62,18 @@ class BookTracksViewModel(application: Application) : AndroidViewModel(applicati
                             durationinSecs = a_file.durationInSecs,
                             elapsedSeconds = a_file.elapsedSeconds,
                             audioBookId = a_file.audioBookId,
+                            startTimeMs = a_file.startTimeMs,
                             size = a_file.size
                         )
-                        audioFileList.add(audioFile)
+                        list.add(audioFile)
                     }
+                    this.audioFileList = list
                 }
                 _bookTracks.postValue(audioBook)
             } else {
-                _bookTracks.postValue(AudioBook())
+                _bookTracks.postValue(null)
             }
             _isLoading.postValue(false)
         }
     }
-
-    fun getAudioFilesForBook(bookId: Long): LiveData<List<AudioBookFileEntity>> {
-        return repository.audioFileDao.getAudioFiles(bookId.toString())
-    }
-
-    suspend fun getAudioBookById(bookId: Long): AudioBookAndFiles? {
-        return repository.getAudioBookById(bookId)
-    }
-    */
-
 }

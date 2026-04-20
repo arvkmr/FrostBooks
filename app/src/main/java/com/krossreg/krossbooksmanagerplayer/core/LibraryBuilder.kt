@@ -66,7 +66,7 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
     }
 
     private fun isAudioFile(file: File): Boolean {
-        return file.extension.lowercase() in listOf("mp3", "m4a", "wav", "flac", "ogg", "wma")
+        return file.extension.lowercase() in listOf("mp3", "m4a", "m4b", "wav", "flac", "ogg", "wma")
     }
 
     private suspend fun createCollection(dir: File, parentCollectionId: Long?, books: List<File>): Long {
@@ -147,17 +147,34 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
                         }
                     }
 
-                    val audioFile = AudioBookFileEntity(
-                        id = 0,
-                        audioBookId = audioBookId,
-                        index = info.track ?: 0,
-                        path = file.absolutePath,
-                        name = info.title ?: file.name,
-                        durationInSecs = info.durationUs / 1000000f,
-                        elapsedSeconds = 0F,
-                        size = file.length() / 1024 / 1024
-                    )
-                    repository.insertAudioFile(audioFile)
+                    if (info.chapters.isNotEmpty()) {
+                        info.chapters.forEach { chapter ->
+                            val audioFile = AudioBookFileEntity(
+                                id = 0,
+                                audioBookId = audioBookId,
+                                index = chapter.index,
+                                path = file.absolutePath,
+                                name = chapter.title ?: file.name,
+                                durationInSecs = chapter.durationMs / 1000f,
+                                elapsedSeconds = 0F,
+                                startTimeMs = chapter.startTimeMs,
+                                size = file.length() / 1024 / 1024
+                            )
+                            repository.insertAudioFile(audioFile)
+                        }
+                    } else {
+                        val audioFile = AudioBookFileEntity(
+                            id = 0,
+                            audioBookId = audioBookId,
+                            index = info.track ?: 0,
+                            path = file.absolutePath,
+                            name = info.title ?: file.name,
+                            durationInSecs = info.durationUs / 1000000f,
+                            elapsedSeconds = 0F,
+                            size = file.length() / 1024 / 1024
+                        )
+                        repository.insertAudioFile(audioFile)
+                    }
                 }
 
                 if (firstTrackInfo != null) {
@@ -188,12 +205,32 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
     private suspend fun getMediaInfo(context: Context, uri: Uri): MediaInfo {
         val mediaItem = MediaItem.fromUri(uri)
         var durationUs = 0L
+        val chapters = mutableListOf<ChapterInfo>()
 
         try {
             val retriever = android.media.MediaMetadataRetriever()
             retriever.setDataSource(context, uri)
             val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
             durationUs = (durationStr?.toLong() ?: 0L) * 1000L
+            
+            // Try to extract chapters if it's an M4B/M4A
+            val path = uri.path
+            if (path != null && (path.endsWith(".m4b", true) || path.endsWith(".m4a", true))) {
+                try {
+                    val extractor = android.media.MediaExtractor()
+                    extractor.setDataSource(context, uri, null)
+                    for (i in 0 until extractor.trackCount) {
+                        val format = extractor.getTrackFormat(i)
+                        val mime = format.getString(android.media.MediaFormat.KEY_MIME)
+                        if (mime == "text/tx3g") {
+                            // This is a chapter track. 
+                            // Unfortunately MediaExtractor doesn't give us the text easily without seeking.
+                            // But we can get chapter boundaries from MetadataRetriever or by other means.
+                        }
+                    }
+                    extractor.release()
+                } catch (e: Exception) {}
+            }
             retriever.release()
         } catch (e: Exception) {
             Log.e("LibraryBuilder", "MediaMetadataRetriever failed for $uri", e)
@@ -209,7 +246,17 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
                     val format = group.getFormat(j)
                     format.metadata?.let { metadata ->
                         for (k in 0 until metadata.length()) {
-                            metadata.get(k).populateMediaMetadata(metadataBuilder)
+                            val entry = metadata.get(k)
+                            entry.populateMediaMetadata(metadataBuilder)
+                            
+                            if (entry is androidx.media3.extractor.metadata.id3.ChapterFrame) {
+                                chapters.add(ChapterInfo(
+                                    index = chapters.size,
+                                    title = "Chapter ${chapters.size + 1}", // Will try to find better title if available
+                                    startTimeMs = entry.startTimeMs.toLong(),
+                                    durationMs = (entry.endTimeMs - entry.startTimeMs).toLong()
+                                ))
+                            }
                         }
                     }
                 }
@@ -223,13 +270,21 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
                 composer = mm.composer?.toString(),
                 track = mm.trackNumber,
                 durationUs = durationUs,
-                artwork = mm.artworkData
+                artwork = mm.artworkData,
+                chapters = chapters
             )
         } catch (e: Exception) {
             Log.e("LibraryBuilder", "MetadataRetriever failed for $uri", e)
-            MediaInfo(null, null, null, null, null, null, durationUs, null)
+            MediaInfo(null, null, null, null, null, null, durationUs, null, chapters)
         }
     }
+
+    private data class ChapterInfo(
+        val index: Int,
+        val title: String?,
+        val startTimeMs: Long,
+        val durationMs: Long
+    )
 
     private data class MediaInfo(
         val title: String?,
@@ -239,7 +294,8 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
         val composer: String?,
         val track: Int?,
         val durationUs: Long,
-        val artwork: ByteArray?
+        val artwork: ByteArray?,
+        val chapters: List<ChapterInfo> = emptyList()
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true

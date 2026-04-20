@@ -166,10 +166,18 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     override fun onResume() {
         super.onResume()
         // Refresh UI state on resume
-        updateUI(player.getCurrentBook(), player.state)
-        val currentFile = player.getCurrentFile()
-        if (currentFile != null) {
-            onProgressUpdate(currentFile, player.getCurrentBook()!!, player.currentPlaybackTime, player.currentPlayDuration)
+        val currentBook = player.getCurrentBook()
+        if (currentBook != null) {
+            updateUI(currentBook, player.state)
+            val currentFile = player.getCurrentFile()
+            if (currentFile != null) {
+                onProgressUpdate(currentFile, currentBook, player.currentPlaybackTime, player.currentPlayDuration)
+            }
+        } else {
+            // Handle case where player is opened without a book
+            bookTitle.text = "No book selected"
+            author.text = ""
+            coverImg.setImageResource(R.drawable.book_default)
         }
     }
 

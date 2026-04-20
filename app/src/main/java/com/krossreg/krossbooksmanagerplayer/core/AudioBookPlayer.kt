@@ -169,11 +169,8 @@ class AudioBookPlayer(
         play()
     }
 
-    fun play(book: AudioBook) {
+    fun setBook(book: AudioBook) {
         if (activeBook?.audioBookId == book.audioBookId) {
-            if (mState == State.PAUSED || mState == State.READY_TO_PLAY) {
-                play()
-            }
             return
         }
         
@@ -193,14 +190,30 @@ class AudioBookPlayer(
             }
         }
         
-        playTrack(index, position)
+        // Prepare tracks but don't call play()
+        val remainingFiles = book.audioFileList.subList(index, book.audioFileList.size)
+        mPlayer.addAudioAssets(remainingFiles)
+        if (position > 0) {
+            mPlayer.seekTo(position)
+        }
+        state = State.READY_TO_PLAY
+    }
+
+    fun play(book: AudioBook) {
+        if (activeBook?.audioBookId == book.audioBookId) {
+            play()
+            return
+        }
+        
+        setBook(book)
+        play()
     }
 
     fun play() {
         if (activeBook == null) return
         if (mState == State.PLAYING) return
 
-        if (!disableAudioFocus) {
+        if (disableAudioFocus) {
             mPlayer.play()
         } else {
             if (Build.VERSION.SDK_INT >= 26) {
