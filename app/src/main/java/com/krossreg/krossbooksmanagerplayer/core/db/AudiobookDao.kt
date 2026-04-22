@@ -34,6 +34,9 @@ interface AudiobookDao {
       @Transaction
       suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles?
 
+      @Query("UPDATE audiobooks SET image = :image, imageURL = :imageURL WHERE audioBookId = :audioBookId")
+      suspend fun updateImage(audioBookId: Long, image: ByteArray, imageURL: String)
+
       @Query("DELETE FROM audiobooks")
       suspend fun deleteAllBooks()
 

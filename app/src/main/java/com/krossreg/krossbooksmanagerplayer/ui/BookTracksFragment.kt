@@ -32,7 +32,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
     private var adapter: ChapterRecyclerAdapter? = null
     private val viewModel: BookTracksViewModel by viewModels()
 
-    private var bookId: Long = -1
+    private var bookId: Long = -1L
+    private var authorName: String? = null
+    private var collectionId: Long = -1L
 
     companion object{
           fun newInstance() = BookTracksFragment()
@@ -45,7 +47,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         player.addStateListener(this)
         
         arguments?.let {
-            bookId = it.getLong("bookId", -1)
+            bookId = it.getLong("bookId", -1L)
+            authorName = it.getString("author")
+            collectionId = it.getLong("collectionId", -1L)
         }
     }
 
@@ -100,8 +104,49 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             }
         }
 
+        viewModel.books.observe(viewLifecycleOwner) { books ->
+            if (books.isNotEmpty()) {
+                if (authorName != null) {
+                    trackTitle.text = authorName
+                    trackAuthor.text = "Author"
+                    totalChapters.text = "${books.size} Books"
+                    totalChapTime.visibility = View.GONE
+                    chapCompleted.visibility = View.GONE
+                    totalCompTime.visibility = View.GONE
+                    playOnCover.visibility = View.GONE
+                    
+                    books.firstOrNull { it.albumArtURL.isNotEmpty() }?.let {
+                        loadCover(it.albumArtURL, trackCover)
+                    }
+                } else if (collectionId != -1L) {
+                    val collectionName = arguments?.getString("collectionName") ?: "Collection"
+                    trackTitle.text = collectionName
+                    trackAuthor.text = "Collection"
+                    totalChapters.text = "${books.size} Books"
+                    totalChapTime.visibility = View.GONE
+                    chapCompleted.visibility = View.GONE
+                    totalCompTime.visibility = View.GONE
+                    playOnCover.visibility = View.GONE
+
+                    books.firstOrNull { it.albumArtURL.isNotEmpty() }?.let {
+                        loadCover(it.albumArtURL, trackCover)
+                    }
+                }
+
+                adapter?.setBooks(books)
+                adapter?.setOnBookClick { book ->
+                    player.play(book)
+                    findNavController().navigate(R.id.navigation_player)
+                }
+            }
+        }
+
         if (bookId != -1L) {
             viewModel.loadBookTracks(bookId)
+        } else if (authorName != null) {
+            viewModel.loadBooksByAuthor(authorName!!)
+        } else if (collectionId != -1L) {
+            viewModel.loadBooksInCollection(collectionId)
         } else {
             // Fallback to current player book if no ID passed (for backward compatibility during transition)
             player.getCurrentBook()?.let {

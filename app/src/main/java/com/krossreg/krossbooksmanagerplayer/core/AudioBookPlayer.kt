@@ -147,6 +147,8 @@ class AudioBookPlayer(
         mNotificationDataListener = listener
     }
 
+    fun getCurrentPlayer(): MixingAudioPlayer = mPlayer
+
     init {
         mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, mContext.mainLooper)
         mPlayer = mExoAudioPlayer

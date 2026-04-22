@@ -39,6 +39,20 @@ class SettingsViewModel(
             
             // Clear SharedPreferences
             sharedPreferences.edit().clear().apply()
+
+            // Clear Image Caches
+            try {
+                val authorCache = java.io.File(context.cacheDir, "author_portraits")
+                if (authorCache.exists()) {
+                    authorCache.deleteRecursively()
+                }
+                val coverCache = java.io.File(context.cacheDir, "web_covers")
+                if (coverCache.exists()) {
+                    coverCache.deleteRecursively()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsViewModel", "Failed to clear image caches", e)
+            }
             
             onComplete()
         }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,13 +14,18 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.krossbooksmanagerplayer.R
 import com.krossreg.krossbooksmanagerplayer.core.AudioBook
+import com.krossreg.krossbooksmanagerplayer.core.AudioFile
+import com.krossreg.krossbooksmanagerplayer.core.CoverApi
 import com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.ArrayList
 import java.util.concurrent.Executors
 
 
-class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
+class AudioRecyclerAdapter(private val repository: com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository? = null) : RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
 
     private val defaultImage = R.drawable.book_default
 
@@ -133,7 +139,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
             R.layout.bookshelf_item
         } else {
             when (viewType) {
-                VIEW_TYPE_COLLECTION -> R.layout.collection_item
+                VIEW_TYPE_COLLECTION -> R.layout.audio_item
                 else -> R.layout.audio_item
             }
         }
@@ -179,7 +185,7 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
         private val ioExecutor = Executors.newSingleThreadExecutor()
     }
 
-    class ViewHolder(itemView: View, val viewType: Int): RecyclerView.ViewHolder(itemView) {
+    inner class ViewHolder(itemView: View, val viewType: Int): RecyclerView.ViewHolder(itemView) {
         var bookImage: ImageView = itemView.findViewById(R.id.audioImg)
         var bookTitle: TextView = itemView.findViewById(R.id.audioTitle)
         var bookAuthor: TextView = itemView.findViewById(R.id.audioAuthor)
@@ -190,11 +196,11 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
             bookAuthor.text = book.author
             bookTitle.text = book.name
             
-            // Show default image initially
-            bookImage.setImageResource(defaultImage)
-            
             // Set the book as tag for view recycling check
             itemView.tag = book
+            
+            // ALWAYS reset the image to default or clear it to prevent stale images from recycled views
+            bookImage.setImageResource(defaultImage)
             
             // Calculate and set progress from database values (not player state)
             // Progress bar is only updated when view is generated, not linked to player updates
@@ -212,9 +218,9 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
             }
 
             // Decode bitmap on background thread to avoid UI thread blocking
-            if (book.albumArt?.size != 0) {
+            if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
                 val artData = book.albumArt
-                Companion.ioExecutor.execute {
+                Companion.ioExecutor?.execute {
                     val bitmap = byteArrayToBitmap(artData!!)
                     if (bitmap != null) {
                         val activity = itemView.context as? android.app.Activity
@@ -227,41 +233,107 @@ class AudioRecyclerAdapter: RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder
                 }
             } else if (book.albumArtURL.isNotEmpty()) {
                 val filePath = book.albumArtURL
-                Companion.ioExecutor.execute {
+                Companion.ioExecutor?.execute {
                     val file = File(filePath)
                     var bitmap: Bitmap? = null
                     if (file.exists()) {
-                        bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
-                        } else {
-                            BitmapFactory.decodeFile(filePath)
+                        try {
+                            bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+                            } else {
+                                BitmapFactory.decodeFile(filePath)
+                            }
+                        } catch (e: Exception) {
+                            Log.e("AudioRecyclerAdapter", "Failed to load local cover: $filePath", e)
                         }
                     }
+                    
                     if (bitmap != null) {
-                        val activity = itemView.context as? android.app.Activity
-                        activity?.runOnUiThread {
+                        (itemView.context as? android.app.Activity)?.runOnUiThread {
                             if (itemView.tag == book) {
                                 bookImage.setImageBitmap(bitmap)
                             }
                         }
+                    } else {
+                        // If file didn't exist or failed to decode, try web
+                        fetchFromWeb(book)
                     }
                 }
+            } else {
+                // No local art or URL, try web
+                fetchFromWeb(book)
             }
             
             itemView.setOnClickListener { listener?.onItemClick(book) }
         }
 
+        private fun fetchFromWeb(book: AudioBook) {
+            val context = itemView.context.applicationContext
+            val query = "${book.name} ${book.author}"
+            Companion.ioExecutor?.execute {
+                val coverApi = com.krossreg.krossbooksmanagerplayer.core.CoverApi(context)
+                val artData = coverApi.getImageBytes(query, false)
+                if (artData != null) {
+                    val bitmap = BitmapFactory.decodeByteArray(artData, 0, artData.size)
+                    if (bitmap != null) {
+                        (itemView.context as? android.app.Activity)?.runOnUiThread {
+                            if (itemView.tag == book) {
+                                bookImage.setImageBitmap(bitmap)
+                            }
+                        }
+                        
+                        // Save to database if repository is available
+                        repository?.let { repo ->
+                            CoroutineScope(Dispatchers.IO).launch {
+                                try {
+                                    // Update book in DB. We save the bytes for persistence.
+                                    repo.updateBookImage(book.audioBookId, artData, "")
+                                    Log.d("AudioRecyclerAdapter", "Saved web cover to DB for: ${book.name}")
+                                } catch (e: Exception) {
+                                    Log.e("AudioRecyclerAdapter", "Error saving cover to DB", e)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         fun bindCollection(collection: CollectionEntity, defaultImage: Int, listener: OnCollectionClickListener?) {
             bookTitle.text = collection.name
             bookAuthor.text = "${collection.bookCount} books"
-            collectionBookCount?.text = "${collection.bookCount} books"
+            bookProgress?.visibility = View.GONE
+            
+            // Set the collection as tag for view recycling check
+            itemView.tag = collection
+            
+            // ALWAYS reset the image to default or clear it to prevent stale images from recycled views
             bookImage.setImageResource(defaultImage)
-            collection.coverArt?.let {
-                if (it.size > 0) {
-                    val bitmap = byteArrayToBitmap(it)
-                    bookImage.setImageBitmap(bitmap)
+
+            if (collection.path.startsWith("author://")) {
+                val authorName = collection.name
+                val context = itemView.context.applicationContext
+                Companion.ioExecutor?.execute {
+                    val coverApi = com.krossreg.krossbooksmanagerplayer.core.CoverApi(context)
+                    val artData = coverApi.getImageBytes(authorName, true)
+                    if (artData != null) {
+                        val bitmap = BitmapFactory.decodeByteArray(artData, 0, artData.size)
+                        if (bitmap != null) {
+                            (itemView.context as? android.app.Activity)?.runOnUiThread {
+                                if (itemView.tag == collection) {
+                                    bookImage.setImageBitmap(bitmap)
+                                }
+                            }
+                        }
+                    } else {
+                        Log.d("AudioRecyclerAdapter", "No art data found for author: $authorName")
+                    }
                 }
+            } else if (collection.coverArt != null && collection.coverArt.isNotEmpty()) {
+                val bitmap = byteArrayToBitmap(collection.coverArt)
+                bookImage.setImageBitmap(bitmap)
             }
+
             itemView.setOnClickListener { listener?.onCollectionClick(collection) }
         }
 
@@ -294,11 +366,13 @@ class AudioBookDiffCallback(
         
         // Only compare static content fields that don't change during playback
         // EXCLUDE currentIndex and elapsedSeconds - these change during playback and cause flickering
+        // Also check albumArt presence
         return oldBook.audioBookId == newBook.audioBookId &&
                oldBook.name == newBook.name &&
                oldBook.author == newBook.author &&
                oldBook.narrator == newBook.narrator &&
                oldBook.isFinished == newBook.isFinished &&
-               oldBook.albumArtURL == newBook.albumArtURL
+               oldBook.albumArtURL == newBook.albumArtURL &&
+               (oldBook.albumArt?.size ?: 0) == (newBook.albumArt?.size ?: 0)
     }
 }

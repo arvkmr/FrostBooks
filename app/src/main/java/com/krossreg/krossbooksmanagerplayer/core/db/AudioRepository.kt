@@ -13,6 +13,7 @@ class AudioRepository(
     val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = audioBookDao.getRootLevelBooks()
     val rootCollections: LiveData<List<CollectionEntity>> = collectionDao.getRootCollections()
+    val allCollections: LiveData<List<CollectionEntity>> = collectionDao.getAllCollections()
 
     suspend fun getCollectionById(collectionId: Long): CollectionEntity? {
         return collectionDao.getCollectionById(collectionId)
@@ -83,6 +84,10 @@ class AudioRepository(
 
     suspend fun updateBookFinishedStatus(audioBookId: Long, isFinished: Boolean) {
         audioBookDao.updateFinishedStatus(audioBookId, isFinished)
+    }
+
+    suspend fun updateBookImage(audioBookId: Long, image: ByteArray, imageURL: String) {
+        audioBookDao.updateImage(audioBookId, image, imageURL)
     }
 
     suspend fun insertAudioFile(audioBookFileEntity: AudioBookFileEntity)

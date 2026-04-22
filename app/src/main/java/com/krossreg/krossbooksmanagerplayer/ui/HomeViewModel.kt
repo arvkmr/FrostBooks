@@ -9,6 +9,7 @@ import com.krossreg.krossbooksmanagerplayer.core.AudioBook
 import com.krossreg.krossbooksmanagerplayer.core.AudioFile
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles
 import com.krossreg.krossbooksmanagerplayer.core.db.AudioRepository
+import com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity
 
 class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
 
@@ -39,6 +40,24 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         // Last 30 days
         val oneMonthAgo = System.currentTimeMillis() - 2592000000L
         list.filter { it.addedOn > oneMonthAgo }.sortedByDescending { it.addedOn }
+    }
+
+    val collections: LiveData<List<CollectionEntity>> = refreshTrigger.switchMap {
+        repository.allCollections
+    }
+
+    val authors: LiveData<List<CollectionEntity>> = allBooks.map { books ->
+        books.filter { it.author.isNotBlank() }
+            .groupBy { it.author.trim().lowercase() }
+            .map { (_, authorBooks) ->
+                val authorName = authorBooks.first().author.trim()
+                CollectionEntity(
+                    name = authorName,
+                    path = "author://$authorName",
+                    bookCount = authorBooks.size,
+                    coverArt = authorBooks.firstOrNull { it.albumArt?.isNotEmpty() == true }?.albumArt
+                )
+            }.sortedBy { it.name }
     }
 
     val lastPlayed: LiveData<AudioBook?> = allBooks.map { list ->

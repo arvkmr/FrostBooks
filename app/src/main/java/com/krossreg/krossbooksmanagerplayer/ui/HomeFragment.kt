@@ -33,6 +33,8 @@ class HomeFragment : Fragment() {
     private lateinit var viewModel: HomeViewModel
     private var adapterRecent: AudioRecyclerAdapter? = null
     private var adapterStarted: AudioRecyclerAdapter? = null
+    private var adapterCollections: AudioRecyclerAdapter? = null
+    private var adapterAuthors: AudioRecyclerAdapter? = null
     private var adapterFinished: AudioRecyclerAdapter? = null
 
     private var playerListener: PlayListener? = null
@@ -44,9 +46,13 @@ class HomeFragment : Fragment() {
     private lateinit var noContentText: View
     private lateinit var recentTitle: View
     private lateinit var startedTitle: View
+    private lateinit var collectionsTitle: View
+    private lateinit var authorsTitle: View
     private lateinit var finishedTitle: View
     private lateinit var recentNothing: View
     private lateinit var startedNothing: View
+    private lateinit var collectionsNothing: View
+    private lateinit var authorsNothing: View
     private lateinit var finishedNothing: View
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
@@ -79,6 +85,8 @@ class HomeFragment : Fragment() {
 
         val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
         val startedView = view.findViewById<RecyclerView>(R.id.recycler_started)
+        val collectionsView = view.findViewById<RecyclerView>(R.id.recycler_collections)
+        val authorsView = view.findViewById<RecyclerView>(R.id.recycler_authors)
         val finishedView = view.findViewById<RecyclerView>(R.id.recycler_view3)
 
         currentImg = view.findViewById(R.id.currentImg)
@@ -91,17 +99,22 @@ class HomeFragment : Fragment() {
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(book: AudioBook) {
                 val player = PlayerInstance.getInstance()
-                val currentBook = player.getCurrentBook()
-                
-                if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
-                    player.play(book)
-                    findNavController().navigate(R.id.navigation_player)
-                } else {
-                    val bundle = Bundle().apply {
-                        putLong("bookId", book.audioBookId)
+                player.play(book)
+                findNavController().navigate(R.id.navigation_player)
+            }
+        }
+
+        val collectionListener = object : AudioRecyclerAdapter.OnCollectionClickListener {
+            override fun onCollectionClick(collection: com.krossreg.krossbooksmanagerplayer.core.db.CollectionEntity) {
+                val bundle = Bundle().apply {
+                    if (collection.path.startsWith("author://")) {
+                        putString("author", collection.name)
+                    } else {
+                        putLong("collectionId", collection.id)
+                        putString("collectionName", collection.name)
                     }
-                    findNavController().navigate(R.id.navigation_tracks, bundle)
                 }
+                findNavController().navigate(R.id.navigation_tracks, bundle)
             }
         }
 
@@ -118,6 +131,22 @@ class HomeFragment : Fragment() {
             adapterStarted!!.setShowProgress(true)
             adapterStarted!!.addOnClickListener(listener)
             adapter = adapterStarted
+        }
+
+        collectionsView.apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            adapterCollections = AudioRecyclerAdapter()
+            adapterCollections!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
+            adapterCollections!!.addOnCollectionClickListener(collectionListener)
+            adapter = adapterCollections
+        }
+
+        authorsView.apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            adapterAuthors = AudioRecyclerAdapter()
+            adapterAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
+            adapterAuthors!!.addOnCollectionClickListener(collectionListener)
+            adapter = adapterAuthors
         }
 
         finishedView.apply {
@@ -140,9 +169,13 @@ class HomeFragment : Fragment() {
         noContentText = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
         startedTitle = view.findViewById(R.id.started)
+        collectionsTitle = view.findViewById(R.id.collections_title)
+        authorsTitle = view.findViewById(R.id.authors_title)
         finishedTitle = view.findViewById(R.id.finished)
         recentNothing = view.findViewById(R.id.recent_nothing)
         startedNothing = view.findViewById(R.id.started_nothing)
+        collectionsNothing = view.findViewById(R.id.collections_nothing)
+        authorsNothing = view.findViewById(R.id.authors_nothing)
         finishedNothing = view.findViewById(R.id.finished_nothing)
         currentImg = view.findViewById(R.id.currentImg)
 
@@ -156,6 +189,18 @@ class HomeFragment : Fragment() {
             adapterStarted?.setAudioBooks(books)
             startedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
             startedNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
+        }
+
+        viewModel.collections.observe(viewLifecycleOwner) { collections ->
+            adapterCollections?.setCollections(collections)
+            collectionsView.visibility = if (collections.isEmpty()) View.GONE else View.VISIBLE
+            collectionsNothing.visibility = if (collections.isEmpty()) View.VISIBLE else View.GONE
+        }
+
+        viewModel.authors.observe(viewLifecycleOwner) { authors ->
+            adapterAuthors?.setCollections(authors)
+            authorsView.visibility = if (authors.isEmpty()) View.GONE else View.VISIBLE
+            authorsNothing.visibility = if (authors.isEmpty()) View.VISIBLE else View.GONE
         }
 
         viewModel.finished.observe(viewLifecycleOwner) { books ->

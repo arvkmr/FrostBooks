@@ -320,6 +320,9 @@ class ExoAudioPlayer
         Log.e("ExoAudioPlayer", "seekToFile not fully implemented for Queue")
     }
 
+    val exoPlayer: ExoPlayer
+        get() = mPlayer.player
+
     inner class PlayAndPlayer {
         lateinit var player: ExoPlayer
         var play: AudioFile? = null
