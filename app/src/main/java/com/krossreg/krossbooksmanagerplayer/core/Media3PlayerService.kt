@@ -3,328 +3,380 @@ package com.krossreg.krossbooksmanagerplayer.core
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
-import com.krossreg.krossbooksmanagerplayer.R
 import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
-class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
+class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
 
-    private var mediaSession: MediaLibrarySession? = null
+    private var mediaSession: MediaSession? = null
+
+    // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
+    private var lastMediaId = ""
+    private var lastArtworkHash = -1
 
     companion object {
-        private const val NOTIFICATION_ID = 53376
+        private const val TAG = "Media3PlayerService"
+
+        // Must match the channel registered in createNotificationChannel().
         private const val CHANNEL_ID = "media_playback_channel"
+
+        // Must match the ID given to DefaultMediaNotificationProvider so that
+        // our initial startForeground() and Media3's later updates share one slot.
+        private const val NOTIFICATION_ID = 1001
+
+        // Custom session commands for audiobook chapter navigation.
+        val CMD_PREV_CHAPTER = SessionCommand("ACTION_PREV_CHAPTER", Bundle.EMPTY)
+        val CMD_NEXT_CHAPTER = SessionCommand("ACTION_NEXT_CHAPTER", Bundle.EMPTY)
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Media Playback"
-            val descriptionText = "Media playback controls"
-            // Use DEFAULT importance for media notifications - HIGH may require user permission
-            val importance = NotificationManager.IMPORTANCE_DEFAULT
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-                setShowBadge(false)
-                // Enable sound and vibration for media notifications
-                setSound(null, null)
+    // ─────────────────────────────────────────────────────────────────────────
+    // MediaSession callback
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private inner class SessionCallback : MediaSession.Callback {
+
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            // Grant all default player commands plus our two custom ones.
+            // Without this, the notification buttons for custom commands are ignored.
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                .buildUpon()
+                .add(CMD_PREV_CHAPTER)
+                .add(CMD_NEXT_CHAPTER)
+                .build()
+
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                CMD_PREV_CHAPTER.customAction -> {
+                    try {
+                        // AudioBookPlayer.previous() rewinds to the chapter start when
+                        // elapsed > a threshold, or jumps to the prior chapter — correct
+                        // audiobook UX, and it's already implemented in AudioBookPlayer.
+                        PlayerInstance.getInstance().previous()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "CMD_PREV_CHAPTER error", e)
+                    }
+                }
+                CMD_NEXT_CHAPTER.customAction -> {
+                    try {
+                        PlayerInstance.getInstance().skip()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "CMD_NEXT_CHAPTER error", e)
+                    }
+                }
             }
-            val notificationManager: NotificationManager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-            Log.d("Media3PlayerService", "Notification channel created: $CHANNEL_ID")
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // Lifecycle
+    // ─────────────────────────────────────────────────────────────────────────
+
     override fun onCreate() {
         super.onCreate()
-        Log.d("Media3PlayerService", "onCreate - Starting service initialization")
-        
+        Log.d(TAG, "onCreate")
+
         createNotificationChannel()
 
+        // Point Media3's built-in notification provider at our channel and ID.
+        // Without this, DefaultMediaNotificationProvider uses channel ID
+        // "media_session_service" — a different channel than the one we created —
+        // so the notification ends up in the wrong bucket on Android O+.
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(CHANNEL_ID)
+                .setNotificationId(NOTIFICATION_ID)
+                .build()
+        )
+
+        // Resolve dependencies. If anything is missing we must still satisfy
+        // Android's FGS contract (call startForeground) before stopping.
         val audioBookPlayer = try {
             PlayerInstance.getInstance()
         } catch (e: Exception) {
-            Log.e("Media3PlayerService", "PlayerInstance not initialized", e)
-            stopSelf()
-            return
+            Log.e(TAG, "PlayerInstance not initialized", e)
+            abortWithForeground(); return
         }
 
         val exoPlayer = (audioBookPlayer.getCurrentPlayer() as? ExoAudioPlayer)?.exoPlayer
         if (exoPlayer == null) {
-            Log.e("Media3PlayerService", "ExoPlayer not found")
-            stopSelf()
-            return
+            Log.e(TAG, "ExoPlayer not found")
+            abortWithForeground(); return
         }
-        
-        Log.d("Media3PlayerService", "ExoPlayer found, initializing MediaSession")
 
-        // Configure the notification provider with latest Media3 1.5.0 features
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
-            .setNotificationId(NOTIFICATION_ID)
-            .setChannelId(CHANNEL_ID)
+        // ── Notification button layout ────────────────────────────────────
+        //
+        //   [ ⏮ Prev chapter ]  [ ⏪ 30 s ]  ▶/⏸  [ ⏩ 30 s ]  [ ⏭ Next chapter ]
+        //
+        // Seek-back / seek-forward reuse built-in player commands. ExoPlayer is
+        // already configured with 30 s increments (setSeekBackIncrementMs /
+        // setSeekForwardIncrementMs in ExoAudioPlayer), so no extra wiring needed.
+        // Play/pause is inserted automatically by Media3.
+
+        val prevButton = CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+            .setDisplayName("Previous Chapter")
+            .setSessionCommand(CMD_PREV_CHAPTER)
             .build()
-        
-        setMediaNotificationProvider(notificationProvider)
-        Log.d("Media3PlayerService", "MediaNotificationProvider set")
 
-        val intent = packageManager.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val seekBackButton = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_30)
+            .setDisplayName("Rewind 30 s")
+            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .build()
+
+        val seekForwardButton = CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
+            .setDisplayName("Forward 30 s")
+            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .build()
+
+        val nextButton = CommandButton.Builder(CommandButton.ICON_NEXT)
+            .setDisplayName("Next Chapter")
+            .setSessionCommand(CMD_NEXT_CHAPTER)
+            .build()
+
+        val pendingIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(
+                this, 0, it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
         }
 
-        val sessionBuilder = MediaLibrarySession.Builder(this, exoPlayer, LibrarySessionCallback())
-        intent?.let { sessionBuilder.setSessionActivity(it) }
-        
-        mediaSession = sessionBuilder.build()
-        Log.d("Media3PlayerService", "MediaSession created: ${mediaSession != null}")
+        mediaSession = MediaSession.Builder(this, exoPlayer)
+            .setCallback(SessionCallback())
+            .setMediaButtonPreferences(
+                ImmutableList.of(prevButton, seekBackButton, seekForwardButton, nextButton)
+            )
+            .apply { pendingIntent?.let { setSessionActivity(it) } }
+            .build()
 
-        // NOTE: We do NOT call startForeground() manually here.
-        // Media3's MediaLibraryService handles foreground notifications automatically
-        // through the DefaultMediaNotificationProvider when playback starts.
-        // The notification will be posted when the player starts playing.
+        // ── KEY FIX: call addSession() ────────────────────────────────────
+        // This is what actually triggers Media3's notification machinery.
+        // Without it, onUpdateNotification() is never called during onCreate(),
+        // startForeground() is never called, and Android throws a
+        // RemoteServiceException after 5 seconds (the FGS timeout).
+        addSession(mediaSession!!)
 
         audioBookPlayer.addPlayListener(this)
         audioBookPlayer.addStateListener(this)
-            
-        // Update metadata so the notification has correct info when it's posted
-        updateMetadata(audioBookPlayer)
-        Log.d("Media3PlayerService", "Service initialization complete")
+
+        // Push initial metadata so the notification shows book title + artwork
+        // immediately rather than appearing blank.
+        updateMetadataIfChanged(audioBookPlayer)
+    }
+
+    /**
+     * KEY FIX: force [startInForeground] = true on every notification update.
+     *
+     * Media3 passes `startInForeground = false` whenever the player is paused
+     * or idle — meaning it posts a regular notification without calling
+     * [startForeground]. But because this service is launched via
+     * [Context.startForegroundService], Android requires [startForeground] to
+     * be called within 5 seconds of [onCreate], regardless of playback state.
+     *
+     * Passing `true` unconditionally is correct for an audiobook app: the
+     * service only lives while a book is active, so staying foreground the
+     * whole time is intentional.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForeground: Boolean) {
+        super.onUpdateNotification(session, /* startInForeground = */ true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val result = super.onStartCommand(intent, flags, startId)
-        Log.d("Media3PlayerService", "onStartCommand: startId=$startId")
-        // If the service is already running and we get a start command (e.g. from Play action)
-        // ensure our metadata is up to date.
         try {
-            updateMetadata(PlayerInstance.getInstance())
+            updateMetadataIfChanged(PlayerInstance.getInstance())
         } catch (e: Exception) {
-            Log.e("Media3PlayerService", "Error updating metadata in onStartCommand", e)
+            Log.e(TAG, "Error in onStartCommand", e)
         }
-        return result
+        return super.onStartCommand(intent, flags, startId)
     }
 
-    private fun updateMetadata(audioBookPlayer: AudioBookPlayer) {
-        val currentBook = audioBookPlayer.activeBook ?: run {
-            Log.w("Media3PlayerService", "No active book, cannot update metadata")
-            return
-        }
-        val currentFile = audioBookPlayer.currentPlay ?: run {
-            Log.w("Media3PlayerService", "No current file, cannot update metadata")
-            return
-        }
-        
-        Log.d("Media3PlayerService", "Updating metadata for ${currentBook.name} - ${currentFile.name}")
-        
-        val durationMs = (currentFile.durationinSecs * 1000).toLong()
-        
-        // Build artwork bytes for MediaItem
-        var artworkBytes: ByteArray? = null
-        val artwork = audioBookPlayer.artWork ?: currentBook.albumArt
-        artwork?.let { bitmapOrBytes ->
-            try {
-                if (bitmapOrBytes is Bitmap) {
-                    val stream = ByteArrayOutputStream()
-                    bitmapOrBytes.compress(Bitmap.CompressFormat.PNG, 100, stream)
-                    artworkBytes = stream.toByteArray()
-                    Log.d("Media3PlayerService", "Artwork converted from Bitmap, size: ${artworkBytes?.size} bytes")
-                } else if (bitmapOrBytes is ByteArray) {
-                    artworkBytes = bitmapOrBytes
-                    Log.d("Media3PlayerService", "Artwork is ByteArray, size: ${artworkBytes.size} bytes")
-                }
-            } catch (e: Exception) {
-                Log.e("Media3PlayerService", "Failed to process artwork", e)
-            }
-        } ?: Log.w("Media3PlayerService", "No artwork found")
-        
-        // Create MediaMetadata with artwork
-        val metadataBuilder = MediaMetadata.Builder()
-            .setTitle(currentBook.name)    // Line 1: Book Name
-            .setArtist(currentFile.name)   // Line 2: Chapter Name
-            .setSubtitle(currentBook.author) // Often used for third line/Author
-            .setAlbumTitle(currentBook.name)
-            .setAlbumArtist(currentBook.author)
-            .setDisplayTitle(currentBook.name)
-            .setIsPlayable(true)
-            .setDurationMs(durationMs)
-            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-        
-        // Set artwork on metadata - this is required for the notification to display the cover art
-        artworkBytes?.let { bytes ->
-            metadataBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            Log.d("Media3PlayerService", "Artwork set on MediaMetadata, size: ${bytes.size} bytes")
-        }
-        val metadata = metadataBuilder.build()
-
-        // Create MediaItem with metadata and artwork
-        val uniqueMediaId = "book_${currentBook.audioBookId}_chapter_${currentFile.index}"
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(uniqueMediaId)
-            .setUri(Uri.parse(currentFile.path))
-            .setMediaMetadata(metadata)
-            .build()
-        
-        mediaSession?.player?.let { player ->
-            player.playlistMetadata = metadata
-            
-            val currentItem = player.currentMediaItem
-
-            if (currentItem != null && currentItem.mediaId == uniqueMediaId) {
-                // If the same item, just update metadata if it's different
-                if (currentItem.mediaMetadata != metadata) {
-                    val updatedItem = mediaItem.buildUpon()
-                        .setMediaMetadata(metadata)
-                        .build()
-                    val currentIndex = player.currentMediaItemIndex
-                    player.replaceMediaItem(currentIndex, updatedItem)
-                    Log.d("Media3PlayerService", "Metadata updated for current item at index $currentIndex")
-                }
-            } else {
-                // New item or different ID, force refresh by replacing/setting
-                val currentIndex = player.currentMediaItemIndex
-                if (player.mediaItemCount > 0 && currentIndex >= 0) {
-                     player.replaceMediaItem(currentIndex, mediaItem)
-                     Log.d("Media3PlayerService", "Replaced media item at index $currentIndex")
-                } else {
-                     player.setMediaItem(mediaItem)
-                     Log.d("Media3PlayerService", "Set new media item")
-                }
-            }
-        } ?: Log.e("Media3PlayerService", "Player is null, cannot update metadata")
-    }
-
-    override fun onBookStarted(file: AudioFile, book: AudioBook) {
-        Log.d("Media3PlayerService", "onBookStarted: ${book.name} - ${file.name}")
-        updateMetadata(PlayerInstance.getInstance())
-        updateForegroundNotification()
-    }
-
-    override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {
-        // We don't need to update the notification on every progress tick;
-        // Media3 handles the progress bar sync automatically via the session.
-        // However, we occasionally ensure metadata is synced if it's missing
-        if (mediaSession?.player?.currentMediaItem?.mediaMetadata?.title != book.name) {
-            updateMetadata(PlayerInstance.getInstance())
-        }
-    }
-
-    override fun onStateChanged(state: State) {
-        Log.d("Media3PlayerService", "onStateChanged: $state")
-        // When state changes to PLAYING, ensure metadata is synced
-        // This helps Media3 re-post the notification if it was swiped away
-        if (state == State.PLAYING) {
-            updateMetadata(PlayerInstance.getInstance())
-        }
-    }
-
-    private fun updateForegroundNotification() {
-        // Media3 handles foreground notifications automatically through the notification provider.
-        // No manual notification posting is needed.
-        // The notification will be posted when the player starts playing.
-        Log.d("Media3PlayerService", "updateForegroundNotification - Media3 handles this automatically")
-    }
-
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
-        return mediaSession
-    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
+        mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.d("Media3PlayerService", "onTaskRemoved")
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) {
+        if (player == null
+            || !player.playWhenReady
+            || player.mediaItemCount == 0
+            || player.playbackState == Player.STATE_ENDED
+        ) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
-        Log.d("Media3PlayerService", "onDestroy")
+        Log.d(TAG, "onDestroy")
         try {
-            PlayerInstance.getInstance().removePlayListener(this)
-            PlayerInstance.getInstance().removeStateListener(this)
-        } catch (e: Exception) {}
-        
-        mediaSession?.run {
-            release()
-            mediaSession = null
-        }
+            val abp = PlayerInstance.getInstance()
+            abp.removePlayListener(this)
+            abp.removeStateListener(this)
+        } catch (_: Exception) {}
+        mediaSession?.run { release(); mediaSession = null }
         super.onDestroy()
     }
 
-    private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
-        override fun onConnect(
-            session: MediaSession,
-            controller: MediaSession.ControllerInfo
-        ): MediaSession.ConnectionResult {
-            Log.d("Media3PlayerService", "onConnect - Building player commands")
-            // Build explicit command list with all needed controls
-            val playerCommands = Player.Commands.Builder()
-                .add(Player.COMMAND_SEEK_BACK)
-                .add(Player.COMMAND_SEEK_FORWARD)
-                .add(Player.COMMAND_SEEK_TO_NEXT)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                .add(Player.COMMAND_PLAY_PAUSE)
-                .build()
-                
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .build()
-                
-            val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailablePlayerCommands(playerCommands)
-                .setAvailableSessionCommands(sessionCommands)
-                .build()
+    // ─────────────────────────────────────────────────────────────────────────
+    // PlayListener / StateListener
+    // ─────────────────────────────────────────────────────────────────────────
 
-            Log.d("Media3PlayerService", "onConnect - Player commands set: $playerCommands")
+    override fun onBookStarted(file: AudioFile, book: AudioBook) {
+        Log.d(TAG, "onBookStarted: ${book.name} – ${file.name}")
+        lastMediaId = ""; lastArtworkHash = -1   // force a metadata refresh
+        updateMetadataIfChanged(PlayerInstance.getInstance())
+    }
 
-            // Update metadata on connect to ensure the controller (SystemUI) has latest info
-            try {
-                updateMetadata(PlayerInstance.getInstance())
-            } catch (e: Exception) {
-                Log.e("Media3PlayerService", "Error updating metadata on connect", e)
-            }
+    override fun onProgressUpdate(
+        file: AudioFile,
+        book: AudioBook,
+        elapsedTime: Float,
+        duration: Float
+    ) {
+        // Media3 syncs the seek bar automatically via ExoPlayer state.
+        // We only intervene if the chapter ID has changed without onBookStarted
+        // firing (edge case — e.g. direct index seek by the UI layer).
+        val expectedId = "book_${book.audioBookId}_chapter_${file.index}"
+        if (lastMediaId != expectedId) updateMetadataIfChanged(PlayerInstance.getInstance())
+    }
 
-            return result
+    override fun onStateChanged(state: State) {
+        // Media3 reacts to ExoPlayer playback state changes automatically.
+        // Nothing to do here.
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Metadata
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Rebuilds the current [MediaItem] with up-to-date metadata + artwork and
+     * calls [Player.replaceMediaItem] so Media3 refreshes the notification.
+     *
+     * Gated by [lastMediaId] / [lastArtworkHash] to avoid the redundant
+     * [Player.replaceMediaItem] call that would otherwise fire on every
+     * 500 ms progress tick.
+     */
+    private fun updateMetadataIfChanged(audioBookPlayer: AudioBookPlayer) {
+        val book = audioBookPlayer.activeBook ?: return
+        val file = audioBookPlayer.currentPlay ?: return
+
+        val mediaId = "book_${book.audioBookId}_chapter_${file.index}"
+        val artworkBytes = resolveArtwork(audioBookPlayer)
+        val artworkHash = artworkBytes?.contentHashCode() ?: -1
+
+        if (mediaId == lastMediaId && artworkHash == lastArtworkHash) return
+        lastMediaId = mediaId
+        lastArtworkHash = artworkHash
+
+        Log.d(TAG, "Updating metadata: $mediaId, artwork=${artworkBytes != null}")
+
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(book.name)           // first line in notification
+            .setArtist(file.name)          // second line — chapter name
+            .setAlbumTitle(book.name)
+            .setAlbumArtist(book.author)
+            .setDisplayTitle(book.name)
+            .setIsPlayable(true)
+            .setDurationMs((file.durationinSecs * 1000).toLong())
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+
+        artworkBytes?.let {
+            metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }
 
-        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
-            super.onPostConnect(session, controller)
-            Log.d("Media3PlayerService", "onPostConnect - Refreshing commands")
-            
-            // Force a refresh of commands to ensure System UI shows all buttons
-            val customPlayerCommands = Player.Commands.Builder()
-                .add(Player.COMMAND_SEEK_BACK)
-                .add(Player.COMMAND_SEEK_FORWARD)
-                .add(Player.COMMAND_SEEK_TO_NEXT)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                .add(Player.COMMAND_PLAY_PAUSE)
-                .build()
+        val updatedItem = MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setUri(android.net.Uri.parse(file.path))
+            .setMediaMetadata(metadataBuilder.build())
+            .build()
 
-            session.setAvailableCommands(
-                controller,
-                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
-                customPlayerCommands
-            )
-            
-            Log.d("Media3PlayerService", "onPostConnect - Commands refreshed")
+        val player = mediaSession?.player ?: return
+        val index = player.currentMediaItemIndex
+        if (index >= 0 && player.mediaItemCount > 0) {
+            player.replaceMediaItem(index, updatedItem)
+        }
+    }
+
+    /**
+     * Converts [AudioBookPlayer.artWork] ([Bitmap]) to a PNG [ByteArray] for
+     * embedding in [MediaMetadata].
+     *
+     * [AudioBookPlayer.artWork] is declared as [Bitmap]? — no ByteArray branch
+     * is needed (that was a type mismatch in the previous version).
+     */
+    private fun resolveArtwork(audioBookPlayer: AudioBookPlayer): ByteArray? {
+        val bitmap: Bitmap = audioBookPlayer.artWork ?: return null
+        return try {
+            ByteArrayOutputStream().also { stream ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
+            }.toByteArray()
+        } catch (e: Exception) {
+            Log.e(TAG, "Artwork compression failed", e)
+            null
+        }
+    }
+
+    /**
+     * Called when initialization fails. We must satisfy the FGS contract
+     * (call [startForeground] before [stopSelf]) to avoid a
+     * RemoteServiceException on API 26+.
+     */
+    private fun abortWithForeground() {
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("KrossBooks")
+            .setContentText("Could not start playback")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        startForeground(NOTIFICATION_ID, notification)
+        stopSelf()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Media Playback",
+                NotificationManager.IMPORTANCE_LOW   // silent — still shows in shade
+            ).apply {
+                description = "KrossBooks playback controls"
+                setShowBadge(false)
+                setSound(null, null)
+            }
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                .createNotificationChannel(channel)
         }
     }
 }

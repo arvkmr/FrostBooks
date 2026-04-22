@@ -11,14 +11,6 @@ import androidx.media3.common.Player
 
 import java.util.LinkedList
 
-/**
- * TODO:
- * volume ramp goes out of whack if you pause during crossfade
- * if the player volume is adjusted during a crossfade, the faders don't take
- * that new volume into account.
- * can the player be paused while stalled or buffering?
- * a song either fails to prepare or starts and then either errors out or completes
- */
 
 class ExoAudioPlayer
 /**
