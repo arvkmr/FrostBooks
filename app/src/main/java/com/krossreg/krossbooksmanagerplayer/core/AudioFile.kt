@@ -36,6 +36,13 @@ class AudioFile(
     var audioBookId:Long,
 
     /**
+     * Metadata for Media3 notification
+     */
+    var artist: String? = null,
+    var album: String? = null,
+    var cover: ByteArray? = null,
+
+    /**
      * Start time in milliseconds (for chapters within a single file)
      */
     var startTimeMs: Long = 0,

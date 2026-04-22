@@ -185,7 +185,6 @@ fun com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles.toAudioBook()
     audioBook.albumArtURL = book.imageURL
     audioBook.collectionId = book.collectionId
     
-    // Convert audio files
     bookFiles.forEach { fileEntity ->
         val audioFile = com.krossreg.krossbooksmanagerplayer.core.AudioFile(
             id = fileEntity.id.toLong(),
@@ -195,7 +194,11 @@ fun com.krossreg.krossbooksmanagerplayer.core.db.AudioBookAndFiles.toAudioBook()
             durationinSecs = fileEntity.durationInSecs,
             elapsedSeconds = fileEntity.elapsedSeconds,
             audioBookId = fileEntity.audioBookId,
-            size = fileEntity.size
+            startTimeMs = fileEntity.startTimeMs,
+            size = fileEntity.size,
+            artist = book.author,
+            album = book.name,
+            cover = book.image
         )
         audioBook.audioFileList.add(audioFile)
     }

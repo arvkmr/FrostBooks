@@ -102,20 +102,24 @@ class MainActivity : AppCompatActivity() {
                     book.audioBookId = bookAndFiles.book.audioBookId
                     book.name = bookAndFiles.book.name
                     book.author = bookAndFiles.book.author
+                    book.albumArt = bookAndFiles.book.image
                     book.albumArtURL = bookAndFiles.book.imageURL
                     book.narrator = bookAndFiles.book.narrator
                     
                     for (fileEntity in bookAndFiles.bookFiles) {
                         book.audioFileList.add(AudioFile(
-                            fileEntity.id.toLong(),
-                            fileEntity.index ?: 0,
-                            fileEntity.path,
-                            fileEntity.name,
-                            fileEntity.durationInSecs,
-                            fileEntity.elapsedSeconds,
-                            fileEntity.audioBookId,
-                            fileEntity.startTimeMs,
-                            fileEntity.size
+                            id = fileEntity.id.toLong(),
+                            index = fileEntity.index ?: 0,
+                            path = fileEntity.path,
+                            name = fileEntity.name,
+                            durationinSecs = fileEntity.durationInSecs,
+                            elapsedSeconds = fileEntity.elapsedSeconds,
+                            audioBookId = fileEntity.audioBookId,
+                            startTimeMs = fileEntity.startTimeMs,
+                            size = fileEntity.size,
+                            artist = book.author,
+                            album = book.name,
+                            cover = book.albumArt
                         ))
                     }
                     
@@ -162,6 +166,12 @@ class MainActivity : AppCompatActivity() {
         // SAF (Storage Access Framework) doesn't require READ/WRITE_EXTERNAL_STORAGE permissions
         // So we can directly check and load the library
         checkAndLoadLibrary()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
     }
 
     /**

@@ -8,6 +8,7 @@ import android.content.ServiceConnection
 import android.os.Build
 import android.os.IBinder
 import com.krossreg.krossbooksmanagerplayer.core.AudioBookPlayer
+import com.krossreg.krossbooksmanagerplayer.core.Media3PlayerService
 import com.krossreg.krossbooksmanagerplayer.core.PlayerService
 import com.krossreg.krossbooksmanagerplayer.core.State
 import com.krossreg.krossbooksmanagerplayer.core.StateListener
@@ -49,37 +50,27 @@ object PlayerInstance {
         mContext = context.applicationContext
         audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao)
         audioBookPlayer!!.addStateListener { state ->
-            if (state === State.PAUSED && mPlayerService != null) {
-                mPlayerService!!.stopForeground(false)
-            } else if (state === State.PLAYING) {
+            if (state === State.PLAYING) {
                 startService()
             }
         }
-
     }
 
 
     fun startService() {
-
-        if (mPlayerService == null) {
-            val intent = Intent(mContext, PlayerService::class.java)
-
+        if (mContext != null) {
+            val intent = Intent(mContext, Media3PlayerService::class.java)
             if (Build.VERSION.SDK_INT >= 26) {
                 mContext!!.startForegroundService(intent)
             } else {
-                // Pre-O behavior.
                 mContext!!.startService(intent)
             }
-            mContext!!.bindService(intent, mServerConn, Context.BIND_IMPORTANT)
         }
     }
 
     fun stopService() {
-        if (mContext != null && mPlayerService != null) {
-            mContext!!.unbindService(mServerConn)
-            mPlayerService!!.stopForeground(false)
-            mContext!!.stopService(Intent(mContext, PlayerService::class.java))
-            mPlayerService = null
+        if (mContext != null) {
+            mContext!!.stopService(Intent(mContext, Media3PlayerService::class.java))
         }
     }
 }

@@ -86,17 +86,19 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         var totalSize = 0L
         for (fileEntity in entity.bookFiles) {
             val audioFile = AudioFile(
-                fileEntity.id.toLong(),
-                fileEntity.index ?: 0,
-                fileEntity.path,
-                fileEntity.name,
-                fileEntity.durationInSecs,
-                fileEntity.elapsedSeconds,
-                fileEntity.audioBookId,
-                fileEntity.startTimeMs,
-                fileEntity.size
+                id = fileEntity.id.toLong(),
+                index = fileEntity.index ?: 0,
+                path = fileEntity.path,
+                name = fileEntity.name,
+                durationinSecs = fileEntity.durationInSecs,
+                elapsedSeconds = fileEntity.elapsedSeconds,
+                audioBookId = fileEntity.audioBookId,
+                startTimeMs = fileEntity.startTimeMs,
+                size = fileEntity.size,
+                artist = book.author,
+                album = book.name,
+                cover = book.albumArt
             )
-            audioFile.startTimeMs = fileEntity.startTimeMs
             book.audioFileList.add(audioFile)
             totalSize += fileEntity.size
         }

@@ -95,7 +95,10 @@ class BookTracksViewModel(application: Application) : AndroidViewModel(applicati
                     elapsedSeconds = a_file.elapsedSeconds,
                     audioBookId = a_file.audioBookId,
                     startTimeMs = a_file.startTimeMs,
-                    size = a_file.size
+                    size = a_file.size,
+                    artist = entity.book.author,
+                    album = entity.book.name,
+                    cover = entity.book.image
                 )
                 list.add(audioFile)
             }
