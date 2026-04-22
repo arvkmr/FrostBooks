@@ -260,11 +260,17 @@ class ExoAudioPlayer
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createMediaSource(file: AudioFile): MediaItem {
+        Log.d("ExoAudioPlayer", "createMediaSource for ${file.name}, book=${file.album}")
+        
         val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
             .setTitle(file.name)
             .setArtist(file.artist)
             .setAlbumTitle(file.album)
+            .setIsPlayable(true)
+            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+            .setDurationMs((file.durationinSecs * 1000).toLong())
         
         file.cover?.let {
             metadataBuilder.setArtworkData(it, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
@@ -272,11 +278,10 @@ class ExoAudioPlayer
 
         val builder = MediaItem.Builder()
             .setUri(file.path)
-            .setMediaId(file.id.toString())
+            .setMediaId(file.path)
             .setMediaMetadata(metadataBuilder.build())
         
-        // Always apply clipping if startTimeMs is set or if duration is defined (and shorter than the full file potentially)
-        // For M4B chapters, startTimeMs will be the offset.
+        // Always apply clipping if startTimeMs is set or if duration is defined
         val clippingBuilder = MediaItem.ClippingConfiguration.Builder()
         clippingBuilder.setStartPositionMs(file.startTimeMs)
         clippingBuilder.setEndPositionMs(file.startTimeMs + (file.durationinSecs * 1000).toLong())
