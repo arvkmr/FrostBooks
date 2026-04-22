@@ -41,9 +41,14 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
         EMPTY
     }
 
+    // Used only for non-M4B multi-file folders (M4B handling goes through M4bClassifier)
     private val partPattern = Regex("""(?i)(part|pt|cd|disc|track|chapter)[ _.\-]?\d{1,3}""")
     private val yearPattern = Regex("""\b(19|20)\d{2}\b""")
 
+    /**
+     * Determines whether a folder should be treated as a single BOOK,
+     * a COLLECTION of books, or is EMPTY.
+     */
     private fun classifyFolder(
         context: Context,
         files: List<File>
@@ -53,44 +58,91 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
         val m4bFiles = files.filter { it.extension.equals("m4b", ignoreCase = true) }
         val m4bCount = m4bFiles.size
 
+        // ── All files are M4B ────────────────────────────────────────────────────
         if (m4bCount > 0 && m4bCount == files.size) {
+
+            // Single M4B: straightforward classification
             if (m4bCount == 1) {
                 val result = M4bClassifier.classify(
-                    context = context,
-                    uri = Uri.fromFile(m4bFiles[0]),
-                    fileName = m4bFiles[0].name,
-                    siblingM4bCount = 1
+                    context         = context,
+                    uri             = Uri.fromFile(m4bFiles[0]),
+                    fileName        = m4bFiles[0].name,
+                    siblingM4bCount = 1,
                 )
                 return if (result.isPart) FolderType.COLLECTION else FolderType.BOOK
-            } else {
-                val partVotes = m4bFiles.count { file ->
-                    M4bClassifier.classify(
-                        context = context,
-                        uri = Uri.fromFile(file),
-                        fileName = file.name,
-                        siblingM4bCount = m4bCount
-                    ).isPart
-                }
-                return if (partVotes >= m4bCount / 2 + 1) FolderType.BOOK else FolderType.COLLECTION
             }
+
+            // Multiple M4Bs: series check before part-voting
+            val m4bUris = m4bFiles.map { Uri.fromFile(it) }
+            if (looksLikeSeries(context, m4bUris)) {
+                Log.d("LibraryBuilder", "  - Folder looks like a SERIES (${m4bCount} distinct books) → COLLECTION")
+                return FolderType.COLLECTION
+            }
+
+            // Not a series: majority vote on whether files are parts of one book
+            val partVotes = m4bFiles.count { file ->
+                M4bClassifier.classify(
+                    context         = context,
+                    uri             = Uri.fromFile(file),
+                    fileName        = file.name,
+                    siblingM4bCount = m4bCount,
+                ).isPart
+            }
+            Log.d("LibraryBuilder", "  - Part votes: $partVotes / $m4bCount")
+            return if (partVotes > m4bCount / 2) FolderType.BOOK else FolderType.COLLECTION
         }
 
-        if (m4bCount == 1) return FolderType.COLLECTION
+        // ── Mixed folder: one M4B among other audio formats ─────────────────────
+        if (m4bCount == 1) {
+            return FolderType.COLLECTION
+        }
 
+        // ── Single non-M4B audio file ────────────────────────────────────────────
         if (files.size == 1) {
             val file = files.first()
+            val uri  = Uri.fromFile(file)
             val looksPart = partPattern.containsMatchIn(file.name.lowercase()) &&
                     !yearPattern.containsMatchIn(file.name)
             if (looksPart) return FolderType.COLLECTION
-
-            return if (isLongAudio(context, Uri.fromFile(file))) FolderType.BOOK else FolderType.COLLECTION
+            return if (isLongAudio(context, uri)) FolderType.BOOK else FolderType.COLLECTION
         }
 
+        // ── Multiple non-M4B audio files ─────────────────────────────────────────
         val partCount = files.count { file ->
             val lower = file.name.lowercase()
             partPattern.containsMatchIn(lower) && !yearPattern.containsMatchIn(lower)
         }
-        return if (partCount >= files.size / 2) FolderType.BOOK else FolderType.COLLECTION
+        if (partCount >= files.size / 2) return FolderType.BOOK
+
+        // Ambiguous filenames: use metadata to see if it's a series or a single book.
+        // If it doesn't look like a series (diverse albums/long files), treat as one book.
+        val uris = files.map { Uri.fromFile(it) }
+        if (uris.isNotEmpty() && !looksLikeSeries(context, uris)) {
+            Log.d("LibraryBuilder", "  - Multi-file folder does not look like a series → BOOK")
+            return FolderType.BOOK
+        }
+
+        return FolderType.COLLECTION
+    }
+
+    private fun looksLikeSeries(context: Context, uris: List<Uri>): Boolean {
+        val metadata = M4bClassifier.readAlbumsAndDurations(context, uris)
+
+        val albums = metadata.mapNotNull { (album, _) ->
+            album?.trim()?.lowercase()?.ifBlank { null }
+        }
+        if (albums.size >= 2) {
+            val distinctAlbums = albums.distinct()
+            if (distinctAlbums.size > 1) {
+                return true
+            }
+        }
+
+        val avgDurationMs = metadata.map { (_, dur) -> dur }.average()
+        val avgDurationH  = avgDurationMs / 3_600_000.0
+        if (avgDurationH >= 3.0) return true
+
+        return false
     }
 
     private fun isLongAudio(context: Context, uri: Uri): Boolean {
@@ -111,6 +163,7 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
         val subDirs = allChildren.filter { it.isDirectory }
 
         val folderType = classifyFolder(context, audioFiles)
+        Log.d("LibraryBuilder", "Processing directory: ${dir.name}, type: $folderType, audio: ${audioFiles.size}, subDirs: ${subDirs.size}")
 
         if (folderType == FolderType.BOOK) {
             addBook(dir, audioFiles, parentCollectionId)
@@ -120,17 +173,24 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
             return
         }
 
-        if (subDirs.isNotEmpty()) {
-            val currentCollectionId = if (parentCollectionId == null && dir.absolutePath.endsWith("Audiobooks")) {
-                // Don't create a collection for the root scan folder if it's named "Audiobooks"
-                null
-            } else {
-                getOrCreateCollection(dir, parentCollectionId)
-            }
+        // It's a COLLECTION or EMPTY
+        var currentCollectionId = parentCollectionId
+        val hasAudioInThisFolder = audioFiles.isNotEmpty()
+        val hasSubDirs = subDirs.isNotEmpty()
 
-            for (subDir in subDirs) {
-                processDirectory(subDir, currentCollectionId)
+        if ((hasAudioInThisFolder || hasSubDirs) && !(parentCollectionId == null && dir.absolutePath.endsWith("Audiobooks"))) {
+            currentCollectionId = getOrCreateCollection(dir, parentCollectionId)
+        }
+
+        if (folderType == FolderType.COLLECTION && hasAudioInThisFolder) {
+            for (file in audioFiles) {
+                Log.d("LibraryBuilder", "  - Adding standalone book from collection: ${file.name}")
+                addBook(file, listOf(file), currentCollectionId, isSingleFile = true)
             }
+        }
+
+        for (subDir in subDirs) {
+            processDirectory(subDir, currentCollectionId)
         }
     }
 
@@ -145,10 +205,21 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
         ))
     }
 
-    private fun addBook(dir: File, audioFiles: List<File>, collectionId: Long? = null) {
+    private fun addBook(sourceFile: File, audioFiles: List<File>, collectionId: Long? = null, isSingleFile: Boolean = false) {
         ioScope.launch {
+            val sourcePath = sourceFile.absolutePath
+            val existingBook = repository.getAudioBookBySourceSync(sourcePath)
+            if (existingBook != null) {
+                if (existingBook.book.collectionId != collectionId) {
+                    existingBook.book.collectionId = collectionId
+                    repository.updateAudioBook(existingBook.book)
+                }
+                return@launch
+            }
+
             val audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
-            var bookTitle = dir.name
+            val displayName = if (isSingleFile) sourceFile.name.substringBeforeLast(".") else sourceFile.name
+            var bookTitle = displayName
             var bookAuthor = ""
             var bookYear = ""
             var bookGenre = ""
@@ -162,7 +233,7 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
 
                 if (firstTrackInfo == null) {
                     firstTrackInfo = info
-                    bookTitle = info.title ?: dir.name
+                    bookTitle = info.title ?: displayName
                     bookAuthor = info.artist ?: ""
                     bookYear = info.year ?: ""
                     bookGenre = info.genre ?: ""
@@ -216,7 +287,7 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
                 author = bookAuthor,
                 narrator = bookNarrator,
                 year = bookYear,
-                source = dir.absolutePath,
+                source = sourcePath,
                 genre = bookGenre,
                 currentIndex = 0,
                 image = ByteArray(0),

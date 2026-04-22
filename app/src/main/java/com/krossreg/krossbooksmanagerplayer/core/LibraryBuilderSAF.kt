@@ -130,6 +130,8 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         EMPTY
     }
 
+    private data class FileData(val docId: String, val name: String, val size: Long)
+
 
     // ─────────────────────────────────────────────────────────────────────────────
 // DROP-IN REPLACEMENTS for LibraryBuilderSAF
@@ -229,7 +231,16 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             val lower = name.lowercase()
             partPattern.containsMatchIn(lower) && !yearPattern.containsMatchIn(lower)
         }
-        return if (partCount >= files.size / 2) FolderType.BOOK else FolderType.COLLECTION
+        if (partCount >= files.size / 2) return FolderType.BOOK
+
+        // Ambiguous filenames: use metadata to see if it's a series or a single book.
+        // If it doesn't look like a series (diverse albums/long files), treat as one book.
+        if (uris.isNotEmpty() && !looksLikeSeries(context, uris)) {
+            Log.d(TAG, "  - Multi-file folder does not look like a series → BOOK")
+            return FolderType.BOOK
+        }
+
+        return FolderType.COLLECTION
     }
 
     /**
@@ -303,7 +314,8 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
                 arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE
                 ),
                 null, null, null
             )
@@ -313,8 +325,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         }
 
         val subDirs = mutableListOf<Pair<String, String>>()
-        val audioFiles = mutableListOf<String>()
-        val audioUris = mutableListOf<Uri>()
+        val audioFiles = mutableListOf<FileData>()
 
         try {
             if (c != null) {
@@ -322,12 +333,11 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
                     val childDocId = c.getString(0)
                     val name = c.getString(1) ?: ""
                     val mime = c.getString(2) ?: ""
+                    val size = if (c.isNull(3)) 0L else c.getLong(3)
                     if (isDirectory(mime)) {
                         subDirs.add(childDocId to name)
                     } else if (isAudioFile(name)) {
-                        audioFiles.add(name)
-                        val childUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, childDocId)
-                        audioUris.add(childUri)
+                        audioFiles.add(FileData(childDocId, name, size))
                     }
                 }
             }
@@ -335,14 +345,20 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             closeQuietly(c)
         }
 
-        val folderType = classifyFolder(context, audioFiles, audioUris)
+        // Sort audio files alphabetically by name
+        audioFiles.sortBy { it.name.lowercase() }
+
+        val audioNames = audioFiles.map { it.name }
+        val audioUris = audioFiles.map { DocumentsContract.buildDocumentUriUsingTree(baseUri, it.docId) }
+
+        val folderType = classifyFolder(context, audioNames, audioUris)
         Log.d(TAG, "  - Folder '$dirName': subDirs=${subDirs.size}, audioFiles=${audioFiles.size}, type=$folderType")
 
         if (folderType == FolderType.BOOK) {
             Log.d(TAG, "  - Treating '$dirName' as a BOOK")
-            addBook(baseUri, context, docId, dirName, parentCollectionId)
+            addBook(baseUri, context, docId, dirName, audioFiles, parentCollectionId)
             
-            // Still scan sub-directories for books inside books or multi-disc folders
+            // Still scan subdirectories for books inside books or multi-disc folders
             for ((subDocId, subName) in subDirs) {
                 Log.d(TAG, "    - Scanning sub-item of book '$dirName': $subName")
                 scanDirectory(baseUri, context, subDocId, parentCollectionId, false)
@@ -350,19 +366,30 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             return
         }
 
-        // If not a book, but has subdirs, it's a potential collection
-        if (subDirs.isNotEmpty()) {
-            var currentCollectionId = parentCollectionId
-            if (!isRoot) {
-                Log.d(TAG, "  - Creating/Getting collection for folder: $dirName")
-                currentCollectionId = getOrCreateCollection(context, baseUri, docId, parentCollectionId)
+        // It's a COLLECTION or EMPTY.
+        var currentCollectionId = parentCollectionId
+        val hasAudioInThisFolder = audioFiles.isNotEmpty()
+        val hasSubDirs = subDirs.isNotEmpty()
+
+        if ((hasAudioInThisFolder || hasSubDirs) && !isRoot) {
+            Log.d(TAG, "  - Creating/Getting collection for folder: $dirName")
+            currentCollectionId = getOrCreateCollection(context, baseUri, docId, parentCollectionId)
+        }
+
+        if (folderType == FolderType.COLLECTION && hasAudioInThisFolder) {
+            for (file in audioFiles) {
+                Log.d(TAG, "    - Adding standalone book from collection: ${file.name}")
+                // For standalone books in a collection, we use the file itself as the book source
+                addBook(baseUri, context, file.docId, file.name.substringBeforeLast("."), listOf(file), currentCollectionId, isSingleFile = true)
             }
-            
-            for ((subDocId, subName) in subDirs) {
-                scanDirectory(baseUri, context, subDocId, currentCollectionId, false)
-            }
-        } else {
-            Log.d(TAG, "  - Skipping leaf folder with no audio: $dirName")
+        }
+
+        for ((subDocId, subName) in subDirs) {
+            scanDirectory(baseUri, context, subDocId, currentCollectionId, false)
+        }
+        
+        if (!hasAudioInThisFolder && !hasSubDirs) {
+            Log.d(TAG, "  - Skipping leaf folder with no content: $dirName")
         }
     }
 
@@ -502,7 +529,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
                                 }
                                 is MdtaMetadataEntry -> {
                                     val valueString = entry.value.decodeToString()
-                                    Log.d(TAG, "      Mdta Key: ${entry.key}, Value: $valueString")
+                                    //Log.d(TAG, "      Mdta Key: ${entry.key}, Value: $valueString")
                                     when (entry.key) {
                                         "com.apple.quicktime.author" -> metadataBuilder.setArtist(valueString)
                                         "com.apple.quicktime.narrator" -> metadataBuilder.setComposer(valueString)
@@ -649,57 +676,39 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         val chapters: List<ChapterInfo> = emptyList()
     )
 
-    private suspend fun addBook(dir: Uri, context: Context, path:String, dirName:String, parentCollectionId: Long? = null) {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(dir,path)
+    private suspend fun addBook(
+        baseUri: Uri,
+        context: Context,
+        docId: String,
+        displayName: String,
+        filesToProcess: List<FileData>,
+        parentCollectionId: Long? = null,
+        isSingleFile: Boolean = false
+    ) {
+        // If it's a folder book, use the children URI of the folder.
+        // If it's a single file book, use the document URI of the file.
+        val sourceUri = if (isSingleFile) {
+            DocumentsContract.buildDocumentUriUsingTree(baseUri, docId)
+        } else {
+            DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId)
+        }
+        val source = sourceUri.toString()
         
-        val existingBook = repository.getAudioBookBySourceSync(childrenUri.toString())
+        val existingBook = repository.getAudioBookBySourceSync(source)
         if (existingBook != null) {
-            Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $dirName")
+            Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $displayName")
             if (existingBook.book.collectionId != parentCollectionId) {
-                Log.d(TAG, "    - Updating book '$dirName' collectionId to $parentCollectionId")
+                Log.d(TAG, "    - Updating book '$displayName' collectionId to $parentCollectionId")
                 existingBook.book.collectionId = parentCollectionId
                 repository.updateAudioBook(existingBook.book)
             }
             return
         }
 
-        val audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
-        val c = try {
-            context.contentResolver.query(
-                childrenUri,
-                arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE
-                ),
-                null, null, null
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Query failed for $childrenUri", e)
-            null
-        }
-
-        val filesToProcess = mutableListOf<Triple<String, String, Long>>()
-        try {
-            if (c != null) {
-                while (c.moveToNext()) {
-                    val docId = c.getString(0)
-                    val name = c.getString(1) ?: ""
-                    val mime = c.getString(2) ?: ""
-                    if (!isDirectory(mime) && isAudioFile(name)) {
-                        filesToProcess.add(Triple(docId, name, c.getLong(3)))
-                    }
-                }
-            }
-        } finally {
-            closeQuietly(c)
-        }
-
-        filesToProcess.sortBy { it.second.lowercase() }
         if (filesToProcess.isEmpty()) return
 
-        var bookTitle = dirName
+        val audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
+        var bookTitle = displayName
         var bookAuthor = ""
         var bookYear = ""
         var bookGenre = ""
@@ -709,13 +718,14 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
 
         var globalChapterIndex = 0
         for (fileData in filesToProcess) {
-            val (docId, fileName, size) = fileData
-            val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
+            val fileUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, fileData.docId)
+            val fileName = fileData.name
+            val size = fileData.size
             val info = getMediaInfo(context, fileUri)
 
             if (firstTrackInfo == null) {
                 firstTrackInfo = info
-                bookTitle = info.album ?: info.title ?: dirName
+                bookTitle = info.album ?: info.title ?: displayName
                 bookAuthor = info.artist ?: ""
                 bookYear = info.year ?: ""
                 bookGenre = info.genre ?: ""
@@ -778,7 +788,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
 
         repository.insertAudioBook(AudioBookEntity(
             id = 0, name = bookTitle, author = bookAuthor, narrator = bookNarrator, year = bookYear,
-            source = childrenUri.toString(), genre = bookGenre, currentIndex = 0, image = ByteArray(0),
+            source = source, genre = bookGenre, currentIndex = 0, image = ByteArray(0),
             imageURL = bookImageUrl, audioBookId = audioBookId, collectionId = parentCollectionId,
             isLiked = false, addedOn = System.currentTimeMillis(), isFinished = false
         ))

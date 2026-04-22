@@ -19,5 +19,5 @@
     <color name="colorNeutral100">#FFFFFF</color>
 
     <!-- Themed Tints -->
-    <color name="icon_tint">#FFFFFF</color>
+    <color name="icon_tint">#AEBBDA</color>
 </resources>
