@@ -16,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -24,6 +25,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.krossreg.krossbooksmanagerplayer.PlayerInstance
+import com.krossreg.krossbooksmanagerplayer.R
 import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
@@ -116,12 +118,8 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         // Without this, DefaultMediaNotificationProvider uses channel ID
         // "media_session_service" — a different channel than the one we created —
         // so the notification ends up in the wrong bucket on Android O+.
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setChannelId(CHANNEL_ID)
-                .setNotificationId(NOTIFICATION_ID)
-                .build()
-        )
+        setMediaNotificationProvider(AudiobookNotificationProvider())
+
 
         // Resolve dependencies. If anything is missing we must still satisfy
         // Android's FGS contract (call startForeground) before stopping.
@@ -147,10 +145,6 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         // setSeekForwardIncrementMs in ExoAudioPlayer), so no extra wiring needed.
         // Play/pause is inserted automatically by Media3.
 
-        val prevButton = CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-            .setDisplayName("Previous Chapter")
-            .setSessionCommand(CMD_PREV_CHAPTER)
-            .build()
 
         val seekBackButton = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_30)
             .setDisplayName("Rewind 30 s")
@@ -162,10 +156,6 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
             .build()
 
-        val nextButton = CommandButton.Builder(CommandButton.ICON_NEXT)
-            .setDisplayName("Next Chapter")
-            .setSessionCommand(CMD_NEXT_CHAPTER)
-            .build()
 
         val pendingIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(
@@ -177,7 +167,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         mediaSession = MediaSession.Builder(this, exoPlayer)
             .setCallback(SessionCallback())
             .setMediaButtonPreferences(
-                ImmutableList.of(prevButton, seekBackButton, seekForwardButton, nextButton)
+                ImmutableList.of( seekBackButton, seekForwardButton  )
             )
             .apply { pendingIntent?.let { setSessionActivity(it) } }
             .build()
@@ -377,6 +367,49 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             }
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                 .createNotificationChannel(channel)
+        }
+    }
+
+
+    @OptIn(UnstableApi::class)
+    private inner class AudiobookNotificationProvider : DefaultMediaNotificationProvider(
+        this@Media3PlayerService,   // context
+        { NOTIFICATION_ID },        // NotificationIdProvider — must match NOTIFICATION_ID = 1001
+        CHANNEL_ID,                 // our channel — must match createNotificationChannel()
+        R.string.app_name           // only used if the channel doesn't exist yet (it does)
+    ) {
+        /**
+         * [super.addNotificationActions] adds every button from [mediaButtons] to the
+         * [NotificationCompat.Builder] and returns whichever indices it *would* show
+         * in compact view. We discard its return value and substitute our own so that
+         * compact view always shows the three most useful controls for an audiobook.
+         *
+         * The button order produced by Media3 for our preference list is:
+         *   index 0 → Prev chapter   (session command)
+         *   index 1 → Seek back 30 s (player command  — COMMAND_SEEK_BACK)
+         *   index 2 → Play / Pause   (auto-inserted by Media3)
+         *   index 3 → Seek fwd 30 s  (player command  — COMMAND_SEEK_FORWARD)
+         *   index 4 → Next chapter   (session command)
+         *
+         * Compact indices [1, 2, 3] → ⏪ ▶/⏸ ⏩, which are the controls the user
+         * reaches most often. All 5 remain visible in the expanded notification.
+         */
+        override fun addNotificationActions(
+            mediaSession: MediaSession,
+            mediaButtons: ImmutableList<CommandButton>,
+            builder: NotificationCompat.Builder,
+            actionFactory: MediaNotification.ActionFactory
+        ): IntArray {
+            // Let super populate the builder with all notification actions.
+            super.addNotificationActions(mediaSession, mediaButtons, builder, actionFactory)
+
+            // Return our explicit compact-view indices.
+            // Guard against an unexpectedly short list (e.g. during startup).
+            return when {
+                mediaButtons.size >= 5 -> intArrayOf(1, 2, 3)  // ⏪ ▶/⏸ ⏩
+                mediaButtons.size >= 3 -> intArrayOf(0, 1, 2)
+                else                   -> intArrayOf(0)
+            }
         }
     }
 }
