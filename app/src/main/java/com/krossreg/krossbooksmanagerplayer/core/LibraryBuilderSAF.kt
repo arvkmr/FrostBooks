@@ -130,22 +130,37 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         EMPTY
     }
 
-    private val numberPattern = Regex("""(?i)\b\d{1,3}\b""")
 
-    // Patterns used only for non-M4B multi-file folders (M4B is handled by M4bClassifier)
+    // ─────────────────────────────────────────────────────────────────────────────
+// DROP-IN REPLACEMENTS for LibraryBuilderSAF
+//
+// Delete isLikelyPartFile(), isLikelyFullAudiobook(), the old classifyFolder(),
+// and the old partPattern / numberPattern / yearPattern fields.
+// Paste everything below in their place.
+// ─────────────────────────────────────────────────────────────────────────────
+
+    // Used only for non-M4B multi-file folders (M4B handling goes through M4bClassifier)
     private val partPattern = Regex("""(?i)(part|pt|cd|disc|track|chapter)[ _.\-]?\d{1,3}""")
-    private val yearPattern  = Regex("""\b(19|20)\d{2}\b""")
+    private val yearPattern = Regex("""\b(19|20)\d{2}\b""")
 
     /**
      * Determines whether a folder should be treated as a single BOOK,
      * a COLLECTION of books, or is EMPTY.
      *
-     * Key improvement over the old approach: M4B files go through M4bClassifier,
-     * which uses a weighted multi-signal scoring system instead of a binary
-     * filename + duration heuristic.
+     * For M4B files the logic is:
      *
-     * @param files   Display names of audio files in the folder (sorted)
-     * @param uris    Corresponding URIs, same order as [files]
+     *  1. SERIES CHECK (runs first, before individual classification)
+     *     If the M4B files in a folder have *different album tags* OR each file is
+     *     individually long (average > [SERIESMINDURATION] h), they are
+     *     treated as separate books in a series → COLLECTION.
+     *     This prevents "The Witcher 1.m4b / The Witcher 2.m4b / The Witcher 3.m4b"
+     *     from being collapsed into a single book entry.
+     *
+     *  2. PART VOTE (runs when series check does not fire)
+     *     Each M4B is individually classified by [M4bClassifier]. If a majority
+     *     vote as PART, the folder is treated as one multi-file BOOK.
+     *
+     * Non-M4B files fall back to simpler filename + duration heuristics.
      */
     private fun classifyFolder(
         context: Context,
@@ -154,62 +169,62 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
     ): FolderType {
         if (files.isEmpty()) return FolderType.EMPTY
 
-        // Count M4B files for context signal
-        val m4bIndices = files.withIndex().filter { it.value.endsWith(".m4b", ignoreCase = true) }
-        val m4bCount   = m4bIndices.size
+        val m4bIndexed = files.withIndex().filter { it.value.endsWith(".m4b", ignoreCase = true) }
+        val m4bCount   = m4bIndexed.size
 
-        // ── Case 1: All files are M4B → delegate every one to the classifier ─────
+        // ── All files are M4B ────────────────────────────────────────────────────
         if (m4bCount > 0 && m4bCount == files.size) {
+
+            // Single M4B: straightforward classification
             if (m4bCount == 1) {
-                // Single M4B: classify it
-                val idx  = m4bIndices.first().index
+                val (idx, name) = m4bIndexed.first()
                 val result = M4bClassifier.classify(
-                    context       = context,
-                    uri           = uris[idx],
-                    fileName      = files[idx],
+                    context         = context,
+                    uri             = uris[idx],
+                    fileName        = name,
                     siblingM4bCount = 1,
                 )
                 return if (result.isPart) FolderType.COLLECTION else FolderType.BOOK
-            } else {
-                // Multiple M4Bs: check if they're all parts of the same book,
-                // or separate standalone books living in the same folder.
-                val partVotes = m4bIndices.count { (idx, name) ->
-                    M4bClassifier.classify(
-                        context         = context,
-                        uri             = uris[idx],
-                        fileName        = name,
-                        siblingM4bCount = m4bCount,
-                    ).isPart
-                }
-                // Majority rules: if most files look like parts, it's one book
-                return if (partVotes >= m4bCount / 2 + 1) FolderType.BOOK else FolderType.COLLECTION
             }
+
+            // Multiple M4Bs: series check before part-voting
+            val m4bUris = m4bIndexed.map { (idx, _) -> uris[idx] }
+            if (looksLikeSeries(context, m4bUris)) {
+                Log.d(TAG, "  - Folder looks like a SERIES (${m4bCount} distinct books) → COLLECTION")
+                return FolderType.COLLECTION
+            }
+
+            // Not a series: majority vote on whether files are parts of one book
+            val partVotes = m4bIndexed.count { (idx, name) ->
+                M4bClassifier.classify(
+                    context         = context,
+                    uri             = uris[idx],
+                    fileName        = name,
+                    siblingM4bCount = m4bCount,
+                ).isPart
+            }
+            Log.d(TAG, "  - Part votes: $partVotes / $m4bCount")
+            return if (partVotes > m4bCount / 2) FolderType.BOOK else FolderType.COLLECTION
         }
 
-        // ── Case 2: Mixed — some M4B, some other audio ───────────────────────────
+        // ── Mixed folder: one M4B among other audio formats ─────────────────────
         if (m4bCount == 1) {
-            // One standalone M4B alongside other tracks → the M4B is probably a
-            // bonus / sample; the folder is likely a multi-track book (COLLECTION)
+            // A lone M4B alongside MP3s/FLACs is likely a sample or bonus file;
+            // treat the folder as a collection of tracks (one book).
             return FolderType.COLLECTION
         }
 
-        // ── Case 3: Single non-M4B audio file ────────────────────────────────────
+        // ── Single non-M4B audio file ────────────────────────────────────────────
         if (files.size == 1) {
             val name = files.first()
             val uri  = uris.firstOrNull()
-            // If the filename suggests a part AND it's short → COLLECTION so the
-            // parent folder can group it with siblings
             val looksPart = partPattern.containsMatchIn(name.lowercase()) &&
                     !yearPattern.containsMatchIn(name)
             if (looksPart) return FolderType.COLLECTION
-
-            // Long single file → treat as a whole book
-            val isLong = isLongAudio(context, uri)
-            return if (isLong) FolderType.BOOK else FolderType.COLLECTION
+            return if (isLongAudio(context, uri)) FolderType.BOOK else FolderType.COLLECTION
         }
 
-        // ── Case 4: Multiple non-M4B files ───────────────────────────────────────
-        //   Count how many have explicit part-style names
+        // ── Multiple non-M4B audio files ─────────────────────────────────────────
         val partCount = files.count { name ->
             val lower = name.lowercase()
             partPattern.containsMatchIn(lower) && !yearPattern.containsMatchIn(lower)
@@ -217,7 +232,54 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         return if (partCount >= files.size / 2) FolderType.BOOK else FolderType.COLLECTION
     }
 
-    /** Checks whether a file is long enough to likely be a complete audiobook. */
+    /**
+     * Returns true when a list of M4B URIs looks like a series of independent books
+     * rather than parts of a single audiobook.
+     *
+     * Two independent heuristics, either of which is sufficient:
+     *
+     *  A) Album diversity — if the files carry different album tags they are
+     *     almost certainly different books (publishers always tag parts with the
+     *     same album name).
+     *
+     *  B) Average duration — if each file is individually long (> [SERIESMINDURATION])
+     *     it is statistically unlikely to be a split chapter/disc; it is its own book.
+     *     We use the AVERAGE so that one short bonus/sample file doesn't mask a series.
+     */
+    private fun looksLikeSeries(context: Context, uris: List<Uri>): Boolean {
+        val metadata = M4bClassifier.readAlbumsAndDurations(context, uris)
+
+        // Heuristic A: distinct album tags
+        val albums = metadata.mapNotNull { (album, _) ->
+            album?.trim()?.lowercase()?.ifBlank { null }
+        }
+        if (albums.size >= 2) {
+            val distinctAlbums = albums.distinct()
+            if (distinctAlbums.size > 1) {
+                Log.d(TAG, "  Series check: ${distinctAlbums.size} distinct album tags → series")
+                return true
+            }
+        }
+
+        // Heuristic B: average duration per file
+        val avgDurationMs = metadata.map { (_, dur) -> dur }.average()
+        val avgDurationH  = avgDurationMs / 3_600_000.0
+        Log.d(TAG, "  Series check: avg duration %.1f h (threshold %.1f h)".format(avgDurationH, SERIESMINDURATION))
+        if (avgDurationH >= SERIESMINDURATION) return true
+
+        return false
+    }
+
+    /**
+     * Minimum average duration per file (in hours) for a multi-M4B folder to be
+     * classified as a series rather than a multi-disc single book.
+     *
+     * 3 hours is a reasonable lower bound for a complete standalone audiobook.
+     * Typical disc rips are 60–90 min; a three-hour disc would be unusual.
+     */
+    private val SERIESMINDURATION = 3.0
+
+    /** Returns true if the audio file is long enough to be a standalone audiobook. */
     private fun isLongAudio(context: Context, uri: Uri?): Boolean {
         if (uri == null) return false
         return try {
@@ -225,10 +287,8 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             mmr.setDataSource(context, uri)
             val ms = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             mmr.release()
-            ms > 30 * 60 * 1000L // 30-minute threshold
-        } catch (_: Exception) {
-            false
-        }
+            ms > 30 * 60 * 1000L
+        } catch (_: Exception) { false }
     }
 
 
@@ -647,76 +707,71 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         var bookImageUrl = ""
         var firstTrackInfo: MediaInfo? = null
 
-        // If it's a single file (like .m4b), it might have internal chapters
-        if (filesToProcess.size == 1) {
-            val (docId, fileName, size) = filesToProcess[0]
+        var globalChapterIndex = 0
+        for (fileData in filesToProcess) {
+            val (docId, fileName, size) = fileData
             val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
             val info = getMediaInfo(context, fileUri)
-            
-            bookTitle = info.album ?: info.title ?: dirName
-            bookAuthor = info.artist ?: ""
-            bookYear = info.year ?: ""
-            bookGenre = info.genre ?: ""
-            bookNarrator = info.composer ?: ""
-            info.artwork?.let { artwork ->
-                val imagesDir = File(context.filesDir, "images")
-                imagesDir.mkdirs()
-                val imageFile = File(imagesDir, "$audioBookId.jpg")
-                try { imageFile.writeBytes(artwork); bookImageUrl = imageFile.absolutePath } catch (e: Exception) {}
+
+            if (firstTrackInfo == null) {
+                firstTrackInfo = info
+                bookTitle = info.album ?: info.title ?: dirName
+                bookAuthor = info.artist ?: ""
+                bookYear = info.year ?: ""
+                bookGenre = info.genre ?: ""
+                bookNarrator = info.composer ?: ""
+                info.artwork?.let { artwork ->
+                    val imagesDir = File(context.filesDir, "images")
+                    imagesDir.mkdirs()
+                    val imageFile = File(imagesDir, "$audioBookId.jpg")
+                    try {
+                        imageFile.writeBytes(artwork)
+                        bookImageUrl = imageFile.absolutePath
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to save artwork", e)
+                    }
+                }
             }
 
             if (info.chapters.isNotEmpty()) {
-                Log.d(TAG, "    - Single file book with ${info.chapters.size} internal chapters")
-                for ((index, chapter) in info.chapters.withIndex()) {
+                Log.d(TAG, "    - File '$fileName' has ${info.chapters.size} internal chapters")
+                for ((chapterIndex, chapter) in info.chapters.withIndex()) {
                     val rawDurationMs = if (chapter.endTimeMs > chapter.startTimeMs) {
                         chapter.endTimeMs - chapter.startTimeMs
                     } else {
                         (info.durationUs / 1000L) - chapter.startTimeMs
                     }
                     val durationMs = Math.max(0L, rawDurationMs)
-                    
-                    val chapterTitle = if (chapter.title.isNotBlank()) chapter.title else "Chapter ${index + 1}"
-                    
+                    val chapterTitle = if (chapter.title.isNotBlank()) chapter.title else "Chapter ${globalChapterIndex + 1}"
+
                     repository.insertAudioFile(AudioBookFileEntity(
-                        id = 0, audioBookId = audioBookId, index = index, path = fileUri.toString(),
-                        name = chapterTitle, durationInSecs = durationMs / 1000f,
-                        elapsedSeconds = 0F, startTimeMs = chapter.startTimeMs, size = size / 1024 / 1024
+                        id = 0,
+                        audioBookId = audioBookId,
+                        index = globalChapterIndex++,
+                        path = fileUri.toString(),
+                        name = chapterTitle,
+                        durationInSecs = durationMs / 1000f,
+                        elapsedSeconds = 0F,
+                        startTimeMs = chapter.startTimeMs,
+                        size = size / 1024 / 1024
                     ))
                 }
             } else {
-                val fileTitle = info.title ?: fileName.substringBeforeLast(".")
-                repository.insertAudioFile(AudioBookFileEntity(
-                    id = 0, audioBookId = audioBookId, index = 0, path = fileUri.toString(),
-                    name = fileTitle, durationInSecs = info.durationUs / 1000000f,
-                    elapsedSeconds = 0F, startTimeMs = 0, size = size / 1024 / 1024
-                ))
-            }
-        } else {
-            // Multiple files case
-            for ((index, fileData) in filesToProcess.withIndex()) {
-                val (docId, fileName, size) = fileData
-                val fileUri = DocumentsContract.buildDocumentUriUsingTree(dir, docId)
-                val info = getMediaInfo(context, fileUri)
-
-                if (firstTrackInfo == null) {
-                    firstTrackInfo = info
-                    bookTitle = info.album ?: dirName
-                    bookAuthor = info.artist ?: ""
-                    bookYear = info.year ?: ""
-                    bookGenre = info.genre ?: ""
-                    bookNarrator = info.composer ?: ""
-                    info.artwork?.let { artwork ->
-                        val imagesDir = File(context.filesDir, "images")
-                        imagesDir.mkdirs()
-                        val imageFile = File(imagesDir, "$audioBookId.jpg")
-                        try { imageFile.writeBytes(artwork); bookImageUrl = imageFile.absolutePath } catch (e: Exception) {}
-                    }
+                val chapterName = if (info.title.isNullOrBlank() || info.title.toDoubleOrNull() != null) {
+                    fileName.substringBeforeLast(".")
+                } else {
+                    info.title
                 }
-
-                val chapterName = if (info.title.isNullOrBlank() || info.title.toDoubleOrNull() != null) fileName.substringBeforeLast(".") else info.title
                 repository.insertAudioFile(AudioBookFileEntity(
-                    id = 0, audioBookId = audioBookId, index = index, path = fileUri.toString(),
-                    name = chapterName, durationInSecs = info.durationUs / 1000000f, elapsedSeconds = 0F, startTimeMs = 0, size = size / 1024 / 1024
+                    id = 0,
+                    audioBookId = audioBookId,
+                    index = globalChapterIndex++,
+                    path = fileUri.toString(),
+                    name = chapterName,
+                    durationInSecs = info.durationUs / 1000000f,
+                    elapsedSeconds = 0F,
+                    startTimeMs = 0,
+                    size = size / 1024 / 1024
                 ))
             }
         }

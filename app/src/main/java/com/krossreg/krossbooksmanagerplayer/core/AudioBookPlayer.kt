@@ -395,7 +395,15 @@ class AudioBookPlayer(
 
     fun resumeFromBookmark(bookmark: Bookmark) {
         val book = activeBook ?: return
-        val file = book.audioFileList.find { it.path == bookmark.audioFileId }
+        
+        // Use chapterIndex first for precision (especially with multi-chapter single files)
+        val file = if (bookmark.chapterIndex >= 0 && bookmark.chapterIndex < book.audioFileList.size) {
+            val candidate = book.audioFileList[bookmark.chapterIndex]
+            if (candidate.path == bookmark.audioFileId) candidate else null
+        } else {
+            null
+        } ?: book.audioFileList.find { it.path == bookmark.audioFileId }
+
         file?.let {
             resume(it, bookmark.timestamp)
         }
