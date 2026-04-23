@@ -1,2 +1,2 @@
 include ':app'
-rootProject.name = "KrossBooks AudioBook Manager & player"
+rootProject.name = "FrostBooks Audioplayer player & PocketTTS E-Reader"

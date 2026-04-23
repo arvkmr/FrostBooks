@@ -1,0 +1,35 @@
+package com.krossreg.frostbooksplayer.core.db
+
+import androidx.lifecycle.LiveData
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+
+@Dao
+interface AudioFileDao {
+
+    @Insert
+    suspend fun insert(audiobookEntityBook: AudioBookFileEntity)
+
+    @Delete
+    suspend fun delete(audiobookEntityBook: AudioBookFileEntity)
+
+
+    @Query("delete from audiofiles where audioBookId= :id")
+    suspend fun deleteFileById(id:String)
+
+    @Query("select * from audiofiles where audioBookId= :id")
+    fun getAudioFiles(id:String): LiveData<List<AudioBookFileEntity>>
+
+    @Query("select * from audiofiles where audioBookId= :id")
+    suspend fun getAudioFilesSync(id:String): List<AudioBookFileEntity>
+
+    @Update
+    suspend fun update(audiobookEntityBook: AudioBookFileEntity)
+
+    @Query("DELETE FROM audiofiles")
+    suspend fun deleteAllFiles()
+
+}
