@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId "com.krossreg.frostbooksplayer"
-        minSdkVersion 23
+        minSdkVersion 24
         targetSdkVersion 36
         versionCode 1
         versionName "1.0"
@@ -67,4 +67,5 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
     implementation libs.android.file.chooser
     implementation 'com.google.code.gson:gson:2.13.2'
+    implementation project(':pocket_tts_engine')
 }

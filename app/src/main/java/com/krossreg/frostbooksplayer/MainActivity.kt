@@ -41,6 +41,8 @@ import android.widget.ImageView
 import android.widget.TextView
 import java.io.File
 import androidx.core.content.edit
+import com.example.pocket_tts_engine.PocketTtsManager
+import kotlinx.coroutines.MainScope
 
 
 class MainActivity : AppCompatActivity() {
@@ -73,6 +75,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         database = AudioDatabase.getDatabase(this)
+
+        // Initialize and test PocketTTS
+        kotlinx.coroutines.MainScope().launch {
+            val ttsManager = PocketTtsManager.getInstance(applicationContext)
+            ttsManager.start()
+            //ttsManager.speak("Welcome to Frost Books. The AI integration is complete.")
+            ttsManager.cloneVoice()
+        }
         val repository = AudioRepository(
             database.getAudioBookDao(),
             database.getAudioFileDao(),
@@ -231,7 +241,7 @@ class MainActivity : AppCompatActivity() {
             // If library still not loaded, show file picker
             if (!libraryLoaded) {
                 android.util.Log.d("MainActivity", "Showing file picker for library selection")
-                selectFolderForResult()
+                //selectFolderForResult()
             }
         }
     }
