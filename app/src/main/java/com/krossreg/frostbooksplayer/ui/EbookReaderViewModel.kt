@@ -27,6 +27,9 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _paragraphs = MutableLiveData<List<String>>()
     val paragraphs: LiveData<List<String>> = _paragraphs
 
+    private val _appendContent = MutableLiveData<String?>()
+    val appendContent: LiveData<String?> = _appendContent
+
     private val _currentParagraphIndex = MutableLiveData<Int>(0)
     val currentParagraphIndex: LiveData<Int> = _currentParagraphIndex
 
@@ -64,9 +67,25 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         }
     }
 
-    fun nextChapter() {
+    fun nextChapter(append: Boolean = false) {
         val next = (_currentChapterIndex.value ?: 0) + 1
-        loadChapter(next)
+        val chapterList = _chapters.value ?: return
+        if (next in chapterList.indices) {
+            if (append) {
+                _currentChapterIndex.value = next
+                val newContent = chapterList[next].content
+                _appendContent.value = newContent
+                // Also update paragraphs for TTS
+                val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
+                val newPs = splitToParagraphs(newContent)
+                currentPs.addAll(newPs)
+                _paragraphs.value = currentPs
+                
+                // Note: We don't change _content LiveData because ReaderFragment appends it manually
+            } else {
+                loadChapter(next)
+            }
+        }
     }
 
     fun prevChapter() {
@@ -76,12 +95,14 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
     fun setContent(text: String) {
         _content.value = text
-        // Split text into paragraphs for TTS and easier navigation
-        // More robust splitting that handles different newline characters and double newlines
-        val lines = text.split(Regex("\\n\\s*\\n|\\n"))
+        _appendContent.value = null
+        _paragraphs.value = splitToParagraphs(text)
+    }
+
+    private fun splitToParagraphs(text: String): List<String> {
+        return text.split(Regex("\\n\\s*\\n|\\n"))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-        _paragraphs.value = lines
     }
 
     fun updateProgress(percent: Float, position: Int) {

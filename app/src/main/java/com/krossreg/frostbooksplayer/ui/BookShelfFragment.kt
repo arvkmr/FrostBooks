@@ -31,6 +31,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private lateinit var adapter: AudioRecyclerAdapter
     
     private var backButton: ImageButton? = null
+    private var btnToggleLayout: ImageButton? = null
     private var breadcrumbTrail: TextView? = null
     private var bookshelfTitle: TextView? = null
     private var recyclerView: RecyclerView? = null
@@ -47,6 +48,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         super.onViewCreated(view, savedInstanceState)
         
         backButton = view.findViewById(R.id.back_button)
+        btnToggleLayout = view.findViewById(R.id.btn_toggle_layout)
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
         bookshelfTitle = view.findViewById(R.id.bookshelf_title)
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
@@ -78,12 +80,26 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             backButton?.setOnClickListener { onBackClicked() }
             
             // Setup RecyclerView
-            recyclerView?.layoutManager = LinearLayoutManager(context)
-            adapter = AudioRecyclerAdapter()
-            adapter.setUseListLayout(true)
+            val sharedPrefs = requireContext().getSharedPreferences("shelf_prefs", android.content.Context.MODE_PRIVATE)
+            val isGrid = sharedPrefs.getBoolean("audio_shelf_grid", false)
+            
+            updateLayoutManager(isGrid)
+            adapter = AudioRecyclerAdapter(repository)
+            adapter.setUseListLayout(!isGrid)
             recyclerView?.adapter = adapter
             adapter.addOnClickListener(this)
             adapter.addOnCollectionClickListener(this)
+            
+            btnToggleLayout?.setImageResource(if (isGrid) R.drawable.ic_list else R.drawable.ic_grid)
+            btnToggleLayout?.setOnClickListener {
+                val currentGrid = sharedPrefs.getBoolean("audio_shelf_grid", false)
+                val newGrid = !currentGrid
+                sharedPrefs.edit().putBoolean("audio_shelf_grid", newGrid).apply()
+                
+                updateLayoutManager(newGrid)
+                adapter.setUseListLayout(!newGrid)
+                btnToggleLayout?.setImageResource(if (newGrid) R.drawable.ic_list else R.drawable.ic_grid)
+            }
             
             // Observe view mode changes
             viewModel.currentViewMode.observe(viewLifecycleOwner) { viewMode ->
@@ -140,6 +156,14 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         }
     }
     
+    private fun updateLayoutManager(isGrid: Boolean) {
+        recyclerView?.layoutManager = if (isGrid) {
+            androidx.recyclerview.widget.GridLayoutManager(context, 3)
+        } else {
+            LinearLayoutManager(context)
+        }
+    }
+
     private fun updateUIForViewMode(viewMode: ViewMode) {
         when (viewMode) {
             is ViewMode.ROOT -> {

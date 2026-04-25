@@ -43,8 +43,19 @@
         app:srcCompat="@drawable/ic_search"
         android:background="@android:color/transparent"
         android:layout_marginTop="28dp"
-        android:layout_marginEnd="32dp"
+        android:layout_marginEnd="16dp"
+        />
 
+    <ImageButton
+        android:id="@+id/btn_toggle_layout"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintEnd_toStartOf="@+id/search"
+        app:layout_constraintTop_toTopOf="@+id/search"
+        app:layout_constraintBottom_toBottomOf="@+id/search"
+        app:srcCompat="@drawable/ic_grid"
+        android:background="@android:color/transparent"
+        android:layout_marginEnd="8dp"
         />
 
     <TextView

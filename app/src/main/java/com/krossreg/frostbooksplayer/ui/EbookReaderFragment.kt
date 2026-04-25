@@ -58,6 +58,7 @@ class EbookReaderFragment : Fragment() {
         
         applyReaderSettings()
         setImmersiveMode(true)
+        setupInfiniteScroll()
     }
 
     private fun setupViews(view: View) {
@@ -161,14 +162,32 @@ class EbookReaderFragment : Fragment() {
             override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
         })
 
-        scrollView.setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener { _, _, scrollY, _, _ ->
-            val maxScroll = readerTextView.height - scrollView.height
+        scrollView.setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
+            val child = v.getChildAt(0)
+            val maxScroll = child.height - v.height
+            
             if (maxScroll > 0) {
                 val progress = scrollY.toFloat() / maxScroll
                 progressBar.progress = (progress * 100).toInt()
                 viewModel.updateProgress(progress, scrollY)
+                
+                // Check if reached end for infinite scroll
+                if (scrollY >= maxScroll - 10) {
+                    viewModel.nextChapter(true)
+                } else if (scrollY <= 10 && viewModel.currentChapterIndex.value ?: 0 > 0) {
+                    // Optional: handle scrolling up to previous chapter if needed
+                }
             }
         })
+    }
+
+    private fun setupInfiniteScroll() {
+        viewModel.appendContent.observe(viewLifecycleOwner) { newContent ->
+            if (newContent != null) {
+                val oldText = readerTextView.text.toString()
+                readerTextView.text = "$oldText\n\n$newContent"
+            }
+        }
     }
 
     private fun toggleControls() {

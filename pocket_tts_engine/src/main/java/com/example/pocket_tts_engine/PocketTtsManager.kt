@@ -5,25 +5,78 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 
 class PocketTtsManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private var audioTrack: AudioTrack? = null
-    private val scope = CoroutineScope(Dispatchers.Default + Job())
+
+    // ── Coroutine topology ──────────────────────────────────────────────────
+    //
+    // Synthesis and playback now run on SEPARATE dispatchers. Reason:
+    //
+    //   * `Dispatchers.Default` thread pool: synthesis (ONNX runs).
+    //   * Single-thread dispatcher for playback: AudioTrack.write() is
+    //     blocking. If both run on Dispatchers.Default and the pool gets
+    //     saturated, AudioTrack.write() can park a worker thread and
+    //     starve the synthesizer, producing audible gaps between
+    //     sentences. Pinning playback to its own thread eliminates that
+    //     possibility entirely.
+    //
+    // SupervisorJob means an exception in one coroutine doesn't cancel
+    // its siblings — important so a failed synthesize doesn't kill an
+    // in-progress playback.
+    private val synthesisScope = CoroutineScope(
+        Dispatchers.Default + SupervisorJob() + CoroutineName("pocket-tts-synth")
+    )
+    private val playbackExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "pocket-tts-playback").apply { priority = Thread.NORM_PRIORITY + 1 }
+    }
+    private val playbackDispatcher = playbackExecutor.asCoroutineDispatcher()
+    private val playbackScope = CoroutineScope(
+        playbackDispatcher + SupervisorJob() + CoroutineName("pocket-tts-play")
+    )
+
     private var isInitialized = false
-    private var isEngineReady = false  // engine loaded + voice loaded, but AudioTrack may not be up
+    private var isEngineReady = false
+
+    // The channel is replaced ONLY by narrate() at the very start of a new
+    // narration session, and only after stop() has cleanly closed and
+    // released the previous one. @Volatile ensures the playback consumer
+    // sees the new reference without tearing.
+    @Volatile
+    private var synthesisChannel: Channel<ByteArray> = Channel(QUEUE_DEPTH)
+
+    private var narrationJob: Job? = null
+    private var playbackJob: Job? = null
+
+    @Volatile private var isNarrating = false
 
     companion object {
         private const val TAG = "PocketTtsManager"
         private const val SAMPLE_RATE = 24000
+
+        // Queue depth controls how many audio chunks the synthesizer is
+        // allowed to be ahead of playback. With ~1.5s of audio per chunk,
+        // 5 chunks = ~7.5s of buffered audio. That's far more than a chunk
+        // takes to synthesize even on slow hardware, so the consumer never
+        // starves. Larger values just waste memory; smaller values risk
+        // gaps between chunks if synthesis hits a slow patch.
+        private const val QUEUE_DEPTH = 5
 
         @Volatile
         private var instance: PocketTtsManager? = null
@@ -50,33 +103,26 @@ class PocketTtsManager private constructor(context: Context) {
     /**
      * Boot the engine and load a voice.
      * If voiceName is null, the first `.safetensors` file found in the voices
-     * directory is used. Safe to call multiple times — becomes a no-op after
-     * the first successful start.
+     * directory is used.
      */
     fun start(voiceName: String? = null, quality: String = "medium") {
-        if (isInitialized) {
-            // If already initialized, we might want to switch voice or quality.
-            // For now, let's allow re-initialization if quality changes or voice changes.
-            // Simplified: if nothing changed, return.
-            // But let's check if we need to reload models for quality.
-        }
+        if (isInitialized) return
 
         val modelsDir = File(appContext.filesDir, "pocket_tts/models")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
-        if (!modelsDir.exists() || !voicesDir.exists()) {
+        //if (!modelsDir.exists() || !voicesDir.exists()) {
             copyAssetsToInternalStorage()
-        }
-        
+        //}
+
         val useInt8 = (quality == "medium")
-        
+
         if (!initEngine(modelsDir.absolutePath, useInt8)) {
             Log.e(TAG, "Failed to initialize PocketTTS Engine")
             return
         }
         isEngineReady = true
 
-        // Prefer the caller's choice, otherwise the first .safetensors we find.
         val targetVoice = voiceName
             ?: voicesDir.listFiles()
                 ?.firstOrNull { it.name.endsWith(".safetensors", ignoreCase = true) }
@@ -113,11 +159,22 @@ class PocketTtsManager private constructor(context: Context) {
             }
         }
 
-        val bufferSize = AudioTrack.getMinBufferSize(
+        // Use a generously sized AudioTrack buffer. AudioTrack.getMinBufferSize
+        // returns the *minimum* — running at minimum makes the consumer side
+        // fragile to any hiccup. A 4× minimum buffer (or at least 1 second of
+        // audio, whichever is larger) smooths over scheduler jitter, GC
+        // pauses, and small bursts of synthesis backpressure. The trade-off is
+        // start-up latency — bigger buffer means longer between AudioTrack.write()
+        // and audio hitting the speaker. 4× / 1s hits a good sweet spot for
+        // narration where smoothness matters more than time-to-first-sound.
+        val minBufferSize = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
+        // bytesPerSecond = SAMPLE_RATE * 2 (16-bit mono).
+        val oneSecondBytes = SAMPLE_RATE * 2
+        val bufferSize = (minBufferSize * 4).coerceAtLeast(oneSecondBytes)
 
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
@@ -128,7 +185,7 @@ class PocketTtsManager private constructor(context: Context) {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)  // matches int16_t in C++
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(SAMPLE_RATE)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
@@ -140,27 +197,25 @@ class PocketTtsManager private constructor(context: Context) {
         audioTrack?.play()
     }
 
-    private var narrationJob: Job? = null
-    private var isNarrating = false
-
+    /**
+     * One-shot speak. Cancels any in-progress narration and starts fresh.
+     * Just delegates to narrate() for the actual pipelining.
+     */
     fun speak(text: String, temperature: Float = 0.7f) {
-        narrationJob?.cancel()
-        narrationJob = scope.launch {
-            speakBlocking(text, temperature)
-        }
+        narrate(text, temperature)
     }
 
     /**
-     * Suspending version of speak that blocks the coroutine until the audio is finished playing.
+     * Suspending single-shot synthesize+write for callers who want to await
+     * completion. Bypasses the narration pipeline entirely — no chunking,
+     * no producer/consumer.
      */
-    fun speakBlocking(text: String, temperature: Float = 0.7f) {
+    suspend fun speakBlocking(text: String, temperature: Float = 0.7f) {
         if (!isInitialized) {
             Log.w(TAG, "speakBlocking() called before start() finished")
             return
         }
-
         val buffer = synthesizeAudioChunk(text, temperature)
-        Log.d(TAG, "Synthesized audio chunk: ${buffer?.remaining()} bytes")
         if (buffer != null) {
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
@@ -169,80 +224,138 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     /**
-     * Narrates a long string of text by breaking it into smaller chunks (sentences/paragraphs)
-     * and synthesizing/playing them sequentially.
+     * Narrate long text by chunking on sentence boundaries and pipelining
+     * synthesis with playback.
+     *
+     *   sentence_chunks → [synthesisScope]        → channel → [playbackScope]   → AudioTrack
+     *                      (Dispatchers.Default,              (single thread,
+     *                       up to N synth threads)             pinned)
+     *
+     * The two scopes run on different dispatchers so AudioTrack.write()
+     * blocking never parks a synthesizer worker. The channel acts as a
+     * bounded buffer — synthesis stays roughly QUEUE_DEPTH chunks ahead of
+     * playback, so playback never starves between sentences while still
+     * giving stop() a small queue to drain.
      */
     fun narrate(text: String, temperature: Float = 0.7f) {
-        narrationJob?.cancel()
+        // Cancel anything in flight, close the previous channel, and pause
+        // AudioTrack. This must happen BEFORE we create the new channel so
+        // there's no overlap between sessions.
+        stop()
+
+        if (!isInitialized) {
+            Log.w(TAG, "narrate() called before start() finished")
+            return
+        }
+
+        val chunks = chunkText(text)
+        Log.d(TAG, "Narrating ${chunks.size} chunks")
+        if (chunks.isEmpty()) return
+
+        // Resume the AudioTrack (stop() called pause()).
+        try { audioTrack?.play() } catch (_: Exception) {}
+
+        // Fresh channel for this narration session. Captured by both jobs
+        // below; the field assignment is just so external code (e.g. another
+        // stop()) can find it.
+        val channel = Channel<ByteArray>(QUEUE_DEPTH)
+        synthesisChannel = channel
         isNarrating = true
-        narrationJob = scope.launch {
-            if (!isInitialized) {
-                Log.w(TAG, "narrate() called before start() finished")
-                isNarrating = false
-                return@launch
+
+        // Playback consumer. Iterates the channel until it's closed —
+        // either naturally when synthesis finishes, or by stop()'s
+        // explicit close().
+        playbackJob = playbackScope.launch {
+            try {
+                for (audioData in channel) {
+                    if (!isNarrating) break
+                    audioTrack?.write(audioData, 0, audioData.size)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Playback consumer ended: ${e.message}")
             }
+        }
 
-            val chunks = chunkText(text)
-            Log.d(TAG, "Narrating ${chunks.size} chunks")
+        // Synthesis producer. send() suspends if the channel is full, which
+        // is exactly the backpressure we want — synthesis runs at most
+        // QUEUE_DEPTH chunks ahead of playback, no more, no less.
+        narrationJob = synthesisScope.launch {
+            try {
+                for (chunk in chunks) {
+                    if (!isNarrating || !isActive) break
+                    val trimmed = chunk.trim()
+                    if (trimmed.isEmpty()) continue
 
-            for (chunk in chunks) {
-                if (!isNarrating) break
-                
-                val trimmedChunk = chunk.trim()
-                if (trimmedChunk.isEmpty()) continue
+                    val buffer = synthesizeAudioChunk(trimmed, temperature)
+                        ?: continue
 
-                Log.d(TAG, "Narrating chunk: $trimmedChunk")
-                val buffer = synthesizeAudioChunk(trimmedChunk, temperature)
-                
-                if (buffer != null && isNarrating) {
                     val bytes = ByteArray(buffer.remaining())
                     buffer.get(bytes)
-                    // AudioTrack.write in MODE_STREAM is blocking if the buffer is full,
-                    // which provides natural backpressure for synthesis.
-                    audioTrack?.write(bytes, 0, bytes.size)
+
+                    if (!isNarrating) break
+                    channel.send(bytes)
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Synthesis producer ended: ${e.message}")
+            } finally {
+                // Signal end-of-stream so the playback consumer's for-loop
+                // terminates cleanly when synthesis completes naturally.
+                channel.close()
             }
-            isNarrating = false
         }
     }
 
     /**
-     * Splitting logic for long-form narration. 
-     * Breaks text by sentences (., !, ?) while keeping the delimiter.
+     * Splitting logic for long-form narration.
+     * Breaks text by sentences (., !, ?) keeping the delimiter, then batches
+     * sentences up to ~150 chars per chunk for better LM efficiency.
      */
     private fun chunkText(text: String): List<String> {
-        // Regex to split by sentence boundaries while keeping the delimiter
         val sentenceRegex = "(?<=[.!?])\\s+".toRegex()
         val sentences = text.split(sentenceRegex).filter { it.isNotBlank() }
-        
+
         val result = mutableListOf<String>()
-        var currentChunk = StringBuilder()
-        
-        // Ensure chunks aren't too long (approx 150 chars or 25 words)
+        var current = StringBuilder()
         for (sentence in sentences) {
-            if (currentChunk.isNotEmpty() && (currentChunk.length + sentence.length > 150)) {
-                result.add(currentChunk.toString())
-                currentChunk = StringBuilder()
+            if (current.isNotEmpty() && (current.length + sentence.length > 150)) {
+                result.add(current.toString())
+                current = StringBuilder()
             }
-            if (currentChunk.isNotEmpty()) currentChunk.append(" ")
-            currentChunk.append(sentence)
+            if (current.isNotEmpty()) current.append(" ")
+            current.append(sentence)
         }
-        
-        if (currentChunk.isNotEmpty()) {
-            result.add(currentChunk.toString())
-        }
-        
+        if (current.isNotEmpty()) result.add(current.toString())
         return result
     }
 
+    /**
+     * Stop the current narration session.
+     *
+     *   1. Flip isNarrating to false so producer/consumer see they should bail.
+     *   2. Close the channel — wakes the consumer's for-loop with a clean EOF.
+     *   3. Cancel both jobs (mostly a safety net after closing the channel).
+     *   4. Pause and flush AudioTrack to silence any leftover buffered audio.
+     */
     fun stop() {
         isNarrating = false
+
+        try { synthesisChannel.close() } catch (_: Throwable) {}
+
         narrationJob?.cancel()
-        audioTrack?.pause()
-        audioTrack?.flush()
+        playbackJob?.cancel()
+        narrationJob = null
+        playbackJob = null
+
+        try {
+            audioTrack?.pause()
+            audioTrack?.flush()
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioTrack pause/flush failed: ${e.message}")
+        }
     }
+
     fun cloneVoice(wavName: String? = null) {
-        scope.launch {
+        synthesisScope.launch {
             if (!isEngineReady) {
                 Log.e(TAG, "cloneVoice: engine not initialised, call start() first")
                 return@launch
@@ -266,19 +379,14 @@ class PocketTtsManager private constructor(context: Context) {
                 return@launch
             }
 
-            // Persist the cloned voice next to the WAV so future app launches
-            // can use loadVoice() directly. Name: <stem>.safetensors
-            // (strip the .wav before appending to avoid "reference_sample.wav.safetensors").
             val stem = wavFile.nameWithoutExtension
             val outFile = File(voicesDir, "$stem.safetensors")
             if (saveVoiceAsSafetensors(outFile.absolutePath)) {
                 Log.i(TAG, "cloneVoice: saved ${outFile.absolutePath}")
             } else {
-                Log.w(TAG, "cloneVoice: save failed for ${outFile.absolutePath} (continuing anyway)")
+                Log.w(TAG, "cloneVoice: save failed for ${outFile.absolutePath}")
             }
 
-            // The engine now has the cloned voice loaded as its active voice_base_.
-            // Ensure the AudioTrack is alive before we try to play anything.
             if (audioTrack == null) setupAudioTrack()
             isInitialized = true
 
@@ -288,16 +396,20 @@ class PocketTtsManager private constructor(context: Context) {
 
     fun pause() {
         isNarrating = false
-        audioTrack?.pause()
+        try { audioTrack?.pause() } catch (_: Exception) {}
     }
 
     fun release() {
         stop()
-        audioTrack?.release()
+        try { audioTrack?.release() } catch (_: Exception) {}
         audioTrack = null
         releaseEngine()
         isInitialized = false
         isEngineReady = false
+
+        synthesisScope.cancel()
+        playbackScope.cancel()
+        playbackExecutor.shutdown()
     }
 
     fun copyAssetsToInternalStorage() {
@@ -306,7 +418,6 @@ class PocketTtsManager private constructor(context: Context) {
 
         folders.forEach { folder ->
             val destDir = File(appContext.filesDir, folder)
-            // Wipe and recreate. `delete()` only removes empty dirs, so clear children first.
             destDir.listFiles()?.forEach { it.delete() }
             destDir.delete()
             destDir.mkdirs()
