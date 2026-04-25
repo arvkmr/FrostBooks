@@ -511,7 +511,7 @@ public:
     PocketTtsEngine() : env_(Ort::Env(ORT_LOGGING_LEVEL_WARNING, "PocketTTS")),
                         rng_(std::random_device{}()) {}
 
-    bool initialize(const std::string& modelDir) {
+    bool initialize(const std::string& modelDir, bool useInt8) {
         try {
             model_dir_ = modelDir;
             if (!bundle_.loadFromFile(modelDir + "/bundle.json")) return false;
@@ -520,12 +520,19 @@ public:
             so.SetIntraOpNumThreads(4);
             so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 
-            LOGI("Loading models from: %s", modelDir.c_str());
-            encoder_     = std::make_unique<Ort::Session>(env_,(modelDir+"/mimi_encoder.onnx").c_str(),       so);  LOGI("encoder ok");
-            decoder_     = std::make_unique<Ort::Session>(env_,(modelDir+"/mimi_decoder_int8.onnx").c_str(),  so);  LOGI("decoder ok");
-            conditioner_ = std::make_unique<Ort::Session>(env_,(modelDir+"/text_conditioner.onnx").c_str(),   so);  LOGI("conditioner ok");
-            lm_main_     = std::make_unique<Ort::Session>(env_,(modelDir+"/flow_lm_main_int8.onnx").c_str(),  so);  LOGI("lm_main ok");
-            lm_flow_     = std::make_unique<Ort::Session>(env_,(modelDir+"/flow_lm_flow_int8.onnx").c_str(),  so);  LOGI("lm_flow ok");
+            std::string suffix = useInt8 ? "_int8.onnx" : ".onnx";
+            // Conditioner usually small, but let's be consistent if both exist
+            std::string cond_path = modelDir + "/text_conditioner" + suffix;
+            std::ifstream f_cond(cond_path);
+            if (!f_cond.good()) cond_path = modelDir + "/text_conditioner.onnx";
+
+            LOGI("Loading models from: %s (Quality: %s)", modelDir.c_str(), useInt8 ? "int8" : "full");
+
+            encoder_     = std::make_unique<Ort::Session>(env_, (modelDir + "/mimi_encoder" + suffix).c_str(), so); LOGI("encoder ok");
+            decoder_     = std::make_unique<Ort::Session>(env_, (modelDir + "/mimi_decoder" + suffix).c_str(), so); LOGI("decoder ok");
+            conditioner_ = std::make_unique<Ort::Session>(env_, cond_path.c_str(), so); LOGI("conditioner ok");
+            lm_main_     = std::make_unique<Ort::Session>(env_, (modelDir + "/flow_lm_main" + suffix).c_str(), so); LOGI("lm_main ok");
+            lm_flow_     = std::make_unique<Ort::Session>(env_, (modelDir + "/flow_lm_flow" + suffix).c_str(), so); LOGI("lm_flow ok");
 
 
 
@@ -1054,7 +1061,7 @@ public:
         }
     }
 
-    std::vector<int16_t> synthesize(const std::string& text) {
+    std::vector<int16_t> synthesize(const std::string& text, float temperature) {
         try {
             if (!voice_loaded_) { LOGE("synthesize called without a voice"); return {}; }
 
@@ -1071,15 +1078,9 @@ public:
 
             LOGI("text='%s' frames_after_eos=%d", processed.c_str(), effective_frames_after_eos);
 
-            // 2. Tokenize
+            // 1. Tokenize
             std::vector<int> ids;
             sp_processor_.Encode(processed, &ids);
-
-            // The text_conditioner operates on raw sentencepiece ids. The
-            // reference implementation (PocketTTS.cpp tokenize()) does NOT
-            // wrap them in BOS/EOS — doing so shifts positional encoding and
-            // produces misaligned text conditioning, which in turn prevents
-            // the LM from ever emitting EOS.
             std::vector<int64_t> tokens(ids.begin(), ids.end());
 
             int token_count = (int) tokens.size();
@@ -1090,7 +1091,7 @@ public:
             Ort::Value tokens_t = Ort::Value::CreateTensor<int64_t>(
                     memory_info_, tokens.data(), tokens.size(), tokens_shape.data(), 2);
 
-            // 3. Text conditioner
+            // 2. Text conditioner
             auto cond_outs = conditioner_->Run(
                     Ort::RunOptions{nullptr},
                     cond_in_c_.data(), &tokens_t, 1,
@@ -1108,13 +1109,7 @@ public:
                 emb_shape = emb_3d_shape;
             }
 
-            float emb_sum = 0.0f;
-            for (int64_t i = 0; i < emb_count; ++i) emb_sum += emb_ptr[i];
-            LOGI("Text embeddings shape=[%lld,%lld,%lld] count=%lld sum=%.4f",
-                 (long long)emb_shape[0], (long long)emb_shape[1], (long long)emb_shape[2],
-                 (long long)emb_count, emb_sum);
-
-            // 4. Text prefill
+            // 3. Text prefill
             {
                 std::vector<Ort::Value> ins = buildLmMainInputs(
                         {1, 0, (int64_t) bundle_.latent_dim}, nullptr, 0,
@@ -1123,46 +1118,28 @@ public:
                         Ort::RunOptions{nullptr},
                         lm_in_names_c_.data(), ins.data(), ins.size(),
                         lm_out_names_c_.data(), lm_out_names_c_.size());
-                LOGI("Text prefill done. Conditioning shape=%s EOS shape=%s",
-                     shapeToString(outs[0].GetTensorTypeAndShapeInfo().GetShape()).c_str(),
-                     shapeToString(outs[1].GetTensorTypeAndShapeInfo().GetShape()).c_str());
                 absorbLmMainStateOutputs(outs);
             }
 
-            // 5. Generation loop
+            // 4. Generation loop
             std::vector<float> all_latents;
-            // IMPORTANT: curr_latent (= cl_ in the reference) starts as NaN.
-            // This is the sentinel the LM expects on step 0 meaning "there is
-            // no previous frame". Starting at 0.0f looks like a real silent
-            // frame to the model and pushes it out of distribution — which is
-            // why eos_logit never crossed the threshold and the loop ran to
-            // max_frames.
-            std::vector<float> curr_latent(bundle_.latent_dim,
-                                           std::numeric_limits<float>::quiet_NaN());
+            std::vector<float> curr_latent(bundle_.latent_dim, std::numeric_limits<float>::quiet_NaN());
             int eos_step = -1;
 
             double est_seconds = token_count / 3.0 + 2.0;
             int est_max_frames = (int) std::ceil(est_seconds * bundle_.frame_rate);
             int hard_max_frames = std::max(100, est_max_frames * 3);
-            LOGI("Estimated max frames: %d (hard limit: %d)", est_max_frames, hard_max_frames);
 
-            std::normal_distribution<float> dist(0.0f, 1.0f);
-            const float temperature = 0.7f;
-            const float std_dev     = std::sqrt(temperature);
-            std::vector<int64_t> txt_empty_shape = {1, 0, (int64_t) bundle_.conditioning_dim};
-
-            // Primary EOS threshold: matches Python reference (-4.0).
             const float EOS_THRESHOLD = -4.0f;
-
-            // Fallback: if the main threshold is never crossed but the EOS logit
-            // has clearly peaked (e.g. stayed in [-6, -4.5] for a while and is now
-            // trending down), treat that peak as the EOS point. Guards against
-            // runaway generation when the voice/model are slightly misaligned
-            // and the logit never quite reaches -4.
             const float FALLBACK_EOS_BAND = -6.0f;
             float peak_eos_logit  = -1e9f;
             int   peak_eos_step   = -1;
             int   steps_since_peak = 0;
+
+            std::normal_distribution<float> dist(0.0f, 1.0f);
+            const float std_dev = std::sqrt(temperature);
+            std::vector<int64_t> txt_empty_shape = {1, 0, (int64_t) bundle_.conditioning_dim};
+            std::vector<float> x(bundle_.latent_dim);
 
             for (int step = 0; step < hard_max_frames; ++step) {
                 std::vector<Ort::Value> ins = buildLmMainInputs(
@@ -1187,19 +1164,11 @@ public:
 
                 absorbLmMainStateOutputs(outs);
 
-                if (step % 20 == 0 || eos_logit_value > -10.0f) {
-                    LOGI("Step %d | EOS logit: %.4f | EOS prob: %.4f",
-                         step, eos_logit_value, 1.0f/(1.0f + std::exp(-eos_logit_value)));
-                }
-
                 if (eos_logit_value > EOS_THRESHOLD && eos_step == -1) {
                     eos_step = step;
                     LOGI("EOS detected at step %d (logit=%.4f)", step, eos_logit_value);
                 }
 
-                // Peak tracker for the fallback EOS. Only activates after the
-                // estimated generation length, so short sentences aren't cut
-                // prematurely.
                 if (eos_step == -1 && eos_logit_value > peak_eos_logit) {
                     peak_eos_logit   = eos_logit_value;
                     peak_eos_step    = step;
@@ -1207,83 +1176,53 @@ public:
                 } else {
                     ++steps_since_peak;
                 }
+
                 if (eos_step == -1 && step > est_max_frames &&
                     peak_eos_logit > FALLBACK_EOS_BAND &&
                     steps_since_peak >= 20) {
                     eos_step = peak_eos_step;
-                    LOGI("EOS fallback: using peak at step %d (logit=%.4f, %d steps since peak)",
-                         peak_eos_step, peak_eos_logit, steps_since_peak);
-                }
-                if (eos_step != -1 && step >= eos_step + effective_frames_after_eos) {
-                    LOGI("Stopping after EOS padding at step %d", step);
-                    break;
+                    LOGI("EOS fallback peak at step %d", peak_eos_step);
                 }
 
-                if (eos_step == -1 && step > est_max_frames * 2) {
-                    LOGI("Emergency stop: exceeded 2x estimate at step %d", step);
-                    break;
-                }
+                if (eos_step != -1 && step >= eos_step + effective_frames_after_eos) break;
+                if (eos_step == -1 && step > est_max_frames * 2) break;
 
-                // Flow step
-                int lsd_steps_ = 1;
-                // --- setup noise ---
-                std::vector<float> x(bundle_.latent_dim);
-                float std_dev = std::sqrt(temperature);
-                for (int i = 0; i < bundle_.latent_dim; ++i)
-                    x[i] = dist(rng_) * std_dev;
+                // Sample noise
+                for (int i = 0; i < bundle_.latent_dim; ++i) x[i] = dist(rng_) * std_dev;
 
-// shapes
-                std::array<int64_t, 2> st_shape{1, 1};
-                std::array<int64_t, 2> x_shape{1, bundle_.latent_dim};
-
-// LSD integration
+                // LSD integration
                 float dt = 1.0f / (float)lsd_steps_;
+                std::array<int64_t, 2> st_shape{1, 1};
+                std::array<int64_t, 2> x_shape{1, (int64_t)bundle_.latent_dim};
 
                 for (int j = 0; j < lsd_steps_; ++j) {
                     float s_val = (float)j / (float)lsd_steps_;
                     float t_val = s_val + dt;
 
-                    Ort::Value inputs[] = {
-                            Ort::Value::CreateTensor<float>(memory_info_, conditioning, cond_numel, cond_shape.data(), cond_shape.size()),
-                            Ort::Value::CreateTensor<float>(memory_info_, &s_val, 1, st_shape.data(), st_shape.size()),
-                            Ort::Value::CreateTensor<float>(memory_info_, &t_val, 1, st_shape.data(), st_shape.size()),
-                            Ort::Value::CreateTensor<float>(memory_info_, x.data(), x.size(), x_shape.data(), x_shape.size())
+                    Ort::Value flow_ins[] = {
+                        Ort::Value::CreateTensor<float>(memory_info_, conditioning, cond_numel, cond_shape.data(), cond_shape.size()),
+                        Ort::Value::CreateTensor<float>(memory_info_, &s_val, 1, st_shape.data(), st_shape.size()),
+                        Ort::Value::CreateTensor<float>(memory_info_, &t_val, 1, st_shape.data(), st_shape.size()),
+                        Ort::Value::CreateTensor<float>(memory_info_, x.data(), x.size(), x_shape.data(), x_shape.size())
                     };
 
-                    const char* input_names[] = {"c", "s", "t", "x"};
-                    const char* output_names[] = { flow_output_name_.c_str() };
-                    LOGI("conditioning shape: [%ld, %ld]",
-                         cond_shape[0], cond_shape[1]);
-                    auto outputs = lm_flow_->Run(
-                            Ort::RunOptions{nullptr},
-                            input_names,
-                            inputs,
-                            4,
-                            output_names,
-                            1
-                    );
+                    const char* flow_in_names[] = {"c", "s", "t", "x"};
+                    const char* flow_out_names[] = { flow_output_name_.c_str() };
 
-                    float* flow = outputs[0].GetTensorMutableData<float>();
+                    auto flow_outs = lm_flow_->Run(
+                        Ort::RunOptions{nullptr},
+                        flow_in_names, flow_ins, 4,
+                        flow_out_names, 1);
 
+                    float* flow = flow_outs[0].GetTensorMutableData<float>();
                     for (int i = 0; i < bundle_.latent_dim; ++i) {
-                        x[i] += flow[i] * dt;   // THIS is the critical fix
+                        x[i] += flow[i] * dt;
                     }
                 }
-                float sum = 0.0f;
-                for (int i = 0; i < bundle_.latent_dim; ++i)
-                    sum += std::abs(curr_latent[i]);
 
-                LOGI("latent abs sum: %.6f", sum);
-
-                // write final latent
-                for (int i = 0; i < bundle_.latent_dim; ++i)
-                    curr_latent[i] = x[i];
-
-
+                curr_latent = x;
                 all_latents.insert(all_latents.end(), curr_latent.begin(), curr_latent.end());
             }
-
-
 
             LOGI("Generated %zu latents (%lld frames)", all_latents.size(), (long long)all_latents.size() / bundle_.latent_dim);
             if (all_latents.empty()) return {};
@@ -1303,7 +1242,8 @@ private:
     std::string                    model_dir_;
     BundleConfig                   bundle_;
 
-    std::string flow_output_name_;
+    int                            lsd_steps_ = 1;
+    std::string                    flow_output_name_;
     std::vector<std::string>       cond_in_str_, cond_out_str_;
     std::vector<const char*>       cond_in_c_,   cond_out_c_;
 
@@ -1616,12 +1556,12 @@ static PocketTtsEngine* g_engine = nullptr;
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_initEngine(
-        JNIEnv* env, jobject /*thiz*/, jstring model_dir) {
+        JNIEnv* env, jobject /*thiz*/, jstring model_dir, jboolean useInt8) {
     const char* path = env->GetStringUTFChars(model_dir, nullptr);
     std::string mPath(path ? path : "");
     env->ReleaseStringUTFChars(model_dir, path);
     if (!g_engine) g_engine = new PocketTtsEngine();
-    return g_engine->initialize(mPath) ? JNI_TRUE : JNI_FALSE;
+    return g_engine->initialize(mPath, useInt8) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -1656,13 +1596,13 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_saveVoiceAsSafetensors(
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
-        JNIEnv* env, jobject /*thiz*/, jstring text) {
+        JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature) {
     if (!g_engine) return nullptr;
     const char* c_text = env->GetStringUTFChars(text, nullptr);
     std::string in_text(c_text ? c_text : "");
     env->ReleaseStringUTFChars(text, c_text);
 
-    std::vector<int16_t> audio = g_engine->synthesize(in_text);
+    std::vector<int16_t> audio = g_engine->synthesize(in_text, temperature);
     if (audio.empty()) return nullptr;
 
     size_t bytes = audio.size() * sizeof(int16_t);

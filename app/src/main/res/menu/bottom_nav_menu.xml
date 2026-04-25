@@ -8,12 +8,12 @@
 
     <item
         android:id="@+id/navigation_bookshelf"
-        android:icon="@drawable/ic_nav_bookshelf"
-        android:title="@string/title_dashboard" />
+        android:icon="@drawable/ic_book"
+        android:title="@string/title_ebooks" />
 
     <item
         android:id="@+id/navigation_bookmark"
-        android:icon="@drawable/ic_nav_bookmarks"
+        android:icon="@drawable/ic_audiobooks"
         android:title="@string/title_bookmarks" />
 
     <item

@@ -20,9 +20,36 @@ class SettingsViewModel(
     private val _folderPath = MutableLiveData<String>()
     val folderPath: LiveData<String> = _folderPath
 
+    private val _ttsTemperature = MutableLiveData<Float>()
+    val ttsTemperature: LiveData<Float> = _ttsTemperature
+
+    private val _ttsQuality = MutableLiveData<String>()
+    val ttsQuality: LiveData<String> = _ttsQuality
+
+    private val _ttsVoice = MutableLiveData<String>()
+    val ttsVoice: LiveData<String> = _ttsVoice
+
     init {
         updateBookCount()
         _folderPath.value = sharedPreferences.getString("books_directory", "Not selected") ?: "Not selected"
+        _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
+        _ttsQuality.value = sharedPreferences.getString("tts_quality", "medium") ?: "medium"
+        _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+    }
+
+    fun setTtsTemperature(temp: Float) {
+        sharedPreferences.edit().putFloat("tts_temperature", temp).apply()
+        _ttsTemperature.value = temp
+    }
+
+    fun setTtsQuality(quality: String) {
+        sharedPreferences.edit().putString("tts_quality", quality).apply()
+        _ttsQuality.value = quality
+    }
+
+    fun setTtsVoice(voice: String) {
+        sharedPreferences.edit().putString("tts_voice", voice).apply()
+        _ttsVoice.value = voice
     }
 
     fun updateBookCount() {

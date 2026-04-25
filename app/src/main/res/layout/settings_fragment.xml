@@ -21,7 +21,7 @@
                 android:id="@+id/settings_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Settings"
+                android:text="@string/settings_title"
                 android:textAppearance="@style/TextStyleH1"
                 android:textColor="@color/colorNeutral100"
                 android:textSize="28sp"
@@ -48,7 +48,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="LIBRARY"
+                android:text="@string/section_library"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60"
                 android:textSize="12sp"
@@ -57,7 +57,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Folder"
+                android:text="@string/label_folder"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60" />
 
@@ -72,7 +72,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Books"
+                android:text="@string/label_books"
                 android:layout_marginTop="8dp"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60" />
@@ -88,7 +88,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Last scanned"
+                android:text="@string/label_last_scanned"
                 android:layout_marginTop="8dp"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60" />
@@ -113,7 +113,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Sync Library"
+                    android:text="@string/btn_sync_library"
                     android:textAllCaps="false"
                     android:backgroundTint="@color/colorPrimary80"
                     android:textColor="@android:color/white"
@@ -124,7 +124,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Change Folder"
+                    android:text="@string/btn_change_folder"
                     android:textAllCaps="false"
                     android:backgroundTint="@color/colorPrimary80"
                     android:textColor="@android:color/white" />
@@ -143,13 +143,13 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Remove missing books"
+                        android:text="@string/label_remove_missing"
                         android:textAppearance="@style/TextStyleH3"
                         android:textColor="@color/colorNeutral100" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Automatically remove books whose files no longer exist when syncing"
+                        android:text="@string/desc_remove_missing"
                         android:textAppearance="@style/TextStyleLight"
                         android:textColor="@color/colorNeutral60" />
                 </LinearLayout>
@@ -174,13 +174,13 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Create collections for new books"
+                        android:text="@string/label_create_collections"
                         android:textAppearance="@style/TextStyleH3"
                         android:textColor="@color/colorNeutral100" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Automatically create collections based on folder structure when new books are imported"
+                        android:text="@string/desc_create_collections"
                         android:textAppearance="@style/TextStyleLight"
                         android:textColor="@color/colorNeutral60" />
                 </LinearLayout>
@@ -195,13 +195,13 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Collection cover art"
+                android:text="@string/label_collection_art"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="How cover art is displayed for collections in the library"
+                android:text="@string/desc_collection_art"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60" />
 
@@ -218,7 +218,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Grid"
+                    android:text="@string/art_grid"
                     android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_art_first"
@@ -226,7 +226,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="First book"
+                    android:text="@string/art_first"
                     android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_art_initials"
@@ -234,7 +234,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Initials"
+                    android:text="@string/art_initials"
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
@@ -242,7 +242,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PLAYBACK"
+                android:text="@string/section_playback"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60"
                 android:textSize="12sp"
@@ -255,7 +255,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Skip forward"
+                    android:text="@string/label_skip_forward"
                     android:textAppearance="@style/TextStyleH3"
                     android:textColor="@color/colorNeutral100" />
                 <TextView
@@ -282,7 +282,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Skip backward"
+                    android:text="@string/label_skip_backward"
                     android:textAppearance="@style/TextStyleH3"
                     android:textColor="@color/colorNeutral100" />
                 <TextView
@@ -309,7 +309,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Default speed"
+                    android:text="@string/label_default_speed"
                     android:textAppearance="@style/TextStyleH3"
                     android:textColor="@color/colorNeutral100" />
                 <TextView
@@ -342,13 +342,13 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Skip silence"
+                        android:text="@string/label_skip_silence"
                         android:textAppearance="@style/TextStyleH3"
                         android:textColor="@color/colorNeutral100" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Automatically skip silent parts of the audio"
+                        android:text="@string/desc_skip_silence"
                         android:textAppearance="@style/TextStyleLight"
                         android:textColor="@color/colorNeutral60" />
                 </LinearLayout>
@@ -373,13 +373,13 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Sleep timer fade out"
+                        android:text="@string/label_fade_out"
                         android:textAppearance="@style/TextStyleH3"
                         android:textColor="@color/colorNeutral100" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Gradually lower volume before the sleep timer pauses"
+                        android:text="@string/desc_fade_out"
                         android:textAppearance="@style/TextStyleLight"
                         android:textColor="@color/colorNeutral60" />
                 </LinearLayout>
@@ -395,7 +395,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PAGE SYNC"
+                android:text="@string/section_page_sync"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60"
                 android:textSize="12sp"
@@ -414,13 +414,13 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Enable Page Sync"
+                        android:text="@string/label_enable_page_sync"
                         android:textAppearance="@style/TextStyleH3"
                         android:textColor="@color/colorNeutral100" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Match your physical book pages to the audiobook position"
+                        android:text="@string/desc_enable_page_sync"
                         android:textAppearance="@style/TextStyleLight"
                         android:textColor="@color/colorNeutral60" />
                 </LinearLayout>
@@ -432,11 +432,152 @@
                     android:layout_centerVertical="true" />
             </RelativeLayout>
 
+            <!-- READ ALOUD SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/section_tts"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp" />
+
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_alignParentStart="true"
+                    android:layout_toStartOf="@+id/tts_temp_val">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_tts_temperature"
+                        android:textAppearance="@style/TextStyleH3"
+                        android:textColor="@color/colorNeutral100" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/desc_tts_temperature"
+                        android:textAppearance="@style/TextStyleLight"
+                        android:textColor="@color/colorNeutral60" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/tts_temp_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:text="0.7"
+                    android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorNeutral100" />
+            </RelativeLayout>
+            <com.google.android.material.slider.Slider
+                android:id="@+id/slider_tts_temp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:valueFrom="0.1"
+                android:valueTo="1.5"
+                android:stepSize="0.1" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_tts_quality"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:layout_marginTop="8dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/desc_tts_quality"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/toggle_tts_quality"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                app:singleSelection="true"
+                app:selectionRequired="true">
+                <Button
+                    android:id="@+id/btn_quality_medium"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/quality_medium"
+                    android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btn_quality_high"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/quality_high"
+                    android:textAllCaps="false" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_tts_voice"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:layout_marginTop="16dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/desc_tts_voice"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="8dp">
+                <TextView
+                    android:id="@+id/text_current_voice"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/no_voice_selected"
+                    android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorNeutral100"
+                    android:layout_gravity="center_vertical" />
+                <Button
+                    android:id="@+id/btn_choose_voice"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/btn_choose_voice"
+                    android:textAllCaps="false"
+                    android:backgroundTint="@color/colorPrimary80" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_clone_voice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/btn_clone_voice"
+                android:textAllCaps="false"
+                android:backgroundTint="@color/colorPrimary80" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/desc_clone_voice"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
             <!-- APPEARANCE SECTION -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="APPEARANCE"
+                android:text="@string/section_appearance"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60"
                 android:textSize="12sp"
@@ -446,7 +587,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Theme"
+                android:text="@string/label_theme"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
 
@@ -463,7 +604,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="System"
+                    android:text="@string/theme_system"
                     android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_theme_light"
@@ -471,7 +612,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Light"
+                    android:text="@string/theme_light"
                     android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_theme_dark"
@@ -479,7 +620,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Dark"
+                    android:text="@string/theme_dark"
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
@@ -489,7 +630,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="32dp"
-                android:text="Reset all app data"
+                android:text="@string/btn_reset_all_data"
                 android:textAllCaps="false"
                 android:backgroundTint="#2D0000"
                 android:textColor="#FF4444" />
@@ -497,7 +638,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Removes all books, collections, statistics, and settings. Your audio files will not be deleted."
+                android:text="@string/desc_reset_all_data"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60"
                 android:gravity="center"

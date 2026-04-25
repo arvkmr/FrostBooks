@@ -24,6 +24,9 @@ import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 
+import com.example.pocket_tts_engine.PocketTtsManager
+import java.io.File
+
 class SettingsFragment : Fragment() {
 
     private lateinit var viewModel: SettingsViewModel
@@ -46,6 +49,46 @@ class SettingsFragment : Fragment() {
             )
             LibraryBuilderSAF(it, requireContext().applicationContext, repository)
         }
+    }
+
+    private val wavPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            cloneVoiceFromUri(it)
+        }
+    }
+
+    private fun cloneVoiceFromUri(uri: Uri) {
+        val context = requireContext()
+        val voicesDir = File(context.filesDir, "pocket_tts/voices")
+        if (!voicesDir.exists()) voicesDir.mkdirs()
+        
+        val fileName = getFileName(uri) ?: "cloned_voice.wav"
+        val destFile = File(voicesDir, fileName)
+        
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            destFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        
+        val ttsManager = PocketTtsManager.getInstance(context)
+        ttsManager.cloneVoice(fileName)
+        
+        // Update voice list if needed, or just set it as current
+        val voiceName = if (fileName.endsWith(".wav")) fileName.substring(0, fileName.length - 4) + ".safetensors" else fileName + ".safetensors"
+        viewModel.setTtsVoice(voiceName)
+    }
+
+    private fun getFileName(uri: Uri): String? {
+        var name: String? = null
+        val cursor = requireContext().contentResolver.query(uri, null, null, null, null)
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val index = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index != -1) name = it.getString(index)
+            }
+        }
+        return name
     }
 
     override fun onCreateView(
@@ -78,6 +121,7 @@ class SettingsFragment : Fragment() {
 
         setupLibrarySection(view)
         setupPlaybackSection(view)
+        setupTtsSection(view)
         setupAppearanceSection(view)
         setupResetButton(view)
         
@@ -99,6 +143,81 @@ class SettingsFragment : Fragment() {
         viewModel.bookCount.observe(viewLifecycleOwner) { count ->
             bookCountText.text = count.toString()
         }
+
+        val ttsTempVal: TextView = view.findViewById(R.id.tts_temp_val)
+        viewModel.ttsTemperature.observe(viewLifecycleOwner) { temp ->
+            ttsTempVal.text = "%.1f".format(temp)
+        }
+
+        val currentVoiceText: TextView = view.findViewById(R.id.text_current_voice)
+        viewModel.ttsVoice.observe(viewLifecycleOwner) { voice ->
+            currentVoiceText.text = voice
+        }
+    }
+
+    private fun setupTtsSection(view: View) {
+        val sliderTemp: Slider = view.findViewById(R.id.slider_tts_temp)
+        val toggleQuality: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_tts_quality)
+        val btnChooseVoice: Button = view.findViewById(R.id.btn_choose_voice)
+        val btnCloneVoice: Button = view.findViewById(R.id.btn_clone_voice)
+
+        viewModel.ttsTemperature.value?.let { sliderTemp.value = it }
+        sliderTemp.addOnChangeListener { _, value, _ ->
+            viewModel.setTtsTemperature(value)
+        }
+
+        val quality = viewModel.ttsQuality.value
+        if (quality == "medium") toggleQuality.check(R.id.btn_quality_medium)
+        else toggleQuality.check(R.id.btn_quality_high)
+
+        toggleQuality.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                val selectedQuality = if (checkedId == R.id.btn_quality_medium) "medium" else "high"
+                viewModel.setTtsQuality(selectedQuality)
+            }
+        }
+
+        btnChooseVoice.setOnClickListener {
+            showVoicePickerDialog()
+        }
+
+        btnCloneVoice.setOnClickListener {
+            wavPicker.launch(arrayOf("audio/wav", "audio/x-wav"))
+        }
+    }
+
+    private fun showVoicePickerDialog() {
+        val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
+        val voices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
+            ?.map { it.name }?.toTypedArray() ?: arrayOf()
+
+        if (voices.isEmpty()) {
+            AlertDialog.Builder(requireContext())
+                .setTitle("No voices found")
+                .setMessage("Please clone a voice first or check the voices directory.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        AlertDialog.Builder(requireContext())
+            .setTitle("Choose a voice")
+            .setItems(voices) { _, which ->
+                val selectedVoice = voices[which]
+                viewModel.setTtsVoice(selectedVoice)
+                testVoice(selectedVoice)
+            }
+            .show()
+    }
+
+    private fun testVoice(voiceName: String) {
+        val ttsManager = PocketTtsManager.getInstance(requireContext())
+        val quality = viewModel.ttsQuality.value ?: "medium"
+        val temp = viewModel.ttsTemperature.value ?: 0.7f
+        
+        // Re-start engine with selected voice and quality
+        ttsManager.start(voiceName, quality)
+        ttsManager.speak("Testing the new voice. How do I sound?", temp)
     }
 
     private fun setupLibrarySection(view: View) {

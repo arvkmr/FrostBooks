@@ -76,12 +76,17 @@ class MainActivity : AppCompatActivity() {
 
         database = AudioDatabase.getDatabase(this)
 
-        // Initialize and test PocketTTS
+        // Initialize PocketTTS with user preferences
         kotlinx.coroutines.MainScope().launch {
             val ttsManager = PocketTtsManager.getInstance(applicationContext)
-            ttsManager.start()
-            //ttsManager.speak("Welcome to Frost Books. The AI integration is complete.")
-            ttsManager.cloneVoice()
+
+            // Fetch saved preferences (matching SettingsViewModel defaults)
+            val ttsPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val voice = ttsPrefs.getString("tts_voice", "alba.safetensors")
+            val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
+
+            ttsManager.start(voice, quality)
+            ttsManager.speak("Welcome to Frost Books. The AI integration is complete.")
         }
         val repository = AudioRepository(
             database.getAudioBookDao(),

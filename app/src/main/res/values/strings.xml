@@ -2,14 +2,15 @@
     <string name="app_name">FrostBooks</string>
     <string name="title_home">Home</string>
     <string name="title_player">Player</string>
-    <string name="title_dashboard">BookShelf</string>
+    <string name="title_dashboard">Library</string>
     <string name="title_settings">Settings</string>
     <string name="play_store_title">FrostBooks - AudioBook player &amp; PocketTTS E-Reader</string>
 
 
 
     <!-- Bookmarks Fragment -->
-    <string name="title_bookmarks">Bookmarks </string>
+    <string name="title_bookmarks">Audiobooks</string>
+    <string name="title_ebooks">Ebooks</string>
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
     <string name="bookmarkTitle">Harry Potter </string>
@@ -58,4 +59,58 @@
     <string name="playlistBooks"> 10 Books </string>
     <!-- TODO: Remove or change this placeholder text -->
     <string name="hello_blank_fragment">Hello blank fragment</string>
+
+    <!-- Settings Fragment -->
+    <string name="settings_title">Settings</string>
+    <string name="section_library">LIBRARY</string>
+    <string name="label_folder">Folder</string>
+    <string name="label_books">Books</string>
+    <string name="label_last_scanned">Last scanned</string>
+    <string name="btn_sync_library">Sync Library</string>
+    <string name="btn_change_folder">Change Folder</string>
+    <string name="label_remove_missing">Remove missing books</string>
+    <string name="desc_remove_missing">Automatically remove books whose files no longer exist when syncing</string>
+    <string name="label_create_collections">Create collections for new books</string>
+    <string name="desc_create_collections">Automatically create collections based on folder structure when new books are imported</string>
+    <string name="label_collection_art">Collection cover art</string>
+    <string name="desc_collection_art">How cover art is displayed for collections in the library</string>
+    <string name="art_grid">Grid</string>
+    <string name="art_first">First book</string>
+    <string name="art_initials">Initials</string>
+
+    <string name="section_playback">PLAYBACK</string>
+    <string name="label_skip_forward">Skip forward</string>
+    <string name="label_skip_backward">Skip backward</string>
+    <string name="label_default_speed">Default speed</string>
+    <string name="label_skip_silence">Skip silence</string>
+    <string name="desc_skip_silence">Automatically skip silent parts of the audio</string>
+    <string name="label_fade_out">Sleep timer fade out</string>
+    <string name="desc_fade_out">Gradually lower volume before the sleep timer pauses</string>
+
+    <string name="section_page_sync">PAGE SYNC</string>
+    <string name="label_enable_page_sync">Enable Page Sync</string>
+    <string name="desc_enable_page_sync">Match your physical book pages to the audiobook position</string>
+
+    <string name="section_tts">READ ALOUD (TTS)</string>
+    <string name="label_tts_temperature">Temperature</string>
+    <string name="desc_tts_temperature">Controls the randomness of the voice. Higher values are more expressive but can be unstable.</string>
+    <string name="label_tts_quality">Quality</string>
+    <string name="desc_tts_quality">Medium uses quantized models for speed; High uses full precision for best clarity.</string>
+    <string name="quality_medium">Medium (Q8)</string>
+    <string name="quality_high">High (Full)</string>
+    <string name="label_tts_voice">Voice</string>
+    <string name="desc_tts_voice">Select the AI voice personality for narration.</string>
+    <string name="no_voice_selected">No voice selected</string>
+    <string name="btn_choose_voice">Choose</string>
+    <string name="btn_clone_voice">Clone Voice from WAV</string>
+    <string name="desc_clone_voice">Create a custom AI voice by providing a short audio sample.</string>
+
+    <string name="section_appearance">APPEARANCE</string>
+    <string name="label_theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <string name="btn_reset_all_data">Reset all app data</string>
+    <string name="desc_reset_all_data">Removes all books, collections, statistics, and settings. Your audio files will not be deleted.</string>
 </resources>

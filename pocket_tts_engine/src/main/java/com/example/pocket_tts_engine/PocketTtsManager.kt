@@ -35,15 +35,16 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         init {
+            System.loadLibrary("onnxruntime")
             System.loadLibrary("pocket_tts_engine")
         }
     }
 
-    external fun initEngine(modelDir: String): Boolean
+    external fun initEngine(modelDir: String, useInt8: Boolean): Boolean
     external fun loadVoice(voicePath: String): Boolean
     external fun loadVoiceFromWav(voicePath: String): Boolean
     external fun saveVoiceAsSafetensors(voicePath: String): Boolean
-    external fun synthesizeAudioChunk(text: String): ByteBuffer?
+    external fun synthesizeAudioChunk(text: String, temperature: Float): ByteBuffer?
     external fun releaseEngine()
 
     /**
@@ -52,8 +53,13 @@ class PocketTtsManager private constructor(context: Context) {
      * directory is used. Safe to call multiple times — becomes a no-op after
      * the first successful start.
      */
-    fun start(voiceName: String? = null) {
-        if (isInitialized) return
+    fun start(voiceName: String? = null, quality: String = "medium") {
+        if (isInitialized) {
+            // If already initialized, we might want to switch voice or quality.
+            // For now, let's allow re-initialization if quality changes or voice changes.
+            // Simplified: if nothing changed, return.
+            // But let's check if we need to reload models for quality.
+        }
 
         val modelsDir = File(appContext.filesDir, "pocket_tts/models")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
@@ -61,9 +67,10 @@ class PocketTtsManager private constructor(context: Context) {
         if (!modelsDir.exists() || !voicesDir.exists()) {
             copyAssetsToInternalStorage()
         }
-        voicesDir.listFiles()?.forEach { Log.d(TAG, "Voice file: ${it.name}") }
-
-        if (!initEngine(modelsDir.absolutePath)) {
+        
+        val useInt8 = (quality == "medium")
+        
+        if (!initEngine(modelsDir.absolutePath, useInt8)) {
             Log.e(TAG, "Failed to initialize PocketTTS Engine")
             return
         }
@@ -93,10 +100,19 @@ class PocketTtsManager private constructor(context: Context) {
 
         setupAudioTrack()
         isInitialized = true
-        Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice")
+        Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
     }
 
     private fun setupAudioTrack() {
+        if (audioTrack != null) {
+            try {
+                audioTrack?.stop()
+                audioTrack?.release()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error releasing AudioTrack", e)
+            }
+        }
+
         val bufferSize = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -124,14 +140,18 @@ class PocketTtsManager private constructor(context: Context) {
         audioTrack?.play()
     }
 
-    fun speak(text: String) {
-        scope.launch {
+    private var narrationJob: Job? = null
+    private var isNarrating = false
+
+    fun speak(text: String, temperature: Float = 0.7f) {
+        narrationJob?.cancel()
+        narrationJob = scope.launch {
             if (!isInitialized) {
                 Log.w(TAG, "speak() called before start() finished")
                 return@launch
             }
 
-            val buffer = synthesizeAudioChunk(text)
+            val buffer = synthesizeAudioChunk(text, temperature)
             Log.d(TAG, "Synthesized audio chunk: ${buffer?.remaining()} bytes")
             if (buffer != null) {
                 val bytes = ByteArray(buffer.remaining())
@@ -142,21 +162,78 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     /**
-     * Clone a voice from a WAV file and switch to it for synthesis.
-     *
-     * Behaviour:
-     *   1. Find a .wav file in the voices directory (case-insensitive).
-     *   2. Run the WAV through the mimi encoder + LM prefill to build an
-     *      in-memory voice state.
-     *   3. Persist that state as `<wav-stem>.safetensors` in the same
-     *      directory so the regular loadVoice() path can pick it up on
-     *      future launches.
-     *   4. Speak a confirmation line using the new voice.
-     *
-     * Runs on a background thread because both loadVoiceFromWav and
-     * synthesizeAudioChunk are blocking and should never run on the UI
-     * thread.
+     * Narrates a long string of text by breaking it into smaller chunks (sentences/paragraphs)
+     * and synthesizing/playing them sequentially.
      */
+    fun narrate(text: String, temperature: Float = 0.7f) {
+        narrationJob?.cancel()
+        isNarrating = true
+        narrationJob = scope.launch {
+            if (!isInitialized) {
+                Log.w(TAG, "narrate() called before start() finished")
+                isNarrating = false
+                return@launch
+            }
+
+            val chunks = chunkText(text)
+            Log.d(TAG, "Narrating ${chunks.size} chunks")
+
+            for (chunk in chunks) {
+                if (!isNarrating) break
+                
+                val trimmedChunk = chunk.trim()
+                if (trimmedChunk.isEmpty()) continue
+
+                Log.d(TAG, "Narrating chunk: $trimmedChunk")
+                val buffer = synthesizeAudioChunk(trimmedChunk, temperature)
+                
+                if (buffer != null && isNarrating) {
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+                    // AudioTrack.write in MODE_STREAM is blocking if the buffer is full,
+                    // which provides natural backpressure for synthesis.
+                    audioTrack?.write(bytes, 0, bytes.size)
+                }
+            }
+            isNarrating = false
+        }
+    }
+
+    /**
+     * Splitting logic for long-form narration. 
+     * Breaks text by sentences (., !, ?) while keeping the delimiter.
+     */
+    private fun chunkText(text: String): List<String> {
+        // Regex to split by sentence boundaries while keeping the delimiter
+        val sentenceRegex = "(?<=[.!?])\\s+".toRegex()
+        val sentences = text.split(sentenceRegex).filter { it.isNotBlank() }
+        
+        val result = mutableListOf<String>()
+        var currentChunk = StringBuilder()
+        
+        // Ensure chunks aren't too long (approx 150 chars or 25 words)
+        for (sentence in sentences) {
+            if (currentChunk.isNotEmpty() && (currentChunk.length + sentence.length > 150)) {
+                result.add(currentChunk.toString())
+                currentChunk = StringBuilder()
+            }
+            if (currentChunk.isNotEmpty()) currentChunk.append(" ")
+            currentChunk.append(sentence)
+        }
+        
+        if (currentChunk.isNotEmpty()) {
+            result.add(currentChunk.toString())
+        }
+        
+        return result
+    }
+
+    fun stop() {
+        isNarrating = false
+        narrationJob?.cancel()
+        audioTrack?.pause()
+        audioTrack?.flush()
+    }
     fun cloneVoice(wavName: String? = null) {
         scope.launch {
             if (!isEngineReady) {
@@ -198,16 +275,12 @@ class PocketTtsManager private constructor(context: Context) {
             if (audioTrack == null) setupAudioTrack()
             isInitialized = true
 
-            speak("I've cloned your voice and saved it, this is just how it is now.")
+            speak("I've cloned this new voice and saved it to my memory, you can now select it and start listening.")
         }
     }
 
-    fun stop() {
-        audioTrack?.pause()
-        audioTrack?.flush()
-    }
-
     fun pause() {
+        isNarrating = false
         audioTrack?.pause()
     }
 
