@@ -7,12 +7,12 @@
         android:title="@string/title_home" />
 
     <item
-        android:id="@+id/navigation_bookshelf"
+        android:id="@+id/navigation_ebooks"
         android:icon="@drawable/ic_book"
         android:title="@string/title_ebooks" />
 
     <item
-        android:id="@+id/navigation_bookmark"
+        android:id="@+id/navigation_bookshelf"
         android:icon="@drawable/ic_audiobooks"
         android:title="@string/title_bookmarks" />
 

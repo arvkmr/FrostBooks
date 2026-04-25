@@ -18,6 +18,26 @@
         tools:layout="@layout/player_fragment" />
 
     <fragment
+        android:id="@+id/navigation_ebooks"
+        android:name="com.krossreg.frostbooksplayer.ui.EbookShelfFragment"
+        android:label="@string/title_ebooks"
+        tools:layout="@layout/book_shelf_fragment" >
+        <action
+            android:id="@+id/action_ebooks_to_reader"
+            app:destination="@id/navigation_ebook_reader" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/navigation_ebook_reader"
+        android:name="com.krossreg.frostbooksplayer.ui.EbookReaderFragment"
+        android:label="Reader"
+        tools:layout="@layout/ebook_reader_fragment">
+        <argument
+            android:name="ebook_id"
+            app:argType="integer" />
+    </fragment>
+
+    <fragment
         android:id="@+id/navigation_bookshelf"
         android:name="com.krossreg.frostbooksplayer.ui.BookShelfFragment"
         android:label="@string/title_dashboard"
@@ -26,7 +46,7 @@
     <fragment
         android:id="@+id/navigation_bookmark"
         android:name="com.krossreg.frostbooksplayer.ui.BookmarksFragment"
-        android:label="@string/title_bookmarks"
+        android:label="Bookmarks"
         tools:layout="@layout/bookmarks_fragment" />
 
     <fragment

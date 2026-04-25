@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp"
+    android:background="@drawable/rounded_corners"
+    android:backgroundTint="@color/colorNeutral10">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Reader Settings"
+        android:textAppearance="@style/TextStyleH2"
+        android:textColor="@color/colorNeutral100"
+        android:layout_marginBottom="24dp"/>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Font Size"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorNeutral60" />
+
+    <com.google.android.material.slider.Slider
+        android:id="@+id/slider_font_size"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:valueFrom="12"
+        android:valueTo="32"
+        android:stepSize="1" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Line Spacing"
+        android:layout_marginTop="16dp"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorNeutral60" />
+
+    <com.google.android.material.slider.Slider
+        android:id="@+id/slider_line_spacing"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:valueFrom="1.0"
+        android:valueTo="2.0"
+        android:stepSize="0.1" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Theme"
+        android:layout_marginTop="16dp"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorNeutral60" />
+
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/toggle_reader_theme"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        app:singleSelection="true"
+        app:selectionRequired="true">
+
+        <Button
+            android:id="@+id/btn_reader_theme_light"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Light"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btn_reader_theme_sepia"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Sepia"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btn_reader_theme_dark"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Dark"
+            android:textAllCaps="false" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+    <Button
+        android:id="@+id/btn_close_settings"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:text="Close"
+        android:backgroundTint="@color/colorPrimary80"
+        android:textColor="@android:color/white"/>
+
+</LinearLayout>

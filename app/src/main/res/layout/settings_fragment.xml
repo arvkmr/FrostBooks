@@ -238,6 +238,61 @@
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
+            <!-- EBOOKS LIBRARY SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="EBOOKS LIBRARY"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ebooks Folder"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <TextView
+                android:id="@+id/ebooks_folder_path"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Not selected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="24dp">
+
+                <Button
+                    android:id="@+id/btn_sync_ebooks"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Sync Ebooks"
+                    android:textAllCaps="false"
+                    android:backgroundTint="@color/colorPrimary80"
+                    android:textColor="@android:color/white"
+                    android:layout_marginEnd="8dp"/>
+
+                <Button
+                    android:id="@+id/btn_change_ebooks_folder"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Change Folder"
+                    android:textAllCaps="false"
+                    android:backgroundTint="@color/colorPrimary80"
+                    android:textColor="@android:color/white" />
+            </LinearLayout>
+
             <!-- PLAYBACK SECTION -->
             <TextView
                 android:layout_width="wrap_content"

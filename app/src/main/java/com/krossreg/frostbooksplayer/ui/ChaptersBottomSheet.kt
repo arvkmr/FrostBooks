@@ -1,0 +1,76 @@
+package com.krossreg.frostbooksplayer.ui
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.Chapter
+
+class ChaptersBottomSheet(
+    private val chapters: List<Chapter>,
+    private val currentIndex: Int,
+    private val onChapterSelected: (Int) -> Unit
+) : BottomSheetDialogFragment() {
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View? {
+        return inflater.inflate(R.layout.bottom_sheet_chapters, container, false)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val recyclerView = view.findViewById<RecyclerView>(R.id.chapters_recycler_view)
+        recyclerView.layoutManager = LinearLayoutManager(context)
+        recyclerView.adapter = ChaptersAdapter(chapters, currentIndex) { index ->
+            onChapterSelected(index)
+            dismiss()
+        }
+        
+        // Scroll to current chapter
+        if (currentIndex != -1) {
+            recyclerView.scrollToPosition(currentIndex)
+        }
+    }
+
+    private class ChaptersAdapter(
+        private val chapters: List<Chapter>,
+        private val currentIndex: Int,
+        private val onClick: (Int) -> Unit
+    ) : RecyclerView.Adapter<ChaptersAdapter.ViewHolder>() {
+
+        class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            val titleText: TextView = view.findViewById(R.id.chapter_title)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+            val view = LayoutInflater.from(parent.context)
+                .inflate(R.layout.item_chapter, parent, false)
+            return ViewHolder(view)
+        }
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val chapter = chapters[position]
+            holder.titleText.text = chapter.title
+            
+            if (position == currentIndex) {
+                holder.titleText.setTextColor(holder.itemView.context.getColor(R.color.colorPrimary100))
+            } else {
+                holder.titleText.setTextColor(holder.itemView.context.getColor(R.color.colorNeutral100))
+            }
+
+            holder.itemView.setOnClickListener {
+                onClick(position)
+            }
+        }
+
+        override fun getItemCount() = chapters.size
+    }
+}

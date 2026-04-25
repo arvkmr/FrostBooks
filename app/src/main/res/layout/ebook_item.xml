@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:padding="5dp"
+    android:layout_marginEnd="16dp"
+    app:cardBackgroundColor="@android:color/transparent"
+    app:cardElevation="0dp">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:background="@android:color/transparent"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <ImageView
+            android:id="@+id/ebookImg"
+            android:layout_width="110dp"
+            android:layout_height="160dp"
+            android:scaleType="centerCrop"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/book_default" />
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/ebookProgress"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            app:layout_constraintTop_toBottomOf="@+id/ebookImg"
+            app:layout_constraintStart_toStartOf="@+id/ebookImg"
+            app:layout_constraintEnd_toEndOf="@+id/ebookImg"
+            android:progress="0"
+            app:trackCornerRadius="4dp"
+            app:trackThickness="4dp"
+            app:indicatorColor="@color/colorPrimary100"
+            tools:progress="65"
+            />
+
+        <TextView
+            android:id="@+id/ebookTitle"
+            android:layout_width="110dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Ebook Title"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="12sp"
+            app:layout_constraintStart_toStartOf="@+id/ebookImg"
+            app:layout_constraintTop_toBottomOf="@+id/ebookProgress"
+            android:maxLines="2"
+            android:ellipsize="end"
+            />
+
+        <TextView
+            android:id="@+id/ebookAuthor"
+            android:layout_width="110dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="0dp"
+            android:text="Author Name"
+            android:textAppearance="@style/TextStyleH3"
+            android:textSize="10sp"
+            app:layout_constraintStart_toStartOf="@+id/ebookImg"
+            app:layout_constraintTop_toBottomOf="@+id/ebookTitle"
+            android:maxLines="1"
+            android:ellipsize="end"
+            />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+</androidx.cardview.widget.CardView>

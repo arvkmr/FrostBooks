@@ -146,18 +146,25 @@ class PocketTtsManager private constructor(context: Context) {
     fun speak(text: String, temperature: Float = 0.7f) {
         narrationJob?.cancel()
         narrationJob = scope.launch {
-            if (!isInitialized) {
-                Log.w(TAG, "speak() called before start() finished")
-                return@launch
-            }
+            speakBlocking(text, temperature)
+        }
+    }
 
-            val buffer = synthesizeAudioChunk(text, temperature)
-            Log.d(TAG, "Synthesized audio chunk: ${buffer?.remaining()} bytes")
-            if (buffer != null) {
-                val bytes = ByteArray(buffer.remaining())
-                buffer.get(bytes)
-                audioTrack?.write(bytes, 0, bytes.size)
-            }
+    /**
+     * Suspending version of speak that blocks the coroutine until the audio is finished playing.
+     */
+    fun speakBlocking(text: String, temperature: Float = 0.7f) {
+        if (!isInitialized) {
+            Log.w(TAG, "speakBlocking() called before start() finished")
+            return
+        }
+
+        val buffer = synthesizeAudioChunk(text, temperature)
+        Log.d(TAG, "Synthesized audio chunk: ${buffer?.remaining()} bytes")
+        if (buffer != null) {
+            val bytes = ByteArray(buffer.remaining())
+            buffer.get(bytes)
+            audioTrack?.write(bytes, 0, bytes.size)
         }
     }
 

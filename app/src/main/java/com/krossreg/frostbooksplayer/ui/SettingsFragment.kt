@@ -23,6 +23,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
+import com.krossreg.frostbooksplayer.core.EbookScanner
 
 import com.example.pocket_tts_engine.PocketTtsManager
 import java.io.File
@@ -48,6 +49,20 @@ class SettingsFragment : Fragment() {
                 database.getCollectionDao()
             )
             LibraryBuilderSAF(it, requireContext().applicationContext, repository)
+        }
+    }
+
+    private val ebookFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let {
+            val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            requireContext().contentResolver.takePersistableUriPermission(it, takeFlags)
+
+            viewModel.setEbooksFolderPath(it.toString())
+
+            // Trigger a rescan
+            val database = AudioDatabase.getDatabase(requireContext())
+            EbookScanner(it, requireContext().applicationContext, database.getEbookDao())
         }
     }
 
@@ -120,6 +135,7 @@ class SettingsFragment : Fragment() {
         viewModel = ViewModelProvider(this, factory)[SettingsViewModel::class.java]
 
         setupLibrarySection(view)
+        setupEbooksSection(view)
         setupPlaybackSection(view)
         setupTtsSection(view)
         setupAppearanceSection(view)
@@ -142,6 +158,15 @@ class SettingsFragment : Fragment() {
         
         viewModel.bookCount.observe(viewLifecycleOwner) { count ->
             bookCountText.text = count.toString()
+        }
+
+        val ebookFolderPathText: TextView = view.findViewById(R.id.ebooks_folder_path)
+        viewModel.ebooksFolderPath.observe(viewLifecycleOwner) { path ->
+            ebookFolderPathText.text = if (path.startsWith("content://")) {
+                Uri.parse(path).lastPathSegment ?: "Ebooks"
+            } else {
+                path
+            }
         }
 
         val ttsTempVal: TextView = view.findViewById(R.id.tts_temp_val)
@@ -275,6 +300,25 @@ class SettingsFragment : Fragment() {
                 }
                 sharedPrefs.edit { putString("collection_art_mode", mode) }
             }
+        }
+    }
+
+    private fun setupEbooksSection(view: View) {
+        val btnSyncEbooks: Button = view.findViewById(R.id.btn_sync_ebooks)
+        val btnChangeEbooksFolder: Button = view.findViewById(R.id.btn_change_ebooks_folder)
+        
+        val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+
+        btnSyncEbooks.setOnClickListener {
+            val path = sharedPrefs.getString("ebooks_directory", "")
+            if (!path.isNullOrEmpty()) {
+                val database = AudioDatabase.getDatabase(requireContext())
+                EbookScanner(Uri.parse(path), requireContext().applicationContext, database.getEbookDao())
+            }
+        }
+
+        btnChangeEbooksFolder.setOnClickListener {
+            ebookFolderPicker.launch(null)
         }
     }
 

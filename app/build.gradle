@@ -68,4 +68,5 @@ dependencies {
     implementation libs.android.file.chooser
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation project(':pocket_tts_engine')
+    implementation 'org.jsoup:jsoup:1.18.3' // For cleaning HTML from EPUBs
 }

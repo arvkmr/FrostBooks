@@ -57,14 +57,14 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
                 ((totalElapsed / totalDuration) * 100).toInt()
             } else 0
             
-            holder.percCompleted.text = "$percent %"
+            holder.percCompleted?.text = "$percent %"
             
             val remainingSecs = (totalDuration - totalElapsed).toInt()
             val remainingMins = remainingSecs / 60
-            holder.timeLeft.text = if (remainingMins > 60) "${remainingMins/60}h ${remainingMins%60}m left" else "$remainingMins mins left"
+            holder.timeLeft?.text = if (remainingMins > 60) "${remainingMins/60}h ${remainingMins%60}m left" else "$remainingMins mins left"
             
-            holder.chapProgress.max = totalDuration.toInt()
-            holder.chapProgress.progress = totalElapsed.toInt()
+            holder.chapProgress?.max = totalDuration.toInt()
+            holder.chapProgress?.progress = totalElapsed.toInt()
 
             holder.itemView.setOnClickListener {
                 onBookClick?.invoke(book)
@@ -86,14 +86,14 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
                 percent = 100
             }
             
-            holder.percCompleted.text = "$percent %"
+            holder.percCompleted?.text = "$percent %"
             
             val remainingSecs = (chapter.durationinSecs - chapter.elapsedSeconds).toInt()
             val remainingMins = remainingSecs / 60
-            holder.timeLeft.text = "$remainingMins mins left"
+            holder.timeLeft?.text = "$remainingMins mins left"
             
-            holder.chapProgress.max = chapter.durationinSecs.toInt()
-            holder.chapProgress.progress = chapter.elapsedSeconds.toInt()
+            holder.chapProgress?.max = chapter.durationinSecs.toInt()
+            holder.chapProgress?.progress = chapter.elapsedSeconds.toInt()
 
             holder.itemView.setOnClickListener {
                 onItemClick?.invoke(chapter)
@@ -106,9 +106,9 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
     }
 
     class ViewHolder(itemView: View):RecyclerView.ViewHolder(itemView){
-       var chapterNo:TextView = itemView.findViewById(R.id.chapterNo)
-       var percCompleted:TextView = itemView.findViewById(R.id.percCompleted)
-        var timeLeft :TextView = itemView.findViewById(R.id.timeLeft)
-        var chapProgress :ProgressBar = itemView.findViewById(R.id.chapProgress)
+       var chapterNo:TextView = itemView.findViewById(R.id.tv_chapter_title)
+       var percCompleted:TextView? = null
+       var timeLeft :TextView? = null
+       var chapProgress :ProgressBar? = null
     }
 }
