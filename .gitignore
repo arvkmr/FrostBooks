@@ -14,5 +14,6 @@
 .cxx
 /pocket_tts_engine/build
 /pocket_tts_engine/src/main/assets/pocket_tts/models
-/pocket_tts_engine/src/main/assets/pocket_tts/models
 pocket_tts_engine/src/main/assets/pocket_tts/models/flow_lm_main.onnx
+ort_build/
+src/main/cpp/ort/
