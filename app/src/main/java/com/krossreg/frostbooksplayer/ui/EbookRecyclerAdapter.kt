@@ -34,7 +34,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EbookViewHolder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.ebook_item, parent, false)
+        val view = LayoutInflater.from(parent.context).inflate(R.layout.bookshelf_item, parent, false)
         return EbookViewHolder(view)
     }
 
@@ -46,15 +46,13 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     override fun getItemCount(): Int = ebooks.size
 
     inner class EbookViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val img: ImageView = itemView.findViewById(R.id.ebookImg)
-        private val title: TextView = itemView.findViewById(R.id.ebookTitle)
-        private val author: TextView = itemView.findViewById(R.id.ebookAuthor)
-        private val progress: LinearProgressIndicator = itemView.findViewById(R.id.ebookProgress)
+        private val img: ImageView = itemView.findViewById(R.id.audioImg)
+        private val title: TextView = itemView.findViewById(R.id.audioTitle)
+        private val author: TextView = itemView.findViewById(R.id.audioAuthor)
 
         fun bind(ebook: EbookEntity) {
             title.text = ebook.name
             author.text = ebook.author
-            progress.progress = (ebook.progressPercent * 100).toInt()
             
             itemView.tag = ebook
             img.setImageResource(R.drawable.book_default)
@@ -77,10 +75,6 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                         }
                     }
                 }
-            }
-
-            itemView.setOnClickListener {
-                listener?.onItemClick(ebook)
             }
         }
     }
