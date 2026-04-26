@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
+import androidx.core.graphics.toColorInt
 
 class EbookReaderFragment : Fragment() {
 
@@ -46,6 +47,8 @@ class EbookReaderFragment : Fragment() {
     private lateinit var readerContainer: View
     private lateinit var scrollView: androidx.core.widget.NestedScrollView
     private lateinit var progressBar: android.widget.SeekBar
+
+    private var highlightColor: Int = android.graphics.Color.parseColor("#ADD8E6")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,10 +85,19 @@ class EbookReaderFragment : Fragment() {
     }
 
     private fun setupWindowInsets() {
-        val padding16dp = (16 * resources.displayMetrics.density).toInt()
+        val density = resources.displayMetrics.density
+        val padding16dp = (16 * density).toInt()
+        val padding12dp = (12 * density).toInt()
+
         ViewCompat.setOnApplyWindowInsetsListener(bottomBar) { v, insets ->
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             v.setPadding(padding16dp, padding16dp, padding16dp, padding16dp + navInsets.bottom)
+            insets
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
+            val statusInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            v.setPadding(padding12dp, padding12dp + statusInsets.top, padding12dp, padding12dp)
             insets
         }
     }
@@ -236,14 +248,25 @@ class EbookReaderFragment : Fragment() {
 
     private fun setImmersiveMode(immersive: Boolean) {
         val window = requireActivity().window
+
+        // Ensure content can draw behind system bars
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        // Make navigation bar translucent for this fragment
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val controller = window.insetsController
             if (immersive) {
-                controller?.hide(WindowInsets.Type.systemBars())
+                // Hide only status bars, keep navigation bar visible and translucent
+                controller?.hide(WindowInsets.Type.statusBars())
                 controller?.systemBarsBehavior =
                     WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             } else {
-                controller?.show(WindowInsets.Type.systemBars())
+                controller?.show(WindowInsets.Type.statusBars())
             }
         } else {
             @Suppress("DEPRECATION")
@@ -251,21 +274,16 @@ class EbookReaderFragment : Fragment() {
                 window.decorView.systemUiVisibility = (
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     or View.SYSTEM_UI_FLAG_FULLSCREEN
                 )
             } else {
                 window.decorView.systemUiVisibility = (
                     View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 )
             }
         }
-        (activity as? MainActivity)?.findViewById<View>(R.id.nav_view)?.visibility =
-            if (immersive) View.GONE else View.VISIBLE
     }
 
     private fun loadEbookContent(ebook: EbookEntity) {
@@ -277,8 +295,7 @@ class EbookReaderFragment : Fragment() {
                     withContext(Dispatchers.Main) {
                         if (chapters.isEmpty()) {
                             readerTextView.text = getString(
-                                R.string.error_loading_content,
-                                "No chapters found in this EPUB"
+                                R.string.error_loading_content
                             )
                             return@withContext
                         }
@@ -304,7 +321,7 @@ class EbookReaderFragment : Fragment() {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    readerTextView.text = getString(R.string.error_loading_content, e.message)
+                    readerTextView.text = getString(R.string.error_loading_content)
                 }
             }
         }
@@ -381,55 +398,26 @@ class EbookReaderFragment : Fragment() {
         return 0
     }
 
-    private fun highlightAndScrollToSentence(chunk: String) {
-        val paragraphs = viewModel.paragraphs.value ?: return
+    private fun highlightAndScrollToSentence(sentence: String) {
         val fullText = readerTextView.text.toString()
-        val chunkTrimmed = chunk.trim()
-        if (chunkTrimmed.isEmpty() || fullText.isEmpty()) return
-
-        val currentIdx = (viewModel.currentParagraphIndex.value ?: 0).coerceAtLeast(0)
-
-        // The chunk is several paragraph-sentences joined by spaces. Each individual
-        // paragraph sentence IS an exact substring of the display text (both derived
-        // from the same content string). Find the first one the chunk starts with,
-        // searching forward from the current position to avoid backtracking.
-        var matchedIdx = -1
-        for (i in currentIdx until paragraphs.size) {
-            val p = paragraphs[i].trim()
-            if (p.isNotEmpty() && chunkTrimmed.startsWith(p)) {
-                matchedIdx = i
-                break
-            }
-        }
-        // Fallback: scan from beginning (handles wrap-around or restart)
-        if (matchedIdx == -1) {
-            for (i in 0 until paragraphs.size) {
-                val p = paragraphs[i].trim()
-                if (p.isNotEmpty() && chunkTrimmed.startsWith(p)) {
-                    matchedIdx = i
-                    break
-                }
-            }
-        }
-        if (matchedIdx == -1) return
-
-        viewModel.setCurrentParagraph(matchedIdx)
-        val sentence = paragraphs[matchedIdx].trim()
+        val sentenceTrimmed = sentence.trim()
+        if (sentenceTrimmed.isEmpty() || fullText.isEmpty()) return
 
         // Exact substring search — start from lastHighlightCharOffset to avoid
         // matching an earlier occurrence of a repeated sentence.
-        val startIndex = fullText.indexOf(sentence, lastHighlightCharOffset)
-            .takeIf { it != -1 } ?: fullText.indexOf(sentence)
+        val startIndex = fullText.indexOf(sentenceTrimmed, lastHighlightCharOffset)
+            .takeIf { it != -1 } ?: fullText.indexOf(sentenceTrimmed)
+        
         if (startIndex == -1) return
-        lastHighlightCharOffset = startIndex + sentence.length
+        lastHighlightCharOffset = startIndex + sentenceTrimmed.length
 
         val spannable = android.text.SpannableString(readerTextView.text)
         for (span in spannable.getSpans(0, spannable.length, android.text.style.BackgroundColorSpan::class.java)) {
             spannable.removeSpan(span)
         }
-        val end = (startIndex + sentence.length).coerceAtMost(spannable.length)
+        val end = (startIndex + sentenceTrimmed.length).coerceAtMost(spannable.length)
         spannable.setSpan(
-            android.text.style.BackgroundColorSpan(android.graphics.Color.parseColor("#ADD8E6")),
+            android.text.style.BackgroundColorSpan(highlightColor),
             startIndex, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
         readerTextView.setText(spannable, TextView.BufferType.SPANNABLE)
@@ -473,34 +461,40 @@ class EbookReaderFragment : Fragment() {
 
         when (theme) {
             "sepia" -> {
-                val bgColor = ContextCompat.getColor(requireContext(), R.color.reader_sepia_bg)
-                val textColor = ContextCompat.getColor(requireContext(), R.color.reader_sepia_text)
+                // Hardcoded Sepia theme (Independent of App Theme)
+                val bgColor = android.graphics.Color.parseColor("#F4ECD8")
+                val textColor = android.graphics.Color.parseColor("#5B4636")
                 readerContainer.setBackgroundColor(bgColor)
                 readerTextView.setTextColor(textColor)
 
-                barColor = android.graphics.Color.parseColor("#E6222222") // Semi-transparent Sepia
-                iconTint = ContextCompat.getColor(requireContext(), R.color.colorNeutral100)
-                titleColor = ContextCompat.getColor(requireContext(), R.color.colorNeutral100)
+                barColor = android.graphics.Color.parseColor("#E6F4EBD8")
+                iconTint = android.graphics.Color.parseColor("#5B4636")
+                titleColor = "#5B4636".toColorInt()
+                highlightColor = android.graphics.Color.parseColor("#E3D1A3")
             }
             "dark" -> {
-                val bgColor = ContextCompat.getColor(requireContext(), R.color.reader_dark_bg)
-                val textColor = ContextCompat.getColor(requireContext(), R.color.reader_dark_text)
+                // Hardcoded Dark theme (Independent of App Theme)
+                val bgColor = "#121212".toColorInt()
+                val textColor = android.graphics.Color.parseColor("#E0E0E0")
                 readerContainer.setBackgroundColor(bgColor)
                 readerTextView.setTextColor(textColor)
 
-                barColor = android.graphics.Color.parseColor("#E6F4EBD8") // Semi-transparent dark
-                iconTint = ContextCompat.getColor(requireContext(), R.color.colorNeutral5)
-                titleColor = ContextCompat.getColor(requireContext(), R.color.colorNeutral5)
+                barColor = android.graphics.Color.parseColor("#E6222222")
+                iconTint = android.graphics.Color.parseColor("#FFFFFF")
+                titleColor = android.graphics.Color.parseColor("#FFFFFF")
+                highlightColor = android.graphics.Color.parseColor("#3E4A59")
             }
             else -> {
-                val bgColor = ContextCompat.getColor(requireContext(), R.color.colorNeutral10)
-                val textColor = ContextCompat.getColor(requireContext(), R.color.colorNeutral100)
+                // Hardcoded Light theme (Independent of App Theme)
+                val bgColor = android.graphics.Color.parseColor("#FFFFFF")
+                val textColor = android.graphics.Color.parseColor("#0F1E53")
                 readerContainer.setBackgroundColor(bgColor)
                 readerTextView.setTextColor(textColor)
 
-                barColor = android.graphics.Color.parseColor("#E6F4EBD8") // Semi-transparent white
-                iconTint = ContextCompat.getColor(requireContext(), R.color.colorNeutral5)
-                titleColor = ContextCompat.getColor(requireContext(), R.color.colorNeutral5)
+                barColor = android.graphics.Color.parseColor("#E6FFFFFF")
+                iconTint = android.graphics.Color.parseColor("#0F1E53")
+                titleColor = android.graphics.Color.parseColor("#0F1E53")
+                highlightColor = android.graphics.Color.parseColor("#ADD8E6")
             }
         }
 
@@ -522,9 +516,6 @@ class EbookReaderFragment : Fragment() {
             view?.findViewById<ImageButton>(id)?.imageTintList = 
                 android.content.res.ColorStateList.valueOf(iconTint)
         }
-        
-        // play button is special as it changes state
-        playTtsButton.imageTintList = android.content.res.ColorStateList.valueOf(iconTint)
     }
 
     override fun onStop() {
@@ -535,6 +526,12 @@ class EbookReaderFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         ttsManager?.stop()
+
         setImmersiveMode(false)
+
+        // Restore DecorFitsSystemWindows to true for other fragments
+        activity?.window?.let { window ->
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
     }
 }

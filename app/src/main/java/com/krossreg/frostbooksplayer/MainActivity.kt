@@ -354,8 +354,10 @@ class MainActivity : AppCompatActivity() {
         player.addPlayListener(playerListener!!)
         player.addStateListener(stateListener!!)
 
+        val navView: BottomNavigationView = findViewById(R.id.nav_view)
         val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
         val navController = navHostFragment.navController
+        navView.setupWithNavController(navController)
 
         // Initial state
         updateMiniPlayerVisibility(navController.currentDestination?.id)
@@ -363,13 +365,15 @@ class MainActivity : AppCompatActivity() {
 
         navController.addOnDestinationChangedListener { _, destination, _ ->
             updateMiniPlayerVisibility(destination.id)
+            navView.visibility = if (destination.id == R.id.navigation_ebook_reader || destination.id == R.id.navigation_player) View.GONE else View.VISIBLE
         }
     }
 
     private fun updateMiniPlayerVisibility(destinationId: Int?) {
         val player = PlayerInstance.getInstance()
         val isPlayerFragment = destinationId == R.id.navigation_player
-        val shouldShow = !isPlayerFragment && player.activeBook != null
+        val isReaderFragment = destinationId == R.id.navigation_ebook_reader
+        val shouldShow = !isPlayerFragment && !isReaderFragment && player.activeBook != null
         
         miniPlayerContainer.visibility = if (shouldShow) View.VISIBLE else View.GONE
         miniPlayerRoot.visibility = if (shouldShow) View.VISIBLE else View.GONE

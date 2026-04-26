@@ -401,26 +401,11 @@ class PocketTtsManager private constructor(context: Context) {
     /**
      * Splitting logic for long-form narration.
      * Breaks text by sentences (., !, ?, :, ;) keeping the delimiter.
-     * More aggressive chunking as requested.
+     * 1:1 mapping between chunks and sentences ensures perfect UI synchronization.
      */
     private fun chunkText(text: String): List<String> {
-        // More comprehensive regex for sentence boundaries
         val sentenceRegex = "(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s+".toRegex()
-        val sentences = text.split(sentenceRegex).filter { it.isNotBlank() }
-
-        val result = mutableListOf<String>()
-        var current = StringBuilder()
-        // Smaller chunks (approx 100 chars) for more frequent updates
-        for (sentence in sentences) {
-            if (current.isNotEmpty() && (current.length + sentence.length > 100)) {
-                result.add(current.toString())
-                current = StringBuilder()
-            }
-            if (current.isNotEmpty()) current.append(" ")
-            current.append(sentence)
-        }
-        if (current.isNotEmpty()) result.add(current.toString())
-        return result
+        return text.split(sentenceRegex).filter { it.isNotBlank() }
     }
 
     /**

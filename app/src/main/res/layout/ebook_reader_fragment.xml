@@ -45,9 +45,9 @@
             android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_previous"
-            app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:tint="@color/colorNeutral5" />
+            app:layout_constraintStart_toStartOf="parent"
+             />
 
         <TextView
             android:id="@+id/reader_book_title_top"
@@ -92,8 +92,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_chapters"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:tint="@color/colorNeutral5" />
+            app:layout_constraintStart_toStartOf="parent" />
 
         <ImageButton
             android:id="@+id/btn_prev_chapter"
@@ -103,8 +102,7 @@
             android:src="@drawable/ic_previous"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/btn_play_tts"
-            app:layout_constraintStart_toEndOf="@+id/btn_reader_chapters"
-            app:tint="@color/colorNeutral5" />
+            app:layout_constraintStart_toEndOf="@+id/btn_reader_chapters" />
 
         <ImageButton
             android:id="@+id/btn_play_tts"
@@ -125,8 +123,7 @@
             android:src="@drawable/ic_right"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/btn_reader_settings"
-            app:layout_constraintStart_toEndOf="@+id/btn_play_tts"
-            app:tint="@color/colorNeutral5" />
+            app:layout_constraintStart_toEndOf="@+id/btn_play_tts" />
 
         <ImageButton
             android:id="@+id/btn_reader_settings"
@@ -135,8 +132,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_settings"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:tint="@color/colorNeutral5" />
+            app:layout_constraintEnd_toEndOf="parent" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
