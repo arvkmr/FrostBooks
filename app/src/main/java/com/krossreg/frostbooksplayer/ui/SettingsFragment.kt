@@ -239,9 +239,7 @@ class SettingsFragment : Fragment() {
         val ttsManager = PocketTtsManager.getInstance(requireContext())
         val quality = viewModel.ttsQuality.value ?: "medium"
         val temp = viewModel.ttsTemperature.value ?: 0.7f
-        
-        // Re-start engine with selected voice and quality
-        ttsManager.start(voiceName, quality)
+        ttsManager.restart(voiceName, quality)
         ttsManager.speak("Testing the new voice. How do I sound?", temp)
     }
 
@@ -329,14 +327,9 @@ class SettingsFragment : Fragment() {
         val textBackward: TextView = view.findViewById(R.id.skip_backward_val)
         val sliderSpeed: Slider = view.findViewById(R.id.slider_default_speed)
         val textSpeed: TextView = view.findViewById(R.id.default_speed_val)
-        
-        val switchSkipSilence: SwitchMaterial = view.findViewById(R.id.switch_skip_silence)
-        val switchFadeOut: SwitchMaterial = view.findViewById(R.id.switch_fade_out)
-        val switchPageSync: SwitchMaterial = view.findViewById(R.id.switch_page_sync)
 
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
-        // Forward
         val forwardVal = sharedPrefs.getInt("skip_forward", 30)
         sliderForward.value = forwardVal.toFloat()
         textForward.text = "${forwardVal}s"
@@ -346,7 +339,6 @@ class SettingsFragment : Fragment() {
             sharedPrefs.edit { putInt("skip_forward", v) }
         }
 
-        // Backward
         val backwardVal = sharedPrefs.getInt("skip_backward", 15)
         sliderBackward.value = backwardVal.toFloat()
         textBackward.text = "${backwardVal}s"
@@ -356,28 +348,12 @@ class SettingsFragment : Fragment() {
             sharedPrefs.edit { putInt("skip_backward", v) }
         }
 
-        // Speed
         val speedVal = sharedPrefs.getFloat("default_speed", 1.0f)
         sliderSpeed.value = speedVal
         textSpeed.text = "%.1fx".format(speedVal)
         sliderSpeed.addOnChangeListener { _, value, _ ->
             textSpeed.text = "%.1fx".format(value)
             sharedPrefs.edit { putFloat("default_speed", value) }
-        }
-
-        switchSkipSilence.isChecked = sharedPrefs.getBoolean("skip_silence", false)
-        switchSkipSilence.setOnCheckedChangeListener { _, isChecked ->
-            sharedPrefs.edit { putBoolean("skip_silence", isChecked) }
-        }
-
-        switchFadeOut.isChecked = sharedPrefs.getBoolean("fade_out", true)
-        switchFadeOut.setOnCheckedChangeListener { _, isChecked ->
-            sharedPrefs.edit { putBoolean("fade_out", isChecked) }
-        }
-
-        switchPageSync.isChecked = sharedPrefs.getBoolean("page_sync", false)
-        switchPageSync.setOnCheckedChangeListener { _, isChecked ->
-            sharedPrefs.edit { putBoolean("page_sync", isChecked) }
         }
     }
 

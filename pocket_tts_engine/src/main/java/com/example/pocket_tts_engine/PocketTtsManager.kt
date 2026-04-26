@@ -12,17 +12,21 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 interface PocketTtsListener {
     fun onSentenceStarted(text: String)
+    fun onNarrationComplete() {}
 }
 
 class PocketTtsManager private constructor(context: Context) {
@@ -56,6 +60,14 @@ class PocketTtsManager private constructor(context: Context) {
         playbackDispatcher + SupervisorJob() + CoroutineName("pocket-tts-play")
     )
 
+    private val trackingExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "pocket-tts-tracking").apply { priority = Thread.NORM_PRIORITY }
+    }
+    private val trackingDispatcher = trackingExecutor.asCoroutineDispatcher()
+    private val trackingScope = CoroutineScope(
+        trackingDispatcher + SupervisorJob() + CoroutineName("pocket-tts-tracking")
+    )
+
     private var listener: PocketTtsListener? = null
 
     fun setListener(listener: PocketTtsListener?) {
@@ -75,10 +87,10 @@ class PocketTtsManager private constructor(context: Context) {
     private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
     private var trackingJob: Job? = null
+    private val activeProducers = AtomicInteger(0)
 
     data class SentenceMetadata(val text: String, val startFrame: Long, val endFrame: Long)
 
-    private var narrationJob: Job? = null
     private var playbackJob: Job? = null
 
     @Volatile private var isNarrating = false
@@ -161,6 +173,13 @@ class PocketTtsManager private constructor(context: Context) {
         setupAudioTrack()
         isInitialized = true
         Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
+    }
+
+    fun restart(voiceName: String? = null, quality: String = "medium") {
+        stop()
+        isInitialized = false
+        isEngineReady = false
+        start(voiceName, quality)
     }
 
     private fun setupAudioTrack() {
@@ -248,12 +267,10 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         isNarrating = true
+        activeProducers.set(0)
         synthesisChannel = Channel(QUEUE_DEPTH)
 
-        // Start the playback consumer and tracking jobs
         startPlaybackJobs()
-
-        // Feed the initial text
         enqueue(text, temperature)
     }
 
@@ -261,11 +278,11 @@ class PocketTtsManager private constructor(context: Context) {
      * Enqueue more text to the current narration session without stopping.
      * This allows for seamless transitions between chapters/paragraphs.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun enqueue(text: String, temperature: Float = 0.7f) {
         if (!isInitialized) return
-        
-        // If not already narrating, start a new session
-        if (!isNarrating) {
+
+        if (!isNarrating || synthesisChannel.isClosedForSend) {
             narrate(text, temperature)
             return
         }
@@ -273,6 +290,7 @@ class PocketTtsManager private constructor(context: Context) {
         val chunks = chunkText(text)
         Log.d(TAG, "Enqueuing ${chunks.size} chunks")
 
+        activeProducers.incrementAndGet()
         synthesisScope.launch {
             try {
                 for (chunk in chunks) {
@@ -291,10 +309,19 @@ class PocketTtsManager private constructor(context: Context) {
                     buffer.get(bytes)
 
                     if (!isNarrating) break
-                    synthesisChannel.send(Pair(trimmed, bytes))
+                    try {
+                        synthesisChannel.send(Pair(trimmed, bytes))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Channel send failed: ${e.message}")
+                        break
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Synthesis producer ended: ${e.message}")
+            } finally {
+                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                    try { synthesisChannel.close() } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -305,14 +332,13 @@ class PocketTtsManager private constructor(context: Context) {
             try {
                 for ((sentence, audioData) in synthesisChannel) {
                     if (!isNarrating) break
-                    
+
                     val startFrame = totalBytesWritten / 2
                     val numFrames = audioData.size / 2
                     val endFrame = startFrame + numFrames
-                    
+
                     sentenceMetadataQueue.add(SentenceMetadata(sentence, startFrame, endFrame))
-                    
-                    // Ensure the track is playing when we have data
+
                     try {
                         if (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
                             audioTrack?.play()
@@ -324,13 +350,30 @@ class PocketTtsManager private constructor(context: Context) {
                     audioTrack?.write(audioData, 0, audioData.size)
                     totalBytesWritten += audioData.size
                 }
+                // Channel drained naturally — wait for hardware buffer to empty then notify
+                if (isNarrating) {
+                    val bytesQueued = totalBytesWritten
+                    while (isNarrating) {
+                        val head = audioTrack?.playbackHeadPosition?.toLong() ?: 0L
+                        if (head * 2 >= bytesQueued) break
+                        delay(100)
+                    }
+                    if (isNarrating) {
+                        isNarrating = false
+                        withContext(Dispatchers.Main) { listener?.onNarrationComplete() }
+                    }
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Playback consumer ended: ${e.message}")
             }
         }
 
-        // Monitoring job to sync UI with ACTUAL hardware playback
-        trackingJob = playbackScope.launch {
+        // Monitoring job to sync UI with ACTUAL hardware playback.
+        // Must run on a DIFFERENT thread from playbackJob, because audioTrack.write()
+        // is a blocking call that pins the playbackDispatcher thread. If trackingJob
+        // shared that thread, onSentenceStarted would only fire between write() calls
+        // (i.e., between chunks) instead of at the actual playback position.
+        trackingJob = trackingScope.launch {
             var lastStartedSentence: String? = null
             while (isActive && isNarrating) {
                 val head = try { 
@@ -390,13 +433,12 @@ class PocketTtsManager private constructor(context: Context) {
      */
     fun stop() {
         isNarrating = false
+        activeProducers.set(0)
 
         try { synthesisChannel.close() } catch (_: Throwable) {}
 
-        narrationJob?.cancel()
         playbackJob?.cancel()
         trackingJob?.cancel()
-        narrationJob = null
         playbackJob = null
         trackingJob = null
 
@@ -467,7 +509,9 @@ class PocketTtsManager private constructor(context: Context) {
 
         synthesisScope.cancel()
         playbackScope.cancel()
+        trackingScope.cancel()
         playbackExecutor.shutdown()
+        trackingExecutor.shutdown()
     }
 
     fun copyAssetsToInternalStorage() {

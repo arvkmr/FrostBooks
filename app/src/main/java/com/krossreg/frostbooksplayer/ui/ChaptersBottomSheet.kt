@@ -40,6 +40,18 @@ class ChaptersBottomSheet(
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Expand the bottom sheet to full height by default
+        val dialog = dialog as? com.google.android.material.bottomsheet.BottomSheetDialog
+        val bottomSheet = dialog?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+        bottomSheet?.let {
+            val behavior = com.google.android.material.bottomsheet.BottomSheetBehavior.from(it)
+            behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+            behavior.skipCollapsed = true
+        }
+    }
+
     private class ChaptersAdapter(
         private val chapters: List<Chapter>,
         private val currentIndex: Int,

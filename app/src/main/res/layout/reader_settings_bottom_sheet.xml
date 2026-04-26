@@ -91,6 +91,76 @@
             android:textAllCaps="false" />
     </com.google.android.material.button.MaterialButtonToggleGroup>
 
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Read Aloud"
+        android:layout_marginTop="24dp"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorNeutral60" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Voice"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100" />
+
+        <Button
+            android:id="@+id/btn_reader_choose_voice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Choose Voice"
+            android:textAllCaps="false"
+            android:backgroundTint="@color/colorPrimary80" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/reader_current_voice"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorNeutral60" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="12dp">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Expressiveness"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+            android:gravity="center_vertical" />
+        <TextView
+            android:id="@+id/reader_tts_temp_val"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0.7"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100" />
+    </LinearLayout>
+
+    <com.google.android.material.slider.Slider
+        android:id="@+id/reader_slider_tts_temp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:valueFrom="0.1"
+        android:valueTo="1.5"
+        android:stepSize="0.1" />
+
     <Button
         android:id="@+id/btn_close_settings"
         android:layout_width="match_parent"
