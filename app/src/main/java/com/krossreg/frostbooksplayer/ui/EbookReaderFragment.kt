@@ -46,9 +46,12 @@ class EbookReaderFragment : Fragment() {
     private lateinit var playTtsButton: ImageButton
     private lateinit var readerContainer: View
     private lateinit var scrollView: androidx.core.widget.NestedScrollView
-    private lateinit var progressBar: android.widget.SeekBar
+    private lateinit var progressBar: android.widget.ProgressBar
 
     private var highlightColor: Int = android.graphics.Color.parseColor("#ADD8E6")
+
+    private data class ChapterBoundary(val index: Int, var startY: Int)
+    private val loadedChapters = mutableListOf<ChapterBoundary>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,17 +90,10 @@ class EbookReaderFragment : Fragment() {
     private fun setupWindowInsets() {
         val density = resources.displayMetrics.density
         val padding16dp = (16 * density).toInt()
-        val padding12dp = (12 * density).toInt()
 
         ViewCompat.setOnApplyWindowInsetsListener(bottomBar) { v, insets ->
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             v.setPadding(padding16dp, padding16dp, padding16dp, padding16dp + navInsets.bottom)
-            insets
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
-            val statusInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            v.setPadding(padding12dp, padding12dp + statusInsets.top, padding12dp, padding12dp)
             insets
         }
     }
@@ -108,6 +104,36 @@ class EbookReaderFragment : Fragment() {
         viewModel = ViewModelProvider(this, factory)[EbookReaderViewModel::class.java]
 
         viewModel.loadEbook(ebookId)
+
+        viewModel.prependContent.observe(viewLifecycleOwner) { newContent ->
+            if (newContent != null) {
+                val oldText = readerTextView.text.toString()
+                
+                // Get current scroll position and height BEFORE adding content
+                val previousHeight = readerTextView.height
+                
+                readerTextView.text = "$newContent$oldText"
+                
+                readerTextView.post {
+                    val newHeight = readerTextView.height
+                    val addedHeight = newHeight - previousHeight
+                    if (addedHeight > 0) {
+                        scrollView.scrollBy(0, addedHeight)
+                        
+                        // Update chapter boundaries
+                        loadedChapters.forEach { it.startY += addedHeight }
+                        val prevIndex = viewModel.currentChapterIndex.value ?: 0
+                        loadedChapters.add(0, ChapterBoundary(prevIndex, 0))
+                    }
+                }
+
+                if (isTtsPlaying) {
+                    // Prepending while playing TTS is rare but we should handle it
+                    // By updating the offset so it doesn't jump back to start
+                    lastHighlightCharOffset += newContent.length
+                }
+            }
+        }
 
         viewModel.ebook.observe(viewLifecycleOwner) { ebook ->
             ebook?.let {
@@ -127,6 +153,10 @@ class EbookReaderFragment : Fragment() {
         viewModel.content.observe(viewLifecycleOwner) { content ->
             lastHighlightCharOffset = 0
             readerTextView.text = content
+            
+            loadedChapters.clear()
+            loadedChapters.add(ChapterBoundary(viewModel.currentChapterIndex.value ?: 0, 0))
+
             viewModel.ebook.value?.let {
                 scrollView.post {
                     val maxScroll = readerTextView.height - scrollView.height
@@ -137,6 +167,9 @@ class EbookReaderFragment : Fragment() {
             }
         }
     }
+
+    private var isLoadingPrevious = false
+    private var isLoadingNext = false
 
     private fun setupListeners() {
         readerTextView.setOnClickListener {
@@ -152,12 +185,12 @@ class EbookReaderFragment : Fragment() {
         }
 
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
-            viewModel.prevChapter()
+            viewModel.prevChapter(false)
             scrollView.scrollTo(0, 0)
         }
 
         view?.findViewById<View>(R.id.btn_next_chapter)?.setOnClickListener {
-            viewModel.nextChapter()
+            viewModel.nextChapter(false)
             scrollView.scrollTo(0, 0)
         }
 
@@ -188,30 +221,48 @@ class EbookReaderFragment : Fragment() {
             }.show(childFragmentManager, "ReaderSettings")
         }
 
-        progressBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    val maxScroll = readerTextView.height - scrollView.height
-                    if (maxScroll > 0) {
-                        scrollView.scrollTo(0, (progress / 100f * maxScroll).toInt())
-                    }
-                }
-            }
-            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-        })
-
         scrollView.setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
             val child = v.getChildAt(0)
             val maxScroll = child.height - v.height
 
             if (maxScroll > 0) {
-                val progress = scrollY.toFloat() / maxScroll
-                progressBar.progress = (progress * 100).toInt()
-                viewModel.updateProgress(progress, scrollY)
+                // Determine current visible chapter
+                val currentChapter = loadedChapters.findLast { it.startY <= scrollY + 100 } ?: loadedChapters.firstOrNull()
+                
+                if (currentChapter != null) {
+                    val nextChapter = loadedChapters.find { it.startY > currentChapter.startY }
+                    val chapterHeight = if (nextChapter != null) {
+                        nextChapter.startY - currentChapter.startY
+                    } else {
+                        child.height - currentChapter.startY
+                    }
+                    
+                    val chapterProgress = if (chapterHeight > 0) {
+                        (scrollY - currentChapter.startY).toFloat() / (chapterHeight - v.height).coerceAtLeast(1)
+                    } else 0f
+                    
+                    // Update ProgressBar for the current chapter
+                    progressBar.progress = (chapterProgress.coerceIn(0f, 1f) * 100).toInt()
+                    
+                    // Book-wide progress calculation
+                    val chapters = viewModel.chapters.value
+                    val totalChapters = chapters?.size ?: 1
+                    val bookProgress = (currentChapter.index + chapterProgress.coerceIn(0f, 1f)) / totalChapters
+                    
+                    viewModel.updateProgress(bookProgress, scrollY - currentChapter.startY, currentChapter.index)
+                }
 
-                if (scrollY >= maxScroll - 10) {
+                if (scrollY >= maxScroll - 50 && !isLoadingNext) {
+                    isLoadingNext = true
                     viewModel.nextChapter(true)
+                } else if (scrollY <= 50 && !isLoadingPrevious) {
+                    isLoadingPrevious = true
+                    viewModel.prevChapter(true)
+                }
+                
+                if (scrollY > 100 && scrollY < maxScroll - 100) {
+                    isLoadingNext = false
+                    isLoadingPrevious = false
                 }
             }
         })
@@ -220,8 +271,13 @@ class EbookReaderFragment : Fragment() {
     private fun setupInfiniteScroll() {
         viewModel.appendContent.observe(viewLifecycleOwner) { newContent ->
             if (newContent != null) {
+                val currentHeight = readerTextView.height
+                val nextIndex = viewModel.currentChapterIndex.value ?: 0
+                
                 val oldText = readerTextView.text.toString()
                 readerTextView.text = "$oldText\n\n$newContent"
+                
+                loadedChapters.add(ChapterBoundary(nextIndex, currentHeight))
 
                 if (isTtsPlaying) {
                     val sharedPrefs = requireContext().getSharedPreferences(

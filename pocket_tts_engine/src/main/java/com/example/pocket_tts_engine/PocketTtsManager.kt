@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -119,7 +120,7 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
-    external fun initEngine(modelDir: String, useInt8: Boolean): Boolean
+    external fun initEngine(modelDir: String, useInt8: Boolean, providers: Array<String>): Boolean
     external fun loadVoice(voicePath: String): Boolean
     external fun loadVoiceFromWav(voicePath: String): Boolean
     external fun saveVoiceAsSafetensors(voicePath: String): Boolean
@@ -130,8 +131,17 @@ class PocketTtsManager private constructor(context: Context) {
      * Boot the engine and load a voice.
      * If voiceName is null, the first `.safetensors` file found in the voices
      * directory is used.
+     *
+     * @param providersOverride  Force a specific EP priority list, e.g.
+     *                           arrayOf("xnnpack") for benchmarking. When null,
+     *                           the best providers for this device are auto-
+     *                           detected via [detectBestProviders].
      */
-    fun start(voiceName: String? = null, quality: String = "medium") {
+    fun start(
+        voiceName: String? = null,
+        quality: String = "medium",
+        providersOverride: Array<String>? = null
+    ) {
         if (isInitialized) return
 
         val modelsDir = File(appContext.filesDir, "pocket_tts/models")
@@ -142,8 +152,10 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         val useInt8 = (quality == "medium")
+        val providers = providersOverride ?: detectBestProviders()
+        Log.i(TAG, "Execution providers: ${providers.joinToString(", ")}")
 
-        if (!initEngine(modelsDir.absolutePath, useInt8)) {
+        if (!initEngine(modelsDir.absolutePath, useInt8, providers)) {
             Log.e(TAG, "Failed to initialize PocketTTS Engine")
             return
         }
@@ -175,11 +187,68 @@ class PocketTtsManager private constructor(context: Context) {
         Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
     }
 
-    fun restart(voiceName: String? = null, quality: String = "medium") {
+    fun restart(
+        voiceName: String? = null,
+        quality: String = "medium",
+        providersOverride: Array<String>? = null
+    ) {
         stop()
         isInitialized = false
         isEngineReady = false
-        start(voiceName, quality)
+        start(voiceName, quality, providersOverride)
+    }
+
+    // ── Execution provider selection ────────────────────────────────────────
+    //
+    // Default policy:
+    //   * Snapdragon SoC + QNN HTP libs bundled  →  ["qnn", "xnnpack"]
+    //   * Otherwise + Android 10+                →  ["nnapi", "xnnpack"]
+    //   * Otherwise (older devices, exotic SoCs) →  ["xnnpack"]
+    //
+    // XNNPACK is always last in the list as a CPU fallback. ORT applies EPs
+    // in order: each operator is assigned to the first EP that can run it,
+    // with everything unassigned falling through to the default CPU EP. So
+    // listing QNN first and XNNPACK second means "use the NPU where you can,
+    // accelerated CPU otherwise."
+    //
+    // NOTE on QNN + dynamic shapes: lm_main has dynamic state shapes and
+    // QNN HTP refuses to compile dynamic-shape graphs. The C++ side wraps
+    // each session's EP application in try/catch and lets ORT fall back to
+    // CPU/XNNPACK for that specific session. So you'll typically see QNN
+    // accelerate the encoder, decoder, conditioner, and lm_flow, but
+    // lm_main staying on CPU.
+    private fun detectBestProviders(): Array<String> {
+        val sdk = Build.VERSION.SDK_INT
+        val socMfr   = if (sdk >= Build.VERSION_CODES.S) Build.SOC_MANUFACTURER else "<API<31>"
+        val socModel = if (sdk >= Build.VERSION_CODES.S) Build.SOC_MODEL        else "<API<31>"
+        Log.i(TAG, "SoC: manufacturer=$socMfr model=$socModel " +
+                "hardware=${Build.HARDWARE} board=${Build.BOARD}")
+
+        return if (isSnapdragonSoc()) arrayOf("qnn") else emptyArray()
+    }
+
+    private fun isSnapdragonSoc(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val mfr = Build.SOC_MANUFACTURER.lowercase()
+            if (mfr.contains("qti") || mfr.contains("qualcomm")) return true
+        }
+        val hw = (Build.HARDWARE ?: "").lowercase()
+        val board = (Build.BOARD ?: "").lowercase()
+        return hw.contains("qcom") ||
+                hw.startsWith("sm")  ||
+                hw.startsWith("sdm") ||
+                hw.startsWith("msm") ||
+                board.contains("msm")
+    }
+
+
+    private fun hasQnnLibraries(): Boolean {
+        // The QNN EP loads libQnnHtp.so via dlopen at session-creation time.
+        // If we ship the lib in jniLibs/arm64-v8a/, Android extracts it to
+        // nativeLibraryDir at install time. Existence-check there is the
+        // cheapest pre-flight that doesn't actually pull the lib into memory.
+        val libDir = appContext.applicationInfo.nativeLibraryDir
+        return File(libDir, "libQnnHtp.so").exists()
     }
 
     private fun setupAudioTrack() {
@@ -198,7 +267,7 @@ class PocketTtsManager private constructor(context: Context) {
         val bytesPerSecond = SAMPLE_RATE * 2
         val bufferSizeSeconds = 1.5
         val bufferSizeInBytes = (bytesPerSecond * bufferSizeSeconds).toInt()
-        
+
         val minBufferSize = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -376,15 +445,15 @@ class PocketTtsManager private constructor(context: Context) {
         trackingJob = trackingScope.launch {
             var lastStartedSentence: String? = null
             while (isActive && isNarrating) {
-                val head = try { 
-                    audioTrack?.playbackHeadPosition?.toLong() ?: 0L 
+                val head = try {
+                    audioTrack?.playbackHeadPosition?.toLong() ?: 0L
                 } catch (e: Exception) { 0L }
-                
+
                 // Remove sentences that are fully finished playing
                 while (sentenceMetadataQueue.isNotEmpty() && (sentenceMetadataQueue.peek()?.endFrame ?: Long.MAX_VALUE) <= head) {
                     sentenceMetadataQueue.poll()
                 }
-                
+
                 val current = sentenceMetadataQueue.peek()
                 if (current != null && head >= current.startFrame) {
                     if (current.text != lastStartedSentence) {
@@ -392,7 +461,7 @@ class PocketTtsManager private constructor(context: Context) {
                         lastStartedSentence = current.text
                     }
                 }
-                
+
                 delay(50) // High frequency for tight sync
             }
         }

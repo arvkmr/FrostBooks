@@ -33,6 +33,9 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _currentParagraphIndex = MutableLiveData<Int>(0)
     val currentParagraphIndex: LiveData<Int> = _currentParagraphIndex
 
+    private val _prependContent = MutableLiveData<String?>()
+    val prependContent: LiveData<String?> = _prependContent
+
     fun loadEbook(id: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             val book = ebookDao.getEbookById(id)
@@ -68,35 +71,63 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     }
 
     fun nextChapter(append: Boolean = false) {
-        val next = (_currentChapterIndex.value ?: 0) + 1
+        val current = _currentChapterIndex.value ?: 0
+        val next = current + 1
         val chapterList = _chapters.value ?: return
         if (next in chapterList.indices) {
+            val title = chapterList[next].title
+            val newContent = chapterList[next].content
+            val formattedContent = "\n\n$title\n\n$newContent"
+            
             if (append) {
-                _currentChapterIndex.value = next
-                val newContent = chapterList[next].content
-                _appendContent.value = newContent
+                // In infinite scroll, we don't jump the index immediately.
+                // The Fragment's scroll listener will update it when the chapter becomes visible.
+                _appendContent.value = formattedContent
                 // Also update sentences for TTS
                 val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                val newPs = splitToSentences(newContent)
+                val newPs = splitToSentences(formattedContent)
                 currentPs.addAll(newPs)
                 _paragraphs.value = currentPs
-                
-                // Note: We don't change _content LiveData because ReaderFragment appends it manually
             } else {
                 loadChapter(next)
             }
         }
     }
 
-    fun prevChapter() {
-        val prev = (_currentChapterIndex.value ?: 0) - 1
-        loadChapter(prev)
+    fun prevChapter(prepend: Boolean = false) {
+        val current = _currentChapterIndex.value ?: 0
+        val prev = current - 1
+        val chapterList = _chapters.value ?: return
+        if (prev in chapterList.indices) {
+            val title = chapterList[prev].title
+            val newContent = chapterList[prev].content
+            val formattedContent = "$title\n\n$newContent\n\n"
+            
+            if (prepend) {
+                // Prepend doesn't change current index until user scrolls up
+                _prependContent.value = formattedContent
+                // Prepend sentences for TTS if needed
+                val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
+                val newPs = splitToSentences(formattedContent)
+                currentPs.addAll(0, newPs)
+                _paragraphs.value = currentPs
+            } else {
+                loadChapter(prev)
+            }
+        }
     }
 
     fun setContent(text: String) {
-        _content.value = text
+        val chapterList = _chapters.value
+        val index = _currentChapterIndex.value ?: 0
+        val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
+        
+        val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
+        
+        _content.value = displayContent
         _appendContent.value = null
-        _paragraphs.value = splitToSentences(text)
+        _prependContent.value = null
+        _paragraphs.value = splitToSentences(displayContent)
     }
 
     private fun splitToSentences(text: String): List<String> {
@@ -112,13 +143,19 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         return allSentences
     }
 
-    fun updateProgress(percent: Float, position: Int) {
+    fun updateProgress(bookPercent: Float, charOffset: Int, chapterIndex: Int) {
         val currentBook = _ebook.value ?: return
+        
+        // Update current chapter index if it changed during scroll
+        if (_currentChapterIndex.value != chapterIndex) {
+            _currentChapterIndex.postValue(chapterIndex)
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
             ebookDao.updateEbook(currentBook.copy(
-                progressPercent = percent,
-                lastReadPosition = position,
-                lastReadChapter = _currentChapterIndex.value ?: 0
+                progressPercent = bookPercent,
+                lastReadPosition = charOffset,
+                lastReadChapter = chapterIndex
             ))
             _ebook.postValue(ebookDao.getEbookById(currentBook.id))
         }

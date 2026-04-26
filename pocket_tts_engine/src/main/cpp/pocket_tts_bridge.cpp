@@ -14,6 +14,7 @@
 #include <random>
 #include <thread>
 #include <map>
+#include <unordered_map>
 #include <cctype>
 #include <cstring>
 #include <limits>
@@ -519,6 +520,87 @@ static void adaptIntoBuffer(StateBuffer& target, const SafetensorsTensor& src) {
 }
 
 // ============================================================================
+//  Execution provider helpers
+// ============================================================================
+//
+// Apply EPs to a SessionOptions in priority order. ORT delegates each operator
+// to the first EP that can run it; ops no EP claims fall through to the
+// default CPU EP. So the order of `providers` is the priority order.
+//
+// Each EP is wrapped in try/catch independently. A QNN failure (e.g. backend
+// lib missing or graph has dynamic shapes the HTP can't compile) doesn't kill
+// the session — we just log and skip, leaving NNAPI/XNNPACK/CPU to handle it.
+//
+// XNNPACK note: when XNNPACK is enabled, the session's IntraOpNumThreads must
+// be 1 — XNNPACK runs its own thread pool sized via the `intra_op_num_threads`
+// provider option. The caller is responsible for setting IntraOpNumThreads
+// correctly before invoking this helper; we just hand XNNPACK its thread
+// budget here.
+// ============================================================================
+
+#if __has_include("nnapi_provider_factory.h")
+#  include "nnapi_provider_factory.h"
+#  define POCKET_TTS_HAVE_NNAPI 1
+#else
+#  define POCKET_TTS_HAVE_NNAPI 0
+#endif
+
+static void applyExecutionProviders(Ort::SessionOptions& so,
+                                    const std::vector<std::string>& providers,
+                                    int xnnpackThreads,
+                                    const char* sessionTag) {
+    for (const auto& ep : providers) {
+        try {
+            if (ep == "xnnpack" || ep == "XNNPACK") {
+                std::unordered_map<std::string, std::string> opts = {
+                        {"intra_op_num_threads", std::to_string(xnnpackThreads)}
+                };
+                so.AppendExecutionProvider("XNNPACK", opts);
+                LOGI("[%s] XNNPACK EP enabled (threads=%d)", sessionTag, xnnpackThreads);
+            }
+            else if (ep == "qnn" || ep == "QNN") {
+                // backend_path resolves via dlopen against the app's
+                // nativeLibraryDir. Just the .so name is enough — no full path.
+                // htp_performance_mode "burst" maxes out the HTP for short
+                // bursts; "sustained_high_performance" if you'd rather keep
+                // the NPU at a steady high clock.
+                std::unordered_map<std::string, std::string> opts = {
+                        {"backend_path",         "libQnnHtp.so"},
+                        {"htp_performance_mode", "burst"},
+                        {"profiling_level",      "off"},
+                };
+                so.AppendExecutionProvider("QNN", opts);
+                LOGI("[%s] QNN EP enabled (HTP backend, burst mode)", sessionTag);
+            }
+            else if (ep == "nnapi" || ep == "NNAPI") {
+#if POCKET_TTS_HAVE_NNAPI
+                // NNAPI_FLAG_CPU_DISABLED tells NNAPI to refuse the CPU
+                // reference impl — if no accelerator driver is present we
+                // fall back to ORT's own CPU/XNNPACK path, which is faster
+                // than NNAPI's CPU fallback in basically every benchmark.
+                uint32_t flags = NNAPI_FLAG_CPU_DISABLED;
+                Ort::ThrowOnError(
+                        OrtSessionOptionsAppendExecutionProvider_Nnapi(so, flags));
+                LOGI("[%s] NNAPI EP enabled (CPU disabled)", sessionTag);
+#else
+                LOGI("[%s] NNAPI requested but ORT build lacks NNAPI EP — skipping", sessionTag);
+#endif
+            }
+            else if (ep == "cpu" || ep == "CPU") {
+                // Default EP — always present, no-op to register explicitly.
+            }
+            else {
+                LOGI("[%s] Unknown EP '%s' — skipping", sessionTag, ep.c_str());
+            }
+        } catch (const Ort::Exception& e) {
+            LOGE("[%s] EP '%s' failed: %s — falling through", sessionTag, ep.c_str(), e.what());
+        } catch (const std::exception& e) {
+            LOGE("[%s] EP '%s' failed: %s — falling through", sessionTag, ep.c_str(), e.what());
+        }
+    }
+}
+
+// ============================================================================
 //  Engine
 // ============================================================================
 class PocketTtsEngine {
@@ -526,7 +608,8 @@ public:
     PocketTtsEngine() : env_(Ort::Env(ORT_LOGGING_LEVEL_WARNING, "PocketTTS")),
                         rng_(std::random_device{}()) {}
 
-    bool initialize(const std::string& modelDir, bool useInt8) {
+    bool initialize(const std::string& modelDir, bool useInt8,
+                    const std::vector<std::string>& providers) {
         try {
             model_dir_ = modelDir;
             if (!bundle_.loadFromFile(modelDir + "/bundle.json")) return false;
@@ -545,21 +628,36 @@ public:
             else              threads = std::min(6u, hw / 2);
             LOGI("Thread budget: %d (hw_concurrency=%u)", threads, hw);
 
+            // XNNPACK manages its own intra-op thread pool. If we're using
+            // it, the session's IntraOpNumThreads must be 1 or ORT and
+            // XNNPACK fight over threads.
+            const bool useXnnpack = std::find(providers.begin(), providers.end(),
+                                              std::string("xnnpack")) != providers.end();
+            const int sessionIntraOp = useXnnpack ? 1 : threads;
+
             Ort::SessionOptions so;
-            so.SetIntraOpNumThreads(threads);
+            so.SetIntraOpNumThreads(sessionIntraOp);
             so.SetInterOpNumThreads(1);
             so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+            applyExecutionProviders(so, providers, threads, "static");
 
             // The memory-pattern planner caches tensor shapes between Run()
             // calls. The LM has dynamic state shapes (current_end grows),
             // which causes the planner to repeatedly invalidate and rebuild
             // — net cost. Encoder/decoder don't have this problem so they
             // keep mem-pattern enabled.
+            //
+            // Same dynamic-shape property is what causes QNN HTP and NNAPI
+            // to refuse lm_main outright; ORT logs a warning at session
+            // construction and falls back to CPU/XNNPACK for those nodes.
+            // That's expected and acceptable — XNNPACK on lm_main is still
+            // the fastest CPU path we have.
             Ort::SessionOptions so_lm;
-            so_lm.SetIntraOpNumThreads(threads);
+            so_lm.SetIntraOpNumThreads(sessionIntraOp);
             so_lm.SetInterOpNumThreads(1);
             so_lm.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
             so_lm.DisableMemPattern();
+            applyExecutionProviders(so_lm, providers, threads, "lm_main");
 
             std::string suffix = useInt8 ? "_int8.onnx" : ".onnx";
             std::string cond_path = modelDir + "/text_conditioner" + suffix;
@@ -1768,12 +1866,31 @@ static PocketTtsEngine* g_engine = nullptr;
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_initEngine(
-        JNIEnv* env, jobject /*thiz*/, jstring model_dir, jboolean useInt8) {
+        JNIEnv* env, jobject /*thiz*/, jstring model_dir, jboolean useInt8,
+        jobjectArray providers) {
     const char* path = env->GetStringUTFChars(model_dir, nullptr);
     std::string mPath(path ? path : "");
     env->ReleaseStringUTFChars(model_dir, path);
+
+    std::vector<std::string> eps;
+    if (providers != nullptr) {
+        jsize n = env->GetArrayLength(providers);
+        eps.reserve(static_cast<size_t>(n));
+        for (jsize i = 0; i < n; ++i) {
+            auto jstr = static_cast<jstring>(env->GetObjectArrayElement(providers, i));
+            if (jstr != nullptr) {
+                const char* c = env->GetStringUTFChars(jstr, nullptr);
+                if (c) {
+                    eps.emplace_back(c);
+                    env->ReleaseStringUTFChars(jstr, c);
+                }
+                env->DeleteLocalRef(jstr);
+            }
+        }
+    }
+
     if (!g_engine) g_engine = new PocketTtsEngine();
-    return g_engine->initialize(mPath, useInt8 == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+    return g_engine->initialize(mPath, useInt8 == JNI_TRUE, eps) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

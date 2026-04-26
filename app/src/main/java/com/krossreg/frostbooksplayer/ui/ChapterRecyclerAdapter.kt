@@ -106,7 +106,7 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
     }
 
     class ViewHolder(itemView: View):RecyclerView.ViewHolder(itemView){
-       var chapterNo:TextView = itemView.findViewById(R.id.tv_chapter_title)
+       var chapterNo:TextView = itemView.findViewById(R.id.ab_chapter_title)
        var percCompleted:TextView? = null
        var timeLeft :TextView? = null
        var chapProgress :ProgressBar? = null
