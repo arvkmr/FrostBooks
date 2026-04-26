@@ -13,12 +13,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+
+interface PocketTtsListener {
+    fun onSentenceStarted(text: String)
+}
 
 class PocketTtsManager private constructor(context: Context) {
 
@@ -51,6 +56,12 @@ class PocketTtsManager private constructor(context: Context) {
         playbackDispatcher + SupervisorJob() + CoroutineName("pocket-tts-play")
     )
 
+    private var listener: PocketTtsListener? = null
+
+    fun setListener(listener: PocketTtsListener?) {
+        this.listener = listener
+    }
+
     private var isInitialized = false
     private var isEngineReady = false
 
@@ -59,7 +70,13 @@ class PocketTtsManager private constructor(context: Context) {
     // released the previous one. @Volatile ensures the playback consumer
     // sees the new reference without tearing.
     @Volatile
-    private var synthesisChannel: Channel<ByteArray> = Channel(QUEUE_DEPTH)
+    private var synthesisChannel: Channel<Pair<String, ByteArray>> = Channel(QUEUE_DEPTH)
+
+    private var totalBytesWritten = 0L
+    private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
+    private var trackingJob: Job? = null
+
+    data class SentenceMetadata(val text: String, val startFrame: Long, val endFrame: Long)
 
     private var narrationJob: Job? = null
     private var playbackJob: Job? = null
@@ -72,11 +89,8 @@ class PocketTtsManager private constructor(context: Context) {
 
         // Queue depth controls how many audio chunks the synthesizer is
         // allowed to be ahead of playback. With ~1.5s of audio per chunk,
-        // 5 chunks = ~7.5s of buffered audio. That's far more than a chunk
-        // takes to synthesize even on slow hardware, so the consumer never
-        // starves. Larger values just waste memory; smaller values risk
-        // gaps between chunks if synthesis hits a slow patch.
-        private const val QUEUE_DEPTH = 5
+        // 10 chunks = ~15s of buffered audio.
+        private const val QUEUE_DEPTH = 10
 
         @Volatile
         private var instance: PocketTtsManager? = null
@@ -111,9 +125,9 @@ class PocketTtsManager private constructor(context: Context) {
         val modelsDir = File(appContext.filesDir, "pocket_tts/models")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
-        //if (!modelsDir.exists() || !voicesDir.exists()) {
+        if (!modelsDir.exists() || !voicesDir.exists()) {
             copyAssetsToInternalStorage()
-        //}
+        }
 
         val useInt8 = (quality == "medium")
 
@@ -159,22 +173,19 @@ class PocketTtsManager private constructor(context: Context) {
             }
         }
 
-        // Use a generously sized AudioTrack buffer. AudioTrack.getMinBufferSize
-        // returns the *minimum* — running at minimum makes the consumer side
-        // fragile to any hiccup. A 4× minimum buffer (or at least 1 second of
-        // audio, whichever is larger) smooths over scheduler jitter, GC
-        // pauses, and small bursts of synthesis backpressure. The trade-off is
-        // start-up latency — bigger buffer means longer between AudioTrack.write()
-        // and audio hitting the speaker. 4× / 1s hits a good sweet spot for
-        // narration where smoothness matters more than time-to-first-sound.
+        // Buffer size for AudioTrack. We want this to be small enough to be 
+        // responsive to stop/flush, but large enough to prevent underruns.
+        // 1.5 seconds is a good middle ground.
+        val bytesPerSecond = SAMPLE_RATE * 2
+        val bufferSizeSeconds = 1.5
+        val bufferSizeInBytes = (bytesPerSecond * bufferSizeSeconds).toInt()
+        
         val minBufferSize = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        // bytesPerSecond = SAMPLE_RATE * 2 (16-bit mono).
-        val oneSecondBytes = SAMPLE_RATE * 2
-        val bufferSize = (minBufferSize * 4).coerceAtLeast(oneSecondBytes)
+        val bufferSize = bufferSizeInBytes.coerceAtLeast(minBufferSize)
 
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
@@ -226,21 +237,9 @@ class PocketTtsManager private constructor(context: Context) {
     /**
      * Narrate long text by chunking on sentence boundaries and pipelining
      * synthesis with playback.
-     *
-     *   sentence_chunks → [synthesisScope]        → channel → [playbackScope]   → AudioTrack
-     *                      (Dispatchers.Default,              (single thread,
-     *                       up to N synth threads)             pinned)
-     *
-     * The two scopes run on different dispatchers so AudioTrack.write()
-     * blocking never parks a synthesizer worker. The channel acts as a
-     * bounded buffer — synthesis stays roughly QUEUE_DEPTH chunks ahead of
-     * playback, so playback never starves between sentences while still
-     * giving stop() a small queue to drain.
      */
     fun narrate(text: String, temperature: Float = 0.7f) {
-        // Cancel anything in flight, close the previous channel, and pause
-        // AudioTrack. This must happen BEFORE we create the new channel so
-        // there's no overlap between sessions.
+        // Cancel anything in flight and reset
         stop()
 
         if (!isInitialized) {
@@ -248,76 +247,129 @@ class PocketTtsManager private constructor(context: Context) {
             return
         }
 
-        val chunks = chunkText(text)
-        Log.d(TAG, "Narrating ${chunks.size} chunks")
-        if (chunks.isEmpty()) return
-
-        // Resume the AudioTrack (stop() called pause()).
-        try { audioTrack?.play() } catch (_: Exception) {}
-
-        // Fresh channel for this narration session. Captured by both jobs
-        // below; the field assignment is just so external code (e.g. another
-        // stop()) can find it.
-        val channel = Channel<ByteArray>(QUEUE_DEPTH)
-        synthesisChannel = channel
         isNarrating = true
+        synthesisChannel = Channel(QUEUE_DEPTH)
 
-        // Playback consumer. Iterates the channel until it's closed —
-        // either naturally when synthesis finishes, or by stop()'s
-        // explicit close().
-        playbackJob = playbackScope.launch {
-            try {
-                for (audioData in channel) {
-                    if (!isNarrating) break
-                    audioTrack?.write(audioData, 0, audioData.size)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Playback consumer ended: ${e.message}")
-            }
+        // Start the playback consumer and tracking jobs
+        startPlaybackJobs()
+
+        // Feed the initial text
+        enqueue(text, temperature)
+    }
+
+    /**
+     * Enqueue more text to the current narration session without stopping.
+     * This allows for seamless transitions between chapters/paragraphs.
+     */
+    fun enqueue(text: String, temperature: Float = 0.7f) {
+        if (!isInitialized) return
+        
+        // If not already narrating, start a new session
+        if (!isNarrating) {
+            narrate(text, temperature)
+            return
         }
 
-        // Synthesis producer. send() suspends if the channel is full, which
-        // is exactly the backpressure we want — synthesis runs at most
-        // QUEUE_DEPTH chunks ahead of playback, no more, no less.
-        narrationJob = synthesisScope.launch {
+        val chunks = chunkText(text)
+        Log.d(TAG, "Enqueuing ${chunks.size} chunks")
+
+        synthesisScope.launch {
             try {
                 for (chunk in chunks) {
                     if (!isNarrating || !isActive) break
                     val trimmed = chunk.trim()
                     if (trimmed.isEmpty()) continue
 
-                    val buffer = synthesizeAudioChunk(trimmed, temperature)
-                        ?: continue
+                    val buffer = try {
+                        synthesizeAudioChunk(trimmed, temperature)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Synthesis failed for chunk: $trimmed", e)
+                        null
+                    } ?: continue
 
                     val bytes = ByteArray(buffer.remaining())
                     buffer.get(bytes)
 
                     if (!isNarrating) break
-                    channel.send(bytes)
+                    synthesisChannel.send(Pair(trimmed, bytes))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Synthesis producer ended: ${e.message}")
-            } finally {
-                // Signal end-of-stream so the playback consumer's for-loop
-                // terminates cleanly when synthesis completes naturally.
-                channel.close()
+            }
+        }
+    }
+
+    private fun startPlaybackJobs() {
+        // Playback consumer
+        playbackJob = playbackScope.launch {
+            try {
+                for ((sentence, audioData) in synthesisChannel) {
+                    if (!isNarrating) break
+                    
+                    val startFrame = totalBytesWritten / 2
+                    val numFrames = audioData.size / 2
+                    val endFrame = startFrame + numFrames
+                    
+                    sentenceMetadataQueue.add(SentenceMetadata(sentence, startFrame, endFrame))
+                    
+                    // Ensure the track is playing when we have data
+                    try {
+                        if (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                            audioTrack?.play()
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to start AudioTrack", e)
+                    }
+
+                    audioTrack?.write(audioData, 0, audioData.size)
+                    totalBytesWritten += audioData.size
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Playback consumer ended: ${e.message}")
+            }
+        }
+
+        // Monitoring job to sync UI with ACTUAL hardware playback
+        trackingJob = playbackScope.launch {
+            var lastStartedSentence: String? = null
+            while (isActive && isNarrating) {
+                val head = try { 
+                    audioTrack?.playbackHeadPosition?.toLong() ?: 0L 
+                } catch (e: Exception) { 0L }
+                
+                // Remove sentences that are fully finished playing
+                while (sentenceMetadataQueue.isNotEmpty() && (sentenceMetadataQueue.peek()?.endFrame ?: Long.MAX_VALUE) <= head) {
+                    sentenceMetadataQueue.poll()
+                }
+                
+                val current = sentenceMetadataQueue.peek()
+                if (current != null && head >= current.startFrame) {
+                    if (current.text != lastStartedSentence) {
+                        listener?.onSentenceStarted(current.text)
+                        lastStartedSentence = current.text
+                    }
+                }
+                
+                delay(50) // High frequency for tight sync
             }
         }
     }
 
     /**
      * Splitting logic for long-form narration.
-     * Breaks text by sentences (., !, ?) keeping the delimiter, then batches
-     * sentences up to ~150 chars per chunk for better LM efficiency.
+     * Breaks text by sentences (., !, ?, :, ;) keeping the delimiter.
+     * More aggressive chunking as requested.
      */
     private fun chunkText(text: String): List<String> {
-        val sentenceRegex = "(?<=[.!?])\\s+".toRegex()
+        // More comprehensive regex for sentence boundaries
+        val sentenceRegex = "(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s+".toRegex()
         val sentences = text.split(sentenceRegex).filter { it.isNotBlank() }
 
         val result = mutableListOf<String>()
         var current = StringBuilder()
+        // Smaller chunks (approx 100 chars) for more frequent updates
         for (sentence in sentences) {
-            if (current.isNotEmpty() && (current.length + sentence.length > 150)) {
+            if (current.isNotEmpty() && (current.length + sentence.length > 100)) {
                 result.add(current.toString())
                 current = StringBuilder()
             }
@@ -343,14 +395,20 @@ class PocketTtsManager private constructor(context: Context) {
 
         narrationJob?.cancel()
         playbackJob?.cancel()
+        trackingJob?.cancel()
         narrationJob = null
         playbackJob = null
+        trackingJob = null
+
+        sentenceMetadataQueue.clear()
+        totalBytesWritten = 0
 
         try {
             audioTrack?.pause()
             audioTrack?.flush()
+            audioTrack?.stop() // Reset head position to 0
         } catch (e: Exception) {
-            Log.w(TAG, "AudioTrack pause/flush failed: ${e.message}")
+            Log.w(TAG, "AudioTrack stop/flush failed: ${e.message}")
         }
     }
 

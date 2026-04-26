@@ -12,12 +12,14 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.example.pocket_tts_engine.PocketTtsListener
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -186,6 +188,15 @@ class EbookReaderFragment : Fragment() {
             if (newContent != null) {
                 val oldText = readerTextView.text.toString()
                 readerTextView.text = "$oldText\n\n$newContent"
+
+                if (isTtsPlaying) {
+                    val sharedPrefs = requireContext().getSharedPreferences(
+                        getString(R.string.preferences_open_books),
+                        android.content.Context.MODE_PRIVATE
+                    )
+                    val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
+                    ttsManager?.enqueue(newContent, temp)
+                }
             }
         }
     }
@@ -254,34 +265,85 @@ class EbookReaderFragment : Fragment() {
         val context = requireContext()
         if (ttsManager == null) {
             ttsManager = PocketTtsManager.getInstance(context)
-            val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), android.content.Context.MODE_PRIVATE)
+            val sharedPrefs = context.getSharedPreferences(
+                getString(R.string.preferences_open_books),
+                android.content.Context.MODE_PRIVATE
+            )
             val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
             val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
             ttsManager?.start(voice, quality)
         }
 
         val paragraphs = viewModel.paragraphs.value ?: return
-        if (paragraphs.isNotEmpty()) {
-            val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), android.content.Context.MODE_PRIVATE)
+        val currentIndex = viewModel.currentParagraphIndex.value ?: 0
+
+        if (paragraphs.isNotEmpty() && currentIndex < paragraphs.size) {
+            val sharedPrefs = context.getSharedPreferences(
+                getString(R.string.preferences_open_books),
+                android.content.Context.MODE_PRIVATE
+            )
             val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
-            
-            isTtsPlaying = true
-            playTtsButton.setImageResource(R.drawable.ic_pause)
-            
-            lifecycleScope.launch {
-                for (i in (viewModel.currentParagraphIndex.value ?: 0) until paragraphs.size) {
-                    if (!isTtsPlaying) break
-                    viewModel.setCurrentParagraph(i)
-                    
-                    // Auto-scroll to the current paragraph
-                    scrollToParagraph(i)
-                    
-                    withContext(Dispatchers.IO) {
-                        ttsManager?.speakBlocking(paragraphs[i], temp)
+
+            // Setup TTS listener for highlighting and auto-scroll
+            ttsManager?.setListener(object : PocketTtsListener {
+                override fun onSentenceStarted(text: String) {
+                    lifecycleScope.launch(Dispatchers.Main) {
+                        highlightAndScrollToSentence(text)
+                        updateCurrentParagraphFromText(text)
                     }
                 }
-                if (isTtsPlaying) {
-                    stopTts()
+            })
+
+            isTtsPlaying = true
+            playTtsButton.setImageResource(R.drawable.ic_pause)
+
+            // Join all remaining paragraphs and send them to the engine at once
+            val textToSpeak = paragraphs.subList(currentIndex, paragraphs.size).joinToString(" ")
+            ttsManager?.narrate(textToSpeak, temp)
+        }
+    }
+
+    private fun updateCurrentParagraphFromText(text: String) {
+        val paragraphs = viewModel.paragraphs.value ?: return
+        // We find the index of the sentence in our list to keep the ViewModel in sync
+        val index = paragraphs.indexOf(text)
+        if (index != -1) {
+            viewModel.setCurrentParagraph(index)
+        }
+    }
+
+
+    private fun highlightAndScrollToSentence(sentence: String) {
+        val fullText = readerTextView.text
+        val spannable = android.text.SpannableString(fullText)
+        
+        // Remove old highlights
+        val oldSpans = spannable.getSpans(0, spannable.length, android.text.style.BackgroundColorSpan::class.java)
+        for (span in oldSpans) spannable.removeSpan(span)
+
+        val startIndex = fullText.indexOf(sentence)
+        if (startIndex != -1) {
+            spannable.setSpan(
+                android.text.style.BackgroundColorSpan(android.graphics.Color.YELLOW),
+                startIndex,
+                startIndex + sentence.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            readerTextView.text = spannable
+            
+            // Scroll logic: make sure it's visible but don't scroll if already on screen
+            readerTextView.post {
+                val layout = readerTextView.layout ?: return@post
+                val line = layout.getLineForOffset(startIndex)
+                val y = layout.getLineTop(line)
+                
+                val currentScrollY = scrollView.scrollY
+                val scrollViewHeight = scrollView.height
+                
+                // If sentence is below current view or too far above, scroll to it
+                if (y < currentScrollY || y > (currentScrollY + scrollViewHeight - 200)) {
+                    val targetY = (y + readerTextView.paddingTop - 200).coerceAtLeast(0)
+                    scrollView.smoothScrollTo(0, targetY)
                 }
             }
         }

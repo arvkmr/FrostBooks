@@ -75,9 +75,9 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
                 _currentChapterIndex.value = next
                 val newContent = chapterList[next].content
                 _appendContent.value = newContent
-                // Also update paragraphs for TTS
+                // Also update sentences for TTS
                 val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                val newPs = splitToParagraphs(newContent)
+                val newPs = splitToSentences(newContent)
                 currentPs.addAll(newPs)
                 _paragraphs.value = currentPs
                 
@@ -96,13 +96,20 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     fun setContent(text: String) {
         _content.value = text
         _appendContent.value = null
-        _paragraphs.value = splitToParagraphs(text)
+        _paragraphs.value = splitToSentences(text)
     }
 
-    private fun splitToParagraphs(text: String): List<String> {
-        return text.split(Regex("\\n\\s*\\n|\\n"))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+    private fun splitToSentences(text: String): List<String> {
+        // Split by paragraph first, then by sentence within paragraphs
+        val blocks = text.split(Regex("\\n\\s*\\n|\\n")).filter { it.isNotBlank() }
+        val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*")
+        
+        val allSentences = mutableListOf<String>()
+        for (block in blocks) {
+            val sentences = block.split(sentenceRegex).filter { it.isNotBlank() }
+            allSentences.addAll(sentences)
+        }
+        return allSentences
     }
 
     fun updateProgress(percent: Float, position: Int) {
