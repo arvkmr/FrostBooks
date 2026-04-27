@@ -4,57 +4,52 @@ project("pocket_tts_engine")
 
 include(FetchContent)
 
-# Find Android log library
 find_library(log-lib log)
 
-# Fetch SentencePiece
+# ── SentencePiece ────────────────────────────────────────────────────────────
 FetchContent_Declare(
   sentencepiece
   GIT_REPOSITORY https://github.com/google/sentencepiece.git
   GIT_TAG        v0.2.0
 )
+set(SPM_ENABLE_SHARED  OFF CACHE BOOL "")
+set(SPM_ENABLE_TCMALLOC OFF CACHE BOOL "")
+set(SPM_BUILD_TEST     OFF CACHE BOOL "")
 
-# Disable some SentencePiece options to speed up build and reduce size
-set(SPM_ENABLE_SHARED OFF CACHE BOOL "Disable shared library for SPM")
-set(SPM_ENABLE_TCMALLOC OFF CACHE BOOL "Disable TCMalloc")
-set(SPM_BUILD_TEST OFF CACHE BOOL "Disable tests")
-
-# This helps with the undefined symbol __android_log_write in protobuf-lite
 if(ANDROID)
     link_libraries(${log-lib})
 endif()
 
 FetchContent_MakeAvailable(sentencepiece)
 
-# Enable O3 for performance
+# ── Compiler flags ───────────────────────────────────────────────────────────
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
 
-# Enable NEON only for 32-bit ARM (it's default on 64-bit)
-if(${ANDROID_ABI} STREQUAL "armeabi-v7a")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mfpu=neon")
-endif()
 
-# Set ONNX Runtime path (at the module root/libs)
-set(ONNX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/onnxruntime")
+# ── ONNX Runtime (extracted from AAR by Gradle's extractOrt task) ────────────
+# The Gradle task extracts to src/main/cpp/ort/
+#   include/   ← ORT C/C++ headers
+#   lib/arm64-v8a/libonnxruntime.so
+#   lib/armeabi-v7a/libonnxruntime.so
+# ANDROID_ABI is injected by the NDK toolchain, so this picks the right ABI.
+set(ORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ort")
 
-# Include headers
-include_directories(${ONNX_DIR}/include)
-include_directories(${sentencepiece_SOURCE_DIR}/src)
-
-# Import ONNX Runtime shared library
 add_library(onnxruntime SHARED IMPORTED)
-set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION
-    ${ONNX_DIR}/lib/${ANDROID_ABI}/libonnxruntime.so)
+set_target_properties(onnxruntime PROPERTIES
+    IMPORTED_LOCATION "${ORT_DIR}/lib/${ANDROID_ABI}/libonnxruntime.so")
 
-# Add the JNI bridge source
+# ── JNI bridge ───────────────────────────────────────────────────────────────
 add_library(pocket_tts_engine SHARED pocket_tts_bridge.cpp)
 
-# Find Android log library
-find_library(log-lib log)
+target_include_directories(pocket_tts_engine PRIVATE
+    ${ORT_DIR}/include
+    ${sentencepiece_SOURCE_DIR}/src
+)
 
 target_link_libraries(pocket_tts_engine
     onnxruntime
+    android
     sentencepiece-static
     ${log-lib}
-    android
+    log
 )

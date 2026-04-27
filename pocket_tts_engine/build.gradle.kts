@@ -33,7 +33,6 @@ val extractOrt by tasks.registering {
                 // configure time via ANDROID_ABI.
                 include("headers/**")
                 include("jni/arm64-v8a/libonnxruntime.so")
-                include("jni/armeabi-v7a/libonnxruntime.so")
             }
             into(outDir)
             eachFile {
@@ -68,12 +67,6 @@ android {
         prefab = false   // Not needed — we link manually via the extracted path
     }
 
-    packagingOptions {
-        // Safety net: if the AAR's .so somehow still conflicts at packaging
-        // time, always prefer the QNN-enabled copy from the AAR.
-        pickFirst("lib/arm64-v8a/libonnxruntime.so")
-        pickFirst("lib/armeabi-v7a/libonnxruntime.so")
-    }
 
     defaultConfig {
         minSdk = 26
@@ -88,7 +81,6 @@ android {
 
         ndk {
             abiFilters.add("arm64-v8a")
-            abiFilters.add("armeabi-v7a")
         }
     }
 
@@ -108,10 +100,11 @@ android {
 dependencies {
     // The QNN AAR — used both as a runtime dependency AND resolved by
     // ortAarConfig above to extract native files for CMake.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.25.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.25.0") {
+        exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
+    }
     ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.25.0")
 
-    implementation("com.qualcomm.qti:qnn-runtime:2.42.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
 }
@@ -120,3 +113,76 @@ tasks.register<Exec>("fetchPocketTtsAssets") {
     workingDir = projectDir
     commandLine("powershell", "-ExecutionPolicy", "Bypass", "-File", "fetch_assets.ps1")
 }
+
+val copyQnnLibs by tasks.registering(Copy::class) {
+    val qnnSdk = "C:\\Users\\Arveen\\Documents\\v2.45.0\\qairt\\2.45.0.260326"
+    val outDir = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a")
+
+    // Coverage:
+    //   V68 → Snapdragon 8cx Gen 3, 7c+ Gen 3
+    //   V69 → Snapdragon 8 Gen 1 / 8+ Gen 1 / 7+ Gen 2, QCM6490
+    //   V73 → Snapdragon 8 Gen 2 / 7 Gen 3 / X Elite (some)
+    //   V75 → Snapdragon 8 Gen 3 / 8s Gen 3   ← S24 Ultra
+    //   V79 → Snapdragon 8 Elite (8 Gen 4) / X2 Elite
+    //
+    // Adds ~70 MB to arm64-v8a slice; users only download their ABI's slice
+    // via App Bundle, and only the matching skel is dlopen'd at runtime.
+    val hexagonVersions = listOf(68, 69, 73, 75, 79)
+
+    // ── Core QNN runtime libs (~10 MB total) ────────────────────────────
+    // libQnnHtp.so          : the EP entry point
+    // libQnnSystem.so       : platform info + SoC detection
+    // libQnnHtpPrepare.so   : graph compilation on host CPU before NPU offload
+    from("$qnnSdk/lib/aarch64-android") {
+        include(
+            "libQnnHtp.so",
+            "libQnnSystem.so",
+            "libQnnHtpPrepare.so"
+        )
+    }
+
+    // ── Per-Hexagon-version dispatch stubs (~50–80 KB each) ─────────────
+    // libQnnHtp.so picks the right one at runtime based on SoC.
+    from("$qnnSdk/lib/aarch64-android") {
+        include(hexagonVersions.map { "libQnnHtpV${it}Stub.so" })
+    }
+
+    // ── Per-Hexagon-version DSP skels (~10 MB each) ─────────────────────
+    // The actual code that runs on the Hexagon NPU. Loaded over FastRPC by
+    // the matching stub. Lives under hexagon-vNN/unsigned/ in the SDK.
+    hexagonVersions.forEach { v ->
+        from("$qnnSdk/lib/hexagon-v${v}/unsigned") {
+            include("libQnnHtpV${v}Skel.so")
+        }
+    }
+
+    into(outDir)
+
+    // Make missing files a hard failure rather than silently shipping a
+    // half-populated jniLibs directory. If your QNN SDK is too old for V79,
+    // the build dies here with a clear message instead of users hitting
+    // QNN_DEVICE_ERROR_INVALID_CONFIG at runtime.
+    doLast {
+        val expected = buildList {
+            addAll(listOf("libQnnHtp.so", "libQnnSystem.so", "libQnnHtpPrepare.so"))
+            hexagonVersions.forEach {
+                add("libQnnHtpV${it}Stub.so")
+                add("libQnnHtpV${it}Skel.so")
+            }
+        }
+        val missing = expected.filterNot { outDir.file(it).asFile.exists() }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Missing QNN libs after copy: ${missing.joinToString()}\n" +
+                        "Check that QNN_SDK_ROOT ($qnnSdk) contains all expected " +
+                        "Hexagon versions. Newer SDKs add V79+; older ones may lack V75/V79."
+            )
+        }
+        logger.lifecycle(
+            "QNN libs copied to ${outDir.asFile} (${expected.size} files, " +
+                    "Hexagon V${hexagonVersions.first()}–V${hexagonVersions.last()})"
+        )
+    }
+}
+
+tasks.named("preBuild") { dependsOn(copyQnnLibs) }

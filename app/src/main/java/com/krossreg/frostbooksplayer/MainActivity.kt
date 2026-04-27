@@ -41,6 +41,8 @@ import android.widget.ImageView
 import android.widget.TextView
 import java.io.File
 import androidx.core.content.edit
+import androidx.lifecycle.lifecycleScope
+import com.example.pocket_tts_engine.PocketTtsBenchmark
 import com.example.pocket_tts_engine.PocketTtsManager
 import kotlinx.coroutines.MainScope
 
@@ -85,8 +87,16 @@ class MainActivity : AppCompatActivity() {
             val voice = ttsPrefs.getString("tts_voice", "alba.safetensors")
             val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
 
-            ttsManager.start(voice, quality)
-            ttsManager.speak("Welcome to Frost Books. The AI integration is complete.")
+            PocketTtsManager.getInstance(this@MainActivity).start()
+
+            // Then kick off the benchmark
+            lifecycleScope.launch {
+                val benchmark = PocketTtsBenchmark(applicationContext)
+                benchmark.run(
+                    configs = PocketTtsBenchmark.standardConfigs(),
+                    iterations = 10
+                )
+            }
         }
         val repository = AudioRepository(
             database.getAudioBookDao(),

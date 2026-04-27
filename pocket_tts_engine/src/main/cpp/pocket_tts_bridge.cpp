@@ -549,8 +549,25 @@ static void applyExecutionProviders(Ort::SessionOptions& so,
                                     const std::vector<std::string>& providers,
                                     int xnnpackThreads,
                                     const char* sessionTag) {
+    const bool isLmMain = std::string(sessionTag) == "lm_main";
+
     for (const auto& ep : providers) {
         try {
+            if (ep == "qnn" || ep == "QNN") {
+                if (isLmMain) {
+                    LOGI("[%s] Skipping QNN — dynamic shapes incompatible with HTP", sessionTag);
+                    continue;
+                }
+                std::unordered_map<std::string, std::string> opts = {
+                        {"backend_path", "libQnnHtp.so"},
+                        {"htp_performance_mode", "balanced"},
+                        {"htp_graph_finalization_optimization_mode", "3"},   // 0..3, higher = more compile-time optimization
+                        //{"qnn_context_priority", "high"},
+                };
+                so.AppendExecutionProvider("QNN", opts);
+                LOGI("[%s] QNN EP enabled (HTP backend)", sessionTag);
+            }
+
             if (ep == "xnnpack" || ep == "XNNPACK") {
                 std::unordered_map<std::string, std::string> opts = {
                         {"intra_op_num_threads", std::to_string(xnnpackThreads)}
@@ -558,34 +575,9 @@ static void applyExecutionProviders(Ort::SessionOptions& so,
                 so.AppendExecutionProvider("XNNPACK", opts);
                 LOGI("[%s] XNNPACK EP enabled (threads=%d)", sessionTag, xnnpackThreads);
             }
-            else if (ep == "qnn" || ep == "QNN") {
-                // backend_path resolves via dlopen against the app's
-                // nativeLibraryDir. Just the .so name is enough — no full path.
-                // htp_performance_mode "burst" maxes out the HTP for short
-                // bursts; "sustained_high_performance" if you'd rather keep
-                // the NPU at a steady high clock.
-                std::unordered_map<std::string, std::string> opts = {
-                        {"backend_path",         "libQnnHtp.so"},
-                        {"htp_performance_mode", "burst"},
-                        {"profiling_level",      "off"},
-                };
-                so.AppendExecutionProvider("QNN", opts);
-                LOGI("[%s] QNN EP enabled (HTP backend, burst mode)", sessionTag);
-            }
-            else if (ep == "nnapi" || ep == "NNAPI") {
-#if POCKET_TTS_HAVE_NNAPI
-                // NNAPI_FLAG_CPU_DISABLED tells NNAPI to refuse the CPU
-                // reference impl — if no accelerator driver is present we
-                // fall back to ORT's own CPU/XNNPACK path, which is faster
-                // than NNAPI's CPU fallback in basically every benchmark.
-                uint32_t flags = NNAPI_FLAG_CPU_DISABLED;
-                Ort::ThrowOnError(
-                        OrtSessionOptionsAppendExecutionProvider_Nnapi(so, flags));
-                LOGI("[%s] NNAPI EP enabled (CPU disabled)", sessionTag);
-#else
-                LOGI("[%s] NNAPI requested but ORT build lacks NNAPI EP — skipping", sessionTag);
-#endif
-            }
+
+
+
             else if (ep == "cpu" || ep == "CPU") {
                 // Default EP — always present, no-op to register explicitly.
             }

@@ -200,23 +200,30 @@ class PocketTtsManager private constructor(context: Context) {
 
     // ── Execution provider selection ────────────────────────────────────────
     //
+    // Relies on the custom ORT build (libs/onnxruntime-release.aar) which
+    // includes QNN, NNAPI, and XNNPACK. If you ever switch back to a Maven
+    // AAR, revisit this — the standard `onnxruntime-android-qnn` is QNN-only
+    // and the standard `onnxruntime-android` lacks QNN.
+    //
     // Default policy:
-    //   * Snapdragon SoC + QNN HTP libs bundled  →  ["qnn", "xnnpack"]
-    //   * Otherwise + Android 10+                →  ["nnapi", "xnnpack"]
-    //   * Otherwise (older devices, exotic SoCs) →  ["xnnpack"]
+    //   * Snapdragon SoC          →  ["qnn", "xnnpack"]
+    //   * Other SoC + Android 10+ →  ["nnapi", "xnnpack"]
+    //   * Older / fallback        →  ["xnnpack"]
     //
-    // XNNPACK is always last in the list as a CPU fallback. ORT applies EPs
-    // in order: each operator is assigned to the first EP that can run it,
-    // with everything unassigned falling through to the default CPU EP. So
-    // listing QNN first and XNNPACK second means "use the NPU where you can,
-    // accelerated CPU otherwise."
+    // XNNPACK is always last as a CPU accelerator. ORT applies EPs in order
+    // and falls through per-op, so listing QNN first means "use the NPU
+    // where you can, accelerated CPU otherwise."
     //
-    // NOTE on QNN + dynamic shapes: lm_main has dynamic state shapes and
-    // QNN HTP refuses to compile dynamic-shape graphs. The C++ side wraps
-    // each session's EP application in try/catch and lets ORT fall back to
-    // CPU/XNNPACK for that specific session. So you'll typically see QNN
-    // accelerate the encoder, decoder, conditioner, and lm_flow, but
-    // lm_main staying on CPU.
+    // Note on QNN HTP + dynamic shapes: lm_main has dynamic state shapes and
+    // QNN HTP refuses to compile those. The C++ side wraps each session's
+    // EP application in try/catch and ORT falls back per-op to XNNPACK/CPU
+    // for that session. So you'll see QNN accelerate encoder/decoder/
+    // conditioner/lm_flow but lm_main staying on XNNPACK — expected.
+    //
+    // Note on QNN HTP + FP32 models: HTP only supports quantized models. If
+    // useInt8=false (high-quality mode), QNN nodes won't compile and ORT
+    // falls through to XNNPACK. That's why XNNPACK matters even on
+    // Snapdragon — it's the FP32 path's fast lane.
     private fun detectBestProviders(): Array<String> {
         val sdk = Build.VERSION.SDK_INT
         val socMfr   = if (sdk >= Build.VERSION_CODES.S) Build.SOC_MANUFACTURER else "<API<31>"
@@ -224,10 +231,18 @@ class PocketTtsManager private constructor(context: Context) {
         Log.i(TAG, "SoC: manufacturer=$socMfr model=$socModel " +
                 "hardware=${Build.HARDWARE} board=${Build.BOARD}")
 
-        return if (isSnapdragonSoc()) arrayOf("qnn") else emptyArray()
+        val isSnapdragon = isSnapdragonSoc()
+
+        return when {
+            isSnapdragon -> arrayOf("qnn", "xnnpack")
+            else         -> arrayOf("xnnpack")
+        }
     }
 
     private fun isSnapdragonSoc(): Boolean {
+        // Build.SOC_MANUFACTURER is the canonical signal but only exists on
+        // API 31+. Fall back to HARDWARE/BOARD strings which leak the SoC
+        // family on virtually every Snapdragon device shipped since 2015.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val mfr = Build.SOC_MANUFACTURER.lowercase()
             if (mfr.contains("qti") || mfr.contains("qualcomm")) return true
@@ -235,21 +250,17 @@ class PocketTtsManager private constructor(context: Context) {
         val hw = (Build.HARDWARE ?: "").lowercase()
         val board = (Build.BOARD ?: "").lowercase()
         return hw.contains("qcom") ||
-                hw.startsWith("sm")  ||
-                hw.startsWith("sdm") ||
+                hw.startsWith("sm")  ||  // sm8550, sm8650, sm7250 ...
+                hw.startsWith("sdm") ||  // sdm845, sdm855 ...
                 hw.startsWith("msm") ||
                 board.contains("msm")
     }
 
-
-    private fun hasQnnLibraries(): Boolean {
-        // The QNN EP loads libQnnHtp.so via dlopen at session-creation time.
-        // If we ship the lib in jniLibs/arm64-v8a/, Android extracts it to
-        // nativeLibraryDir at install time. Existence-check there is the
-        // cheapest pre-flight that doesn't actually pull the lib into memory.
-        val libDir = appContext.applicationInfo.nativeLibraryDir
-        return File(libDir, "libQnnHtp.so").exists()
-    }
+    // hasQnnLibraries() removed: File.exists() doesn't work against APKs
+    // built with extractNativeLibs="false" (the default since AGP 3.6) —
+    // native libs stay packed inside the APK and are dlopen'd directly.
+    // SoC detection is sufficient; the C++ try/catch on
+    // AppendExecutionProvider("QNN", ...) is the runtime safety net.
 
     private fun setupAudioTrack() {
         if (audioTrack != null) {

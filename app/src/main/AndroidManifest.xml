@@ -17,6 +17,10 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false" />
+
 
         <service
             android:name=".core.Media3PlayerService"
