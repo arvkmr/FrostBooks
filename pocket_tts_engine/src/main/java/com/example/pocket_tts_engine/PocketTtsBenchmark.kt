@@ -274,7 +274,7 @@ class PocketTtsBenchmark(private val context: Context) {
          * speedup-vs-baseline column in the summary.
          */
         fun standardConfigs() = listOf(
-            Config("qnn",      arrayOf("qnn")),
+            Config("xnnpack",      arrayOf("xnnpack")),
             Config("cpu",          arrayOf("cpu"))
         )
     }

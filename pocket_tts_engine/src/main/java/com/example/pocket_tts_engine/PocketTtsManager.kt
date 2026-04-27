@@ -234,7 +234,7 @@ class PocketTtsManager private constructor(context: Context) {
         val isSnapdragon = isSnapdragonSoc()
 
         return when {
-            isSnapdragon -> arrayOf("qnn", "xnnpack")
+            isSnapdragon -> arrayOf( "xnnpack")
             else         -> arrayOf("xnnpack")
         }
     }

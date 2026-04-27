@@ -94,7 +94,7 @@ class MainActivity : AppCompatActivity() {
                 val benchmark = PocketTtsBenchmark(applicationContext)
                 benchmark.run(
                     configs = PocketTtsBenchmark.standardConfigs(),
-                    iterations = 10
+                    iterations = 5
                 )
             }
         }
