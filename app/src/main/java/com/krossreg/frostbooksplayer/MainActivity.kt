@@ -90,13 +90,13 @@ class MainActivity : AppCompatActivity() {
             PocketTtsManager.getInstance(this@MainActivity).start()
 
             // Then kick off the benchmark
-            lifecycleScope.launch {
-                val benchmark = PocketTtsBenchmark(applicationContext)
-                benchmark.run(
-                    configs = PocketTtsBenchmark.standardConfigs(),
-                    iterations = 5
-                )
-            }
+//            lifecycleScope.launch {
+//                val benchmark = PocketTtsBenchmark(applicationContext)
+//                benchmark.run(
+//                    configs = PocketTtsBenchmark.standardConfigs(),
+//                    iterations = 5
+//                )
+//            }
         }
         val repository = AudioRepository(
             database.getAudioBookDao(),

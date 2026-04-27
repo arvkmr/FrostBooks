@@ -9,35 +9,48 @@ plugins {
 // Resolves the QNN AAR without pulling its transitive deps into the main
 // compile classpath, then unzips headers + .so for each ABI into
 // src/main/cpp/ort/ so CMake can IMPORT it at a stable local path.
-//val ortAarConfig: Configuration by configurations.creating {
-//    isTransitive = false
-//}
+val ortAarConfig: Configuration by configurations.creating {
+    isTransitive = false
+}
 
-//val extractOrt by tasks.registering {
-//    val outDir = layout.projectDirectory.dir("src/main/cpp/ort")
-//
-//    // Declare inputs/outputs so Gradle skips the task on subsequent builds
-//    // if nothing has changed (standard up-to-date checking).
-//    inputs.property("ortVersion", "1.25.0")
-//    outputs.dir(outDir)
-//
-//    doLast {
-//        val aar = ortAarConfig.resolvedConfiguration.resolvedArtifacts
-//            .first { it.name.contains("onnxruntime") }.file
-//
-//        delete(outDir)
-//
-//
-//
-//        logger.lifecycle("ORT native libs extracted to ${outDir.asFile}")
-//    }
-//}
+val extractOrt by tasks.registering {
+    val outDir = layout.projectDirectory.dir("src/main/cpp/ort")
 
-// Hook extraction before any source compilation — CMake runs as part of
-// externalNativeBuild which is triggered by preBuild.
-//tasks.named("preBuild") {
-//    dependsOn(extractOrt)
-//}
+    // Declare inputs/outputs so Gradle skips the task on subsequent builds
+    // if nothing has changed (standard up-to-date checking).
+    inputs.property("ortVersion", "1.25.0")
+    outputs.dir(outDir)
+
+    doLast {
+        val aar = ortAarConfig.resolvedConfiguration.resolvedArtifacts
+            .first { it.name.contains("onnxruntime") }.file
+
+        delete(outDir)
+
+        copy {
+            from(zipTree(aar)) {
+                // Pull headers and both ABIs; CMake picks the right ABI at
+                // configure time via ANDROID_ABI.
+                include("headers/**")
+                include("jni/arm64-v8a/libonnxruntime.so")
+            }
+            into(outDir)
+            eachFile {
+                path = when {
+                    // headers/onnxruntime_cxx_api.h → include/onnxruntime_cxx_api.h
+                    path.startsWith("headers/") ->
+                        "include/" + path.removePrefix("headers/")
+                    // jni/arm64-v8a/libonnxruntime.so → lib/arm64-v8a/libonnxruntime.so
+                    path.startsWith("jni/") ->
+                        "lib/" + path.removePrefix("jni/")
+                    else -> path
+                }
+            }
+            includeEmptyDirs = false
+        }
+        logger.lifecycle("ORT native libs extracted to ${outDir.asFile}")
+    }
+}
 
 // ── Android config ──────────────────────────────────────────────────────────
 android {
@@ -91,10 +104,14 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.25.0") {
         //exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
     }
-    //ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.25.0")
+    ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.25.0")  // ← did this one get changed too?
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
+}
+
+tasks.named("preBuild") {
+    dependsOn(extractOrt)
 }
 
 tasks.register<Exec>("fetchPocketTtsAssets") {

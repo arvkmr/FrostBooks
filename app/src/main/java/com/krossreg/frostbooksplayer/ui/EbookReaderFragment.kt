@@ -275,6 +275,7 @@ class EbookReaderFragment : Fragment() {
                 val nextIndex = viewModel.currentChapterIndex.value ?: 0
                 
                 val oldText = readerTextView.text.toString()
+                val oldSentencesCount = viewModel.paragraphs.value?.size ?: 0
                 readerTextView.text = "$oldText\n\n$newContent"
                 
                 loadedChapters.add(ChapterBoundary(nextIndex, currentHeight))
@@ -285,7 +286,7 @@ class EbookReaderFragment : Fragment() {
                         android.content.Context.MODE_PRIVATE
                     )
                     val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
-                    ttsManager?.enqueue(newContent, temp)
+                    ttsManager?.enqueue(newContent, temp, oldSentencesCount)
                 }
             }
         }

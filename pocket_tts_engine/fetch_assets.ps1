@@ -4,32 +4,68 @@ $voicesDir = "src/main/assets/pocket_tts/voices"
 if (!(Test-Path $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Force }
 if (!(Test-Path $voicesDir)) { New-Item -ItemType Directory -Path $voicesDir -Force }
 
-$models = @{
-    "mimi_encoder.onnx" = "https://huggingface.co/lookbe/pocket-tts-onnx-multilingual/resolve/main/english/mimi_encoder.onnx"
-    "mimi_decoder_int8.onnx" = "https://huggingface.co/lookbe/pocket-tts-onnx-multilingual/resolve/main/english/mimi_decoder_int8.onnx"
-    "text_conditioner.onnx" = "https://huggingface.co/lookbe/pocket-tts-onnx-multilingual/resolve/main/english/text_conditioner.onnx"
-    "flow_lm_main_int8.onnx" = "https://huggingface.co/lookbe/pocket-tts-onnx-multilingual/resolve/main/english/flow_lm_main_int8.onnx"
-    "flow_lm_flow_int8.onnx" = "https://huggingface.co/lookbe/pocket-tts-onnx-multilingual/resolve/main/english/flow_lm_flow_int8.onnx"
-    "tokenizer.model" = "https://huggingface.co/lookbe/pocket-tts-onnx-multilingual/resolve/main/english/tokenizer.model"
+# Base URLs for the repositories
+$modelsBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
+$voicesBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/voices"
+
+# List of all files to download from the models directory
+$modelFiles = @(
+    "bos_before_voice.npy",
+    "bundle.json",
+    "flow_lm_flow.onnx",
+    "flow_lm_flow_int8.onnx",
+    "flow_lm_main.onnx",
+    "flow_lm_main_int8.onnx",
+    "mimi_decoder.onnx",
+    "mimi_decoder_int8.onnx",
+    "mimi_encoder.onnx",
+    "mimi_encoder_int8.onnx",
+    "text_conditioner.onnx",
+    "text_conditioner_int8.onnx",
+    "tokenizer.model"
+)
+
+# List of all voices to download
+$voiceFiles = @(
+    "alba.safetensors",
+    "anna.safetensors",
+    "azelma.safetensors",
+    "bill_boerst.safetensors",
+    "caro_davy.safetensors",
+    "charles.safetensors",
+    "cosette.safetensors",
+    "eponine.safetensors",
+    "eve.safetensors",
+    "fantine.safetensors",
+    "george.safetensors",
+    "jane.safetensors",
+    "javert.safetensors",
+    "jean.safetensors",
+    "marius.safetensors",
+    "mary.safetensors",
+    "michael.safetensors",
+    "paul.safetensors",
+    "peter_yearsley.safetensors",
+    "stuart_bell.safetensors",
+    "vera.safetensors"
+)
+
+Write-Host "Downloading model assets from $modelsBaseUrl..."
+foreach ($fileName in $modelFiles) {
+    $dest = Join-Path $modelsDir $fileName
+    $url = "$modelsBaseUrl/$fileName"
+    Write-Host "Downloading $fileName..."
+    Invoke-WebRequest -Uri $url -OutFile $dest
 }
 
-$voices = @{
-    "ex04_narration_longform_00001.wav" = "https://huggingface.co/kyutai/tts-voices/resolve/main/unmute-prod-website/ex04_narration_longform_00001.wav"
-    "ex04_narration_longform_00001.wav.1e68beda@240.safetensors" = "https://huggingface.co/kyutai/tts-voices/resolve/main/unmute-prod-website/ex04_narration_longform_00001.wav.1e68beda%40240.safetensors"
-}
-
-foreach ($item in $models.GetEnumerator()) {
-    $dest = Join-Path $modelsDir $item.Key
+Write-Host "`nDownloading voice assets from $voicesBaseUrl..."
+foreach ($fileName in $voiceFiles) {
+    $dest = Join-Path $voicesDir $fileName
+    $url = "$voicesBaseUrl/$fileName"
     if (!(Test-Path $dest)) {
-        Write-Host "Downloading $($item.Key)..."
-        Invoke-WebRequest -Uri $item.Value -OutFile $dest
-    }
-}
-
-foreach ($item in $voices.GetEnumerator()) {
-    $dest = Join-Path $voicesDir $item.Key
-    if (!(Test-Path $dest)) {
-        Write-Host "Downloading $($item.Key)..."
-        Invoke-WebRequest -Uri $item.Value -OutFile $dest
+        Write-Host "Downloading $fileName..."
+        Invoke-WebRequest -Uri $url -OutFile $dest
+    } else {
+        Write-Host "Skipping $fileName (already exists)."
     }
 }

@@ -77,20 +77,21 @@ class PocketTtsManager private constructor(context: Context) {
 
     private var isInitialized = false
     private var isEngineReady = false
+    private var isHighPerformanceMode = false
 
     // The channel is replaced ONLY by narrate() at the very start of a new
     // narration session, and only after stop() has cleanly closed and
     // released the previous one. @Volatile ensures the playback consumer
     // sees the new reference without tearing.
     @Volatile
-    private var synthesisChannel: Channel<Pair<String, ByteArray>> = Channel(QUEUE_DEPTH)
+    private var synthesisChannel: Channel<Triple<String, ByteArray, Int>> = Channel(QUEUE_DEPTH)
 
     private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)
 
-    data class SentenceMetadata(val text: String, val startFrame: Long, val endFrame: Long)
+    data class SentenceMetadata(val text: String, val startFrame: Long, val endFrame: Long, val originalIndex: Int = -1)
 
     private var playbackJob: Job? = null
 
@@ -151,6 +152,26 @@ class PocketTtsManager private constructor(context: Context) {
             copyAssetsToInternalStorage()
         }
 
+        synthesisScope.launch {
+            if (shouldEnterHighPerformanceMode()) {
+                Log.i(TAG, "RTF check failed (>0.9). Entering high performance mode: XNNPACK disabled, max threads.")
+                isHighPerformanceMode = true
+            }
+            
+            withContext(Dispatchers.Main) {
+                initializeEngine(voiceName, quality, providersOverride)
+            }
+        }
+    }
+
+    private fun initializeEngine(
+        voiceName: String?,
+        quality: String,
+        providersOverride: Array<String>?
+    ) {
+        val modelsDir = File(appContext.filesDir, "pocket_tts/models")
+        val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
+
         val useInt8 = (quality == "medium")
         val providers = providersOverride ?: detectBestProviders()
         Log.i(TAG, "Execution providers: ${providers.joinToString(", ")}")
@@ -185,6 +206,41 @@ class PocketTtsManager private constructor(context: Context) {
         setupAudioTrack()
         isInitialized = true
         Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
+    }
+
+    private suspend fun shouldEnterHighPerformanceMode(): Boolean = withContext(Dispatchers.Default) {
+        val modelsDir = File(appContext.filesDir, "pocket_tts/models")
+        // Temporary init for benchmark
+        val benchmarkProviders = arrayOf("xnnpack")
+        if (!initEngine(modelsDir.absolutePath, true, benchmarkProviders)) return@withContext false
+        
+        val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
+        val targetVoice = voicesDir.listFiles()
+            ?.firstOrNull { it.name.endsWith(".safetensors", ignoreCase = true) }
+        
+        if (targetVoice == null || !loadVoice(targetVoice.absolutePath)) {
+            releaseEngine()
+            return@withContext false
+        }
+
+        val testText = "Benchmark."
+        // Warmup
+        repeat(2) { synthesizeAudioChunk(testText, 0.7f) }
+
+        val startTime = System.nanoTime()
+        val buffer = synthesizeAudioChunk(testText, 0.7f)
+        val endTime = System.nanoTime()
+        
+        releaseEngine()
+        
+        if (buffer == null) return@withContext false
+        
+        val synthesisMs = (endTime - startTime) / 1_000_000
+        val audioMs = (buffer.remaining() / 2) * 1000L / SAMPLE_RATE
+        val rtf = if (audioMs > 0) synthesisMs.toDouble() / audioMs else 1.0
+        
+        Log.i(TAG, "Startup RTF check: $rtf (synth: ${synthesisMs}ms, audio: ${audioMs}ms)")
+        rtf >= 1.0
     }
 
     fun restart(
@@ -232,6 +288,10 @@ class PocketTtsManager private constructor(context: Context) {
                 "hardware=${Build.HARDWARE} board=${Build.BOARD}")
 
         val isSnapdragon = isSnapdragonSoc()
+
+        if (isHighPerformanceMode) {
+            return emptyArray() // Fallback to plain CPU with max threads (handled in C++)
+        }
 
         return when {
             isSnapdragon -> arrayOf( "xnnpack")
@@ -351,7 +411,7 @@ class PocketTtsManager private constructor(context: Context) {
         synthesisChannel = Channel(QUEUE_DEPTH)
 
         startPlaybackJobs()
-        enqueue(text, temperature)
+        enqueue(text, temperature, 0)
     }
 
     /**
@@ -359,7 +419,7 @@ class PocketTtsManager private constructor(context: Context) {
      * This allows for seamless transitions between chapters/paragraphs.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun enqueue(text: String, temperature: Float = 0.7f) {
+    fun enqueue(text: String, temperature: Float = 0.7f, startIndex: Int = 0) {
         if (!isInitialized) return
 
         if (!isNarrating || synthesisChannel.isClosedForSend) {
@@ -368,32 +428,32 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         val chunks = chunkText(text)
-        Log.d(TAG, "Enqueuing ${chunks.size} chunks")
+        Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
 
         activeProducers.incrementAndGet()
         synthesisScope.launch {
             try {
-                for (chunk in chunks) {
-                    if (!isNarrating || !isActive) break
+                chunks.forEachIndexed { index, chunk ->
+                    if (!isNarrating || !isActive) return@forEachIndexed
                     val trimmed = chunk.trim()
-                    if (trimmed.isEmpty()) continue
+                    if (trimmed.isEmpty()) return@forEachIndexed
 
                     val buffer = try {
                         synthesizeAudioChunk(trimmed, temperature)
                     } catch (e: Exception) {
                         Log.e(TAG, "Synthesis failed for chunk: $trimmed", e)
                         null
-                    } ?: continue
+                    } ?: return@forEachIndexed
 
                     val bytes = ByteArray(buffer.remaining())
                     buffer.get(bytes)
 
-                    if (!isNarrating) break
+                    if (!isNarrating) return@forEachIndexed
                     try {
-                        synthesisChannel.send(Pair(trimmed, bytes))
+                        synthesisChannel.send(Triple(trimmed, bytes, startIndex + index))
                     } catch (e: Exception) {
                         Log.w(TAG, "Channel send failed: ${e.message}")
-                        break
+                        return@forEachIndexed
                     }
                 }
             } catch (e: Exception) {
@@ -410,14 +470,14 @@ class PocketTtsManager private constructor(context: Context) {
         // Playback consumer
         playbackJob = playbackScope.launch {
             try {
-                for ((sentence, audioData) in synthesisChannel) {
+                for ((sentence, audioData, originalIndex) in synthesisChannel) {
                     if (!isNarrating) break
 
                     val startFrame = totalBytesWritten / 2
                     val numFrames = audioData.size / 2
                     val endFrame = startFrame + numFrames
 
-                    sentenceMetadataQueue.add(SentenceMetadata(sentence, startFrame, endFrame))
+                    sentenceMetadataQueue.add(SentenceMetadata(sentence, startFrame, endFrame, originalIndex))
 
                     try {
                         if (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -454,7 +514,7 @@ class PocketTtsManager private constructor(context: Context) {
         // shared that thread, onSentenceStarted would only fire between write() calls
         // (i.e., between chunks) instead of at the actual playback position.
         trackingJob = trackingScope.launch {
-            var lastStartedSentence: String? = null
+            var lastStartedIndex = -1
             while (isActive && isNarrating) {
                 val head = try {
                     audioTrack?.playbackHeadPosition?.toLong() ?: 0L
@@ -467,9 +527,9 @@ class PocketTtsManager private constructor(context: Context) {
 
                 val current = sentenceMetadataQueue.peek()
                 if (current != null && head >= current.startFrame) {
-                    if (current.text != lastStartedSentence) {
+                    if (current.originalIndex > lastStartedIndex) {
                         listener?.onSentenceStarted(current.text)
-                        lastStartedSentence = current.text
+                        lastStartedIndex = current.originalIndex
                     }
                 }
 

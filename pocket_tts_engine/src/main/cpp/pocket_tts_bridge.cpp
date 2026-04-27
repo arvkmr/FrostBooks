@@ -13,12 +13,14 @@
 #include <array>
 #include <random>
 #include <thread>
+#include <mutex>
 #include <map>
 #include <unordered_map>
 #include <cctype>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <chrono>
 
 // ONNX Runtime
 #include "onnxruntime_cxx_api.h"
@@ -553,20 +555,6 @@ static void applyExecutionProviders(Ort::SessionOptions& so,
 
     for (const auto& ep : providers) {
         try {
-            if (ep == "qnn" || ep == "QNN") {
-                if (isLmMain) {
-                    LOGI("[%s] Skipping QNN — dynamic shapes incompatible with HTP", sessionTag);
-                    continue;
-                }
-                std::unordered_map<std::string, std::string> opts = {
-                        {"backend_path", "libQnnHtp.so"},
-                        {"htp_performance_mode", "balanced"},
-                        {"htp_graph_finalization_optimization_mode", "3"},   // 0..3, higher = more compile-time optimization
-                        //{"qnn_context_priority", "high"},
-                };
-                so.AppendExecutionProvider("QNN", opts);
-                LOGI("[%s] QNN EP enabled (HTP backend)", sessionTag);
-            }
 
             if (ep == "xnnpack" || ep == "XNNPACK") {
                 std::unordered_map<std::string, std::string> opts = {
@@ -575,8 +563,6 @@ static void applyExecutionProviders(Ort::SessionOptions& so,
                 so.AppendExecutionProvider("XNNPACK", opts);
                 LOGI("[%s] XNNPACK EP enabled (threads=%d)", sessionTag, xnnpackThreads);
             }
-
-
 
             else if (ep == "cpu" || ep == "CPU") {
                 // Default EP — always present, no-op to register explicitly.
@@ -602,6 +588,7 @@ public:
 
     bool initialize(const std::string& modelDir, bool useInt8,
                     const std::vector<std::string>& providers) {
+        std::lock_guard<std::mutex> lock(engine_mutex_);
         try {
             model_dir_ = modelDir;
             if (!bundle_.loadFromFile(modelDir + "/bundle.json")) return false;
@@ -614,11 +601,13 @@ public:
             // 4P+4E topology and avoid scheduling onto the little cores.
             unsigned hw = std::thread::hardware_concurrency();
             int threads;
-            if      (hw <= 4) threads = 2;
-            else if (hw <= 6) threads = 3;
-            else if (hw <= 8) threads = 4;
-            else              threads = std::min(6u, hw / 2);
-            LOGI("Thread budget: %d (hw_concurrency=%u)", threads, hw);
+
+                if      (hw <= 4) threads = 2;
+                else if (hw <= 6) threads = 3;
+                else if (hw <= 8) threads = 4;
+                else              threads = std::min(6u, hw / 2);
+                LOGI("Thread budget: %d (hw_concurrency=%u)", threads, hw);
+
 
             // XNNPACK manages its own intra-op thread pool. If we're using
             // it, the session's IntraOpNumThreads must be 1 or ORT and
@@ -910,6 +899,7 @@ public:
 
     // ---- Public: build voice_base_ from a WAV file ----
     bool loadVoiceFromWav(const std::string& wavPath) {
+        std::lock_guard<std::mutex> lock(engine_mutex_);
         try {
             std::vector<float> samples;
             int src_sr = 0;
@@ -1118,6 +1108,7 @@ public:
     }
 
     bool loadVoice(const std::string& voicePath) {
+        std::lock_guard<std::mutex> lock(engine_mutex_);
         try {
             SafetensorsFile sf;
             if (!sf.open(voicePath)) return false;
@@ -1202,6 +1193,8 @@ public:
     }
 
     std::vector<int16_t> synthesize(const std::string& text, float temperature) {
+        auto start_time = std::chrono::high_resolution_clock::now();
+        std::lock_guard<std::mutex> lock(engine_mutex_);
         try {
             if (!voice_loaded_) { LOGE("synthesize called without a voice"); return {}; }
 
@@ -1224,7 +1217,7 @@ public:
                     ? bundle_.model_recommended_frames_after_eos
                     : frames_after_eos_guess;
 
-            LOGI("text='%s' frames_after_eos=%d", processed.c_str(), effective_frames_after_eos);
+            //LOGI("text='%s' frames_after_eos=%d", processed.c_str(), effective_frames_after_eos);
 
             // 2. Tokenize
             std::vector<int> ids;
@@ -1265,9 +1258,9 @@ public:
 
             float emb_sum = 0.0f;
             for (int64_t i = 0; i < emb_count; ++i) emb_sum += emb_ptr[i];
-            LOGI("Text embeddings shape=[%lld,%lld,%lld] count=%lld sum=%.4f",
-                 (long long)emb_shape[0], (long long)emb_shape[1], (long long)emb_shape[2],
-                 (long long)emb_count, emb_sum);
+            //LOGI("Text embeddings shape=[%lld,%lld,%lld] count=%lld sum=%.4f",
+             //    (long long)emb_shape[0], (long long)emb_shape[1], (long long)emb_shape[2],
+              //   (long long)emb_count, emb_sum);
 
             // 4. Text prefill
             {
@@ -1278,9 +1271,9 @@ public:
                         Ort::RunOptions{nullptr},
                         lm_in_names_c_.data(), ins.data(), ins.size(),
                         lm_out_names_c_.data(), lm_out_names_c_.size());
-                LOGI("Text prefill done. Conditioning shape=%s EOS shape=%s",
-                     shapeToString(outs[0].GetTensorTypeAndShapeInfo().GetShape()).c_str(),
-                     shapeToString(outs[1].GetTensorTypeAndShapeInfo().GetShape()).c_str());
+                //LOGI("Text prefill done. Conditioning shape=%s EOS shape=%s",
+                  //   shapeToString(outs[0].GetTensorTypeAndShapeInfo().GetShape()).c_str(),
+                  //   shapeToString(outs[1].GetTensorTypeAndShapeInfo().GetShape()).c_str());
                 absorbLmMainStateOutputs(outs);
             }
 
@@ -1342,8 +1335,8 @@ public:
                 absorbLmMainStateOutputs(outs);
 
                 if (step % 20 == 0 || eos_logit_value > -10.0f) {
-                    LOGI("Step %d | EOS logit: %.4f | EOS prob: %.4f",
-                         step, eos_logit_value, 1.0f/(1.0f + std::exp(-eos_logit_value)));
+                   // LOGI("Step %d | EOS logit: %.4f | EOS prob: %.4f",
+                    //     step, eos_logit_value, 1.0f/(1.0f + std::exp(-eos_logit_value)));
                 }
 
                 if (eos_logit_value > EOS_THRESHOLD && eos_step == -1) {
@@ -1406,8 +1399,8 @@ public:
 
                     const char* input_names[] = {"c", "s", "t", "x"};
                     const char* output_names[] = { flow_output_name_.c_str() };
-                    LOGI("conditioning shape: [%ld, %ld]",
-                         cond_shape[0], cond_shape[1]);
+                    //LOGI("conditioning shape: [%ld, %ld]",
+                     //    cond_shape[0], cond_shape[1]);
                     auto outputs = lm_flow_->Run(
                             Ort::RunOptions{nullptr},
                             input_names,
@@ -1427,7 +1420,7 @@ public:
                 for (int i = 0; i < bundle_.latent_dim; ++i)
                     sum += std::abs(curr_latent[i]);
 
-                LOGI("latent abs sum: %.6f", sum);
+                //LOGI("latent abs sum: %.6f", sum);
 
                 // write final latent
                 for (int i = 0; i < bundle_.latent_dim; ++i)
@@ -1441,7 +1434,19 @@ public:
 
             LOGI("Generated %zu latents (%lld frames)", all_latents.size(), (long long)all_latents.size() / bundle_.latent_dim);
             if (all_latents.empty()) return {};
-            return runDecoder(all_latents);
+
+            std::vector<int16_t> pcm = runDecoder(all_latents);
+
+            auto end_time = std::chrono::high_resolution_clock::now();
+            std::chrono::duration<double> diff = end_time - start_time;
+            double synthesis_time = diff.count();
+            double audio_duration = (double)pcm.size() / (double)bundle_.sample_rate;
+            double rtf = (audio_duration > 0) ? (synthesis_time / audio_duration) : 0;
+
+            LOGI("Synthesis finished. Audio duration: %.2fs | Synthesis time: %.2fs | RTF: %.4f",
+                 audio_duration, synthesis_time, rtf);
+
+            return pcm;
         } catch (const std::exception& e) {
             LOGE("Synthesis error: %s", e.what());
             return {};
@@ -1469,6 +1474,8 @@ private:
 
     std::vector<std::string>       dec_in_names_str_, dec_out_names_str_;
     std::vector<const char*>       dec_in_names_c_,   dec_out_names_c_;
+
+    std::mutex engine_mutex_;
 
     std::vector<std::string>       enc_in_str_, enc_out_str_;
     std::vector<const char*>       enc_in_c_,   enc_out_c_;
