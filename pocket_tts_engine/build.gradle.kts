@@ -73,13 +73,7 @@ android {
     packaging {
         jniLibs {
             pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
-            pickFirsts.add("lib/armeabi-v7a/libonnxruntime.so")
 
-            // QNN libs conflict resolution
-            pickFirsts.add("lib/arm64-v8a/libQnnHtp.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnSystem.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnHtpPrepare.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnHtpV*.so")
         }
     }
 
