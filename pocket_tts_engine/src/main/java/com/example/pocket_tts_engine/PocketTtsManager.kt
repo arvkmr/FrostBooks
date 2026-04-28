@@ -96,6 +96,8 @@ class PocketTtsManager private constructor(context: Context) {
     private var playbackJob: Job? = null
 
     @Volatile private var isNarrating = false
+    @Volatile private var currentTemperature: Float = 0.7f
+    @Volatile private var currentLsdSteps: Int = 1
 
     companion object {
         private const val TAG = "PocketTtsManager"
@@ -125,7 +127,7 @@ class PocketTtsManager private constructor(context: Context) {
     external fun loadVoice(voicePath: String): Boolean
     external fun loadVoiceFromWav(voicePath: String): Boolean
     external fun saveVoiceAsSafetensors(voicePath: String): Boolean
-    external fun synthesizeAudioChunk(text: String, temperature: Float): ByteBuffer?
+    external fun synthesizeAudioChunk(text: String, temperature: Float, lsdSteps: Int): ByteBuffer?
     external fun releaseEngine()
 
     /**
@@ -143,12 +145,15 @@ class PocketTtsManager private constructor(context: Context) {
         quality: String = "medium",
         providersOverride: Array<String>? = null
     ) {
-        if (isInitialized) return
+        if (isInitialized) {
+            return
+        }
 
         val modelsDir = File(appContext.filesDir, "pocket_tts/models")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
-        if (!modelsDir.exists() || !voicesDir.exists()) {
+        // If files are missing in internal storage, check assets first
+        if (!modelsDir.exists() || !voicesDir.exists() || (modelsDir.list()?.isEmpty() == true)) {
             copyAssetsToInternalStorage()
         }
 
@@ -225,10 +230,10 @@ class PocketTtsManager private constructor(context: Context) {
 
         val testText = "Benchmark."
         // Warmup
-        repeat(2) { synthesizeAudioChunk(testText, 0.7f) }
+        repeat(2) { synthesizeAudioChunk(testText, 0.7f, 1) }
 
         val startTime = System.nanoTime()
-        val buffer = synthesizeAudioChunk(testText, 0.7f)
+        val buffer = synthesizeAudioChunk(testText, 0.7f, 1)
         val endTime = System.nanoTime()
         
         releaseEngine()
@@ -252,6 +257,15 @@ class PocketTtsManager private constructor(context: Context) {
         isInitialized = false
         isEngineReady = false
         start(voiceName, quality, providersOverride)
+    }
+
+    /**
+     * Update TTS parameters for an ongoing narration.
+     */
+    fun updateParameters(temperature: Float, lsdSteps: Int) {
+        currentTemperature = temperature
+        currentLsdSteps = lsdSteps
+        Log.d(TAG, "Updated TTS parameters: temp=$temperature, lsdSteps=$lsdSteps")
     }
 
     // ── Execution provider selection ────────────────────────────────────────
@@ -371,8 +385,8 @@ class PocketTtsManager private constructor(context: Context) {
      * One-shot speak. Cancels any in-progress narration and starts fresh.
      * Just delegates to narrate() for the actual pipelining.
      */
-    fun speak(text: String, temperature: Float = 0.7f) {
-        narrate(text, temperature)
+    fun speak(text: String, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+        narrate(text, temperature, lsdSteps)
     }
 
     /**
@@ -380,12 +394,12 @@ class PocketTtsManager private constructor(context: Context) {
      * completion. Bypasses the narration pipeline entirely — no chunking,
      * no producer/consumer.
      */
-    suspend fun speakBlocking(text: String, temperature: Float = 0.7f) {
+    suspend fun speakBlocking(text: String, temperature: Float = 0.7f, lsdSteps: Int = 1) {
         if (!isInitialized) {
             Log.w(TAG, "speakBlocking() called before start() finished")
             return
         }
-        val buffer = synthesizeAudioChunk(text, temperature)
+        val buffer = synthesizeAudioChunk(text, temperature, lsdSteps)
         if (buffer != null) {
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
@@ -397,7 +411,7 @@ class PocketTtsManager private constructor(context: Context) {
      * Narrate long text by chunking on sentence boundaries and pipelining
      * synthesis with playback.
      */
-    fun narrate(text: String, temperature: Float = 0.7f) {
+    fun narrate(text: String, temperature: Float = 0.7f, lsdSteps: Int = 1) {
         // Cancel anything in flight and reset
         stop()
 
@@ -411,7 +425,7 @@ class PocketTtsManager private constructor(context: Context) {
         synthesisChannel = Channel(QUEUE_DEPTH)
 
         startPlaybackJobs()
-        enqueue(text, temperature, 0)
+        enqueue(text, temperature, lsdSteps, 0)
     }
 
     /**
@@ -419,11 +433,14 @@ class PocketTtsManager private constructor(context: Context) {
      * This allows for seamless transitions between chapters/paragraphs.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun enqueue(text: String, temperature: Float = 0.7f, startIndex: Int = 0) {
+    fun enqueue(text: String, temperature: Float = 0.7f, lsdSteps: Int = 1, startIndex: Int = 0) {
         if (!isInitialized) return
 
+        currentTemperature = temperature
+        currentLsdSteps = lsdSteps
+
         if (!isNarrating || synthesisChannel.isClosedForSend) {
-            narrate(text, temperature)
+            narrate(text, temperature, lsdSteps)
             return
         }
 
@@ -439,7 +456,7 @@ class PocketTtsManager private constructor(context: Context) {
                     if (trimmed.isEmpty()) return@forEachIndexed
 
                     val buffer = try {
-                        synthesizeAudioChunk(trimmed, temperature)
+                        synthesizeAudioChunk(trimmed, currentTemperature, currentLsdSteps)
                     } catch (e: Exception) {
                         Log.e(TAG, "Synthesis failed for chunk: $trimmed", e)
                         null
@@ -542,10 +559,46 @@ class PocketTtsManager private constructor(context: Context) {
      * Splitting logic for long-form narration.
      * Breaks text by sentences (., !, ?, :, ;) keeping the delimiter.
      * 1:1 mapping between chunks and sentences ensures perfect UI synchronization.
+     *
+     * Optimization: If a chunk has fewer than 5 words, it's merged with the next one
+     * to ensure stable TTS prosody and reduce synthesis overhead.
      */
     private fun chunkText(text: String): List<String> {
         val sentenceRegex = "(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s+".toRegex()
-        return text.split(sentenceRegex).filter { it.isNotBlank() }
+        val rawChunks = text.split(sentenceRegex).filter { it.isNotBlank() }
+
+        if (rawChunks.isEmpty()) return emptyList()
+
+        val stableChunks = mutableListOf<String>()
+        var currentBuffer = ""
+
+        rawChunks.forEach { chunk ->
+            if (currentBuffer.isEmpty()) {
+                currentBuffer = chunk
+            } else {
+                currentBuffer += " $chunk"
+            }
+
+            // Check word count of the current accumulated buffer
+            val wordCount = currentBuffer.trim().split("\\s+".toRegex()).size
+            if (wordCount >= 5) {
+                stableChunks.add(currentBuffer)
+                currentBuffer = ""
+            }
+        }
+        
+        // Add remaining buffer if any
+        if (currentBuffer.isNotEmpty()) {
+            if (stableChunks.isNotEmpty()) {
+                // Append to last chunk if it's very short
+                val lastIdx = stableChunks.size - 1
+                stableChunks[lastIdx] = stableChunks[lastIdx] + " " + currentBuffer
+            } else {
+                stableChunks.add(currentBuffer)
+            }
+        }
+
+        return stableChunks
     }
 
     /**
@@ -645,17 +698,20 @@ class PocketTtsManager private constructor(context: Context) {
 
         folders.forEach { folder ->
             val destDir = File(appContext.filesDir, folder)
-            destDir.listFiles()?.forEach { it.delete() }
-            destDir.delete()
-            destDir.mkdirs()
-            Log.d(TAG, "Reset directory: $destDir")
+            if (!destDir.exists()) destDir.mkdirs()
 
             assetManager.list(folder)?.forEach { fileName ->
                 val destFile = File(destDir, fileName)
-                Log.d(TAG, "Copying asset: $fileName to: ${destFile.absolutePath}")
-                assetManager.open("$folder/$fileName").use { input ->
-                    FileOutputStream(destFile).use { output ->
-                        input.copyTo(output)
+                if (!destFile.exists()) {
+                    Log.d(TAG, "Copying asset: $fileName to: ${destFile.absolutePath}")
+                    try {
+                        assetManager.open("$folder/$fileName").use { input ->
+                            FileOutputStream(destFile).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to copy asset $fileName", e)
                     }
                 }
             }

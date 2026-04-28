@@ -12,16 +12,18 @@ import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
+import com.google.android.material.snackbar.Snackbar
+import androidx.core.graphics.toColorInt
+import androidx.core.text.PrecomputedTextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsListener
 import com.example.pocket_tts_engine.PocketTtsManager
-import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
@@ -30,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
-import androidx.core.graphics.toColorInt
 
 class EbookReaderFragment : Fragment() {
 
@@ -48,7 +49,7 @@ class EbookReaderFragment : Fragment() {
     private lateinit var scrollView: androidx.core.widget.NestedScrollView
     private lateinit var progressBar: android.widget.ProgressBar
 
-    private var highlightColor: Int = android.graphics.Color.parseColor("#ADD8E6")
+    private var highlightColor: Int = "#ADD8E6".toColorInt()
 
     private data class ChapterBoundary(val index: Int, var startY: Int)
     private val loadedChapters = mutableListOf<ChapterBoundary>()
@@ -99,6 +100,7 @@ class EbookReaderFragment : Fragment() {
     }
 
     private fun setupViewModel() {
+
         val database = AudioDatabase.getDatabase(requireContext())
         val factory = EbookReaderViewModelFactory(database.getEbookDao())
         viewModel = ViewModelProvider(this, factory)[EbookReaderViewModel::class.java]
@@ -150,18 +152,28 @@ class EbookReaderFragment : Fragment() {
             }
         }
 
+
         viewModel.content.observe(viewLifecycleOwner) { content ->
             lastHighlightCharOffset = 0
-            readerTextView.text = content
-            
             loadedChapters.clear()
             loadedChapters.add(ChapterBoundary(viewModel.currentChapterIndex.value ?: 0, 0))
 
-            viewModel.ebook.value?.let {
-                scrollView.post {
-                    val maxScroll = readerTextView.height - scrollView.height
-                    if (maxScroll > 0) {
-                        scrollView.scrollTo(0, (it.progressPercent * maxScroll).toInt())
+            // SHOW A LOADING INDICATOR IF YOU HAVE ONE HERE
+
+            lifecycleScope.launch(Dispatchers.Default) {
+                // 1. Calculate all text metrics and line breaks on the BACKGROUND thread
+                val params = TextViewCompat.getTextMetricsParams(readerTextView)
+                val precomputedText = PrecomputedTextCompat.create(content, params)
+
+                withContext(Dispatchers.Main) {
+                    // 2. Set the text on the MAIN thread (instantaneous because math is done)
+                    TextViewCompat.setPrecomputedText(readerTextView, precomputedText)
+
+                    viewModel.ebook.value?.let { ebook ->
+                        scrollView.post {
+                            // Restore scroll position using the saved pixel offset within the chapter
+                            scrollView.scrollTo(0, ebook.lastReadPosition)
+                        }
                     }
                 }
             }
@@ -286,7 +298,8 @@ class EbookReaderFragment : Fragment() {
                         android.content.Context.MODE_PRIVATE
                     )
                     val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
-                    ttsManager?.enqueue(newContent, temp, oldSentencesCount)
+                    val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
+                    ttsManager?.enqueue(newContent, temp, lsdSteps, oldSentencesCount)
                 }
             }
         }
@@ -344,25 +357,29 @@ class EbookReaderFragment : Fragment() {
     }
 
     private fun loadEbookContent(ebook: EbookEntity) {
+
         lifecycleScope.launch(Dispatchers.IO) {
+
             try {
                 val uri = Uri.parse(ebook.path)
                 if (ebook.path.lowercase().endsWith(".epub")) {
-                    val chapters = EpubParser.parseEpub(requireContext(), uri)
+                    // 1. Call the fast metadata loader
+                    val chapters = EpubParser.parseEpubMetadata(requireContext(), uri)
+
                     withContext(Dispatchers.Main) {
                         if (chapters.isEmpty()) {
-                            readerTextView.text = getString(
-                                R.string.error_loading_content
-                            )
+                            readerTextView.text = getString(R.string.error_loading_content)
                             return@withContext
                         }
-                        viewModel.setChapters(chapters, ebook.lastReadChapter, ebook.lastReadPosition)
-                        readerTextView.post {
-                            scrollView.scrollTo(0, ebook.lastReadPosition)
-                            val chapterIndex = ebook.lastReadChapter.coerceIn(chapters.indices)
-                            view?.findViewById<TextView>(R.id.reader_book_title_top)?.text =
-                                chapters[chapterIndex].title
-                        }
+
+                        // Set the lightweight chapters list and provide context/uri for lazy loading content
+                        viewModel.setChapters(
+                            chapters = chapters,
+                            startIndex = ebook.lastReadChapter,
+                            startPosition = ebook.lastReadPosition,
+                            uri = uri,
+                            context = requireContext().applicationContext
+                        )
                     }
                 } else {
                     val inputStream: InputStream? =
@@ -371,9 +388,6 @@ class EbookReaderFragment : Fragment() {
                         ?: "Error loading content"
                     withContext(Dispatchers.Main) {
                         viewModel.setContent(content)
-                        readerTextView.post {
-                            scrollView.scrollTo(0, ebook.lastReadPosition)
-                        }
                     }
                 }
             } catch (e: Exception) {
@@ -409,9 +423,21 @@ class EbookReaderFragment : Fragment() {
 
         val startIndex = getCurrentVisibleParagraphIndex()
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
+        val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
+
+        // Snackbar logic for warming up/loading models
+        val snackbar = Snackbar.make(requireView(), "Warming up TTS Engine", Snackbar.LENGTH_INDEFINITE)
+        snackbar.show()
+
+        val modelLoadingJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(4000)
+            snackbar.setText("Initializing AI Narration")
+        }
 
         ttsManager?.setListener(object : PocketTtsListener {
             override fun onSentenceStarted(text: String) {
+                modelLoadingJob.cancel()
+                snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
                     highlightAndScrollToSentence(text)
                 }
@@ -431,7 +457,7 @@ class EbookReaderFragment : Fragment() {
         playTtsButton.setImageResource(R.drawable.ic_pause)
 
         val textToSpeak = paragraphs.subList(startIndex, paragraphs.size).joinToString(" ")
-        ttsManager?.narrate(textToSpeak, temp)
+        ttsManager?.narrate(textToSpeak, temp, lsdSteps)
     }
 
     private fun getCurrentVisibleParagraphIndex(): Int {
@@ -455,18 +481,32 @@ class EbookReaderFragment : Fragment() {
         return 0
     }
 
+    private fun isEinkDevice(): Boolean {
+        val manufacturer = Build.MANUFACTURER.lowercase()
+        val model = Build.MODEL.lowercase()
+        return manufacturer.contains("onyx") ||
+                manufacturer.contains("boox") ||
+                manufacturer.contains("boyue") ||
+                manufacturer.contains("moaan") ||
+                manufacturer.contains("pocketbook") ||
+                model.contains("eink") ||
+                model.contains("epaper") ||
+                model.contains("hisense")
+    }
+
     private fun highlightAndScrollToSentence(sentence: String) {
         val fullText = readerTextView.text.toString()
         val sentenceTrimmed = sentence.trim()
         if (sentenceTrimmed.isEmpty() || fullText.isEmpty()) return
 
-        // Exact substring search — start from lastHighlightCharOffset to avoid
-        // matching an earlier occurrence of a repeated sentence.
         val startIndex = fullText.indexOf(sentenceTrimmed, lastHighlightCharOffset)
             .takeIf { it != -1 } ?: fullText.indexOf(sentenceTrimmed)
-        
+
         if (startIndex == -1) return
         lastHighlightCharOffset = startIndex + sentenceTrimmed.length
+
+        // Save position continuously as TTS reads
+        viewModel.saveCurrentPosition(startIndex)
 
         val spannable = android.text.SpannableString(readerTextView.text)
         for (span in spannable.getSpans(0, spannable.length, android.text.style.BackgroundColorSpan::class.java)) {
@@ -486,9 +526,20 @@ class EbookReaderFragment : Fragment() {
             val lineBottom = layout.getLineBottom(line) + readerTextView.paddingTop
             val scrollViewHeight = scrollView.height
             val currentScrollY = scrollView.scrollY
-            if (lineTop < currentScrollY + scrollViewHeight * 0.2 ||
-                lineBottom > currentScrollY + scrollViewHeight * 0.6) {
-                scrollView.smoothScrollTo(0, (lineTop - scrollViewHeight * 0.3).toInt().coerceAtLeast(0))
+
+            // Check if the bottom of the line goes past the bottom of the screen
+            // OR if the user manually scrolled away so the line is above the screen
+            val isOffScreen = lineBottom > (currentScrollY + scrollViewHeight) || lineTop < currentScrollY
+
+            if (isOffScreen) {
+                if (isEinkDevice()) {
+                    // Hard jump for E-Ink
+                    scrollView.scrollTo(0, lineTop)
+                } else {
+                    // Smooth page flip for LCD/OLED
+                    // We scroll the line to the top of the view
+                    scrollView.smoothScrollTo(0, lineTop)
+                }
             }
         }
     }
@@ -519,39 +570,39 @@ class EbookReaderFragment : Fragment() {
         when (theme) {
             "sepia" -> {
                 // Hardcoded Sepia theme (Independent of App Theme)
-                val bgColor = android.graphics.Color.parseColor("#F4ECD8")
-                val textColor = android.graphics.Color.parseColor("#5B4636")
+                val bgColor = "#F4ECD8".toColorInt()
+                val textColor = "#5B4636".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
                 readerTextView.setTextColor(textColor)
 
-                barColor = android.graphics.Color.parseColor("#E6F4EBD8")
-                iconTint = android.graphics.Color.parseColor("#5B4636")
+                barColor = "#E6F4EBD8".toColorInt()
+                iconTint = "#5B4636".toColorInt()
                 titleColor = "#5B4636".toColorInt()
-                highlightColor = android.graphics.Color.parseColor("#E3D1A3")
+                highlightColor = "#E3D1A3".toColorInt()
             }
             "dark" -> {
                 // Hardcoded Dark theme (Independent of App Theme)
                 val bgColor = "#121212".toColorInt()
-                val textColor = android.graphics.Color.parseColor("#E0E0E0")
+                val textColor = "#E0E0E0".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
                 readerTextView.setTextColor(textColor)
 
-                barColor = android.graphics.Color.parseColor("#E6222222")
-                iconTint = android.graphics.Color.parseColor("#FFFFFF")
-                titleColor = android.graphics.Color.parseColor("#FFFFFF")
-                highlightColor = android.graphics.Color.parseColor("#3E4A59")
+                barColor = "#E6222222".toColorInt()
+                iconTint = "#FFFFFF".toColorInt()
+                titleColor = "#FFFFFF".toColorInt()
+                highlightColor = "#3E4A59".toColorInt()
             }
             else -> {
                 // Hardcoded Light theme (Independent of App Theme)
-                val bgColor = android.graphics.Color.parseColor("#FFFFFF")
-                val textColor = android.graphics.Color.parseColor("#0F1E53")
+                val bgColor = "#FFFFFF".toColorInt()
+                val textColor = "#0F1E53".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
                 readerTextView.setTextColor(textColor)
 
-                barColor = android.graphics.Color.parseColor("#E6FFFFFF")
-                iconTint = android.graphics.Color.parseColor("#0F1E53")
-                titleColor = android.graphics.Color.parseColor("#0F1E53")
-                highlightColor = android.graphics.Color.parseColor("#ADD8E6")
+                barColor = "#E6FFFFFF".toColorInt()
+                iconTint = "#0F1E53".toColorInt()
+                titleColor = "#0F1E53".toColorInt()
+                highlightColor = "#ADD8E6".toColorInt()
             }
         }
 

@@ -2,59 +2,70 @@ package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
 import android.net.Uri
-import me.ag2s.epublib.domain.EpubBook
-import me.ag2s.epublib.epub.EpubReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.ag2s.epublib.domain.TOCReference
+import me.ag2s.epublib.epub.EpubReader
 import org.jsoup.Jsoup
-import java.io.InputStream
 
 object EpubParser {
 
-    fun parseEpub(context: Context, uri: Uri): List<Chapter> {
+    // 1. LIGHTWEIGHT: Only reads the Table of Contents (Takes milliseconds)
+    suspend fun parseEpubMetadata(context: Context, uri: Uri): List<Chapter> = withContext(Dispatchers.IO) {
         val chapters = mutableListOf<Chapter>()
         try {
-            val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-            if (inputStream != null) {
-                val book: EpubBook = EpubReader().readEpub(inputStream)
-                val spineReferences = book.getSpine().getSpineReferences()
-                
-                spineReferences.forEachIndexed { index, spineReference ->
-                    val resource = spineReference.getResource()
-                    val chapterData = resource.getData()
-                    val htmlContent = String(chapterData, Charsets.UTF_8)
-                    
-                    val document = Jsoup.parse(htmlContent)
-                    // QuickNovel style: remove scripts and styles
-                    document.select("script, style").remove()
-                    
-                    // Convert <p> and <br> to newlines to preserve paragraph structure for TTS
-                    document.select("p").append("\\n")
-                    document.select("br").append("\\n")
-                    
-                    val textContent = document.body().text()
-                        .replace("\\n ", "\n")
-                        .replace(" \\n", "\n")
-                        .trim()
-                    
-                    val title = book.getTableOfContents().getAllUniqueResources().find { it.getHref() == resource.getHref() }?.let {
-                        // In the new library, we might need to find the TOCReference to get the title
-                        fun findTitle(refs: List<TOCReference>): String? {
-                            for (ref in refs) {
-                                if (ref.getResource()?.getHref() == resource.getHref()) return ref.title
-                                val childResult = findTitle(ref.getChildren())
-                                if (childResult != null) return childResult
-                            }
-                            return null
-                        }
-                        findTitle(book.getTableOfContents().getTocReferences())
-                    } ?: "Chapter ${index + 1}"
+            context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                val book = EpubReader().readEpub(inputStream)
+                val spineReferences = book.spine.spineReferences
 
-                    chapters.add(Chapter(title, textContent, index))
+                // Build TOC Map
+                val titleMap = mutableMapOf<String, String>()
+                fun buildTitleMap(refs: List<TOCReference>?) {
+                    refs?.forEach { ref ->
+                        ref.resource?.href?.let { href -> titleMap[href] = ref.title }
+                        buildTitleMap(ref.children)
+                    }
+                }
+                buildTitleMap(book.tableOfContents.tocReferences)
+
+                spineReferences.forEachIndexed { index, spineReference ->
+                    val href = spineReference.resource.href
+                    val title = titleMap[href] ?: "Chapter ${index + 1}"
+                    // Notice we pass an EMPTY string for content here. No Jsoup!
+                    chapters.add(Chapter(title, "", index))
                 }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        return chapters
+        return@withContext chapters
+    }
+
+    // 2. HEAVY: Only parses the text for ONE specific chapter when requested
+    suspend fun getChapterText(context: Context, uri: Uri, chapterIndex: Int): String = withContext(Dispatchers.Default) {
+        try {
+            context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                val book = EpubReader().readEpub(inputStream)
+                val spineReferences = book.spine.spineReferences
+
+                if (chapterIndex !in spineReferences.indices) return@withContext ""
+
+                val resource = spineReferences[chapterIndex].resource
+                val htmlContent = String(resource.data, Charsets.UTF_8)
+
+                val document = Jsoup.parse(htmlContent)
+                document.select("script, style").remove()
+                document.select("p, br").append("\\n")
+
+                return@withContext document.body().text()
+                    .replace("\\n ", "\n")
+                    .replace(" \\n", "\n")
+                    .trim()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return@withContext "Error loading chapter content."
+        }
+        return@withContext ""
     }
 }

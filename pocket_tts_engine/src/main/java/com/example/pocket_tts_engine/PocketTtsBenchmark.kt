@@ -110,7 +110,7 @@ class PocketTtsBenchmark(private val context: Context) {
             Log.i(TAG, "Warmup ($warmup iterations × ${texts.size} texts)…")
             repeat(warmup) {
                 for (text in texts) {
-                    tts.synthesizeAudioChunk(text, 0.7f)
+                    tts.synthesizeAudioChunk(text, 0.7f, 1)
                 }
             }
 
@@ -125,7 +125,7 @@ class PocketTtsBenchmark(private val context: Context) {
             for (iter in 0 until iterations) {
                 for (text in texts) {
                     val tStartNs = System.nanoTime()
-                    val buffer   = tts.synthesizeAudioChunk(text, 0.7f)
+                    val buffer   = tts.synthesizeAudioChunk(text, 0.7f,1)
                     val tEndNs   = System.nanoTime()
 
                     val synthesisMs    = (tEndNs - tStartNs) / 1_000_000

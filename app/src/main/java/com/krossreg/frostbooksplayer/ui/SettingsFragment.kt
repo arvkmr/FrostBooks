@@ -174,6 +174,7 @@ class SettingsFragment : Fragment() {
             ttsTempVal.text = "%.1f".format(temp)
         }
 
+
         val currentVoiceText: TextView = view.findViewById(R.id.text_current_voice)
         viewModel.ttsVoice.observe(viewLifecycleOwner) { voice ->
             currentVoiceText.text = voice
@@ -190,6 +191,7 @@ class SettingsFragment : Fragment() {
         sliderTemp.addOnChangeListener { _, value, _ ->
             viewModel.setTtsTemperature(value)
         }
+
 
         val quality = viewModel.ttsQuality.value
         if (quality == "medium") toggleQuality.check(R.id.btn_quality_medium)
@@ -240,8 +242,9 @@ class SettingsFragment : Fragment() {
         val quality = viewModel.ttsQuality.value ?: "medium"
         val temp = viewModel.ttsTemperature.value ?: 0.7f
         ttsManager.restart(voiceName, quality)
-        ttsManager.speak("Testing the new voice. How do I sound?", temp)
+        ttsManager.speak(voiceName, temp)
     }
+
 
     private fun setupLibrarySection(view: View) {
         val btnSync: Button = view.findViewById(R.id.btn_sync)

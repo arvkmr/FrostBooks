@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.net.Uri
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -42,9 +43,106 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             _ebook.postValue(book)
         }
     }
+    fun setContent(text: String) {
+        val chapterList = _chapters.value
+        val index = _currentChapterIndex.value ?: 0
+        val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
 
-    fun setChapters(chapters: List<Chapter>, startIndex: Int = 0, startPosition: Int = 0) {
+        val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
+
+        _content.value = displayContent
+        _appendContent.value = null
+        _prependContent.value = null
+
+        // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+        viewModelScope.launch(Dispatchers.Default) {
+            val sentences = splitToSentences(displayContent)
+            _paragraphs.postValue(sentences)
+        }
+    }
+
+    fun nextChapter(append: Boolean = false) {
+        val current = _currentChapterIndex.value ?: 0
+        val next = current + 1
+        val chapterList = _chapters.value ?: return
+        if (next in chapterList.indices) {
+            viewModelScope.launch {
+                val title = chapterList[next].title
+                val newContent = getChapterContent(next)
+                val formattedContent = "\n\n$title\n\n$newContent"
+
+                if (append) {
+                    _appendContent.value = formattedContent
+
+                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                    launch(Dispatchers.Default) {
+                        val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
+                        val newPs = splitToSentences(formattedContent)
+                        currentPs.addAll(newPs)
+                        _paragraphs.postValue(currentPs)
+                    }
+                } else {
+                    loadChapter(next)
+                }
+            }
+        }
+    }
+
+    fun prevChapter(prepend: Boolean = false) {
+        val current = _currentChapterIndex.value ?: 0
+        val prev = current - 1
+        val chapterList = _chapters.value ?: return
+        if (prev in chapterList.indices) {
+            viewModelScope.launch {
+                val title = chapterList[prev].title
+                val newContent = getChapterContent(prev)
+                val formattedContent = "$title\n\n$newContent\n\n"
+
+                if (prepend) {
+                    _prependContent.value = formattedContent
+
+                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                    launch(Dispatchers.Default) {
+                        val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
+                        val newPs = splitToSentences(formattedContent)
+                        currentPs.addAll(0, newPs)
+                        _paragraphs.postValue(currentPs)
+                    }
+                } else {
+                    loadChapter(prev)
+                }
+            }
+        }
+    }
+
+    // NEW METHOD: Saves position accurately during TTS
+    fun saveCurrentPosition(charOffset: Int) {
+        val currentBook = _ebook.value ?: return
+        val currentChapter = _currentChapterIndex.value ?: return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val updatedBook = currentBook.copy(
+                lastReadPosition = charOffset,
+                lastReadChapter = currentChapter
+            )
+            ebookDao.updateEbook(updatedBook)
+            _ebook.postValue(updatedBook)
+        }
+    }
+    private var bookUri: Uri? = null
+    private var applicationContext: android.content.Context? = null
+
+    fun setChapters(
+        chapters: List<Chapter>,
+        startIndex: Int = 0,
+        startPosition: Int = 0,
+        uri: Uri? = null,
+        context: android.content.Context? = null
+    ) {
         _chapters.value = chapters
+        bookUri = uri
+        applicationContext = context
+
         if (chapters.isNotEmpty()) {
             loadChapter(startIndex, startPosition)
         }
@@ -54,9 +152,32 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val chapterList = _chapters.value ?: return
         if (index in chapterList.indices) {
             _currentChapterIndex.value = index
-            setContent(chapterList[index].content)
-            updateChapterProgress(index, initialScroll)
+            viewModelScope.launch {
+                val content = getChapterContent(index)
+                setContent(content)
+                updateChapterProgress(index, initialScroll)
+            }
         }
+    }
+
+    private suspend fun getChapterContent(index: Int): String {
+        val chapterList = _chapters.value ?: return ""
+        if (index !in chapterList.indices) return ""
+
+        val cachedContent = chapterList[index].content
+        if (cachedContent.isNotEmpty()) return cachedContent
+
+        val uri = bookUri
+        val context = applicationContext
+        if (uri != null && context != null) {
+            val text = com.krossreg.frostbooksplayer.core.EpubParser.getChapterText(context, uri, index)
+            // Update the list so we don't fetch it again
+            val updatedChapters = chapterList.toMutableList()
+            updatedChapters[index] = updatedChapters[index].copy(content = text)
+            _chapters.postValue(updatedChapters)
+            return text
+        }
+        return ""
     }
 
     private fun updateChapterProgress(chapterIndex: Int, scrollY: Int = 0) {
@@ -68,66 +189,6 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             ))
             _ebook.postValue(ebookDao.getEbookById(currentBook.id))
         }
-    }
-
-    fun nextChapter(append: Boolean = false) {
-        val current = _currentChapterIndex.value ?: 0
-        val next = current + 1
-        val chapterList = _chapters.value ?: return
-        if (next in chapterList.indices) {
-            val title = chapterList[next].title
-            val newContent = chapterList[next].content
-            val formattedContent = "\n\n$title\n\n$newContent"
-            
-            if (append) {
-                // In infinite scroll, we don't jump the index immediately.
-                // The Fragment's scroll listener will update it when the chapter becomes visible.
-                _appendContent.value = formattedContent
-                // Also update sentences for TTS
-                val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                val newPs = splitToSentences(formattedContent)
-                currentPs.addAll(newPs)
-                _paragraphs.value = currentPs
-            } else {
-                loadChapter(next)
-            }
-        }
-    }
-
-    fun prevChapter(prepend: Boolean = false) {
-        val current = _currentChapterIndex.value ?: 0
-        val prev = current - 1
-        val chapterList = _chapters.value ?: return
-        if (prev in chapterList.indices) {
-            val title = chapterList[prev].title
-            val newContent = chapterList[prev].content
-            val formattedContent = "$title\n\n$newContent\n\n"
-            
-            if (prepend) {
-                // Prepend doesn't change current index until user scrolls up
-                _prependContent.value = formattedContent
-                // Prepend sentences for TTS if needed
-                val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                val newPs = splitToSentences(formattedContent)
-                currentPs.addAll(0, newPs)
-                _paragraphs.value = currentPs
-            } else {
-                loadChapter(prev)
-            }
-        }
-    }
-
-    fun setContent(text: String) {
-        val chapterList = _chapters.value
-        val index = _currentChapterIndex.value ?: 0
-        val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
-        
-        val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
-        
-        _content.value = displayContent
-        _appendContent.value = null
-        _prependContent.value = null
-        _paragraphs.value = splitToSentences(displayContent)
     }
 
     private fun splitToSentences(text: String): List<String> {

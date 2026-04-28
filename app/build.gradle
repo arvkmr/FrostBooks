@@ -25,17 +25,7 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-            pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
-            pickFirsts.add("lib/armeabi-v7a/libonnxruntime.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnHtp.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnSystem.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnHtpPrepare.so")
-            pickFirsts.add("lib/arm64-v8a/libQnnHtpV*.so")
-        }
-    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
@@ -47,7 +37,6 @@ android {
 
 
 def room_version = "2.8.4"
-def media3_version = "1.10.0"
 
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.jar"])

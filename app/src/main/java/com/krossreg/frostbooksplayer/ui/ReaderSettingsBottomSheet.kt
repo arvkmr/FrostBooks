@@ -80,12 +80,28 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
         // TTS Temperature
         val tempVal = view.findViewById<TextView>(R.id.reader_tts_temp_val)
         val sliderTemp = view.findViewById<Slider>(R.id.reader_slider_tts_temp)
-        val savedTemp = ttsPrefs.getFloat("tts_temperature", 0.7f).coerceIn(0.1f, 1.5f)
+        val savedTemp = ttsPrefs.getFloat("tts_temperature", 0.7f).coerceIn(0.3f, 1.5f)
         sliderTemp.value = savedTemp
         tempVal.text = "%.1f".format(savedTemp)
         sliderTemp.addOnChangeListener { _, value, _ ->
             tempVal.text = "%.1f".format(value)
             ttsPrefs.edit().putFloat("tts_temperature", value).apply()
+            val lsdSteps = ttsPrefs.getInt("tts_lsd_steps", 1)
+            PocketTtsManager.getInstance(requireContext()).updateParameters(value, lsdSteps)
+        }
+
+        // TTS Quality (LSD Steps)
+        val qualityVal = view.findViewById<TextView>(R.id.reader_tts_quality_val)
+        val sliderQuality = view.findViewById<Slider>(R.id.reader_slider_tts_quality)
+        val savedQuality = ttsPrefs.getInt("tts_lsd_steps", 1).coerceIn(1, 10)
+        sliderQuality.value = savedQuality.toFloat()
+        qualityVal.text = savedQuality.toString()
+        sliderQuality.addOnChangeListener { _, value, _ ->
+            val intVal = value.toInt()
+            qualityVal.text = intVal.toString()
+            ttsPrefs.edit().putInt("tts_lsd_steps", intVal).apply()
+            val currentTemp = ttsPrefs.getFloat("tts_temperature", 0.7f)
+            PocketTtsManager.getInstance(requireContext()).updateParameters(currentTemp, intVal)
         }
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {

@@ -8,8 +8,8 @@
     <color name="colorPrimary20">#273565</color>
     <color name="colorPrimary30">#5F6E9C</color>
     <color name="colorPrimary40">#AEBBDA</color>
-    <color name="colorPrimary80">#0030DC</color>
-    <color name="colorPrimary100">#0030DC</color>
+    <color name="colorPrimary80">#AEBBDA</color>
+    <color name="colorPrimary100">#FFFFFF</color>
 
     <color name="colorNeutral5">#0F1E53</color>
     <color name="colorNeutral10">#0F1E53</color>
@@ -17,6 +17,9 @@
     <color name="colorNeutral60">#CCD5F1</color>
     <color name="colorNeutral80">#DFE8FF</color>
     <color name="colorNeutral100">#FFFFFF</color>
+
+    <color name="colorPrimary_nav_selected">#FFFFFF</color>
+    <color name="colorPrimary_nav_default">#B3C2F5</color>
 
     <!-- Themed Tints -->
     <color name="icon_tint">#AEBBDA</color>

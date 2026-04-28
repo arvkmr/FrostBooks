@@ -1192,7 +1192,7 @@ public:
         }
     }
 
-    std::vector<int16_t> synthesize(const std::string& text, float temperature) {
+    std::vector<int16_t> synthesize(const std::string& text, float temperature, int lsdSteps) {
         auto start_time = std::chrono::high_resolution_clock::now();
         std::lock_guard<std::mutex> lock(engine_mutex_);
         try {
@@ -1372,7 +1372,7 @@ public:
                 }
 
                 // Flow step
-                int lsd_steps_ = 1;
+                int lsd_steps_ = lsdSteps;
                 // --- setup noise ---
                 std::vector<float> x(bundle_.latent_dim);
                 float std_dev = std::sqrt(temperature);
@@ -1924,13 +1924,13 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_saveVoiceAsSafetensors(
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
-        JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature) {
+        JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature, jint lsdSteps) {
     if (!g_engine) return nullptr;
     const char* c_text = env->GetStringUTFChars(text, nullptr);
     std::string in_text(c_text ? c_text : "");
     env->ReleaseStringUTFChars(text, c_text);
 
-    std::vector<int16_t> audio = g_engine->synthesize(in_text, temperature);
+    std::vector<int16_t> audio = g_engine->synthesize(in_text, (float)temperature, (int)lsdSteps);
     if (audio.empty()) return nullptr;
 
     size_t bytes = audio.size() * sizeof(int16_t);

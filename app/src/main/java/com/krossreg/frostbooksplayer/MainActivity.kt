@@ -87,7 +87,7 @@ class MainActivity : AppCompatActivity() {
             val voice = ttsPrefs.getString("tts_voice", "alba.safetensors")
             val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
 
-            PocketTtsManager.getInstance(this@MainActivity).start()
+            ttsManager.start(voice, quality)
 
             // Then kick off the benchmark
 //            lifecycleScope.launch {

@@ -47,7 +47,12 @@
         android:id="@+id/navigation_bookmark"
         android:name="com.krossreg.frostbooksplayer.ui.BookmarksFragment"
         android:label="Bookmarks"
-        tools:layout="@layout/bookmarks_fragment" />
+        tools:layout="@layout/bookmarks_fragment" >
+        <argument
+            android:name="audioBookId"
+            app:argType="long"
+            android:defaultValue="-1L" />
+    </fragment>
 
     <fragment
         android:id="@+id/navigation_settings"

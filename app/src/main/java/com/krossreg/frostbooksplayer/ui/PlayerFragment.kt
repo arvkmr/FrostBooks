@@ -345,7 +345,17 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     0 -> {
                         findNavController().navigate(R.id.navigation_tracks)
                     }
-                    1 -> findNavController().navigate(R.id.navigation_bookmark)
+                    1 -> {
+                        val currentBook = player.getCurrentBook()
+                        if (currentBook != null) {
+                            val bundle = Bundle().apply {
+                                putLong("audioBookId", currentBook.audioBookId)
+                            }
+                            findNavController().navigate(R.id.navigation_bookmark, bundle)
+                        } else {
+                            findNavController().navigate(R.id.navigation_bookmark)
+                        }
+                    }
                     2 -> {
                         val book = player.getCurrentBook()
                         if (book != null) {

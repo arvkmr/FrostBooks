@@ -227,48 +227,11 @@
                 tools:listitem="@layout/audio_item" />
 
             <TextView
-                android:id="@+id/started"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/recently_added_view"
-                android:text="Started"
-                android:layout_marginTop="27dp"
-                android:textSize="20sp"
-                android:textAppearance="@style/TextStyleH2"
-                android:textColor="@color/colorNeutral100"
-                />
-
-            <TextView
-                android:id="@+id/started_nothing"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/started"
-                app:layout_constraintStart_toStartOf="@+id/started"
-                android:text="Nothing yet"
-                android:textSize="14sp"
-                android:textAppearance="@style/TextStyleH4"
-                android:visibility="gone"
-                />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_started"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintTop_toBottomOf="@+id/started"
-                app:layout_constraintStart_toStartOf="@+id/recent"
-                android:layout_marginTop="13dp"
-                tools:listitem="@layout/audio_item"
-                />
-
-            <TextView
                 android:id="@+id/collections_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/recycler_started"
+                app:layout_constraintTop_toBottomOf="@+id/recently_added_view"
                 android:text="Collections"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"
@@ -338,11 +301,48 @@
                 />
 
             <TextView
-                android:id="@+id/finished"
+                android:id="@+id/started"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/recycler_authors"
+                android:text="Started"
+                android:layout_marginTop="27dp"
+                android:textSize="20sp"
+                android:textAppearance="@style/TextStyleH2"
+                android:textColor="@color/colorNeutral100"
+                />
+
+            <TextView
+                android:id="@+id/started_nothing"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintTop_toBottomOf="@+id/started"
+                app:layout_constraintStart_toStartOf="@+id/started"
+                android:text="Nothing yet"
+                android:textSize="14sp"
+                android:textAppearance="@style/TextStyleH4"
+                android:visibility="gone"
+                />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_started"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                app:layout_constraintTop_toBottomOf="@+id/started"
+                app:layout_constraintStart_toStartOf="@+id/recent"
+                android:layout_marginTop="13dp"
+                tools:listitem="@layout/audio_item"
+                />
+
+            <TextView
+                android:id="@+id/finished"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/recycler_started"
                 android:text="@string/finished"
                 android:layout_marginTop="27dp"
                 android:textSize="20sp"

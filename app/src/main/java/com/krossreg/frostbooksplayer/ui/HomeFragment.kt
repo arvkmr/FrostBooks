@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
@@ -179,34 +180,38 @@ class HomeFragment : Fragment() {
         finishedNothing = view.findViewById(R.id.finished_nothing)
         currentImg = view.findViewById(R.id.currentImg)
 
+        viewModel.allBooks.observe(viewLifecycleOwner) {
+            checkEmptyState()
+        }
+
         viewModel.recentlyAdded.observe(viewLifecycleOwner) { books ->
             adapterRecent?.setAudioBooks(books)
             recentlyAddedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            recentNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
+            recentNothing.visibility = if (books.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
         }
 
         viewModel.started.observe(viewLifecycleOwner) { books ->
             adapterStarted?.setAudioBooks(books)
             startedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            startedNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
+            startedNothing.visibility = if (books.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
         }
 
         viewModel.collections.observe(viewLifecycleOwner) { collections ->
             adapterCollections?.setCollections(collections)
             collectionsView.visibility = if (collections.isEmpty()) View.GONE else View.VISIBLE
-            collectionsNothing.visibility = if (collections.isEmpty()) View.VISIBLE else View.GONE
+            collectionsNothing.visibility = if (collections.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
         }
 
         viewModel.authors.observe(viewLifecycleOwner) { authors ->
             adapterAuthors?.setCollections(authors)
             authorsView.visibility = if (authors.isEmpty()) View.GONE else View.VISIBLE
-            authorsNothing.visibility = if (authors.isEmpty()) View.VISIBLE else View.GONE
+            authorsNothing.visibility = if (authors.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
         }
 
         viewModel.finished.observe(viewLifecycleOwner) { books ->
             adapterFinished?.setAudioBooks(books)
             finishedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            finishedNothing.visibility = if (books.isEmpty()) View.VISIBLE else View.GONE
+            finishedNothing.visibility = if (books.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
         }
 
         viewModel.lastPlayed.observe(viewLifecycleOwner) { book ->
@@ -220,7 +225,24 @@ class HomeFragment : Fragment() {
     }
 
     private fun checkEmptyState() {
-        // Removed as per request to keep titles visible and show "Nothing yet" instead of global empty state
+        val hasBooks = viewModel.allBooks.value?.isNotEmpty() ?: false
+        
+        noContentText.visibility = if (hasBooks) View.GONE else View.VISIBLE
+        if (noContentText is TextView) {
+            (noContentText as TextView).text = "No Audiobooks found, add an audiobooks folder to begin"
+        }
+
+        val otherVisibility = if (hasBooks) View.VISIBLE else View.GONE
+        
+        recentTitle.visibility = otherVisibility
+        startedTitle.visibility = otherVisibility
+        collectionsTitle.visibility = otherVisibility
+        authorsTitle.visibility = otherVisibility
+        finishedTitle.visibility = otherVisibility
+        
+        // Sections that depend on specific lists will still handle their own inner 'nothing' states 
+        // if hasBooks is true, but will be hidden entirely if hasBooks is false.
+        currentlyPlayingSection.visibility = if (hasBooks && currentlyPlayingSection.isVisible) View.VISIBLE else View.GONE
     }
 
     override fun onResume() {

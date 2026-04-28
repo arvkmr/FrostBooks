@@ -69,6 +69,7 @@
           />
     <!-- Author -->
     <TextView
+        android:id="@+id/author"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/author"
@@ -76,7 +77,6 @@
         android:textSize="16sp"
         app:layout_constraintTop_toBottomOf="@+id/bookTitle"
         app:layout_constraintStart_toStartOf="@+id/bookTitle"
-
         android:layout_marginTop="2dp"
         />
 </androidx.constraintlayout.widget.ConstraintLayout>

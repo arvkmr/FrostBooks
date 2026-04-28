@@ -90,7 +90,7 @@
 
         <ImageButton
             android:id="@+id/btn_reader_chapters"
-            android:layout_width="48dp"
+            android:layout_width="40dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_chapters"
@@ -99,10 +99,10 @@
 
         <ImageButton
             android:id="@+id/btn_prev_chapter"
-            android:layout_width="48dp"
+            android:layout_width="40dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_previous"
+            android:src="@drawable/ic_back"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/btn_play_tts"
             app:layout_constraintStart_toEndOf="@+id/btn_reader_chapters" />
@@ -120,17 +120,17 @@
 
         <ImageButton
             android:id="@+id/btn_next_chapter"
-            android:layout_width="48dp"
+            android:layout_width="40dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_right"
+            android:src="@drawable/ic_forward"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/btn_reader_settings"
             app:layout_constraintStart_toEndOf="@+id/btn_play_tts" />
 
         <ImageButton
             android:id="@+id/btn_reader_settings"
-            android:layout_width="48dp"
+            android:layout_width="40dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_settings"

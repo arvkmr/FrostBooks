@@ -32,6 +32,7 @@ class SettingsViewModel(
     private val _ttsVoice = MutableLiveData<String>()
     val ttsVoice: LiveData<String> = _ttsVoice
 
+
     init {
         updateBookCount()
         _folderPath.value = sharedPreferences.getString("books_directory", "Not selected") ?: "Not selected"
@@ -45,6 +46,7 @@ class SettingsViewModel(
         sharedPreferences.edit().putFloat("tts_temperature", temp).apply()
         _ttsTemperature.value = temp
     }
+
 
     fun setTtsQuality(quality: String) {
         sharedPreferences.edit().putString("tts_quality", quality).apply()
