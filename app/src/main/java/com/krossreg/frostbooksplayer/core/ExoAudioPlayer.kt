@@ -73,6 +73,9 @@ class ExoAudioPlayer
 
     private var mMainHandler: Handler? = null
 
+    // Track pending seek position when seek is called before player is ready
+    private var pendingSeekPosition: Float? = null
+
     override val currentPlay: AudioFile?
         get() {
             return mPlayer.play
@@ -101,6 +104,13 @@ class ExoAudioPlayer
 
             if (state == Player.STATE_READY) {
                 // player is beginning/resuming playback
+
+                // Apply pending seek if one was requested before the player was ready
+                pendingSeekPosition?.let { position ->
+                    Log.d("ExoAudioPlayer", "Applying pending seek to $position seconds")
+                    mPlayer.player.seekTo((position * 1000).toLong())
+                    pendingSeekPosition = null
+                }
 
                 // make sure we're watching the player elapse
                 mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
@@ -224,7 +234,9 @@ class ExoAudioPlayer
     override fun flushAndIncludeCurrent(bTrue: Boolean) {
         mQueuedAudioAssets.clear()
         if (bTrue) {
+            pendingSeekPosition = null
             mPlayer.player.stop()
+            mPlayer.player.clearMediaItems()
             mPlayer.play = null
         }
     }
@@ -234,6 +246,15 @@ class ExoAudioPlayer
     }
 
     override fun seekTo(seconds: Float) {
+        Log.d("ExoAudioPlayer", "seekTo($seconds) - player state: ${exoplayerStateToString(mPlayer.player.playbackState)}")
+        
+        // If player is buffering, store the seek position and apply it when ready
+        if (mPlayer.player.playbackState == Player.STATE_BUFFERING) {
+            Log.d("ExoAudioPlayer", "Player is buffering, storing pending seek position")
+            pendingSeekPosition = seconds
+            return
+        }
+
         mPlayer.player.seekTo((seconds * 1000).toLong())
     }
 
@@ -268,15 +289,24 @@ class ExoAudioPlayer
             metadataBuilder.setArtworkData(it, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         }
 
+        // Use a unique Media ID combining path and start time to ensure 
+        // ExoPlayer treats different chapters in the same file as distinct items.
+        val uniqueId = "${file.path}_${file.startTimeMs}"
+
         val builder = MediaItem.Builder()
             .setUri(file.path)
-            .setMediaId(file.path)
+            .setMediaId(uniqueId)
             .setMediaMetadata(metadataBuilder.build())
         
         // Always apply clipping if startTimeMs is set or if duration is defined
         val clippingBuilder = MediaItem.ClippingConfiguration.Builder()
         clippingBuilder.setStartPositionMs(file.startTimeMs)
-        clippingBuilder.setEndPositionMs(file.startTimeMs + (file.durationinSecs * 1000).toLong())
+        
+        val durationMs = (file.durationinSecs * 1000).toLong()
+        if (durationMs > 0) {
+            clippingBuilder.setEndPositionMs(file.startTimeMs + durationMs)
+        }
+        
         builder.setClippingConfiguration(clippingBuilder.build())
         
         return builder.build()
@@ -306,10 +336,18 @@ class ExoAudioPlayer
         bPaused = false
         mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
         
-        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
-            loadNextAndPlay(true)
+        val player = mPlayer.player
+        if (mPlayer.play != null) {
+            // If an item is already loaded, just play it.
+            // Don't call loadNextAndPlay here because it polls the queue and resets position.
+            if (player.playbackState == Player.STATE_ENDED) {
+                loadNextAndPlay(true)
+            } else {
+                player.play()
+            }
         } else {
-            mPlayer.player.play()
+            // Nothing loaded, try to get the first item from the queue
+            loadNextAndPlay(true)
         }
     }
 
@@ -324,6 +362,9 @@ class ExoAudioPlayer
     override fun skip() {
         bPaused = false
         mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+        
+        // If we are currently playing a clipped item, and there are more items in the queue,
+        // we should move to the next item immediately.
         loadNextAndPlay()
     }
 
@@ -337,6 +378,10 @@ class ExoAudioPlayer
     inner class PlayAndPlayer {
         lateinit var player: ExoPlayer
         var play: AudioFile? = null
+            set(value) {
+                field = value
+                bStartHasBeenReported = false
+            }
         var bStartHasBeenReported = false
 
         override fun toString(): String {

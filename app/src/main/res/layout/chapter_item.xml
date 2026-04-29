@@ -14,10 +14,11 @@
         android:layout_marginStart="24dp"
         android:elevation="4dp"
         android:padding="14dp"
+        android:visibility="invisible"
         app:layout_constraintBottom_toTopOf="@+id/chapProgress"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:srcCompat="@drawable/ic_btn_play_m" />
+         />
 
     <androidx.constraintlayout.widget.Barrier
         android:id="@+id/barrier"
@@ -39,7 +40,7 @@
         android:textSize="18sp"
         app:layout_constraintBottom_toBottomOf="@+id/playBtn"
         app:layout_constraintEnd_toStartOf="@+id/barrier"
-        app:layout_constraintStart_toEndOf="@+id/playBtn"
+        app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="@+id/playBtn" />
 
     <TextView

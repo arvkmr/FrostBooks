@@ -123,9 +123,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
         
         forwardBtn.setOnClickListener {
-            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val skipForward = sharedPref.getInt("skip_forward", 30)
-            player.seekCurrentBookBy(skipForward.toFloat())
+            player.skip()
         }
         
         leftRotate.setOnClickListener {
