@@ -22,8 +22,6 @@
         app:layout_constraintTop_toTopOf="parent"
         app:srcCompat="@drawable/ic_down" />
 
-
-
     <ImageButton
         android:id="@+id/dots"
         android:layout_width="wrap_content"
@@ -55,25 +53,24 @@
         android:id="@+id/bookTitle"
         android:layout_width="331dp"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="172dp"
+        android:layout_marginBottom="8dp"
         android:ellipsize="marquee"
         android:maxLines="1"
         android:text="Prejudice and Pride"
         android:textAlignment="center"
         android:textAppearance="@style/TextStyleH2"
         android:textColor="@color/colorNeutral100"
-        app:layout_constraintBottom_toTopOf="@+id/chaptersBtn"
+        app:layout_constraintBottom_toTopOf="@+id/author"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
 
     <TextView
-
         android:id="@+id/author"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="40dp"
-        android:layout_marginTop="1dp"
         android:layout_marginEnd="40dp"
+        android:layout_marginBottom="32dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:text="Jane Austin"
@@ -82,14 +79,13 @@
         android:textColor="@color/colorNeutral80"
         app:layout_constraintBottom_toTopOf="@+id/progressBar"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/bookTitle" />
+        app:layout_constraintStart_toStartOf="parent" />
 
     <SeekBar
         android:id="@+id/progressBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="30dp"
+        android:layout_marginBottom="32dp"
         android:progress="80"
         android:paddingStart="40dp"
         android:paddingEnd="40dp"
@@ -97,12 +93,13 @@
         android:layout_marginEnd="0dp"
         android:progressTint="@color/colorPrimary100"
         android:thumbTint="@color/colorPrimary100"
-        app:layout_constraintBottom_toTopOf="@+id/stopBtn"
+        app:layout_constraintBottom_toTopOf="@+id/chapterTitle"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
 
     <TextView
         android:id="@+id/trackStart"
+        android:layout_marginStart="40dp"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
@@ -114,6 +111,7 @@
 
     <TextView
         android:id="@+id/trackEnd"
+        android:layout_marginEnd="40dp"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
@@ -122,6 +120,60 @@
         android:textSize="14sp"
         app:layout_constraintRight_toRightOf="@id/progressBar"
         app:layout_constraintTop_toBottomOf="@id/progressBar" />
+
+    <TextView
+        android:id="@+id/chapterTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="40dp"
+        android:layout_marginEnd="40dp"
+        android:layout_marginBottom="16dp"
+        android:ellipsize="marquee"
+        android:maxLines="1"
+        android:text="Chapter 1"
+        android:textAlignment="center"
+        android:textAppearance="@style/TextStyleH4"
+        android:textColor="@color/colorNeutral100"
+        app:layout_constraintBottom_toTopOf="@+id/chapterProgressBar"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <SeekBar
+        android:id="@+id/chapterProgressBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="30dp"
+        android:paddingStart="40dp"
+        android:paddingEnd="40dp"
+        android:progressTint="@color/colorPrimary80"
+        android:thumbTint="@color/colorPrimary80"
+        app:layout_constraintBottom_toTopOf="@+id/stopBtn"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <TextView
+        android:id="@+id/chapterStart"
+        android:layout_marginStart="40dp"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:fontFamily="@font/hkgrotesk_semibold"
+        android:text="0:00"
+        android:textSize="12sp"
+        app:layout_constraintLeft_toLeftOf="@id/chapterProgressBar"
+        app:layout_constraintTop_toBottomOf="@id/chapterProgressBar" />
+
+    <TextView
+        android:id="@+id/chapterEnd"
+        android:layout_marginEnd="40dp"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:fontFamily="@font/hkgrotesk_semibold"
+        android:text="10:00"
+        android:textSize="12sp"
+        app:layout_constraintRight_toRightOf="@id/chapterProgressBar"
+        app:layout_constraintTop_toBottomOf="@id/chapterProgressBar" />
 
     <ImageButton
         android:id="@+id/backBtn"
@@ -206,7 +258,6 @@
         app:layout_constraintStart_toStartOf="parent"
         app:srcCompat="@drawable/ic_bookmark" />
 
-
     <ImageButton
         android:id="@+id/imageButton6"
         android:layout_width="wrap_content"
@@ -249,7 +300,6 @@
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/chaptersBtn"
         app:srcCompat="@drawable/ic_sleeptimer" />
-
 
     <ImageButton
         android:id="@+id/speedButton"

@@ -63,6 +63,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var progressBar: SeekBar
     private lateinit var trackStart: TextView
     private lateinit var trackEnd: TextView
+    private lateinit var chapterProgressBar: SeekBar
+    private lateinit var chapterStart: TextView
+    private lateinit var chapterEnd: TextView
+    private lateinit var chapterTitle: TextView
     private lateinit var bookTitle: TextView
     private lateinit var author: TextView
     private lateinit var coverImg: ImageView
@@ -74,6 +78,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         progressBar = view.findViewById(R.id.progressBar)
         trackStart = view.findViewById(R.id.trackStart)
         trackEnd = view.findViewById(R.id.trackEnd)
+        chapterProgressBar = view.findViewById(R.id.chapterProgressBar)
+        chapterStart = view.findViewById(R.id.chapterStart)
+        chapterEnd = view.findViewById(R.id.chapterEnd)
+        chapterTitle = view.findViewById(R.id.chapterTitle)
         bookTitle = view.findViewById(R.id.bookTitle)
         author = view.findViewById(R.id.author)
         coverImg = view.findViewById(R.id.coverImg)
@@ -128,6 +136,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 seekBar?.let {
                     player.seek(it.progress.toFloat())
+                }
+            }
+        })
+
+        chapterProgressBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    chapterStart.text = formatTime(progress.toFloat())
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                seekBar?.let {
+                    player.getCurrentPlayer().seekTo(it.progress.toFloat())
                 }
             }
         })
@@ -523,15 +545,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     ) {
         if (!isAdded) return
         
-        progressBar.progress = totalElapsedTime.toInt()
-        progressBar.max = totalDuration.toInt()
-        
-        // Use total elapsed time for the seek bar and labels
-        trackStart.text = formatTime(totalElapsedTime)
-        
-        // Remaining time for the whole book
-        val remainingTime = totalDuration - totalElapsedTime
-        trackEnd.text = "-" + formatTime(remainingTime)
+        activity?.runOnUiThread {
+            // Global Progress
+            progressBar.max = totalDuration.toInt()
+            progressBar.progress = totalElapsedTime.toInt()
+            trackStart.text = formatTime(totalElapsedTime)
+            trackEnd.text = "-" + formatTime(totalDuration - totalElapsedTime)
+
+            // Chapter Progress
+            chapterTitle.text = file.name
+            chapterProgressBar.max = duration.toInt()
+            chapterProgressBar.progress = elapsedTime.toInt()
+            chapterStart.text = formatTime(elapsedTime)
+            chapterEnd.text = "-" + formatTime(duration - elapsedTime)
+        }
     }
 
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
