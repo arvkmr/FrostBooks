@@ -76,6 +76,15 @@ class MainActivity : AppCompatActivity() {
 
         super.onCreate(savedInstanceState)
 
+        // Check if this is the first launch and walkthrough hasn't been completed
+        if (WalkthroughActivity.isFirstLaunch(this)) {
+            val intent = Intent(this, WalkthroughActivity::class.java)
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            startActivity(intent)
+            finish()
+            return
+        }
+
         database = AudioDatabase.getDatabase(this)
 
         // Initialize PocketTTS with user preferences

@@ -37,6 +37,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".WalkthroughActivity"
+            android:label="Welcome"
+            android:exported="false" />
     </application>
 
 </manifest>

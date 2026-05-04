@@ -4,8 +4,10 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import androidx.fragment.app.Fragment
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.WalkthroughActivity
 
 class Walkthrough3Fragment : Fragment() {
 
@@ -19,6 +21,14 @@ class Walkthrough3Fragment : Fragment() {
 
     //this creates the view for the fragment
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        return inflater.inflate(R.layout.walkthrough_3,container,false)
+        val view = inflater.inflate(R.layout.walkthrough_3, container, false)
+
+        // Setup add audiobook button to finish walkthrough
+        val addBtn = view.findViewById<Button>(R.id.add_audiobtn)
+        addBtn.setOnClickListener {
+            (activity as? WalkthroughActivity)?.finishWalkthrough()
+        }
+
+        return view
     }
 }
