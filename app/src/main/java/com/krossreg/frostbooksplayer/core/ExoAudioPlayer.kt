@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -67,7 +68,12 @@ class ExoAudioPlayer
 
     override var mEventListener: MixingAudioPlayer.EventListener? = null
 
-    private val mQueuedAudioAssets = LinkedList<AudioFile>()
+    // Stores the entire list of chapters logically
+    private val mTrackList = mutableListOf<AudioFile>()
+
+    // Maps a file path to its actual ExoPlayer Window/MediaItem Index
+    private val mPathToWindowIndex = mutableMapOf<String, Int>()
+
     private var mContext: Context? = null
 
 
@@ -83,38 +89,49 @@ class ExoAudioPlayer
 
     override val currentPlayTime: Float
         get() {
-            return mPlayer.player.currentPosition.toFloat() / 1000f
+            val play = mPlayer.play ?: return mPlayer.player.currentPosition.toFloat() / 1000f
+            val absoluteMs = mPlayer.player.currentPosition
+            return (absoluteMs - play.startTimeMs).toFloat() / 1000f
         }
 
     override val currentPlayDuration: Float
         get() {
-            val d = mPlayer.player.duration
-            if (d < 0) {
-                return 0f
-            }
-            return d.toFloat() / 1000f
+            val play = mPlayer.play ?: return mPlayer.player.duration.toFloat() / 1000f
+            return play.durationinSecs.takeIf { it > 0f } ?: (mPlayer.player.duration.toFloat() / 1000f)
         }
 
     private val primaryEventListener = object : Player.Listener {
+
+        // Listen for native playlist transitions (e.g., skips or natural chapter completions)
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // If we naturally finished the previous file, report it
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                mPlayer.play?.let {
+                    if (!mPlayer.bFinishHasBeenReported) {
+                        mPlayer.bFinishHasBeenReported = true
+                        mEventListener?.onPlayItemFinishedPlayback(it, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                    }
+                }
+            }
+
+            mediaItem?.mediaId?.let { path ->
+                // When moving to a NEW physical file (e.g. next MP3), load its first chapter
+                val newPlay = mTrackList.firstOrNull { it.path == path }
+                if (newPlay != null) {
+                    mPlayer.play = newPlay
+                }
+            }
+        }
+
         override fun onPlaybackStateChanged(state: Int) {
-            Log.d(
-                "ExoAudioPlayer",
-                "Primary player state changed to " + exoplayerStateToString(state)
-            )
-
             if (state == Player.STATE_READY) {
-                // player is beginning/resuming playback
-
-                // Apply pending seek if one was requested before the player was ready
+                // Apply pending seek mathematically using our custom seekTo
                 pendingSeekPosition?.let { position ->
-                    Log.d("ExoAudioPlayer", "Applying pending seek to $position seconds")
-                    mPlayer.player.seekTo((position * 1000).toLong())
+                    seekTo(position) 
                     pendingSeekPosition = null
                 }
-
-                // make sure we're watching the player elapse
                 mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-                
+
                 if (this@ExoAudioPlayer.state != State.PLAYING && !bPaused) {
                     updateToState(State.PLAYING)
                 }
@@ -130,13 +147,13 @@ class ExoAudioPlayer
                 updateToState(State.STALLED)
             } else if (state == Player.STATE_ENDED) {
                 val finishedPlay = mPlayer.play
-                if (finishedPlay != null) {
+                if (finishedPlay != null && !mPlayer.bFinishHasBeenReported) {
+                    mPlayer.bFinishHasBeenReported = true
                     mEventListener?.onPlayItemFinishedPlayback(finishedPlay, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
                 }
-                loadNextAndPlay()
+                // REMOVED loadNextAndPlay() call
             }
         }
-
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 updateToState(State.PLAYING)
@@ -151,6 +168,7 @@ class ExoAudioPlayer
             }
         }
     }
+
 
     override fun destroy() {
         mPlayer.player.release()
@@ -171,13 +189,55 @@ class ExoAudioPlayer
             override fun handleMessage(msg: Message) {
                 when (msg.what) {
                     UPDATE_MESSAGE -> {
-                        val currentPlay = mPlayer.play
-                        if (currentPlay != null && mPlayer.player.playbackState == Player.STATE_READY) {
-                            mEventListener?.onProgressUpdate(
-                                currentPlay,
-                                mPlayer.player.currentPosition.toFloat() / 1000f,
-                                mPlayer.player.duration.toFloat() / 1000f
-                            )
+                        val currentFile = mPlayer.play
+                        if (currentFile != null && mPlayer.player.playbackState == Player.STATE_READY) {
+                            val absolutePosMs = mPlayer.player.currentPosition
+
+                            // 1. Report start if not already reported
+                            if (!mPlayer.bStartHasBeenReported) {
+                                mPlayer.bStartHasBeenReported = true
+                                mEventListener?.onPlayItemBeganPlayback(currentFile)
+                            }
+                            
+                            // 2. Detect natural chapter transitions (same physical file)
+                            val chapterEndMs = currentFile.startTimeMs + (currentFile.durationinSecs * 1000).toLong()
+                            if (currentFile.durationinSecs > 0 && absolutePosMs >= chapterEndMs) {
+                                // Report finish of current chapter
+                                if (!mPlayer.bFinishHasBeenReported) {
+                                    mPlayer.bFinishHasBeenReported = true
+                                    mEventListener?.onPlayItemFinishedPlayback(currentFile, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                                }
+
+                                // If paused by listener (e.g. sleep timer), stop here
+                                if (bPaused) {
+                                    removeMessages(UPDATE_MESSAGE)
+                                    return
+                                }
+
+                                val currentIndex = mTrackList.indexOf(currentFile)
+                                if (currentIndex != -1 && currentIndex < mTrackList.size - 1) {
+                                    val nextFile = mTrackList[currentIndex + 1]
+                                    if (nextFile.path == currentFile.path) {
+                                        // Seamlessly cross into the next chapter
+                                        mPlayer.play = nextFile
+                                        // Next loop will report start
+                                    }
+                                }
+                            }
+                            
+                            // 3. Report progress relative to the current chapter
+                            val activeFile = mPlayer.play!!
+                            val relativePosSec = (absolutePosMs - activeFile.startTimeMs) / 1000f
+                            val durationSec = activeFile.durationinSecs.takeIf { it > 0 } ?: (mPlayer.player.duration.toFloat() / 1000f)
+                            
+                            // Don't let relative position exceed duration for reporting
+                            val clampedRelativePos = if (activeFile.durationinSecs > 0) {
+                                relativePosSec.coerceIn(0f, activeFile.durationinSecs)
+                            } else {
+                                relativePosSec
+                            }
+
+                            mEventListener?.onProgressUpdate(activeFile, clampedRelativePos, durationSec)
                         }
                         removeMessages(UPDATE_MESSAGE)
                         sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
@@ -220,136 +280,173 @@ class ExoAudioPlayer
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createSimpleExoPlayer(looper: Looper): ExoPlayer {
-        return ExoPlayer.Builder(mContext!!)
+        val player = ExoPlayer.Builder(mContext!!)
             .setLooper(looper)
             .setSeekBackIncrementMs(30000)
             .setSeekForwardIncrementMs(30000)
             .build()
+
+        // Prevent expensive exact seeking which causes stalls on large M4B/MP3 files
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        return player
     }
 
     override fun flush() {
-        mQueuedAudioAssets.clear()
+        mTrackList.clear()
+        mPathToWindowIndex.clear()
+        mPlayer.player.clearMediaItems()
+        mPlayer.play = null
+        mPlayer.bStartHasBeenReported = false
+        mPlayer.bFinishHasBeenReported = false
     }
 
     override fun flushAndIncludeCurrent(bTrue: Boolean) {
-        mQueuedAudioAssets.clear()
         if (bTrue) {
+            mTrackList.clear()
+            mPathToWindowIndex.clear()
             pendingSeekPosition = null
             mPlayer.player.stop()
             mPlayer.player.clearMediaItems()
             mPlayer.play = null
+            mPlayer.bStartHasBeenReported = false
+            mPlayer.bFinishHasBeenReported = false
         }
     }
 
-    private fun createMediaSource(url: String): MediaItem {
-        return MediaItem.fromUri(url)
+    override fun addAudioAsset(play: AudioFile) {
+        addAudioAssets(listOf(play))
+    }
+
+    override fun addAudioAssets(play: List<AudioFile>) {
+        val startWindowIndex = mPlayer.player.mediaItemCount
+        
+        // Group consecutive chapters that share the same file path into single MediaItems
+        val mediaItemsToAdd = mutableListOf<MediaItem>()
+        var currentPath = ""
+        
+        for (file in play) {
+            if (!mTrackList.contains(file)) {
+                mTrackList.add(file)
+            }
+            
+            // Only create a new MediaItem when the actual physical file path changes
+            if (file.path != currentPath) {
+                currentPath = file.path
+                
+                val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
+                    .setTitle(file.album)
+                    .setArtist(file.artist)
+                    .setIsPlayable(true)
+                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+
+                file.cover?.let { bytes ->
+                    if (isValidImageData(bytes)) {
+                        metadataBuilder.setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
+                }
+                
+                val item = MediaItem.Builder()
+                    .setUri(currentPath)
+                    .setMediaId(currentPath)
+                    .setMediaMetadata(metadataBuilder.build())
+                    // Notice: NO CLIPPING CONFIGURATION!
+                    .build()
+                
+                mediaItemsToAdd.add(item)
+            }
+        }
+        
+        mPlayer.player.addMediaItems(mediaItemsToAdd)
+        
+        // Map unique paths to their ExoPlayer window index
+        var windowOffset = 0
+        var lastPath = ""
+        for (file in play) {
+            if (file.path != lastPath) {
+                mPathToWindowIndex[file.path] = startWindowIndex + windowOffset
+                windowOffset++
+                lastPath = file.path
+            }
+        }
+
+        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
+            mPlayer.player.prepare()
+        }
+    }
+
+    override fun play() {
+        bPaused = false
+        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+
+        if (mPlayer.player.playbackState == Player.STATE_IDLE) {
+            mPlayer.player.prepare()
+        }
+        mPlayer.player.play()
+    }
+
+    override fun skip() {
+        bPaused = false
+        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+        
+        val currentFile = mPlayer.play
+        if (currentFile != null) {
+            val currentIndex = mTrackList.indexOf(currentFile)
+            if (currentIndex != -1 && currentIndex < mTrackList.size - 1) {
+                seekToFile(currentIndex + 1)
+                return
+            }
+        }
+        
+        if (mPlayer.player.hasNextMediaItem()) mPlayer.player.seekToNextMediaItem()
+    }
+
+    override fun seekToFile(fileIndex: Int) {
+        if (fileIndex < 0 || fileIndex >= mTrackList.size) return
+        
+        val file = mTrackList[fileIndex]
+        mPlayer.play = file
+        mPlayer.bStartHasBeenReported = false // Reset so the UI updates
+        
+        val windowIndex = mPathToWindowIndex[file.path] ?: 0
+        val absolutePositionMs = file.startTimeMs
+        
+        mPlayer.player.seekTo(windowIndex, absolutePositionMs)
     }
 
     override fun seekTo(seconds: Float) {
-        Log.d("ExoAudioPlayer", "seekTo($seconds) - player state: ${exoplayerStateToString(mPlayer.player.playbackState)}")
+        val currentFile = mPlayer.play
         
-        // If player is buffering, store the seek position and apply it when ready
+        if (currentFile == null) {
+            mPlayer.player.seekTo((seconds * 1000).toLong())
+            return
+        }
+
         if (mPlayer.player.playbackState == Player.STATE_BUFFERING) {
-            Log.d("ExoAudioPlayer", "Player is buffering, storing pending seek position")
             pendingSeekPosition = seconds
             return
         }
 
-        mPlayer.player.seekTo((seconds * 1000).toLong())
+        // Calculate the absolute position in the physical file
+        val windowIndex = mPathToWindowIndex[currentFile.path] ?: mPlayer.player.currentMediaItemIndex
+        val absolutePositionMs = currentFile.startTimeMs + (seconds * 1000).toLong()
+        
+        mPlayer.player.seekTo(windowIndex, absolutePositionMs)
     }
 
-    override fun addAudioAsset(play: AudioFile) {
-        Log.d("ExoAudioPlayer", "adding new audio asset $play")
-        mQueuedAudioAssets.add(play)
-        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED || mPlayer.play == null) {
-            loadNextAndPlay(false)
-        }
-    }
 
-    override fun addAudioAssets(play: List<AudioFile>) {
-        mQueuedAudioAssets.addAll(play)
-        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED || mPlayer.play == null) {
-            loadNextAndPlay(false)
-        }
-    }
-
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun createMediaSource(file: AudioFile): MediaItem {
-        Log.d("ExoAudioPlayer", "createMediaSource for ${file.name}, book=${file.album}")
-        
-        val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
-            .setTitle(file.name)
-            .setArtist(file.artist)
-            .setAlbumTitle(file.album)
-            .setIsPlayable(true)
-            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-            .setDurationMs((file.durationinSecs * 1000).toLong())
-        
-        file.cover?.let {
-            metadataBuilder.setArtworkData(it, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-        }
-
-        // Use a unique Media ID combining path and start time to ensure 
-        // ExoPlayer treats different chapters in the same file as distinct items.
-        val uniqueId = "${file.path}_${file.startTimeMs}"
-
-        val builder = MediaItem.Builder()
-            .setUri(file.path)
-            .setMediaId(uniqueId)
-            .setMediaMetadata(metadataBuilder.build())
-        
-        // Always apply clipping if startTimeMs is set or if duration is defined
-        val clippingBuilder = MediaItem.ClippingConfiguration.Builder()
-        clippingBuilder.setStartPositionMs(file.startTimeMs)
-        
-        val durationMs = (file.durationinSecs * 1000).toLong()
-        if (durationMs > 0) {
-            clippingBuilder.setEndPositionMs(file.startTimeMs + durationMs)
-        }
-        
-        builder.setClippingConfiguration(clippingBuilder.build())
-        
-        return builder.build()
-    }
-
-    private fun loadNextAndPlay(playWhenReady: Boolean = true): Boolean {
-        Log.d("ExoAudioPlayer", "trying to load primary player")
-        if (mQueuedAudioAssets.size > 0) {
-            val file = mQueuedAudioAssets.poll()
-            if (file != null) {
-                val source = createMediaSource(file)
-                mPlayer.play = file
-                mPlayer.player.setMediaItem(source)
-                mPlayer.player.prepare()
-                mPlayer.player.playWhenReady = playWhenReady
-                Log.d("ExoAudioPlayer", "Loaded a song into player, playWhenReady=$playWhenReady")
-                return true
+    private fun isValidImageData(data: ByteArray?): Boolean {
+        if (data == null || data.isEmpty()) return false
+        return try {
+            val options = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
             }
-        } else {
-            Log.d("ExoAudioPlayer", "Nothing to load into primary player")
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            options.outWidth > 0 && options.outHeight > 0
+        } catch (e: Exception) {
+            false
         }
-        return false
     }
 
-    override fun play() {
-        Log.d("ExoAudioPlayer", "Play")
-        bPaused = false
-        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-        
-        val player = mPlayer.player
-        if (mPlayer.play != null) {
-            // If an item is already loaded, just play it.
-            // Don't call loadNextAndPlay here because it polls the queue and resets position.
-            if (player.playbackState == Player.STATE_ENDED) {
-                loadNextAndPlay(true)
-            } else {
-                player.play()
-            }
-        } else {
-            // Nothing loaded, try to get the first item from the queue
-            loadNextAndPlay(true)
-        }
-    }
 
     override fun pause() {
         Log.d("ExoAudioPlayer", "Pause")
@@ -359,18 +456,6 @@ class ExoAudioPlayer
         updateToState(State.PAUSED)
     }
 
-    override fun skip() {
-        bPaused = false
-        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-        
-        // If we are currently playing a clipped item, and there are more items in the queue,
-        // we should move to the next item immediately.
-        loadNextAndPlay()
-    }
-
-    override fun seekToFile(fileIndex: Int) {
-        Log.e("ExoAudioPlayer", "seekToFile not fully implemented for Queue")
-    }
 
     val exoPlayer: ExoPlayer
         get() = mPlayer.player
@@ -379,10 +464,14 @@ class ExoAudioPlayer
         lateinit var player: ExoPlayer
         var play: AudioFile? = null
             set(value) {
-                field = value
-                bStartHasBeenReported = false
+                if (field != value) {
+                    field = value
+                    bStartHasBeenReported = false
+                    bFinishHasBeenReported = false
+                }
             }
         var bStartHasBeenReported = false
+        var bFinishHasBeenReported = false
 
         override fun toString(): String {
             val playerState = "{ state: \"" + exoplayerStateToString(player.playbackState) +

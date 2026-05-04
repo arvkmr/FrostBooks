@@ -266,9 +266,28 @@ class HomeFragment : Fragment() {
         val player = PlayerInstance.getInstance()
 
         playerListener = object : PlayListener {
-            override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {
+            override fun onProgressUpdate(
+                file: AudioFile,
+                book: AudioBook,
+                elapsedTime: Float,
+                duration: Float,
+                totalElapsedTime: Float,
+                totalDuration: Float
+            ) {
                 activity?.runOnUiThread {
-                    updateRemainingTime(book)
+                    if (displayedBook?.audioBookId == book.audioBookId) {
+                        // Update Remaining Time using the new total progress parameters
+                        val totalRemaining = totalDuration - totalElapsedTime
+                        lenVal.text = formatDuration(totalRemaining)
+                        
+                        // Update Progress Bar
+                        if (totalDuration > 0) {
+                            val progress = (totalElapsedTime / totalDuration * 100).toInt()
+                            currentProgress.progress = progress
+                        } else {
+                            currentProgress.progress = 0
+                        }
+                    }
                 }
             }
 
@@ -308,33 +327,36 @@ class HomeFragment : Fragment() {
 
     private fun updateRemainingTime(book: AudioBook) {
         val player = PlayerInstance.getInstance()
-        val currentFile = player.getCurrentFile()
-        val currentPos = player.getCurrentPosition()
+        val activeBook = player.getCurrentBook()
+        
+        val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+        var totalElapsed = 0f
 
-        var totalRemaining = 0f
-        var foundCurrent = false
-
-        for (file in book.audioFileList) {
-            if (foundCurrent) {
-                totalRemaining += file.durationinSecs
-            } else if (currentFile != null && file.path == currentFile.path) {
-                val remainingInFile = file.durationinSecs - currentPos
-                totalRemaining += if (remainingInFile > 0) remainingInFile else 0f
-                foundCurrent = true
+        if (activeBook?.audioBookId == book.audioBookId) {
+            val currentFile = player.getCurrentFile()
+            val currentPos = player.getCurrentPosition()
+            
+            var foundCurrent = false
+            for (file in book.audioFileList) {
+                if (!foundCurrent) {
+                    if (currentFile != null && file.path == currentFile.path && file.startTimeMs == currentFile.startTimeMs) {
+                        totalElapsed += currentPos
+                        foundCurrent = true
+                    } else {
+                        totalElapsed += file.durationinSecs
+                    }
+                }
             }
+        } else {
+            totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
         }
 
-        // If not found (maybe not started yet), show total duration
-        if (!foundCurrent) {
-            totalRemaining = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-        }
-
+        val totalRemaining = (totalDuration - totalElapsed).coerceAtLeast(0f)
         lenVal.text = formatDuration(totalRemaining)
         
         // Update Progress Bar
-        val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
         if (totalDuration > 0) {
-            val progress = ((totalDuration - totalRemaining) / totalDuration * 100).toInt()
+            val progress = (totalElapsed / totalDuration * 100).toInt()
             currentProgress.progress = progress
         } else {
             currentProgress.progress = 0

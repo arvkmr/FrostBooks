@@ -29,6 +29,12 @@ interface AudioFileDao {
     @Update
     suspend fun update(audiobookEntityBook: AudioBookFileEntity)
 
+    @Update
+    suspend fun updateAll(files: List<AudioBookFileEntity>)
+
+    @Query("UPDATE audiofiles SET elapsedSeconds = :elapsedTime WHERE audioBookId = :bookId AND path = :path AND startTimeMs = :startTimeMs")
+    suspend fun updateProgress(bookId: Long, path: String, startTimeMs: Long, elapsedTime: Float)
+
     @Query("DELETE FROM audiofiles")
     suspend fun deleteAllFiles()
 

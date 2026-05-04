@@ -85,16 +85,18 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/bookTitle" />
 
-    <ProgressBar
+    <SeekBar
         android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="10dp"
+        android:layout_height="wrap_content"
         android:layout_marginBottom="30dp"
         android:progress="80"
-        android:layout_marginStart="40dp"
-        android:layout_marginEnd="40dp"
+        android:paddingStart="40dp"
+        android:paddingEnd="40dp"
+        android:layout_marginStart="0dp"
+        android:layout_marginEnd="0dp"
         android:progressTint="@color/colorPrimary100"
+        android:thumbTint="@color/colorPrimary100"
         app:layout_constraintBottom_toTopOf="@+id/stopBtn"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />

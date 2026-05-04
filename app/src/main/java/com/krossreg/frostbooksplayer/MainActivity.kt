@@ -351,7 +351,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         playerListener = object : PlayListener {
-            override fun onProgressUpdate(file: AudioFile, book: AudioBook, elapsedTime: Float, duration: Float) {}
+            override fun onProgressUpdate(
+                file: AudioFile,
+                book: AudioBook,
+                elapsedTime: Float,
+                duration: Float,
+                totalElapsedTime: Float,
+                totalDuration: Float
+            ) {}
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
                 runOnUiThread { updateMiniPlayerUI(book, player.state) }
             }

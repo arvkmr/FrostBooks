@@ -81,6 +81,16 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
         viewModel.bookTracks.observe(viewLifecycleOwner) { currentBook ->
             if (currentBook != null) {
+                // Sync with player if this is the active book to get live progress
+                val activeBook = player.getCurrentBook()
+                if (activeBook != null && activeBook.audioBookId == currentBook.audioBookId) {
+                    for (playerFile in activeBook.audioFileList) {
+                        currentBook.audioFileList.find { it.path == playerFile.path && it.startTimeMs == playerFile.startTimeMs }?.let {
+                            it.elapsedSeconds = playerFile.elapsedSeconds
+                        }
+                    }
+                }
+
                 trackTitle.text = currentBook.name
                 trackAuthor.text = currentBook.author
                 loadCover(currentBook.albumArtURL, trackCover)
@@ -202,28 +212,25 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         file: AudioFile,
         book: AudioBook,
         elapsedTime: Float,
-        duration: Float
+        duration: Float,
+        totalElapsedTime: Float,
+        totalDuration: Float
     ) {
         activity?.runOnUiThread {
             val currentBook = viewModel.bookTracks.value
             if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
-                // Update specific file progress in the list
-                val updatedList = currentBook.audioFileList.map { 
-                    if (it.path == file.path && it.startTimeMs == file.startTimeMs) {
-                        it.elapsedSeconds = elapsedTime
-                    }
-                    it
+                // Update the specific file progress in our local ViewModel book object
+                currentBook.audioFileList.find { it.path == file.path && it.startTimeMs == file.startTimeMs }?.let {
+                    it.elapsedSeconds = elapsedTime
                 }
-                adapter?.setChapters(updatedList)
                 
-                // Also update top overview labels if the total progress changed
-                val totalDurationSecs = updatedList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-                val elapsedTotal = updatedList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                val remainingTotal = totalDurationSecs - elapsedTotal
+                adapter?.notifyDataSetChanged()
                 
+                // Also update top overview labels
+                val remainingTotal = totalDuration - totalElapsedTime
                 view?.findViewById<TextView>(R.id.totalCompTime)?.text = "${formatDuration(remainingTotal)} left"
                 
-                val completedCount = updatedList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
+                val completedCount = currentBook.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
                 view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"
             }
         }
@@ -233,10 +240,18 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         activity?.runOnUiThread {
             val currentBook = viewModel.bookTracks.value
             if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
-                adapter?.setChapters(book.audioFileList)
+                // Sync all chapter progress from the player's book to our display book
+                // This ensures "markPreviousChaptersComplete" changes are reflected
+                for (playerFile in book.audioFileList) {
+                    currentBook.audioFileList.find { it.path == playerFile.path && it.startTimeMs == playerFile.startTimeMs }?.let {
+                        it.elapsedSeconds = playerFile.elapsedSeconds
+                    }
+                }
                 
-                // Update the completed count when a new chapter starts
-                val completedCount = book.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
+                adapter?.notifyDataSetChanged()
+                
+                // Update the completed count
+                val completedCount = currentBook.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
                 view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"
 
                 view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }

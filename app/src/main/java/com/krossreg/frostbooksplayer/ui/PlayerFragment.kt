@@ -14,7 +14,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
@@ -60,7 +60,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private lateinit var stopBtn: ImageButton
-    private lateinit var progressBar: ProgressBar
+    private lateinit var progressBar: SeekBar
     private lateinit var trackStart: TextView
     private lateinit var trackEnd: TextView
     private lateinit var bookTitle: TextView
@@ -117,6 +117,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 player.play()
             }
         }
+
+        progressBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    trackStart.text = formatTime(progress.toFloat())
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                seekBar?.let {
+                    player.seek(it.progress.toFloat())
+                }
+            }
+        })
         
         backBtn.setOnClickListener {
             player.previous()
@@ -177,7 +191,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             updateUI(currentBook, player.state)
             val currentFile = player.getCurrentFile()
             if (currentFile != null) {
-                onProgressUpdate(currentFile, currentBook, player.currentPlaybackTime, player.currentPlayDuration)
+                val elapsedTime = player.getCurrentPosition()
+                val duration = player.getCurrentDuration()
+                val totalElapsed = player.currentPlaybackTime
+                val totalDuration = player.currentPlayDuration
+                onProgressUpdate(currentFile, currentBook, elapsedTime, duration, totalElapsed, totalDuration)
             }
         } else {
             // Handle case where player is opened without a book
@@ -499,18 +517,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         file: AudioFile,
         book: AudioBook,
         elapsedTime: Float,
-        duration: Float
+        duration: Float,
+        totalElapsedTime: Float,
+        totalDuration: Float
     ) {
         if (!isAdded) return
         
-        progressBar.progress = elapsedTime.toInt()
-        progressBar.max = duration.toInt()
+        progressBar.progress = totalElapsedTime.toInt()
+        progressBar.max = totalDuration.toInt()
         
-        // Elapsed time is elapsedTime
-        trackStart.text = formatTime(elapsedTime)
+        // Use total elapsed time for the seek bar and labels
+        trackStart.text = formatTime(totalElapsedTime)
         
-        // Remaining time is duration - elapsedTime
-        val remainingTime = duration - elapsedTime
+        // Remaining time for the whole book
+        val remainingTime = totalDuration - totalElapsedTime
         trackEnd.text = "-" + formatTime(remainingTime)
     }
 

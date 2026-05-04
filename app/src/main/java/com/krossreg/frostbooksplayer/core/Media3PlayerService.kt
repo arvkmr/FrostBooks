@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -252,7 +253,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         file: AudioFile,
         book: AudioBook,
         elapsedTime: Float,
-        duration: Float
+        duration: Float,
+        totalElapsedTime: Float,
+        totalDuration: Float
     ) {
         // Media3 syncs the seek bar automatically via ExoPlayer state.
         // We only intervene if the chapter ID has changed without onBookStarted
@@ -303,7 +306,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
 
         artworkBytes?.let {
-            metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            if (isValidImageData(it)) {
+                metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            }
         }
 
         val updatedItem = MediaItem.Builder()
@@ -335,6 +340,19 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         } catch (e: Exception) {
             Log.e(TAG, "Artwork compression failed", e)
             null
+        }
+    }
+
+    private fun isValidImageData(data: ByteArray?): Boolean {
+        if (data == null || data.isEmpty()) return false
+        return try {
+            val options = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            options.outWidth > 0 && options.outHeight > 0
+        } catch (e: Exception) {
+            false
         }
     }
 

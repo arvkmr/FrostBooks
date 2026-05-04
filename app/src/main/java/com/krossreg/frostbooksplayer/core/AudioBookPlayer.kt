@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.core
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -71,10 +72,17 @@ class AudioBookPlayer(
         get() = mPlayer.currentPlay
 
     val currentPlaybackTime: Float
-        get() = mPlayer.currentPlayTime
+        get() {
+            val book = activeBook ?: return mPlayer.currentPlayTime
+            val current = mPlayer.currentPlay ?: return mPlayer.currentPlayTime
+            return calculateTotalElapsed(book, current, mPlayer.currentPlayTime)
+        }
 
     val currentPlayDuration: Float
-        get() = mPlayer.currentPlayDuration
+        get() {
+            val book = activeBook ?: return mPlayer.currentPlayDuration
+            return calculateTotalDuration(book)
+        }
 
     private val focusLock = Any()
     private var focusRequest: AudioFocusRequest? = null
@@ -92,6 +100,20 @@ class AudioBookPlayer(
         }
 
     var activeBook: AudioBook? = null
+        set(value) {
+            field = value
+            // Automatically update artWork when the book changes
+            value?.albumArt?.let {
+                try {
+                    artWork = BitmapFactory.decodeByteArray(it, 0, it.size)
+                } catch (e: Exception) {
+                    Log.e("AudioBookPlayer", "Failed to decode album art", e)
+                    artWork = null
+                }
+            } ?: run {
+                artWork = null
+            }
+        }
 
     private var mStopAtEndOfChapter = false
 
@@ -103,6 +125,7 @@ class AudioBookPlayer(
                 if (index != -1) {
                     book.currentIndex = index
                     persistBookIndex(book.audioBookId, index)
+                    markPreviousChaptersComplete(book.audioBookId, index)
                 }
             }
             for (listener in mPlayListeners) {
@@ -110,15 +133,38 @@ class AudioBookPlayer(
             }
         }
         override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
-            if (mStopAtEndOfChapter && reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
-                mStopAtEndOfChapter = false
-                pause()
+            if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
+                // Mark this chapter as finished in-memory and DB
+                play.elapsedSeconds = play.durationinSecs
+                persistProgress(play, play.durationinSecs)
+
+                activeBook?.let { book ->
+                    val allFinished = book.audioFileList.all { it.elapsedSeconds >= it.durationinSecs - 2 && it.durationinSecs > 0 }
+                    if (allFinished) {
+                        book.isFinished = true
+                        audiobookDao?.let { dao ->
+                            ioScope.launch {
+                                dao.updateFinishedStatus(book.audioBookId, true)
+                            }
+                        }
+                    }
+                }
+
+                if (mStopAtEndOfChapter) {
+                    mStopAtEndOfChapter = false
+                    pause()
+                }
             }
         }
         override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {}
         override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
+            play.elapsedSeconds = elapsedTime
+            val book = activeBook ?: return
+            val totalElapsed = calculateTotalElapsed(book, play, elapsedTime)
+            val totalDuration = calculateTotalDuration(book)
+            
             for (listener in mPlayListeners) {
-                listener.onProgressUpdate(play, activeBook!!, elapsedTime, duration)
+                listener.onProgressUpdate(play, book, elapsedTime, duration, totalElapsed, totalDuration)
             }
             persistProgress(play, elapsedTime)
         }
@@ -162,8 +208,22 @@ class AudioBookPlayer(
         mPlayer = mExoAudioPlayer
     }
 
-    fun seek(position: Float) {
-        mPlayer.seekTo(position)
+    fun seek(totalSeconds: Float) {
+        val book = activeBook ?: return
+        var remaining = totalSeconds
+        for (i in book.audioFileList.indices) {
+            val file = book.audioFileList[i]
+            if (remaining < file.durationinSecs) {
+                playTrack(i, remaining)
+                return
+            }
+            remaining -= file.durationinSecs
+        }
+        // If it's beyond the last chapter, just go to the end of the last one
+        if (book.audioFileList.isNotEmpty()) {
+            val lastIndex = book.audioFileList.size - 1
+            playTrack(lastIndex, book.audioFileList[lastIndex].durationinSecs)
+        }
     }
 
     fun play(files: List<AudioFile>) {
@@ -175,15 +235,12 @@ class AudioBookPlayer(
         if (activeBook?.audioBookId == book.audioBookId) {
             return
         }
-        
         activeBook = book
         mPlayer.flushAndIncludeCurrent(true)
-        
-        // Find the first file that is not finished (or the saved currentIndex)
+
         var index = book.currentIndex.coerceIn(0, book.audioFileList.size - 1)
         var position = book.audioFileList.getOrNull(index)?.elapsedSeconds ?: 0f
-        
-        // If the current file is finished, try the next one
+
         val currentFileDuration = book.audioFileList.getOrNull(index)?.durationinSecs ?: 0f
         if (position >= currentFileDuration - 2f && currentFileDuration > 0) {
             if (index < book.audioFileList.size - 1) {
@@ -191,10 +248,12 @@ class AudioBookPlayer(
                 position = 0f
             }
         }
-        
-        // Prepare tracks but don't call play()
-        val remainingFiles = book.audioFileList.subList(index, book.audioFileList.size)
-        mPlayer.addAudioAssets(remainingFiles)
+
+        // Push the ENTIRE book to the native playlist
+        mPlayer.addAudioAssets(book.audioFileList)
+
+        // Jump to the correct track
+        mPlayer.seekToFile(index)
         if (position > 0) {
             mPlayer.seekTo(position)
         }
@@ -213,34 +272,33 @@ class AudioBookPlayer(
 
     fun play() {
         if (activeBook == null) return
-        if (mState == State.PLAYING) return
+
+        // FIX: Prevent the short-circuit. If we are already playing, ensure the
+        // underlying MixingAudioPlayer starts the newly queued chapter/track.
+        if (mState == State.PLAYING) {
+            mPlayer.play()
+            return
+        }
 
         if (disableAudioFocus) {
             mPlayer.play()
         } else {
-            if (Build.VERSION.SDK_INT >= 26) {
-                val playbackAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(playbackAttributes)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setOnAudioFocusChangeListener(afChangeListener)
-                    .build()
-                focusRequest?.let {
-                    val res = mAudioManager.requestAudioFocus(it)
-                    synchronized(focusLock) {
-                        when (res) {
-                            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> mPlayer.play()
-                            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> mResumePlaybackOnAudioFocusGain = true
-                        }
+            val playbackAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(playbackAttributes)
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(afChangeListener)
+                .build()
+            focusRequest?.let {
+                val res = mAudioManager.requestAudioFocus(it)
+                synchronized(focusLock) {
+                    when (res) {
+                        AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> mPlayer.play()
+                        AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> mResumePlaybackOnAudioFocusGain = true
                     }
-                }
-            } else {
-                val result = mAudioManager.requestAudioFocus(afChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-                if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                    mPlayer.play()
                 }
             }
         }
@@ -282,15 +340,14 @@ class AudioBookPlayer(
     fun resumeRestored(file: AudioFile, position: Float) {
         val book = activeBook ?: return
         val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
-        
+
         mPlayer.flushAndIncludeCurrent(true)
+        // Push the ENTIRE book to the native playlist
+        mPlayer.addAudioAssets(book.audioFileList)
+
         if (index != -1) {
-            val remainingFiles = book.audioFileList.subList(index, book.audioFileList.size)
-            mPlayer.addAudioAssets(remainingFiles)
-        } else {
-            mPlayer.addAudioAsset(file)
+            mPlayer.seekToFile(index)
         }
-        
         if (position > 0) {
             mPlayer.seekTo(position)
         }
@@ -300,16 +357,17 @@ class AudioBookPlayer(
     fun playTrack(index: Int, position: Float = 0f) {
         val book = activeBook ?: return
         if (index < 0 || index >= book.audioFileList.size) return
-        
-        mPlayer.flushAndIncludeCurrent(true)
-        val remainingFiles = book.audioFileList.subList(index, book.audioFileList.size)
-        mPlayer.addAudioAssets(remainingFiles)
+
+        // NO MORE FLUSH! Simply jump to the index within the native ExoPlayer list.
+        // This makes skips and manual chapter selections instantaneous.
+        mPlayer.seekToFile(index)
         if (position > 0) {
             mPlayer.seekTo(position)
+        } else {
+            mPlayer.seekTo(0f) // Start at the beginning of the chapter
         }
         play()
     }
-
     fun getCurrentBook() = activeBook
     fun getCurrentFile() = mPlayer.currentPlay
     fun getCurrentPosition() = mPlayer.currentPlayTime
@@ -380,12 +438,7 @@ class AudioBookPlayer(
     private fun persistProgress(file: AudioFile, elapsedTime: Float) {
         audioFileDao?.let { dao ->
             ioScope.launch {
-                val files = dao.getAudioFilesSync(file.audioBookId.toString())
-                val fileEntity = files.find { it.path == file.path && it.startTimeMs == file.startTimeMs }
-                fileEntity?.let {
-                    it.elapsedSeconds = elapsedTime
-                    dao.update(it)
-                }
+                dao.updateProgress(file.audioBookId, file.path, file.startTimeMs, elapsedTime)
             }
         }
     }
@@ -393,6 +446,52 @@ class AudioBookPlayer(
     fun setVolume(volume: Float) {
         mVolume = volume
         mPlayer.volume = mVolume * mTransientVolume
+    }
+
+    fun calculateTotalDuration(book: AudioBook): Float {
+        return book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+    }
+
+    fun calculateTotalElapsed(book: AudioBook, currentFile: AudioFile, chapterElapsed: Float): Float {
+        val index = book.audioFileList.indexOfFirst { it.path == currentFile.path && it.startTimeMs == currentFile.startTimeMs }
+        if (index == -1) return chapterElapsed
+
+        var total = 0f
+        for (i in 0 until index) {
+            total += book.audioFileList[i].durationinSecs
+        }
+        total += chapterElapsed
+        return total
+    }
+
+    private fun markPreviousChaptersComplete(bookId: Long, currentIndex: Int) {
+        val book = activeBook ?: return
+        if (book.audioBookId != bookId) return
+
+        // Update in-memory state immediately for UI consistency
+        for (i in 0 until currentIndex) {
+            book.audioFileList.getOrNull(i)?.let { file ->
+                file.elapsedSeconds = file.durationinSecs
+            }
+        }
+
+        audioFileDao?.let { dao ->
+            ioScope.launch {
+                val updatedEntities = mutableListOf<com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity>()
+                val fileEntities = dao.getAudioFilesSync(bookId.toString()).sortedBy { it.index }
+
+                for (i in 0 until currentIndex) {
+                    val entity = fileEntities.find { it.index == i } ?: continue
+                    if (entity.elapsedSeconds < entity.durationInSecs) {
+                        entity.elapsedSeconds = entity.durationInSecs
+                        updatedEntities.add(entity)
+                    }
+                }
+                if (updatedEntities.isNotEmpty()) {
+                    dao.updateAll(updatedEntities)
+                }
+            }
+        }
     }
 
     fun resumeFromBookmark(bookmark: Bookmark) {
