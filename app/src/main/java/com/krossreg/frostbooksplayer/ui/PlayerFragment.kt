@@ -44,6 +44,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var player: com.krossreg.frostbooksplayer.core.AudioBookPlayer
     private lateinit var viewModel: BookmarksViewModel
     private lateinit var adapter: BookmarksRecyclerAdapter
+    private var isSeeking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,10 +131,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     trackStart.text = formatTime(progress.toFloat())
+                    trackEnd.text = "-" + formatTime(progressBar.max.toFloat() - progress)
+                    updateChapterUIFromTotal(progress)
                 }
             }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isSeeking = true
+            }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isSeeking = false
                 seekBar?.let {
                     player.seek(it.progress.toFloat())
                 }
@@ -144,10 +150,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     chapterStart.text = formatTime(progress.toFloat())
+                    chapterEnd.text = "-" + formatTime(chapterProgressBar.max.toFloat() - progress)
+                    updateTotalUIFromChapter(progress)
                 }
             }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isSeeking = true
+            }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isSeeking = false
                 seekBar?.let {
                     player.getCurrentPlayer().seekTo(it.progress.toFloat())
                 }
@@ -546,6 +557,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         if (!isAdded) return
         
         activity?.runOnUiThread {
+            if (isSeeking) return@runOnUiThread
+            
             // Global Progress
             progressBar.max = totalDuration.toInt()
             progressBar.progress = totalElapsedTime.toInt()
@@ -571,6 +584,40 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         activity?.runOnUiThread {
             updateUI(player.getCurrentBook(), state)
         }
+    }
+
+    private fun updateChapterUIFromTotal(totalProgress: Int) {
+        val book = player.getCurrentBook() ?: return
+        var remaining = totalProgress.toFloat()
+        for (file in book.audioFileList) {
+            if (remaining < file.durationinSecs) {
+                chapterProgressBar.max = file.durationinSecs.toInt()
+                chapterProgressBar.progress = remaining.toInt()
+                chapterStart.text = formatTime(remaining)
+                chapterEnd.text = "-" + formatTime(file.durationinSecs - remaining)
+                chapterTitle.text = file.name
+                return
+            }
+            remaining -= file.durationinSecs
+        }
+        
+        // Fallback for end of book
+        book.audioFileList.lastOrNull()?.let { lastFile ->
+            chapterProgressBar.max = lastFile.durationinSecs.toInt()
+            chapterProgressBar.progress = lastFile.durationinSecs.toInt()
+            chapterStart.text = formatTime(lastFile.durationinSecs)
+            chapterEnd.text = "-0:00"
+            chapterTitle.text = lastFile.name
+        }
+    }
+
+    private fun updateTotalUIFromChapter(chapterProgress: Int) {
+        val book = player.getCurrentBook() ?: return
+        val currentFile = player.getCurrentFile() ?: return
+        val totalElapsed = player.calculateTotalElapsed(book, currentFile, chapterProgress.toFloat())
+        progressBar.progress = totalElapsed.toInt()
+        trackStart.text = formatTime(totalElapsed)
+        trackEnd.text = "-" + formatTime(progressBar.max.toFloat() - totalElapsed)
     }
 
     private fun formatTime(seconds: Float): String {
