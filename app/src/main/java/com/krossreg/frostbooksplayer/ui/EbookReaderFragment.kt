@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.ui
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -107,33 +108,48 @@ class EbookReaderFragment : Fragment() {
 
         viewModel.loadEbook(ebookId)
 
-        viewModel.prependContent.observe(viewLifecycleOwner) { newContent ->
-            if (newContent != null) {
-                val oldText = readerTextView.text.toString()
-                
-                // Get current scroll position and height BEFORE adding content
+        viewModel.prependContent.observe(viewLifecycleOwner) { event ->
+            if (event != null) {
+                val newContent = event.content
+                val prependedIndex = event.chapterIndex
+
+                // Use SpannableStringBuilder so we keep any TTS BackgroundColorSpan
+                // currently applied to the body text (plain-string concat would
+                // strip every span on the existing text).
                 val previousHeight = readerTextView.height
-                
-                readerTextView.text = "$newContent$oldText"
-                
+                val builder = SpannableStringBuilder()
+                    .append(newContent)
+                    .append(readerTextView.text)
+                readerTextView.setText(builder, TextView.BufferType.SPANNABLE)
+
                 readerTextView.post {
                     val newHeight = readerTextView.height
                     val addedHeight = newHeight - previousHeight
                     if (addedHeight > 0) {
                         scrollView.scrollBy(0, addedHeight)
-                        
-                        // Update chapter boundaries
+
+                        // Shift every existing chapter boundary down by the
+                        // amount we just inserted, then record the new chapter
+                        // at y=0. NOTE: previously this was tagged with
+                        // currentChapterIndex.value (the chapter the user was
+                        // *viewing*); the prepended chapter's index now comes
+                        // straight from the event.
                         loadedChapters.forEach { it.startY += addedHeight }
-                        val prevIndex = viewModel.currentChapterIndex.value ?: 0
-                        loadedChapters.add(0, ChapterBoundary(prevIndex, 0))
+                        loadedChapters.add(0, ChapterBoundary(prependedIndex, 0))
                     }
+                    isLoadingPrevious = false
                 }
 
                 if (isTtsPlaying) {
                     // Prepending while playing TTS is rare but we should handle it
-                    // By updating the offset so it doesn't jump back to start
+                    // by shifting the highlight cursor so it doesn't jump back to
+                    // the beginning of the text.
                     lastHighlightCharOffset += newContent.length
                 }
+
+                // Drop the value so a config-change replay doesn't insert this
+                // same chapter a second time.
+                viewModel.consumePrependContent()
             }
         }
 
@@ -240,7 +256,7 @@ class EbookReaderFragment : Fragment() {
             if (maxScroll > 0) {
                 // Determine current visible chapter
                 val currentChapter = loadedChapters.findLast { it.startY <= scrollY + 100 } ?: loadedChapters.firstOrNull()
-                
+
                 if (currentChapter != null) {
                     val nextChapter = loadedChapters.find { it.startY > currentChapter.startY }
                     val chapterHeight = if (nextChapter != null) {
@@ -248,19 +264,19 @@ class EbookReaderFragment : Fragment() {
                     } else {
                         child.height - currentChapter.startY
                     }
-                    
+
                     val chapterProgress = if (chapterHeight > 0) {
                         (scrollY - currentChapter.startY).toFloat() / (chapterHeight - v.height).coerceAtLeast(1)
                     } else 0f
-                    
+
                     // Update ProgressBar for the current chapter
                     progressBar.progress = (chapterProgress.coerceIn(0f, 1f) * 100).toInt()
-                    
+
                     // Book-wide progress calculation
                     val chapters = viewModel.chapters.value
                     val totalChapters = chapters?.size ?: 1
                     val bookProgress = (currentChapter.index + chapterProgress.coerceIn(0f, 1f)) / totalChapters
-                    
+
                     viewModel.updateProgress(bookProgress, scrollY - currentChapter.startY, currentChapter.index)
                 }
 
@@ -271,7 +287,7 @@ class EbookReaderFragment : Fragment() {
                     isLoadingPrevious = true
                     viewModel.prevChapter(true)
                 }
-                
+
                 if (scrollY > 100 && scrollY < maxScroll - 100) {
                     isLoadingNext = false
                     isLoadingPrevious = false
@@ -281,15 +297,23 @@ class EbookReaderFragment : Fragment() {
     }
 
     private fun setupInfiniteScroll() {
-        viewModel.appendContent.observe(viewLifecycleOwner) { newContent ->
-            if (newContent != null) {
+        viewModel.appendContent.observe(viewLifecycleOwner) { event ->
+            if (event != null) {
+                val newContent = event.content
+                val nextIndex = event.chapterIndex
                 val currentHeight = readerTextView.height
-                val nextIndex = viewModel.currentChapterIndex.value ?: 0
-                
-                val oldText = readerTextView.text.toString()
                 val oldSentencesCount = viewModel.paragraphs.value?.size ?: 0
-                readerTextView.text = "$oldText\n\n$newContent"
-                
+
+                // Use SpannableStringBuilder so the current TTS highlight span
+                // (BackgroundColorSpan) on the existing text isn't lost. Plain
+                // String concat collapses to a non-spannable CharSequence and
+                // wipes every span. The ViewModel's formatted content already
+                // begins with "\n\n", so we don't add another separator here.
+                val builder = SpannableStringBuilder()
+                    .append(readerTextView.text)
+                    .append(newContent)
+                readerTextView.setText(builder, TextView.BufferType.SPANNABLE)
+
                 loadedChapters.add(ChapterBoundary(nextIndex, currentHeight))
 
                 if (isTtsPlaying) {
@@ -301,6 +325,12 @@ class EbookReaderFragment : Fragment() {
                     val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
                     ttsManager?.enqueue(newContent, temp, lsdSteps, oldSentencesCount)
                 }
+
+                isLoadingNext = false
+
+                // Drop the value so a config-change replay doesn't insert this
+                // same chapter a second time.
+                viewModel.consumeAppendContent()
             }
         }
     }
@@ -342,16 +372,16 @@ class EbookReaderFragment : Fragment() {
             @Suppress("DEPRECATION")
             if (immersive) {
                 window.decorView.systemUiVisibility = (
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                )
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                        )
             } else {
                 window.decorView.systemUiVisibility = (
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                )
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        )
             }
         }
     }
@@ -621,7 +651,7 @@ class EbookReaderFragment : Fragment() {
             R.id.btn_reader_settings
         )
         imageButtons.forEach { id ->
-            view?.findViewById<ImageButton>(id)?.imageTintList = 
+            view?.findViewById<ImageButton>(id)?.imageTintList =
                 android.content.res.ColorStateList.valueOf(iconTint)
         }
     }

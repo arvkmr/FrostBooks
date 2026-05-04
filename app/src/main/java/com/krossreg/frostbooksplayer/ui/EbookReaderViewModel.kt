@@ -13,6 +13,15 @@ import kotlinx.coroutines.launch
 
 class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
+    /**
+     * Wrapper used by [appendContent] / [prependContent] so observers always know
+     * exactly which chapter index a piece of content belongs to. This avoids races
+     * with [currentChapterIndex] which is updated asynchronously via postValue from
+     * the scroll listener and would otherwise be stale at the moment a new chapter
+     * needs to be loaded.
+     */
+    data class ChapterContent(val content: String, val chapterIndex: Int)
+
     private val _ebook = MutableLiveData<EbookEntity?>()
     val ebook: LiveData<EbookEntity?> = _ebook
 
@@ -28,14 +37,28 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _paragraphs = MutableLiveData<List<String>>()
     val paragraphs: LiveData<List<String>> = _paragraphs
 
-    private val _appendContent = MutableLiveData<String?>()
-    val appendContent: LiveData<String?> = _appendContent
+    private val _appendContent = MutableLiveData<ChapterContent?>()
+    val appendContent: LiveData<ChapterContent?> = _appendContent
+
+    private val _prependContent = MutableLiveData<ChapterContent?>()
+    val prependContent: LiveData<ChapterContent?> = _prependContent
 
     private val _currentParagraphIndex = MutableLiveData<Int>(0)
     val currentParagraphIndex: LiveData<Int> = _currentParagraphIndex
 
-    private val _prependContent = MutableLiveData<String?>()
-    val prependContent: LiveData<String?> = _prependContent
+    /**
+     * Highest chapter index currently appended into the visible text view. Used
+     * by infinite scroll so successive append calls advance the target chapter
+     * even before the scroll-listener has had a chance to push a new
+     * currentChapterIndex through postValue. Updated synchronously.
+     */
+    private var highestLoadedChapter: Int = 0
+
+    /** Mirror of [highestLoadedChapter] for upward infinite scroll. */
+    private var lowestLoadedChapter: Int = 0
+
+    private var bookUri: Uri? = null
+    private var applicationContext: android.content.Context? = null
 
     fun loadEbook(id: Int) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -43,6 +66,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             _ebook.postValue(book)
         }
     }
+
     fun setContent(text: String) {
         val chapterList = _chapters.value
         val index = _currentChapterIndex.value ?: 0
@@ -62,60 +86,85 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     }
 
     fun nextChapter(append: Boolean = false) {
-        val current = _currentChapterIndex.value ?: 0
-        val next = current + 1
         val chapterList = _chapters.value ?: return
-        if (next in chapterList.indices) {
-            viewModelScope.launch {
-                val title = chapterList[next].title
-                val newContent = getChapterContent(next)
-                val formattedContent = "\n\n$title\n\n$newContent"
+        // BUG FIX: When appending, advance from the last appended chapter (not the
+        // currently *visible* one). The scroll-listener updates currentChapterIndex
+        // via postValue, so by the time this method runs inside a single
+        // onScrollChange callback, currentChapterIndex.value is still stale and the
+        // same "next" chapter would be requested every time, causing duplicate
+        // appends and breaking TTS.
+        val baseIndex = if (append) highestLoadedChapter else (_currentChapterIndex.value ?: 0)
+        val next = baseIndex + 1
+        if (next !in chapterList.indices) return
 
-                if (append) {
-                    _appendContent.value = formattedContent
+        viewModelScope.launch {
+            val title = chapterList[next].title
+            val newContent = getChapterContent(next)
+            val formattedContent = "\n\n$title\n\n$newContent"
 
-                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
-                    launch(Dispatchers.Default) {
-                        val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                        val newPs = splitToSentences(formattedContent)
-                        currentPs.addAll(newPs)
-                        _paragraphs.postValue(currentPs)
-                    }
-                } else {
-                    loadChapter(next)
+            if (append) {
+                // Synchronously advance the marker BEFORE emitting so that any
+                // scroll callbacks queued behind us see a consistent state.
+                highestLoadedChapter = next
+                _appendContent.value = ChapterContent(formattedContent, next)
+
+                // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                launch(Dispatchers.Default) {
+                    val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
+                    val newPs = splitToSentences(formattedContent)
+                    currentPs.addAll(newPs)
+                    _paragraphs.postValue(currentPs)
                 }
+            } else {
+                loadChapter(next)
             }
         }
     }
 
     fun prevChapter(prepend: Boolean = false) {
-        val current = _currentChapterIndex.value ?: 0
-        val prev = current - 1
         val chapterList = _chapters.value ?: return
-        if (prev in chapterList.indices) {
-            viewModelScope.launch {
-                val title = chapterList[prev].title
-                val newContent = getChapterContent(prev)
-                val formattedContent = "$title\n\n$newContent\n\n"
+        // BUG FIX (mirror of nextChapter): use lowestLoadedChapter when prepending.
+        val baseIndex = if (prepend) lowestLoadedChapter else (_currentChapterIndex.value ?: 0)
+        val prev = baseIndex - 1
+        if (prev !in chapterList.indices) return
 
-                if (prepend) {
-                    _prependContent.value = formattedContent
+        viewModelScope.launch {
+            val title = chapterList[prev].title
+            val newContent = getChapterContent(prev)
+            val formattedContent = "$title\n\n$newContent\n\n"
 
-                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
-                    launch(Dispatchers.Default) {
-                        val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                        val newPs = splitToSentences(formattedContent)
-                        currentPs.addAll(0, newPs)
-                        _paragraphs.postValue(currentPs)
-                    }
-                } else {
-                    loadChapter(prev)
+            if (prepend) {
+                lowestLoadedChapter = prev
+                _prependContent.value = ChapterContent(formattedContent, prev)
+
+                // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                launch(Dispatchers.Default) {
+                    val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
+                    val newPs = splitToSentences(formattedContent)
+                    currentPs.addAll(0, newPs)
+                    _paragraphs.postValue(currentPs)
                 }
+            } else {
+                loadChapter(prev)
             }
         }
     }
 
-    // NEW METHOD: Saves position accurately during TTS
+    /**
+     * Called by the fragment after it has finished applying an append/prepend
+     * event so the LiveData doesn't replay the same content on configuration
+     * changes (rotation, theme switch, etc.) — which would otherwise duplicate
+     * the chapter into the text view.
+     */
+    fun consumeAppendContent() {
+        if (_appendContent.value != null) _appendContent.value = null
+    }
+
+    fun consumePrependContent() {
+        if (_prependContent.value != null) _prependContent.value = null
+    }
+
+    // Saves position accurately during TTS
     fun saveCurrentPosition(charOffset: Int) {
         val currentBook = _ebook.value ?: return
         val currentChapter = _currentChapterIndex.value ?: return
@@ -129,8 +178,6 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             _ebook.postValue(updatedBook)
         }
     }
-    private var bookUri: Uri? = null
-    private var applicationContext: android.content.Context? = null
 
     fun setChapters(
         chapters: List<Chapter>,
@@ -144,7 +191,8 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         applicationContext = context
 
         if (chapters.isNotEmpty()) {
-            loadChapter(startIndex, startPosition)
+            val safeIndex = startIndex.coerceIn(0, chapters.size - 1)
+            loadChapter(safeIndex, startPosition)
         }
     }
 
@@ -152,6 +200,10 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val chapterList = _chapters.value ?: return
         if (index in chapterList.indices) {
             _currentChapterIndex.value = index
+            // Re-anchor the loaded range to this chapter; the previously
+            // appended/prepended content is fully replaced by setContent().
+            highestLoadedChapter = index
+            lowestLoadedChapter = index
             viewModelScope.launch {
                 val content = getChapterContent(index)
                 setContent(content)
@@ -195,7 +247,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         // Split by paragraph first, then by sentence within paragraphs
         val blocks = text.split(Regex("\\n\\s*\\n|\\n")).filter { it.isNotBlank() }
         val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*")
-        
+
         val allSentences = mutableListOf<String>()
         for (block in blocks) {
             val sentences = block.split(sentenceRegex).filter { it.isNotBlank() }
@@ -206,7 +258,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
     fun updateProgress(bookPercent: Float, charOffset: Int, chapterIndex: Int) {
         val currentBook = _ebook.value ?: return
-        
+
         // Update current chapter index if it changed during scroll
         if (_currentChapterIndex.value != chapterIndex) {
             _currentChapterIndex.postValue(chapterIndex)
@@ -221,7 +273,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             _ebook.postValue(ebookDao.getEbookById(currentBook.id))
         }
     }
-    
+
     fun setCurrentParagraph(index: Int) {
         _currentParagraphIndex.value = index
     }

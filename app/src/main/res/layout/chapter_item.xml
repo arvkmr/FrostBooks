@@ -70,12 +70,14 @@
     <ProgressBar
         android:id="@+id/chapProgress"
         style="@android:style/Widget.ProgressBar.Horizontal"
+        android:layout_marginEnd="24dp"
+        android:layout_marginStart="24dp"
         android:layout_width="match_parent"
         android:layout_height="4dp"
         android:layout_marginTop="16dp"
-        android:progress="65"
+
         android:progressBackgroundTint="#D1D9E6"
-        android:progressTint="@color/colorPrimary100"
+        android:progressTint="#0030DC"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/playBtn" />
 
