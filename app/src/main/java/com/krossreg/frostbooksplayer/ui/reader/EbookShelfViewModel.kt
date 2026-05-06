@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
 import androidx.lifecycle.*
 import com.krossreg.frostbooksplayer.core.db.EbookDao

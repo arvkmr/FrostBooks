@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
 import android.view.LayoutInflater
 import android.view.View
@@ -7,15 +7,16 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 
 class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHolder>() {
     
     private var chapters: List<AudioFile> = emptyList()
-    private var books: List<com.krossreg.frostbooksplayer.core.AudioBook> = emptyList()
+    private var books: List<AudioBook> = emptyList()
     private var isShowingBooks: Boolean = false
     private var onItemClick: ((AudioFile) -> Unit)? = null
-    private var onBookClick: ((com.krossreg.frostbooksplayer.core.AudioBook) -> Unit)? = null
+    private var onBookClick: ((AudioBook) -> Unit)? = null
 
     fun setChapters(newChapters: List<AudioFile>) {
         this.chapters = newChapters
@@ -23,7 +24,7 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
         notifyDataSetChanged()
     }
 
-    fun setBooks(newBooks: List<com.krossreg.frostbooksplayer.core.AudioBook>) {
+    fun setBooks(newBooks: List<AudioBook>) {
         this.books = newBooks
         this.isShowingBooks = true
         notifyDataSetChanged()
@@ -33,19 +34,19 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
         onItemClick = listener
     }
 
-    fun setOnBookClick(listener: (com.krossreg.frostbooksplayer.core.AudioBook) -> Unit) {
+    fun setOnBookClick(listener: (AudioBook) -> Unit) {
         onBookClick = listener
     }
 
     override fun onCreateViewHolder(
         parent: ViewGroup,
         viewType: Int
-    ): ChapterRecyclerAdapter.ViewHolder {
+    ): ViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.chapter_item,parent,false)
-        return ChapterRecyclerAdapter.ViewHolder(view)
+        return ViewHolder(view)
     }
 
-    override fun onBindViewHolder(holder: ChapterRecyclerAdapter.ViewHolder, position: Int) {
+    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         if (isShowingBooks) {
             val book = books[position]
             holder.chapterNo.text = book.name

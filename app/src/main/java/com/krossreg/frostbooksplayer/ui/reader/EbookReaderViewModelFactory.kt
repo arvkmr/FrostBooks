@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider

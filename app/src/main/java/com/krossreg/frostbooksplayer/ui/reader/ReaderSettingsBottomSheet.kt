@@ -1,6 +1,7 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -8,11 +9,11 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
-import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.R
 import java.io.File
 
@@ -88,7 +89,7 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
             tempVal.text = "%.1f".format(value)
             ttsPrefs.edit().putFloat("tts_temperature", value).apply()
             val lsdSteps = ttsPrefs.getInt("tts_lsd_steps", 1)
-            PocketTtsManager.getInstance(requireContext()).updateParameters(value, lsdSteps)
+            PocketTtsManager.Companion.getInstance(requireContext()).updateParameters(value, lsdSteps)
         }
 
         // TTS Quality (LSD Steps)
@@ -102,7 +103,7 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
             qualityVal.text = intVal.toString()
             ttsPrefs.edit().putInt("tts_lsd_steps", intVal).apply()
             val currentTemp = ttsPrefs.getFloat("tts_temperature", 0.7f)
-            PocketTtsManager.getInstance(requireContext()).updateParameters(currentTemp, intVal)
+            PocketTtsManager.Companion.getInstance(requireContext()).updateParameters(currentTemp, intVal)
         }
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {
@@ -110,7 +111,7 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
         }
     }
 
-    private fun showVoicePickerDialog(ttsPrefs: android.content.SharedPreferences, currentVoiceText: TextView) {
+    private fun showVoicePickerDialog(ttsPrefs: SharedPreferences, currentVoiceText: TextView) {
         val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
         val voices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
             ?.map { it.name }?.toTypedArray() ?: arrayOf()
@@ -131,9 +132,9 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
                 ttsPrefs.edit().putString("tts_voice", selected).apply()
                 currentVoiceText.text = selected
                 val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-                val language = PocketTtsLanguage.fromCode(languageCode)
+                val language = PocketTtsLanguage.Companion.fromCode(languageCode)
                 val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
-                PocketTtsManager.getInstance(requireContext()).restart(language, selected, quality)
+                PocketTtsManager.Companion.getInstance(requireContext()).restart(language, selected, quality)
             }
             .show()
     }

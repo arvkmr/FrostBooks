@@ -19,7 +19,7 @@
 
     <fragment
         android:id="@+id/navigation_ebooks"
-        android:name="com.krossreg.frostbooksplayer.ui.EbookShelfFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.reader.EbookShelfFragment"
         android:label="@string/title_ebooks"
         tools:layout="@layout/book_shelf_fragment" >
         <action
@@ -29,7 +29,7 @@
 
     <fragment
         android:id="@+id/navigation_ebook_reader"
-        android:name="com.krossreg.frostbooksplayer.ui.EbookReaderFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.reader.EbookReaderFragment"
         android:label="Reader"
         tools:layout="@layout/ebook_reader_fragment">
         <argument

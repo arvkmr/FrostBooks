@@ -48,18 +48,36 @@
     <string name="skip"> Skip</string>
     <string name="next"> Next</string>
 
-    <!-- Walthrough 1 -->
-    <string name="walk1_title"> All your audiobooks in one place</string>
-    <string name="walk1_text"> Now you can access all your audiobooks in one place.</string>
+    <string name="walk1_title">Permissions &amp; setup</string>
+    <string name="walk1_text">To get started, we need permission to access your audiobooks and send you notifications.</string>
+    <string name="grant_permissions">Grant Permissions</string>
+    <string name="permissions_granted">Permissions Granted!</string>
 
     <!-- Walthrough 2 -->
-    <string name="walk2_title"> Easy import and download</string>
-    <string name="walk2_text"> Easy import with just one click.</string>
+    <string name="walk2_title">Select your library</string>
+    <string name="walk2_text">Choose the folder where your audiobooks and ebooks are stored.</string>
+    <string name="select_library_folder">Select Audiobooks Folder</string>
+    <string name="select_ebooks_folder">Select Ebooks Folder</string>
+    <string name="audiobooks_selected">Audiobooks Folder Selected</string>
+    <string name="ebooks_selected">Ebooks Folder Selected</string>
 
     <!-- Walthrough 3 -->
-    <string name="walk3_title">Your bookshelf is empty </string>
-    <string name="walk3_text"> How about we start by adding a new book?</string>
-    <string name="walk3_btntext"> Add your first Book</string>
+    <string name="walk3_title">Read Aloud (TTS)</string>
+    <string name="walk3_text">FrostBooks can read your ebooks aloud using high-quality AI voices. Select languages and download the models to get started.</string>
+    <string name="select_languages">Select Languages:</string>
+    <string name="download_tts_models">Download Selected</string>
+    <string name="download_languages_count">Download %d Language(s)</string>
+    <string name="tts_models_ready">TTS Models Ready!</string>
+    <string name="default_language">Default Language: </string>
+    <string name="walk3_btntext"> Finish Setup</string>
+    <string name="tts_downloaded">Downloaded</string>
+    <string name="tts_not_downloaded">Not downloaded</string>
+    <string name="tts_starting_download">Starting download…</string>
+    <string name="tts_downloading_lang">Downloading %s...</string>
+    <string name="tts_download_progress_file">Downloading %s - %s (%d%%)</string>
+    <string name="tts_download_error">Error downloading %s: %s</string>
+    <string name="tts_all_downloaded">All languages downloaded successfully!</string>
+    <string name="tts_select_at_least_one">Please select at least one language.</string>
     <string name="recently_added">Recently Added</string>
     <string name="my_favourites">My Favourites</string>
     <string name="finished">Finished</string>

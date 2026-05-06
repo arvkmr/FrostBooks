@@ -1,9 +1,15 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,14 +17,17 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.snackbar.Snackbar
 import androidx.core.graphics.toColorInt
 import androidx.core.text.PrecomputedTextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.NestedScrollView
 import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
@@ -30,7 +39,9 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -53,8 +64,8 @@ class EbookReaderFragment : Fragment() {
     private lateinit var bottomBar: View
     private lateinit var playTtsButton: ImageButton
     private lateinit var readerContainer: View
-    private lateinit var scrollView: androidx.core.widget.NestedScrollView
-    private lateinit var progressBar: android.widget.ProgressBar
+    private lateinit var scrollView: NestedScrollView
+    private lateinit var progressBar: ProgressBar
 
     private var highlightColor: Int = "#ADD8E6".toColorInt()
 
@@ -255,7 +266,7 @@ class EbookReaderFragment : Fragment() {
             }.show(childFragmentManager, "ReaderSettings")
         }
 
-        scrollView.setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
+        scrollView.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
             val child = v.getChildAt(0)
             val maxScroll = child.height - v.height
 
@@ -359,10 +370,10 @@ class EbookReaderFragment : Fragment() {
         val window = requireActivity().window
 
         // Ensure content can draw behind system bars
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         // Make navigation bar translucent for this fragment
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
@@ -447,7 +458,7 @@ class EbookReaderFragment : Fragment() {
 
         val sharedPrefs = context.getSharedPreferences(
             getString(R.string.preferences_open_books),
-            android.content.Context.MODE_PRIVATE
+            Context.MODE_PRIVATE
         )
 
         if (ttsManager == null) {
@@ -470,7 +481,7 @@ class EbookReaderFragment : Fragment() {
         snackbar.show()
 
         val modelLoadingJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(4000)
+            delay(4000)
             snackbar.setText("Initializing AI Narration")
         }
 
@@ -617,14 +628,14 @@ class EbookReaderFragment : Fragment() {
         // Save position continuously as TTS reads
         viewModel.saveCurrentPosition(startIndex)
 
-        val spannable = android.text.SpannableString(readerTextView.text)
-        for (span in spannable.getSpans(0, spannable.length, android.text.style.BackgroundColorSpan::class.java)) {
+        val spannable = SpannableString(readerTextView.text)
+        for (span in spannable.getSpans(0, spannable.length, BackgroundColorSpan::class.java)) {
             spannable.removeSpan(span)
         }
         val end = (startIndex + matchLength).coerceAtMost(spannable.length)
         spannable.setSpan(
-            android.text.style.BackgroundColorSpan(highlightColor),
-            startIndex, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            BackgroundColorSpan(highlightColor),
+            startIndex, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
         readerTextView.setText(spannable, TextView.BufferType.SPANNABLE)
 
@@ -703,7 +714,7 @@ class EbookReaderFragment : Fragment() {
             if (resumeIndex != -1 && resumeIndex < paragraphs.size) {
                 val sharedPrefs = requireContext().getSharedPreferences(
                     getString(R.string.preferences_open_books),
-                    android.content.Context.MODE_PRIVATE
+                    Context.MODE_PRIVATE
                 )
                 val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
                 val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
@@ -719,7 +730,7 @@ class EbookReaderFragment : Fragment() {
         // flight or there really isn't any new content (e.g. last chapter).
         if (attemptsRemaining > 0) {
             lifecycleScope.launch(Dispatchers.Main) {
-                kotlinx.coroutines.delay(150)
+                delay(150)
                 if (!tryResumeNarrationAfterAppend(attemptsRemaining - 1)) {
                     // Out of retries with nothing new — fall through to the
                     // same teardown the listener would have done.
@@ -746,7 +757,7 @@ class EbookReaderFragment : Fragment() {
 
     private fun applyReaderSettings() {
         val sharedPrefs = requireContext().getSharedPreferences(
-            "reader_prefs", android.content.Context.MODE_PRIVATE
+            "reader_prefs", Context.MODE_PRIVATE
         )
         val fontSize = sharedPrefs.getFloat("font_size", 18f)
         val lineSpacing = sharedPrefs.getFloat("line_spacing", 1.2f)
@@ -814,7 +825,7 @@ class EbookReaderFragment : Fragment() {
         )
         imageButtons.forEach { id ->
             view?.findViewById<ImageButton>(id)?.imageTintList =
-                android.content.res.ColorStateList.valueOf(iconTint)
+                ColorStateList.valueOf(iconTint)
         }
     }
 
@@ -831,7 +842,7 @@ class EbookReaderFragment : Fragment() {
 
         // Restore DecorFitsSystemWindows to true for other fragments
         activity?.window?.let { window ->
-            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
+            WindowCompat.setDecorFitsSystemWindows(window, true)
         }
     }
 }

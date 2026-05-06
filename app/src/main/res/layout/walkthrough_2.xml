@@ -52,10 +52,40 @@
         app:layout_constraintEnd_toEndOf="parent"
         android:textSize="18sp"
         android:text="@string/walk2_text"
-        android:maxWidth="250sp"
+        android:maxWidth="300dp"
         android:layout_marginTop="15dp"
         android:textAppearance="@style/TextStyleH3"
         android:gravity="center_horizontal"
+        />
+
+    <Button
+        android:id="@+id/select_audiobooks_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/walk1text"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginTop="30dp"
+        android:text="@string/select_library_folder"
+        android:background="@drawable/roundedbutton"
+        android:textColor="@color/colorBG_light"
+        android:paddingStart="32dp"
+        android:paddingEnd="32dp"
+        />
+
+    <Button
+        android:id="@+id/select_ebooks_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintTop_toBottomOf="@+id/select_audiobooks_btn"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginTop="16dp"
+        android:text="@string/select_ebooks_folder"
+        android:background="@drawable/roundedbutton"
+        android:textColor="@color/colorBG_light"
+        android:paddingStart="32dp"
+        android:paddingEnd="32dp"
         />
 
     <TextView

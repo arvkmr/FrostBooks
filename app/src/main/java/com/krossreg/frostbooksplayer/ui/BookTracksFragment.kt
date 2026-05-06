@@ -24,6 +24,7 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
+import com.krossreg.frostbooksplayer.ui.reader.ChapterRecyclerAdapter
 import java.io.File
 
 class BookTracksFragment : Fragment(), PlayListener, StateListener {

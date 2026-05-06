@@ -1,6 +1,6 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
-import android.graphics.Bitmap
+import android.app.Activity
 import android.graphics.BitmapFactory
 import android.view.LayoutInflater
 import android.view.View
@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import java.io.File
@@ -67,7 +66,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                     if (file.exists()) {
                         val bitmap = BitmapFactory.decodeFile(ebook.coverPath)
                         if (bitmap != null) {
-                            (itemView.context as? android.app.Activity)?.runOnUiThread {
+                            (itemView.context as? Activity)?.runOnUiThread {
                                 if (itemView.tag == ebook) {
                                     img.setImageBitmap(bitmap)
                                 }

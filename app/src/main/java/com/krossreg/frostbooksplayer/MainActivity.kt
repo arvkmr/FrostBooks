@@ -22,10 +22,7 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import kotlinx.coroutines.launch
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.ViewModel
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
-import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
-import com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity
 
 
 import com.krossreg.frostbooksplayer.core.PlayListener
@@ -41,11 +38,9 @@ import android.widget.ImageView
 import android.widget.TextView
 import java.io.File
 import androidx.core.content.edit
-import androidx.lifecycle.lifecycleScope
-import com.example.pocket_tts_engine.PocketTtsBenchmark
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
-import kotlinx.coroutines.MainScope
+import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 
 
 class MainActivity : AppCompatActivity() {

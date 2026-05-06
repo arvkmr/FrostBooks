@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -8,9 +8,9 @@ import android.widget.ImageButton
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
-import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.navigation.fragment.findNavController
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
@@ -43,7 +43,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener 
         btnToggleLayout?.visibility = View.GONE
 
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
-        recyclerView?.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context)
+        recyclerView?.layoutManager = LinearLayoutManager(context)
         
         adapter = EbookRecyclerAdapter()
         adapter.setOnItemClickListener(this)

@@ -1,11 +1,13 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.reader
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.Chapter
+import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +60,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private var lowestLoadedChapter: Int = 0
 
     private var bookUri: Uri? = null
-    private var applicationContext: android.content.Context? = null
+    private var applicationContext: Context? = null
 
     fun loadEbook(id: Int) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -197,7 +199,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         startIndex: Int = 0,
         startPosition: Int = 0,
         uri: Uri? = null,
-        context: android.content.Context? = null
+        context: Context? = null
     ) {
         _chapters.value = chapters
         bookUri = uri
@@ -235,7 +237,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val uri = bookUri
         val context = applicationContext
         if (uri != null && context != null) {
-            val text = com.krossreg.frostbooksplayer.core.EpubParser.getChapterText(context, uri, index)
+            val text = EpubParser.getChapterText(context, uri, index)
             // Update the list so we don't fetch it again
             val updatedChapters = chapterList.toMutableList()
             updatedChapters[index] = updatedChapters[index].copy(content = text)
