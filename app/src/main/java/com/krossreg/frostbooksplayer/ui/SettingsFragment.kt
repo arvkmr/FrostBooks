@@ -360,7 +360,7 @@ class SettingsFragment : Fragment() {
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
         btnSync.setOnClickListener {
-            val path = sharedPrefs.getString(getString(R.string.books_directory), "")
+            val path = sharedPrefs.getString(getString(R.string.pref_key_books_directory), "")
             if (!path.isNullOrEmpty()) {
                 val database = AudioDatabase.getDatabase(requireContext())
                 val repository = AudioRepository(

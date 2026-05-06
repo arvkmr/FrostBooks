@@ -223,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-        val baseUri = sharedPref.getString(getString(R.string.books_directory), "")
+        val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
         val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
         
         // First check if database already has books - if so, library is already loaded
@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.takePersistableUriPermission(uri, takeFlags)
 
                 val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                sharedPref.edit { putString(getString(R.string.books_directory), uri.toString()) }
+                sharedPref.edit { putString(getString(R.string.pref_key_books_directory), uri.toString()) }
                 
                 android.util.Log.d("MainActivity", "Library selected and persisted: $uri")
                 LibraryBuilderSAF(uri, applicationContext, repository)

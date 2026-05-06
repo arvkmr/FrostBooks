@@ -97,15 +97,22 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val next = baseIndex + 1
         if (next !in chapterList.indices) return
 
+        // BUG FIX (race): reserve the slot SYNCHRONOUSLY at the call site, before
+        // launching the coroutine. viewModelScope.launch dispatches via Main.immediate,
+        // but getChapterContent may suspend (Uri/EpubParser I/O), at which point a
+        // second nextChapter(true) from a queued scroll callback would observe the
+        // pre-launch highestLoadedChapter and request the same chapter again. Moving
+        // the assignment ahead of launch closes that window.
+        if (append) {
+            highestLoadedChapter = next
+        }
+
         viewModelScope.launch {
             val title = chapterList[next].title
             val newContent = getChapterContent(next)
             val formattedContent = "\n\n$title\n\n$newContent"
 
             if (append) {
-                // Synchronously advance the marker BEFORE emitting so that any
-                // scroll callbacks queued behind us see a consistent state.
-                highestLoadedChapter = next
                 _appendContent.value = ChapterContent(formattedContent, next)
 
                 // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
@@ -128,13 +135,19 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val prev = baseIndex - 1
         if (prev !in chapterList.indices) return
 
+        // BUG FIX (race, mirror of nextChapter): reserve synchronously before launch
+        // so a queued prev call cannot observe the stale lowestLoadedChapter while
+        // getChapterContent is suspended.
+        if (prepend) {
+            lowestLoadedChapter = prev
+        }
+
         viewModelScope.launch {
             val title = chapterList[prev].title
             val newContent = getChapterContent(prev)
             val formattedContent = "$title\n\n$newContent\n\n"
 
             if (prepend) {
-                lowestLoadedChapter = prev
                 _prependContent.value = ChapterContent(formattedContent, prev)
 
                 // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
@@ -248,10 +261,37 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val blocks = text.split(Regex("\\n\\s*\\n|\\n")).filter { it.isNotBlank() }
         val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*")
 
+        // Minimum chunk length for TTS. Sentences shorter than this are merged
+        // with the next sentence in the SAME paragraph block. We never fuse
+        // across block boundaries — a paragraph break is a meaningful pause and
+        // gluing across it produces awkward narration.
+        val minChunkLength = 60
+
         val allSentences = mutableListOf<String>()
         for (block in blocks) {
-            val sentences = block.split(sentenceRegex).filter { it.isNotBlank() }
-            allSentences.addAll(sentences)
+            val rawSentences = block.split(sentenceRegex).filter { it.isNotBlank() }
+
+            // Greedy merge within this block: accumulate until we cross the
+            // threshold, then emit. Trailing fragment (if any) is appended to
+            // the previous emitted chunk so we don't leave a tiny tail behind.
+            val merged = mutableListOf<String>()
+            val buffer = StringBuilder()
+            for (s in rawSentences) {
+                if (buffer.isNotEmpty()) buffer.append(' ')
+                buffer.append(s.trim())
+                if (buffer.length >= minChunkLength) {
+                    merged.add(buffer.toString())
+                    buffer.setLength(0)
+                }
+            }
+            if (buffer.isNotEmpty()) {
+                if (merged.isNotEmpty()) {
+                    merged[merged.size - 1] = merged.last() + " " + buffer.toString()
+                } else {
+                    merged.add(buffer.toString())
+                }
+            }
+            allSentences.addAll(merged)
         }
         return allSentences
     }
