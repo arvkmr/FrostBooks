@@ -32,6 +32,9 @@ class SettingsViewModel(
     private val _ttsVoice = MutableLiveData<String>()
     val ttsVoice: LiveData<String> = _ttsVoice
 
+    private val _ttsLanguage = MutableLiveData<String>()
+    val ttsLanguage: LiveData<String> = _ttsLanguage
+
 
     init {
         updateBookCount()
@@ -40,6 +43,7 @@ class SettingsViewModel(
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
         _ttsQuality.value = sharedPreferences.getString("tts_quality", "medium") ?: "medium"
         _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }
 
     fun setTtsTemperature(temp: Float) {
@@ -56,6 +60,11 @@ class SettingsViewModel(
     fun setTtsVoice(voice: String) {
         sharedPreferences.edit().putString("tts_voice", voice).apply()
         _ttsVoice.value = voice
+    }
+
+    fun setTtsLanguage(language: String) {
+        sharedPreferences.edit().putString("tts_language", language).apply()
+        _ttsLanguage.value = language
     }
 
     fun updateBookCount() {

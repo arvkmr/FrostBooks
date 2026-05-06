@@ -17,8 +17,21 @@
     <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
     <string name="bookmarkChap">Chapter VII </string>
 
+    <!-- Preference Keys -->
     <string name="preferences_open_books">kross_books</string>
-    <string name="books_directory">books_directory</string>
+    <string name="pref_key_books_directory">books_directory</string>
+    <string name="pref_key_ebooks_directory">ebooks_directory</string>
+    <string name="pref_key_remove_missing">remove_missing</string>
+    <string name="pref_key_create_collections">create_collections</string>
+    <string name="pref_key_collection_art_mode">collection_art_mode</string>
+    <string name="pref_key_skip_forward">skip_forward</string>
+    <string name="pref_key_skip_backward">skip_backward</string>
+    <string name="pref_key_default_speed">default_speed</string>
+    <string name="pref_key_app_theme">app_theme</string>
+
+    <string name="format_temp">%.1f</string>
+    <string name="format_speed">%1$.1fx</string>
+    <string name="format_seconds">%1$ds</string>
 
 
     <!-- Dialog Box Title -->
@@ -96,6 +109,9 @@
     <string name="desc_tts_temperature">Controls the randomness of the voice. Higher values are more expressive but can be unstable.</string>
     <string name="label_tts_quality">Quality</string>
     <string name="desc_tts_quality">Medium uses quantized models for speed; High uses full precision for best clarity.</string>
+    <string name="label_tts_language">Language</string>
+    <string name="btn_choose_language">Choose</string>
+    <string name="dialog_language_title">Select Language</string>
     <string name="quality_medium">Medium (Q8)</string>
     <string name="quality_high">High (Full)</string>
     <string name="label_tts_voice">Voice</string>
@@ -116,4 +132,35 @@
     <string name="error_loading_content">Error loading the content</string>
     <string name="tts_quality_fast">Faster(recommended)</string>
     <string name="tts_quality_smoother">Smoother</string>
+
+    <!-- TTS Dialogs -->
+    <string name="tts_no_voices_title">No voices found</string>
+    <string name="tts_no_voices_message">Please clone a voice first or check the voices directory.</string>
+    <string name="tts_choose_voice_title">Choose a voice</string>
+    <string name="tts_choose_language_title">Choose TTS Language</string>
+    <string name="tts_download_assets_title">Download Assets?</string>
+    <string name="tts_download_assets_message">Assets for %1$s are not downloaded. Download them now? (Approx. 200MB)</string>
+    <string name="tts_downloading_assets_title">Downloading Assets</string>
+    <string name="tts_download_progress">Downloading %1$d / %2$d</string>
+    <string name="tts_download_complete_title">Download Complete</string>
+    <string name="tts_download_complete_message">Assets for %1$s have been downloaded successfully.</string>
+    <string name="tts_download_failed_title">Download Failed</string>
+    <string name="tts_download_failed_message">Failed to download %1$s: %2$s</string>
+    <string name="tts_assets_missing_title">Assets Missing</string>
+    <string name="tts_assets_missing_message">Assets for %1$s are missing. Please download them from the language picker.</string>
+    <string name="tts_test_message">This is a test of the selected voice.</string>
+
+    <!-- Generic Actions -->
+    <string name="btn_ok">OK</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="dialog_download">Download</string>
+    <string name="dialog_reset">Reset</string>
+    <string name="dialog_retry">Retry</string>
+
+    <!-- Reset Dialog -->
+    <string name="reset_data_title">Reset all app data?</string>
+    <string name="reset_data_message">This will remove all books, collections, statistics, and settings. Your audio files will not be deleted.</string>
+
+    <string name="label_audiobooks">Audiobooks</string>
+    <string name="label_ebooks_default">Ebooks</string>
 </resources>

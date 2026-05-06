@@ -25,6 +25,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsListener
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
@@ -443,9 +444,10 @@ class EbookReaderFragment : Fragment() {
 
         if (ttsManager == null) {
             ttsManager = PocketTtsManager.getInstance(context)
+            val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
             val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
             val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
-            ttsManager?.start(voice, quality)
+            ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice, quality)
         }
 
         val paragraphs = viewModel.paragraphs.value ?: return

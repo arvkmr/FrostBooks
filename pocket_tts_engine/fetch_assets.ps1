@@ -5,6 +5,13 @@ if (!(Test-Path $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Fo
 if (!(Test-Path $voicesDir)) { New-Item -ItemType Directory -Path $voicesDir -Force }
 
 # Base URLs for the repositories
+$modelsBaseUrlEnglish = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
+$modelsBaseUrlGerman = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/german"
+$modelsBaseUrlSpanish = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/spanish"
+$modelsBaseUrlPortuguese = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/portuguese"
+$modelsBaseUrlItalian = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/italian"
+
+
 $modelsBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
 $voicesBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/voices"
 
@@ -12,15 +19,10 @@ $voicesBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/
 $modelFiles = @(
     "bos_before_voice.npy",
     "bundle.json",
-    "flow_lm_flow.onnx",
     "flow_lm_flow_int8.onnx",
-    "flow_lm_main.onnx",
     "flow_lm_main_int8.onnx",
-    "mimi_decoder.onnx",
     "mimi_decoder_int8.onnx",
-    "mimi_encoder.onnx",
     "mimi_encoder_int8.onnx",
-    "text_conditioner.onnx",
     "text_conditioner_int8.onnx",
     "tokenizer.model"
 )

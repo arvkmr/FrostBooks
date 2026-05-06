@@ -43,6 +43,7 @@ import java.io.File
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsBenchmark
+import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import kotlinx.coroutines.MainScope
 
@@ -93,10 +94,12 @@ class MainActivity : AppCompatActivity() {
 
             // Fetch saved preferences (matching SettingsViewModel defaults)
             val ttsPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+            val language = PocketTtsLanguage.fromCode(languageCode)
             val voice = ttsPrefs.getString("tts_voice", "alba.safetensors")
             val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
 
-            ttsManager.start(voice, quality)
+            ttsManager.start(language, voice, quality)
 
             // Then kick off the benchmark
 //            lifecycleScope.launch {

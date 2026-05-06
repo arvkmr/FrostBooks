@@ -26,11 +26,16 @@ import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.EbookScanner
 
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.krossreg.frostbooksplayer.PocketTtsAssetManager
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import java.io.File
 
 class SettingsFragment : Fragment() {
 
     private lateinit var viewModel: SettingsViewModel
+    private lateinit var assetManager: PocketTtsAssetManager
     
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
@@ -133,6 +138,7 @@ class SettingsFragment : Fragment() {
             }
         }
         viewModel = ViewModelProvider(this, factory)[SettingsViewModel::class.java]
+        assetManager = PocketTtsAssetManager(requireContext())
 
         setupLibrarySection(view)
         setupEbooksSection(view)
@@ -179,6 +185,12 @@ class SettingsFragment : Fragment() {
         viewModel.ttsVoice.observe(viewLifecycleOwner) { voice ->
             currentVoiceText.text = voice
         }
+
+        val currentLanguageText: TextView = view.findViewById(R.id.text_current_language)
+        viewModel.ttsLanguage.observe(viewLifecycleOwner) { code ->
+            val language = PocketTtsLanguage.fromCode(code)
+            currentLanguageText.text = language.name.lowercase().replaceFirstChar { it.uppercase() }
+        }
     }
 
     private fun setupTtsSection(view: View) {
@@ -186,6 +198,7 @@ class SettingsFragment : Fragment() {
         val toggleQuality: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_tts_quality)
         val btnChooseVoice: Button = view.findViewById(R.id.btn_choose_voice)
         val btnCloneVoice: Button = view.findViewById(R.id.btn_clone_voice)
+        val btnChooseLanguage: Button = view.findViewById(R.id.btn_choose_language)
 
         viewModel.ttsTemperature.value?.let { sliderTemp.value = it }
         sliderTemp.addOnChangeListener { _, value, _ ->
@@ -211,6 +224,10 @@ class SettingsFragment : Fragment() {
         btnCloneVoice.setOnClickListener {
             wavPicker.launch(arrayOf("audio/wav", "audio/x-wav"))
         }
+
+        btnChooseLanguage.setOnClickListener {
+            showLanguagePickerDialog()
+        }
     }
 
     private fun showVoicePickerDialog() {
@@ -220,15 +237,15 @@ class SettingsFragment : Fragment() {
 
         if (voices.isEmpty()) {
             AlertDialog.Builder(requireContext())
-                .setTitle("No voices found")
-                .setMessage("Please clone a voice first or check the voices directory.")
-                .setPositiveButton("OK", null)
+                .setTitle(R.string.tts_no_voices_title)
+                .setMessage(R.string.tts_no_voices_message)
+                .setPositiveButton(R.string.btn_ok, null)
                 .show()
             return
         }
 
         AlertDialog.Builder(requireContext())
-            .setTitle("Choose a voice")
+            .setTitle(R.string.tts_choose_voice_title)
             .setItems(voices) { _, which ->
                 val selectedVoice = voices[which]
                 viewModel.setTtsVoice(selectedVoice)
@@ -237,12 +254,99 @@ class SettingsFragment : Fragment() {
             .show()
     }
 
+    private fun showLanguagePickerDialog() {
+        val languages = PocketTtsLanguage.values()
+        val languageNames = languages.map { it.name.lowercase().replaceFirstChar { char -> char.uppercase() } }.toTypedArray()
+
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.tts_choose_language_title)
+            .setItems(languageNames) { _, which ->
+                val selectedLanguage = languages[which]
+                if (assetManager.areAssetsDownloaded(selectedLanguage)) {
+                    viewModel.setTtsLanguage(selectedLanguage.code)
+                } else {
+                    AlertDialog.Builder(requireContext())
+                        .setTitle(R.string.tts_download_assets_title)
+                        .setMessage(getString(R.string.tts_download_assets_message, languageNames[which]))
+                        .setPositiveButton(R.string.dialog_download) { _, _ ->
+                            downloadLanguageAssets(selectedLanguage)
+                        }
+                        .setNegativeButton(R.string.btn_cancel, null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun downloadLanguageAssets(language: PocketTtsLanguage) {
+        val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_download_progress, null)
+        val progressBar = dialogView.findViewById<com.google.android.material.progressindicator.LinearProgressIndicator>(R.id.download_progress)
+        val statusText = dialogView.findViewById<TextView>(R.id.download_status)
+        val fileInfoText = dialogView.findViewById<TextView>(R.id.file_info)
+
+        val progressDialog = AlertDialog.Builder(requireContext())
+            .setTitle(R.string.tts_downloading_assets_title)
+            .setView(dialogView)
+            .setCancelable(false)
+            .create()
+
+        progressDialog.show()
+
+        lifecycleScope.launch {
+            assetManager.downloadAssets(language, object : PocketTtsAssetManager.ProgressListener {
+                override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
+                    requireActivity().runOnUiThread {
+                        progressBar.progress = progress
+                        statusText.text = getString(R.string.tts_download_progress, currentFileIndex, totalFiles)
+                        fileInfoText.text = fileName
+                    }
+                }
+
+                override fun onAllCompleted() {
+                    requireActivity().runOnUiThread {
+                        progressDialog.dismiss()
+                        viewModel.setTtsLanguage(language.code)
+                        AlertDialog.Builder(requireContext())
+                            .setTitle(R.string.tts_download_complete_title)
+                            .setMessage(getString(R.string.tts_download_complete_message, language.name))
+                            .setPositiveButton(R.string.btn_ok, null)
+                            .show()
+                    }
+                }
+
+                override fun onError(fileName: String, e: Exception) {
+                    requireActivity().runOnUiThread {
+                        progressDialog.dismiss()
+                        AlertDialog.Builder(requireContext())
+                            .setTitle(R.string.tts_download_failed_title)
+                            .setMessage(getString(R.string.tts_download_failed_message, fileName, e.message ?: ""))
+                            .setPositiveButton(R.string.dialog_retry) { _, _ ->
+                                downloadLanguageAssets(language)
+                            }
+                            .setNegativeButton(R.string.btn_cancel, null)
+                            .show()
+                    }
+                }
+            })
+        }
+    }
+
     private fun testVoice(voiceName: String) {
+        val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
+        if (!assetManager.areAssetsDownloaded(language)) {
+            AlertDialog.Builder(requireContext())
+                .setTitle("Assets Missing")
+                .setMessage("Assets for ${language.name} are missing. Please download them from the language picker.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
         val ttsManager = PocketTtsManager.getInstance(requireContext())
         val quality = viewModel.ttsQuality.value ?: "medium"
         val temp = viewModel.ttsTemperature.value ?: 0.7f
-        ttsManager.restart(voiceName, quality)
-        ttsManager.speak(voiceName, temp)
+        ttsManager.restart(language, voiceName, quality, null)
+        ttsManager.speak("This is a test of the selected voice.", temp, 8)
     }
 
 

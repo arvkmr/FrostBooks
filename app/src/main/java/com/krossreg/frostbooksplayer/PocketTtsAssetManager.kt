@@ -1,7 +1,8 @@
-package com.example.pocket_tts_engine
+package com.krossreg.frostbooksplayer
 
 import android.content.Context
 import android.util.Log
+import com.example.pocket_tts_engine.PocketTtsLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -17,21 +18,16 @@ class PocketTtsAssetManager(private val context: Context) {
 
     companion object {
         private const val TAG = "PocketTtsAssetManager"
-        private const val MODELS_BASE_URL = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
-        private const val VOICES_BASE_URL = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/voices"
+        private const val BASE_URL = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx"
+        private const val VOICES_BASE_URL = "$BASE_URL/voices"
 
         private val MODEL_FILES = listOf(
             "bos_before_voice.npy",
             "bundle.json",
-            "flow_lm_flow.onnx",
             "flow_lm_flow_int8.onnx",
-            "flow_lm_main.onnx",
             "flow_lm_main_int8.onnx",
-            "mimi_decoder.onnx",
             "mimi_decoder_int8.onnx",
-            "mimi_encoder.onnx",
             "mimi_encoder_int8.onnx",
-            "text_conditioner.onnx",
             "text_conditioner_int8.onnx",
             "tokenizer.model"
         )
@@ -74,22 +70,24 @@ class PocketTtsAssetManager(private val context: Context) {
     }
 
     /**
-     * Downloads missing assets. If a file already exists, it is skipped.
+     * Downloads missing assets for a specific language. If a file already exists, it is skipped.
      */
-    suspend fun downloadAssets(listener: ProgressListener? = null) = withContext(Dispatchers.IO) {
-        val modelsDir = File(context.filesDir, "pocket_tts/models")
+    suspend fun downloadAssets(language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH, listener: ProgressListener? = null) = withContext(Dispatchers.IO) {
+        val modelsDir = File(context.filesDir, "pocket_tts/models/${language.modelPath}")
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
 
         if (!modelsDir.exists()) modelsDir.mkdirs()
         if (!voicesDir.exists()) voicesDir.mkdirs()
 
-        val allFiles = MODEL_FILES.map { it to MODELS_BASE_URL } + 
+        val languageModelUrl = "$BASE_URL/${language.modelPath}"
+
+        val allFiles = MODEL_FILES.map { it to languageModelUrl } +
                        VOICE_FILES.map { it to VOICES_BASE_URL }
-        
+
         val totalFiles = allFiles.size
 
         allFiles.forEachIndexed { index, (fileName, baseUrl) ->
-            val destDir = if (baseUrl == MODELS_BASE_URL) modelsDir else voicesDir
+            val destDir = if (baseUrl == languageModelUrl) modelsDir else voicesDir
             val destFile = File(destDir, fileName)
 
             if (destFile.exists() && destFile.length() > 0) {
@@ -120,7 +118,7 @@ class PocketTtsAssetManager(private val context: Context) {
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000
-        
+
         try {
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
@@ -128,7 +126,7 @@ class PocketTtsAssetManager(private val context: Context) {
             }
 
             val contentLength = connection.contentLength.toLong()
-            
+
             connection.inputStream.use { input ->
                 FileOutputStream(destFile).use { output ->
                     val buffer = ByteArray(8192)
@@ -148,23 +146,48 @@ class PocketTtsAssetManager(private val context: Context) {
             connection.disconnect()
         }
     }
-    
+
     /**
-     * Checks if the required model files and at least one voice file are present.
+     * Checks if the required model files and at least one voice file are present for a specific language.
      */
-    fun areAssetsDownloaded(): Boolean {
-        val modelsDir = File(context.filesDir, "pocket_tts/models")
+    fun areAssetsDownloaded(language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH): Boolean {
+        val modelsDir = File(context.filesDir, "pocket_tts/models/${language.modelPath}")
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
-        
-        val modelsExist = MODEL_FILES.all { 
+
+        val modelsExist = MODEL_FILES.all {
             val f = File(modelsDir, it)
-            f.exists() && f.length() > 0 
+            f.exists() && f.length() > 0
         }
-        val voicesExist = VOICE_FILES.any { 
+        val voicesExist = VOICE_FILES.any {
             val f = File(voicesDir, it)
-            f.exists() && f.length() > 0 
+            f.exists() && f.length() > 0
         }
-        
+
         return modelsExist && voicesExist
+    }
+
+    /**
+     * Deletes downloaded assets. If language is null, deletes all languages.
+     */
+    fun deleteAssets(language: PocketTtsLanguage? = null) {
+        if (language == null) {
+            File(context.filesDir, "pocket_tts").deleteRecursively()
+        } else {
+            File(context.filesDir, "pocket_tts/models/${language.modelPath}").deleteRecursively()
+        }
+    }
+
+    /**
+     * Returns the absolute path to the model directory for a specific language.
+     */
+    fun getModelPath(language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH): String {
+        return File(context.filesDir, "pocket_tts/models/${language.modelPath}").absolutePath
+    }
+
+    /**
+     * Returns the absolute path to the voices directory.
+     */
+    fun getVoicesPath(): String {
+        return File(context.filesDir, "pocket_tts/voices").absolutePath
     }
 }

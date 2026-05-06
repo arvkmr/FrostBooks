@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
+import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.R
 import java.io.File
@@ -129,8 +130,10 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
                 val selected = voices[which]
                 ttsPrefs.edit().putString("tts_voice", selected).apply()
                 currentVoiceText.text = selected
+                val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+                val language = PocketTtsLanguage.fromCode(languageCode)
                 val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
-                PocketTtsManager.getInstance(requireContext()).restart(selected, quality)
+                PocketTtsManager.getInstance(requireContext()).restart(language, selected, quality)
             }
             .show()
     }

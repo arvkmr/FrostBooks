@@ -141,6 +141,7 @@ class PocketTtsManager private constructor(context: Context) {
      *                           detected via [detectBestProviders].
      */
     fun start(
+        language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH,
         voiceName: String? = null,
         quality: String = "medium",
         providersOverride: Array<String>? = null
@@ -149,7 +150,7 @@ class PocketTtsManager private constructor(context: Context) {
             return
         }
 
-        val modelsDir = File(appContext.filesDir, "pocket_tts/models")
+        val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
         // If files are missing in internal storage, check assets first
@@ -158,23 +159,24 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         synthesisScope.launch {
-            if (shouldEnterHighPerformanceMode()) {
+            if (shouldEnterHighPerformanceMode(language)) {
                 Log.i(TAG, "RTF check failed (>0.9). Entering high performance mode: XNNPACK disabled, max threads.")
                 isHighPerformanceMode = true
             }
             
             withContext(Dispatchers.Main) {
-                initializeEngine(voiceName, quality, providersOverride)
+                initializeEngine(language, voiceName, quality, providersOverride)
             }
         }
     }
 
     private fun initializeEngine(
+        language: PocketTtsLanguage,
         voiceName: String?,
         quality: String,
         providersOverride: Array<String>?
     ) {
-        val modelsDir = File(appContext.filesDir, "pocket_tts/models")
+        val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
         val useInt8 = (quality == "medium")
@@ -213,8 +215,8 @@ class PocketTtsManager private constructor(context: Context) {
         Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
     }
 
-    private suspend fun shouldEnterHighPerformanceMode(): Boolean = withContext(Dispatchers.Default) {
-        val modelsDir = File(appContext.filesDir, "pocket_tts/models")
+    private suspend fun shouldEnterHighPerformanceMode(language: PocketTtsLanguage): Boolean = withContext(Dispatchers.Default) {
+        val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
         // Temporary init for benchmark
         val benchmarkProviders = arrayOf("xnnpack")
         if (!initEngine(modelsDir.absolutePath, true, benchmarkProviders)) return@withContext false
@@ -249,6 +251,7 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     fun restart(
+        language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH,
         voiceName: String? = null,
         quality: String = "medium",
         providersOverride: Array<String>? = null
@@ -256,7 +259,7 @@ class PocketTtsManager private constructor(context: Context) {
         stop()
         isInitialized = false
         isEngineReady = false
-        start(voiceName, quality, providersOverride)
+        start(language, voiceName, quality, providersOverride)
     }
 
     /**

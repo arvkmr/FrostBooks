@@ -477,6 +477,37 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:text="@string/label_tts_language"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:layout_marginTop="16dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="8dp">
+                <TextView
+                    android:id="@+id/text_current_language"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="English"
+                    android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorNeutral100"
+                    android:layout_gravity="center_vertical" />
+                <Button
+                    android:id="@+id/btn_choose_language"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/btn_choose_language"
+                    android:textAllCaps="false"
+                    android:backgroundTint="@color/colorPrimary80" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:text="@string/label_tts_voice"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100"
