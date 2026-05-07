@@ -58,11 +58,56 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         Log.d(TAG, "Root Tree ID: $treeId")
         scanDirectory(uri, context, treeId, null, isRoot = true)
         
+        // Remove missing books/collections if setting is enabled
+        val sharedPrefs = context.getSharedPreferences(context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
+        if (sharedPrefs.getBoolean("remove_missing", true)) {
+            removeMissingItems(context)
+        }
+        
         // Update book counts for all collections after scanning completes
         updateAllCollectionBookCounts()
         
         // Final database dump
         logDatabaseContents()
+    }
+
+    private suspend fun removeMissingItems(context: Context) {
+        Log.d(TAG, "Checking for missing books and collections...")
+        
+        // 1. Remove missing books
+        val allBooks = repository.getAllAudioBooksSync()
+        for (bookAndFiles in allBooks) {
+            val book = bookAndFiles.book
+            val sourceUri = Uri.parse(book.source)
+            if (!documentExists(context, sourceUri)) {
+                Log.d(TAG, "  - Removing missing book: ${book.name} (Source: ${book.source})")
+                repository.deleteAudioBook(book)
+                repository.deleteAudioFile(book.audioBookId.toString())
+            }
+        }
+        
+        // 2. Remove missing collections
+        val allCollections = repository.getAllCollectionsSync()
+        for (collection in allCollections) {
+            // Root collections (parentCollectionId == null) are often the base sync folder, 
+            // we should be careful about deleting them. 
+            // But if the folder is gone, the collection should go too.
+            val collectionUri = Uri.parse(collection.path)
+            if (!documentExists(context, collectionUri)) {
+                Log.d(TAG, "  - Removing missing collection: ${collection.name} (Path: ${collection.path})")
+                repository.deleteCollection(collection)
+            }
+        }
+    }
+
+    private fun documentExists(context: Context, uri: Uri): Boolean {
+        return try {
+            val c = context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            val exists = c?.use { it.count > 0 } ?: false
+            exists
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /**

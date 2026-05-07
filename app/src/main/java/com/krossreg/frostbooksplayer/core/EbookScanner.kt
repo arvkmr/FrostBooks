@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import me.ag2s.epublib.domain.EpubBook
 import me.ag2s.epublib.epub.EpubReader
+import com.krossreg.frostbooksplayer.R
+import kotlinx.coroutines.flow.firstOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -28,9 +30,42 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
                 Log.d(TAG, "Starting ebook scan for URI: $uri")
                 val treeId = DocumentsContract.getTreeDocumentId(uri)
                 scanDirectory(uri, treeId)
+
+                // Remove missing ebooks if setting is enabled
+                val sharedPrefs = context.getSharedPreferences(context.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                if (sharedPrefs.getBoolean("remove_missing", true)) {
+                    removeMissingEbooks()
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Error scanning ebooks", e)
             }
+        }
+    }
+
+    private suspend fun removeMissingEbooks() {
+        Log.d(TAG, "Checking for missing ebooks...")
+        val allEbooks = ebookDao.getAllEbooks().firstOrNull() ?: return
+        for (ebook in allEbooks) {
+            val ebookUri = Uri.parse(ebook.path)
+            if (!documentExists(ebookUri)) {
+                Log.d(TAG, "  - Removing missing ebook: ${ebook.name} (Path: ${ebook.path})")
+                ebookDao.deleteEbook(ebook)
+                // Clean up cover image if it exists
+                if (ebook.coverPath.isNotEmpty()) {
+                    val coverFile = File(ebook.coverPath)
+                    if (coverFile.exists()) coverFile.delete()
+                }
+            }
+        }
+    }
+
+    private fun documentExists(uri: Uri): Boolean {
+        return try {
+            val c = context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            val exists = c?.use { it.count > 0 } ?: false
+            exists
+        } catch (e: Exception) {
+            false
         }
     }
 

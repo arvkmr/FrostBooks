@@ -17,9 +17,13 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import com.krossreg.frostbooksplayer.core.Chapter
+import android.graphics.BitmapFactory
 import com.google.android.material.snackbar.Snackbar
 import androidx.core.graphics.toColorInt
 import androidx.core.text.PrecomputedTextCompat
@@ -60,12 +64,14 @@ class EbookReaderFragment : Fragment() {
     private var pendingChapterAppendedDuringTts = false
 
     private lateinit var readerTextView: TextView
+    private lateinit var readerContentLayout: LinearLayout
     private lateinit var topBar: View
     private lateinit var bottomBar: View
     private lateinit var playTtsButton: ImageButton
     private lateinit var readerContainer: View
     private lateinit var scrollView: NestedScrollView
     private lateinit var progressBar: ProgressBar
+    private lateinit var chapterProgressText: TextView
 
     private var highlightColor: Int = "#ADD8E6".toColorInt()
 
@@ -98,12 +104,14 @@ class EbookReaderFragment : Fragment() {
 
     private fun setupViews(view: View) {
         readerTextView = view.findViewById(R.id.reader_text_view)
+        readerContentLayout = view.findViewById(R.id.reader_content_layout)
         topBar = view.findViewById(R.id.reader_top_bar)
         bottomBar = view.findViewById(R.id.reader_bottom_bar)
         playTtsButton = view.findViewById(R.id.btn_play_tts)
         readerContainer = view.findViewById(R.id.reader_container)
         scrollView = view.findViewById(R.id.reader_scroll_view)
         progressBar = view.findViewById(R.id.reader_progress_bar)
+        chapterProgressText = view.findViewById(R.id.reader_chapter_progress_text)
     }
 
     private fun setupWindowInsets() {
@@ -182,6 +190,7 @@ class EbookReaderFragment : Fragment() {
             val chapters = viewModel.chapters.value
             if (chapters != null && index in chapters.indices) {
                 view?.findViewById<TextView>(R.id.reader_book_title_top)?.text = chapters[index].title
+                chapterProgressText.text = "Chapter ${index + 1} of ${chapters.size}"
             }
         }
 
@@ -191,26 +200,96 @@ class EbookReaderFragment : Fragment() {
             loadedChapters.clear()
             loadedChapters.add(ChapterBoundary(viewModel.currentChapterIndex.value ?: 0, 0))
 
-            // SHOW A LOADING INDICATOR IF YOU HAVE ONE HERE
+            renderContent(content)
 
-            lifecycleScope.launch(Dispatchers.Default) {
-                // 1. Calculate all text metrics and line breaks on the BACKGROUND thread
-                val params = TextViewCompat.getTextMetricsParams(readerTextView)
-                val precomputedText = PrecomputedTextCompat.create(content, params)
+            viewModel.ebook.value?.let { ebook ->
+                scrollView.post {
+                    scrollView.scrollTo(0, ebook.lastReadPosition)
+                }
+            }
+        }
+    }
 
-                withContext(Dispatchers.Main) {
-                    // 2. Set the text on the MAIN thread (instantaneous because math is done)
-                    TextViewCompat.setPrecomputedText(readerTextView, precomputedText)
-
-                    viewModel.ebook.value?.let { ebook ->
-                        scrollView.post {
-                            // Restore scroll position using the saved pixel offset within the chapter
-                            scrollView.scrollTo(0, ebook.lastReadPosition)
+    private fun renderContent(content: String) {
+        readerContentLayout.removeAllViews()
+        
+        // Split content by our image placeholders
+        val parts = content.split(Regex("\\[IMAGE:.*?\\]"))
+        val matches = Regex("\\[IMAGE:(.*?)\\]").findAll(content).toList()
+        
+        for (i in parts.indices) {
+            val textPart = parts[i].trim()
+            if (textPart.isNotEmpty()) {
+                val textView = createReaderTextView(textPart)
+                readerContentLayout.addView(textView)
+                // If it's the first text view, update the reference for TTS
+                if (i == 0) readerTextView = textView
+            }
+            
+            if (i < matches.size) {
+                val imageHref = matches[i].groupValues[1]
+                val imageView = ImageView(requireContext()).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        setMargins(0, 32, 0, 32)
+                    }
+                    adjustViewBounds = true
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                readerContentLayout.addView(imageView)
+                
+                // Load image asynchronously
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val ebook = viewModel.ebook.value ?: return@launch
+                    val imageData = EpubParser.getImage(requireContext(), Uri.parse(ebook.path), imageHref)
+                    if (imageData != null) {
+                        val bitmap = BitmapFactory.decodeByteArray(imageData, 0, imageData.size)
+                        withContext(Dispatchers.Main) {
+                            imageView.setImageBitmap(bitmap)
                         }
                     }
                 }
             }
         }
+    }
+
+    private fun createReaderTextView(text: String): TextView {
+        val textView = TextView(requireContext()).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            this.text = text
+            // Apply current settings
+            applyIndividualTextViewSettings(this)
+        }
+        
+        // Add click listener to toggle controls
+        textView.setOnClickListener { toggleControls() }
+        
+        return textView
+    }
+
+    private fun applyIndividualTextViewSettings(textView: TextView) {
+        val sharedPrefs = requireContext().getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+        val fontSize = sharedPrefs.getFloat("font_size", 18f)
+        val lineSpacing = sharedPrefs.getFloat("line_spacing", 1.2f)
+        val theme = sharedPrefs.getString("reader_theme", "light")
+
+        textView.textSize = fontSize
+        textView.setLineSpacing(0f, lineSpacing)
+
+        when (theme) {
+            "sepia" -> textView.setTextColor("#5B4636".toColorInt())
+            "dark" -> textView.setTextColor("#E0E0E0".toColorInt())
+            else -> textView.setTextColor("#0F1E53".toColorInt())
+        }
+        
+        val params = TextViewCompat.getTextMetricsParams(textView)
+        val precomputedText = PrecomputedTextCompat.create(textView.text, params)
+        TextViewCompat.setPrecomputedText(textView, precomputedText)
     }
 
     private var isLoadingPrevious = false
@@ -815,6 +894,7 @@ class EbookReaderFragment : Fragment() {
         // Tint icons and title
         val topTitle = view?.findViewById<TextView>(R.id.reader_book_title_top)
         topTitle?.setTextColor(titleColor)
+        chapterProgressText.setTextColor(titleColor)
 
         val imageButtons = listOf(
             R.id.btn_reader_back,

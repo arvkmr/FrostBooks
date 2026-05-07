@@ -14,18 +14,25 @@
         android:layout_height="match_parent"
         android:fillViewport="true">
 
-        <TextView
-            android:id="@+id/reader_text_view"
+        <LinearLayout
+            android:id="@+id/reader_content_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:orientation="vertical"
             android:paddingHorizontal="24dp"
             android:paddingTop="60dp"
-            android:paddingBottom="100dp"
-            android:text="Loading content..."
-            android:textAppearance="@style/TextStyleH3"
-            android:textColor="@color/colorNeutral100"
-            android:textSize="18sp"
-            android:lineSpacingExtra="8dp" />
+            android:paddingBottom="100dp">
+
+            <TextView
+                android:id="@+id/reader_text_view"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Loading content..."
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:textSize="18sp"
+                android:lineSpacingExtra="8dp" />
+        </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
     <!-- Top Overlay (Hidden by default) -->
@@ -75,6 +82,18 @@
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         tools:visibility="visible">
+
+        <TextView
+            android:id="@+id/reader_chapter_progress_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Chapter 0 of 0"
+            android:textAppearance="@style/TextStyleH4"
+            android:textColor="@color/colorNeutral10"
+            app:layout_constraintBottom_toTopOf="@+id/reader_progress_bar"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
 
         <ProgressBar
             android:id="@+id/reader_progress_bar"

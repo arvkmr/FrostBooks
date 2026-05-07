@@ -28,6 +28,7 @@ import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
+import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import java.io.File
@@ -227,6 +228,11 @@ class SettingsFragment : Fragment() {
 
         btnChooseLanguage.setOnClickListener {
             showLanguagePickerDialog()
+        }
+
+        val btnCloneVoiceFromAudiobook: Button = view.findViewById(R.id.btn_clone_voice_from_audiobook)
+        btnCloneVoiceFromAudiobook.setOnClickListener {
+            startActivity(AudiobookVoiceSourceActivity.createIntent(requireContext()))
         }
     }
 

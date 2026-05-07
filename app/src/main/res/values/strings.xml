@@ -185,4 +185,18 @@
 
     <string name="label_audiobooks">Audiobooks</string>
     <string name="label_ebooks_default">Ebooks</string>
+
+    <!-- Audiobook Voice Source (Cloning from Audiobook) -->
+    <string name="clone_voice_from_audiobook_title">Clone Voice from Audiobook</string>
+    <string name="clone_voice_from_audiobook_btn">Clone Voice from Audiobook</string>
+    <string name="clone_voice_from_audiobook_desc">Select an audiobook from your library to extract a voice sample.</string>
+    <string name="select_audiobook">Select an Audiobook</string>
+    <string name="select_chapter">Select a Chapter</string>
+    <string name="pick_segment">Pick Segment</string>
+    <string name="btn_preview">Preview</string>
+    <string name="btn_stop">Stop</string>
+    <string name="btn_capture_clone">Capture &amp; Clone</string>
+    <string name="segment_position">Start: %1$s → End: %2$s</string>
+    <string name="segment_duration">Duration: %1$s</string>
+
 </resources>

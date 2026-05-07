@@ -558,6 +558,22 @@
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60" />
 
+            <Button
+                android:id="@+id/btn_clone_voice_from_audiobook"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/clone_voice_from_audiobook_btn"
+                android:textAllCaps="false"
+                android:backgroundTint="@color/colorPrimary80" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/clone_voice_from_audiobook_desc"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
             <!-- APPEARANCE SECTION -->
             <TextView
                 android:layout_width="wrap_content"

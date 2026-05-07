@@ -41,6 +41,11 @@
             android:name=".ui.walkthrough.WalkthroughActivity"
             android:label="Welcome"
             android:exported="false" />
+
+        <activity
+            android:name=".cloning.AudiobookVoiceSourceActivity"
+            android:label="Clone Voice"
+            android:exported="false" />
     </application>
 
 </manifest>
