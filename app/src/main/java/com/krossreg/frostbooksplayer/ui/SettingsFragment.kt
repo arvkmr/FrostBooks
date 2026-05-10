@@ -31,6 +31,8 @@ import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 
 class SettingsFragment : Fragment() {
@@ -93,11 +95,13 @@ class SettingsFragment : Fragment() {
         }
         
         val ttsManager = PocketTtsManager.getInstance(context)
-        ttsManager.cloneVoice(fileName)
-        
-        // Update voice list if needed, or just set it as current
-        val voiceName = if (fileName.endsWith(".wav")) fileName.substring(0, fileName.length - 4) + ".safetensors" else fileName + ".safetensors"
-        viewModel.setTtsVoice(voiceName)
+        lifecycleScope.launch {
+            ttsManager.cloneVoice(fileName)
+            
+            // Update voice list if needed, or just set it as current
+            val voiceName = if (fileName.endsWith(".wav")) fileName.substring(0, fileName.length - 4) + ".safetensors" else fileName + ".safetensors"
+            viewModel.setTtsVoice(voiceName)
+        }
     }
 
     private fun getFileName(uri: Uri): String? {
@@ -238,10 +242,10 @@ class SettingsFragment : Fragment() {
 
     private fun showVoicePickerDialog() {
         val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-        val voices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
-            ?.map { it.name }?.toTypedArray() ?: arrayOf()
+        val allVoices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
+            ?.map { it.name } ?: listOf()
 
-        if (voices.isEmpty()) {
+        if (allVoices.isEmpty()) {
             AlertDialog.Builder(requireContext())
                 .setTitle(R.string.tts_no_voices_title)
                 .setMessage(R.string.tts_no_voices_message)
@@ -250,14 +254,111 @@ class SettingsFragment : Fragment() {
             return
         }
 
-        AlertDialog.Builder(requireContext())
-            .setTitle(R.string.tts_choose_voice_title)
-            .setItems(voices) { _, which ->
-                val selectedVoice = voices[which]
-                viewModel.setTtsVoice(selectedVoice)
-                testVoice(selectedVoice)
+        // Filter voices into categories
+        val malePrefixes = listOf( "alba", "bill_boerst", "caro_davy", "charles", "george", "jean", "marius", "paul", "stuart_bell")
+        val femalePrefixes = listOf("anna", "azelma", "michael", "azelma", "cosette" ,"eponine","eve","jane","mary", "fantine","vera")
+
+        val maleVoices = mutableListOf<String>()
+        val femaleVoices = mutableListOf<String>()
+        val customVoices = mutableListOf<String>()
+
+        allVoices.forEach { name ->
+            val lower = name.lowercase()
+            when {
+                malePrefixes.any { lower.startsWith(it) } -> maleVoices.add(name)
+                femalePrefixes.any { lower.startsWith(it) } -> femaleVoices.add(name)
+                else -> customVoices.add(name)
             }
-            .show()
+        }
+
+        val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.bottom_sheet_chapters, null)
+        val recyclerView = dialogView.findViewById<RecyclerView>(R.id.chapters_recycler_view)
+        recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        
+        val dialog = AlertDialog.Builder(requireContext())
+            .setTitle(R.string.tts_choose_voice_title)
+            .setView(dialogView)
+            .create()
+
+        val adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            private val HEADER = 0
+            private val ITEM = 1
+            
+            private val items = mutableListOf<Pair<Int, String>>()
+            
+            init {
+                if (maleVoices.isNotEmpty()) {
+                    items.add(HEADER to "Male Voices")
+                    maleVoices.sorted().forEach { items.add(ITEM to it) }
+                }
+                if (femaleVoices.isNotEmpty()) {
+                    items.add(HEADER to "Female Voices")
+                    femaleVoices.sorted().forEach { items.add(ITEM to it) }
+                }
+                if (customVoices.isNotEmpty()) {
+                    items.add(HEADER to "Custom / Cloned Voices")
+                    customVoices.sorted().forEach { items.add(ITEM to it) }
+                }
+            }
+
+            override fun getItemViewType(position: Int) = items[position].first
+            override fun getItemCount() = items.size
+
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                return if (viewType == HEADER) {
+                    val view = LayoutInflater.from(parent.context).inflate(R.layout.item_chapter, parent, false)
+                    object : RecyclerView.ViewHolder(view) {}
+                } else {
+                    val view = LayoutInflater.from(parent.context).inflate(R.layout.item_voice, parent, false)
+                    object : RecyclerView.ViewHolder(view) {}
+                }
+            }
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                val (type, value) = items[position]
+                if (type == HEADER) {
+                    val tv = holder.itemView.findViewById<TextView>(R.id.chapter_title)
+                    tv.text = value
+                    tv.setTypeface(null, android.graphics.Typeface.BOLD)
+                    tv.setTextColor(requireContext().getColor(R.color.colorNeutral60))
+                } else {
+                    val tv = holder.itemView.findViewById<TextView>(R.id.voice_name)
+                    val btnDelete = holder.itemView.findViewById<View>(R.id.btn_delete_voice)
+                    
+                    val formattedName = value.removeSuffix(".safetensors")
+                        .replace("_", " ")
+                        .split(" ")
+                        .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+                    
+                    tv.text = formattedName
+                    
+                    holder.itemView.setOnClickListener {
+                        viewModel.setTtsVoice(value)
+                        testVoice(value)
+                        dialog.dismiss()
+                    }
+
+                    btnDelete.setOnClickListener {
+                        AlertDialog.Builder(requireContext())
+                            .setTitle("Delete Voice?")
+                            .setMessage("Are you sure you want to delete '$formattedName'?")
+                            .setPositiveButton("Delete") { _, _ ->
+                                File(voicesDir, value).delete()
+                                // Also delete associated .wav if it exists (for cloned voices)
+                                val wavName = value.removeSuffix(".safetensors") + ".wav"
+                                File(voicesDir, wavName).delete()
+                                showVoicePickerDialog() // Refresh
+                                dialog.dismiss()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+            }
+        }
+
+        recyclerView.adapter = adapter
+        dialog.show()
     }
 
     private fun showLanguagePickerDialog() {

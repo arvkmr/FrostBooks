@@ -10,6 +10,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -161,13 +162,42 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_capture).setOnClickListener {
-            findViewById<Button>(R.id.btn_capture).isEnabled = false
-            findViewById<Button>(R.id.btn_preview).isEnabled = false
-            findViewById<LinearProgressIndicator>(R.id.progress_extraction).isIndeterminate = true
-            findViewById<LinearProgressIndicator>(R.id.progress_extraction).visibility = View.VISIBLE
+            val book = selectedBook ?: return@setOnClickListener
+            val chapter = selectedChapter ?: return@setOnClickListener
+            val slider: Slider = findViewById(R.id.slider_segment)
+            val startVal = slider.value
 
-            extractAndClone(selectedBook!!, chapter, slider.value)
+            val narrator = book.narrator
+
+                val input = EditText(this)
+                input.hint = "Voice Name"
+                if(narrator.isNotBlank()){
+                    input.text.append( narrator)
+                } else {
+                    val safeName = book.name.replace("[^a-zA-Z0-9\\-_.]".toRegex(), "_")
+                    val fileName = "clone_${safeName}"
+                    input.text.append(fileName)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Name your voice")
+                    .setView(input)
+                    .setPositiveButton("Clone") { _, _ ->
+                        val name = input.text.toString().ifBlank { "Cloned Voice" }
+                        startExtractionFlow(book, chapter, startVal, name)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+
         }
+    }
+
+    private fun startExtractionFlow(book: AudioBook, chapter: AudioFile, startSeconds: Float, voiceName: String) {
+        findViewById<Button>(R.id.btn_capture).isEnabled = false
+        findViewById<Button>(R.id.btn_preview).isEnabled = false
+        findViewById<LinearProgressIndicator>(R.id.progress_extraction).isIndeterminate = true
+        findViewById<LinearProgressIndicator>(R.id.progress_extraction).visibility = View.VISIBLE
+
+        extractAndClone(book, chapter, startSeconds, voiceName)
     }
 
     private fun updatePositionText(value: Float, textView: TextView) {
@@ -208,13 +238,13 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         mediaPlayer = null
     }
 
-    private fun extractAndClone(book: AudioBook, chapter: AudioFile, startSeconds: Float) {
+    private fun extractAndClone(book: AudioBook, chapter: AudioFile, startSeconds: Float, customVoiceName: String) {
         CoroutineScope(Dispatchers.IO).launch {
             val voicesDir = File(applicationContext.filesDir, "pocket_tts/voices")
             if (!voicesDir.exists()) voicesDir.mkdirs()
 
-            val safeName = book.name.replace("[^a-zA-Z0-9\\-_.]".toRegex(), "_")
-            val fileName = "clone_${safeName}_ch${chapter.index}.wav"
+            val safeVoiceName = customVoiceName.replace("[^a-zA-Z0-9\\-_]".toRegex(), "_")
+            val fileName = "$safeVoiceName.wav"
             val uri = Uri.parse(chapter.path)
 
             val result = AudioSegmentExtractor.extractSegment(
@@ -233,14 +263,38 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
                     override fun onComplete(wavPath: String) {
                         runOnUiThread {
-                            Toast.makeText(applicationContext, "Audio extracted! Cloning voice...", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(applicationContext, "Audio extracted! Generating versions and cloning...", Toast.LENGTH_SHORT).show()
                         }
-                        // Trigger voice cloning
-                        val ttsManager = PocketTtsManager.getInstance(applicationContext)
-                        ttsManager.cloneVoice(fileName)
+                        
+                        CoroutineScope(Dispatchers.IO).launch {
+                            val normalFileName = "${safeVoiceName}_normal.wav"
+                            val fastFileName = "${safeVoiceName}_fast.wav"
+                            val veryFastFileName = "${safeVoiceName}_very_fast.wav"
 
-                        runOnUiThread {
-                            finish()
+                            val normalFile = File(voicesDir, normalFileName)
+                            val fastFile = File(voicesDir, fastFileName)
+                            val veryFastFile = File(voicesDir, veryFastFileName)
+
+                            // 1.0x - Normal
+                            File(wavPath).renameTo(normalFile)
+                            
+                            // 1.15x - Fast
+                            AudioSegmentExtractor.changeSpeed(normalFile, fastFile, 1.15f)
+                            
+                            // 1.4x - Very Fast
+                            AudioSegmentExtractor.changeSpeed(normalFile, veryFastFile, 1.4f)
+
+                            val ttsManager = PocketTtsManager.getInstance(applicationContext)
+                            
+                            // Trigger voice cloning sequentially to ensure each one completes
+                            ttsManager.cloneVoice(normalFileName)
+                            ttsManager.cloneVoice(fastFileName)
+                            ttsManager.cloneVoice(veryFastFileName)
+
+                            runOnUiThread {
+                                Toast.makeText(applicationContext, "Cloning complete for 3 voice versions", Toast.LENGTH_LONG).show()
+                                finish()
+                            }
                         }
                     }
 

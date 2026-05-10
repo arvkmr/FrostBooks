@@ -26,7 +26,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 interface PocketTtsListener {
-    fun onSentenceStarted(text: String)
+    fun onSentenceStarted(text: String, originalText: String = text)
     fun onNarrationComplete() {}
 }
 
@@ -84,14 +84,14 @@ class PocketTtsManager private constructor(context: Context) {
     // released the previous one. @Volatile ensures the playback consumer
     // sees the new reference without tearing.
     @Volatile
-    private var synthesisChannel: Channel<Triple<String, ByteArray, Int>> = Channel(QUEUE_DEPTH)
+    private var synthesisChannel: Channel<Triple<String, String, ByteArray>> = Channel(QUEUE_DEPTH)
 
     private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)
 
-    data class SentenceMetadata(val text: String, val startFrame: Long, val endFrame: Long, val originalIndex: Int = -1)
+    data class SentenceMetadata(val text: String, val originalText: String, val startFrame: Long, val endFrame: Long)
 
     private var playbackJob: Job? = null
 
@@ -402,7 +402,10 @@ class PocketTtsManager private constructor(context: Context) {
             Log.w(TAG, "speakBlocking() called before start() finished")
             return
         }
-        val buffer = synthesizeAudioChunk(text, temperature, lsdSteps)
+
+        val text1  = preprocessText(text)
+        val processedText = stripUnspokenCharacters(text1)
+        val buffer = synthesizeAudioChunk(processedText, temperature, lsdSteps)
         if (buffer != null) {
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
@@ -453,27 +456,30 @@ class PocketTtsManager private constructor(context: Context) {
         activeProducers.incrementAndGet()
         synthesisScope.launch {
             try {
-                chunks.forEachIndexed { index, chunk ->
-                    if (!isNarrating || !isActive) return@forEachIndexed
-                    val trimmed = chunk.trim()
-                    if (trimmed.isEmpty()) return@forEachIndexed
+                chunks.forEach { original ->
+                    if (!isNarrating || !isActive) return@forEach
+                    val trimmed = original.trim()
+                    if (trimmed.isEmpty()) return@forEach
+
+                    val text1 = preprocessText(trimmed)
+                    val processed = stripUnspokenCharacters(text1)
 
                     val buffer = try {
-                        synthesizeAudioChunk(trimmed, currentTemperature, currentLsdSteps)
+                        synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
                     } catch (e: Exception) {
-                        Log.e(TAG, "Synthesis failed for chunk: $trimmed", e)
+                        Log.e(TAG, "Synthesis failed for chunk: $processed", e)
                         null
-                    } ?: return@forEachIndexed
+                    } ?: return@forEach
 
                     val bytes = ByteArray(buffer.remaining())
                     buffer.get(bytes)
 
-                    if (!isNarrating) return@forEachIndexed
+                    if (!isNarrating) return@forEach
                     try {
-                        synthesisChannel.send(Triple(trimmed, bytes, startIndex + index))
+                        synthesisChannel.send(Triple(processed, original, bytes))
                     } catch (e: Exception) {
                         Log.w(TAG, "Channel send failed: ${e.message}")
-                        return@forEachIndexed
+                        return@forEach
                     }
                 }
             } catch (e: Exception) {
@@ -486,18 +492,262 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
+
+    // Text pre-processing
+    // ---- URLs (TTS reads them character by character; usually best to drop) ---
+    private val URL_REGEX = Regex("""\b(?:https?://|www\.)\S+""", RegexOption.IGNORE_CASE)
+
+    // ---- Markdown structures: strip the syntax, keep the visible text --------
+    private val MD_CODE_FENCE   = Regex("""```[\s\S]*?```""")
+    private val MD_INLINE_CODE  = Regex("""`([^`\n]+)`""")
+    private val MD_LINK         = Regex("""!?\[([^\]]*)\]\([^)]*\)""")          // [text](url) → text
+    private val MD_HEADER       = Regex("""^\s{0,3}#{1,6}\s+""", RegexOption.MULTILINE)
+    private val MD_BLOCKQUOTE   = Regex("""^\s{0,3}>+\s*""",   RegexOption.MULTILINE)
+    private val MD_LIST_MARKER  = Regex("""^\s*(?:[-*+]|\d+\.)\s+""", RegexOption.MULTILINE)
+    private val HORIZONTAL_RULE = Regex("""^\s*[-*=_─━═▬]{3,}\s*$""", RegexOption.MULTILINE)
+
+    // ---- Pause-friendly substitutions ----------------------------------------
+    private val ELLIPSIS   = Regex("""\.{3,}|\u2026""")          // ...  …
+    private val EM_EN_DASH = Regex("""\s*[\u2013\u2014]\s*""")   // –  —
+
+    // ---- The whitelist: anything outside this becomes a space ----------------
+// Kept: letters (any script), digits, whitespace, sentence punctuation,
+// apostrophe (in case this runs before contraction expansion), hyphen.
+    private val NON_SPEAKABLE = Regex("""[^\p{L}\p{N}\s.,!?;:'\-]""")
+
+    // ---- Cleanup -------------------------------------------------------------
+    private val REPEATED_PUNCT     = Regex("""([.,!?;:])[.,!?;:]+""")  // !! → !  ?. → ?
+    private val SPACE_BEFORE_PUNCT = Regex("""\s+([.,!?;:])""")
+    private val MULTIPLE_SPACES    = Regex("""[ \t]+""")
+    private val MULTIPLE_NEWLINES  = Regex("""\n{3,}""")
+
+    private fun stripUnspokenCharacters(text: String): String {
+        if (text.isEmpty()) return text
+
+        var out = text
+
+        // 1. Drop URLs entirely.
+        out = out.replace(URL_REGEX, " ")
+
+        // 2. Strip markdown wrappers, keeping the readable content.
+        out = out.replace(MD_CODE_FENCE, " ")
+        out = out.replace(MD_INLINE_CODE, "$1")
+        out = out.replace(MD_LINK,        "$1")
+        out = out.replace(MD_HEADER,      "")
+        out = out.replace(MD_BLOCKQUOTE,  "")
+        out = out.replace(MD_LIST_MARKER, "")
+        out = out.replace(HORIZONTAL_RULE, "")
+
+        // 3. Turn ellipsis / em-dash into a comma so TTS gets a natural pause
+        //    instead of "dot dot dot" or silence.
+        out = out.replace(ELLIPSIS,   ",")
+        out = out.replace(EM_EN_DASH, ", ")
+
+        // 4. Whitelist filter — strips $, #, *, +, =, (, ), {, }, [, ], <, >,
+        //    |, \, /, ~, ^, &, @, %, box-drawing, geometric shapes, emoji, etc.
+        out = out.replace(NON_SPEAKABLE, " ")
+
+        // 5. Tidy up.
+        out = out.replace(REPEATED_PUNCT,     "$1")
+        out = out.replace(SPACE_BEFORE_PUNCT, "$1")
+        out = out.replace(MULTIPLE_SPACES,    " ")
+        out = out.replace(MULTIPLE_NEWLINES,  "\n\n")
+
+        return out.trim()
+    }
+    // ---- Lookup tables -------------------------------------------------------
+
+    private val APOSTROPHE_VARIANTS = "[\u2018\u2019\u02BC\u0060]".toRegex()
+
+    // Adverbs that can sit between the auxiliary and the participle,
+// e.g. "he'd never been", "she's just left".
+    private val PERFECT_ADVERBS = setOf(
+        "never", "already", "just", "ever", "always", "still",
+        "barely", "hardly", "scarcely", "often", "sometimes",
+        "recently", "finally", "actually", "really", "probably",
+        "definitely", "certainly", "almost", "nearly"
+    )
+
+    // Common irregular past participles. Regular "-ed" forms are detected by suffix.
+    private val PAST_PARTICIPLES = setOf(
+        "been", "gone", "done", "seen", "taken", "made", "said", "had",
+        "got", "gotten", "come", "become", "given", "found", "known",
+        "thought", "told", "left", "felt", "brought", "kept", "held",
+        "written", "eaten", "broken", "chosen", "spoken", "driven",
+        "ridden", "fallen", "risen", "forgotten", "hidden", "stolen",
+        "shown", "drawn", "flown", "grown", "thrown", "blown", "worn",
+        "sworn", "torn", "born", "beaten", "bitten", "lost", "met",
+        "paid", "sat", "stood", "won", "begun", "run", "sung", "swum",
+        "rung", "drunk", "sunk", "caught", "taught", "bought", "sought",
+        "fought", "built", "spent", "sent", "lent", "meant", "dealt",
+        "slept", "swept", "wept", "crept", "spread", "shed", "fled",
+        "led", "bled", "bred", "fed", "put", "set", "let", "cut", "hit",
+        "hurt", "cost", "shut", "burst", "read", "heard", "lit",
+        "swung", "stuck", "struck", "dug", "hung", "sold",
+        "understood", "withstood", "forgiven", "forbidden"
+    )
+
+    private val WH_WORDS    = setOf("who", "what", "where", "when", "why", "how", "which")
+    private val PRONOUNS_D  = setOf("i", "you", "he", "she", "it", "we", "they", "that", "there")
+    private val PRONOUNS_S  = setOf("he", "she", "it", "that", "there", "here", "this")
+    private val SUBJECT_PRONOUNS = setOf("he", "she", "it", "i", "you", "we", "they")
+
+    // Unambiguous contractions (no context needed). Values are the canonical
+// expansions; case is reapplied later.
+    private val UNAMBIGUOUS_CONTRACTIONS = mapOf(
+        // 'm
+        "i'm" to "I am",
+        // 're
+        "we're" to "we are", "you're" to "you are", "they're" to "they are",
+        "who're" to "who are", "what're" to "what are", "where're" to "where are",
+        "there're" to "there are", "how're" to "how are",
+        // 've
+        "i've" to "I have", "we've" to "we have", "you've" to "you have",
+        "they've" to "they have", "who've" to "who have", "what've" to "what have",
+        "where've" to "where have", "there've" to "there have",
+        "would've" to "would have", "could've" to "could have",
+        "should've" to "should have", "might've" to "might have",
+        "must've" to "must have",
+        // 'll
+        "i'll" to "I will", "we'll" to "we will", "you'll" to "you will",
+        "he'll" to "he will", "she'll" to "she will", "it'll" to "it will",
+        "they'll" to "they will", "who'll" to "who will",
+        "what'll" to "what will", "that'll" to "that will",
+        "there'll" to "there will",
+        // n't
+        "can't" to "cannot", "don't" to "do not", "doesn't" to "does not",
+        "didn't" to "did not", "won't" to "will not", "wouldn't" to "would not",
+        "shouldn't" to "should not", "couldn't" to "could not",
+        "isn't" to "is not", "aren't" to "are not", "wasn't" to "was not",
+        "weren't" to "were not", "hasn't" to "has not", "haven't" to "have not",
+        "hadn't" to "had not", "mustn't" to "must not", "shan't" to "shall not",
+        "mightn't" to "might not", "needn't" to "need not",
+        "oughtn't" to "ought not", "daren't" to "dare not",
+        "ain't" to "is not", // colloquial; pick the most common reading
+        // misc
+        "let's" to "lets", "y'all" to "you all",
+        "ma'am" to "maam", "o'clock" to "o clock"
+    )
+
+    private val UNAMBIGUOUS_REGEX = Regex(
+        "\\b(${UNAMBIGUOUS_CONTRACTIONS.keys.joinToString("|") { Regex.escape(it) }})\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    // 'd / 's with a lookahead capturing up to two following words.
+// The lookahead is wrapped in (?:...)? so it's optional at end-of-input.
+    private val APOSTROPHE_D_REGEX = Regex(
+        """\b(\w+)'d\b(?:(?=\s+(\w+)(?:\s+(\w+))?))?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val APOSTROPHE_S_REGEX = Regex(
+        """\b(\w+)'s\b(?:(?=\s+(\w+)(?:\s+(\w+))?))?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val POSSESSIVE_S_APOSTROPHE = Regex("""([A-Za-z])s'\b""")
+    private val POSSESSIVE_APOSTROPHE_S = Regex("""([A-Za-z])'s\b""")
+
+// ---- Helpers -------------------------------------------------------------
+
+    private fun looksLikePastParticiple(word: String): Boolean {
+        if (word.isBlank()) return false
+        val w = word.lowercase()
+        return w in PAST_PARTICIPLES || (w.length > 2 && w.endsWith("ed"))
+    }
+
+    /** Reapply the casing of [original] (the matched contraction) to [replacement]. */
+    private fun applyCase(original: String, replacement: String): String {
+        val letters = original.filter { it.isLetter() }
+        if (letters.isEmpty()) return replacement
+        return when {
+            letters.length > 1 && letters.all { it.isUpperCase() } -> replacement.uppercase()
+            original.first { it.isLetter() }.isUpperCase() ->
+                replacement.replaceFirstChar { it.uppercase() }
+            else -> replacement
+        }
+    }
+
+// ---- Main ---------------------------------------------------------------
+
+    private fun preprocessText(text: String): String {
+        if (text.isEmpty()) return text
+
+        // 0. Normalize apostrophes to standard ones for contraction matching
+        val normalized = text.replace("[\u2018\u2019\u0060]".toRegex(), "'")
+
+        // 1. Expand unambiguous contractions.
+        var out = UNAMBIGUOUS_REGEX.replace(normalized) { m ->
+            val expansion = UNAMBIGUOUS_CONTRACTIONS[m.value.lowercase()] ?: m.value
+            applyCase(m.value, expansion)
+        }
+
+        // 2. Resolve 'd → would / had / did using next-word context.
+        out = APOSTROPHE_D_REGEX.replace(out) { m ->
+            val word = m.groupValues[1]
+            val key  = word.lowercase()
+            val w1   = m.groupValues.getOrNull(2)?.lowercase().orEmpty()
+            val w2   = m.groupValues.getOrNull(3)?.lowercase().orEmpty()
+            val effectiveNext = if (w1 in PERFECT_ADVERBS) w2 else w1
+
+            val resolved = when {
+                w1 == "better"             -> "$word had"      // "I'd better go"
+                w1 == "rather"             -> "$word would"    // "I'd rather not"
+                key in WH_WORDS            ->
+                    if (looksLikePastParticiple(effectiveNext)) "$word had"
+                    else "$word did"                           // "Where'd you go?"
+                key in PRONOUNS_D          ->
+                    if (looksLikePastParticiple(effectiveNext)) "$word had"
+                    else "$word would"
+                else                       -> "${word}d"       // unknown: drop apostrophe
+            }
+            applyCase(m.value, resolved)
+        }
+
+        // 3. Resolve 's → is / has / possessive using next-word context.
+        out = APOSTROPHE_S_REGEX.replace(out) { m ->
+            val word = m.groupValues[1]
+            val key  = word.lowercase()
+            val w1   = m.groupValues.getOrNull(2)?.lowercase().orEmpty()
+            val w2   = m.groupValues.getOrNull(3)?.lowercase().orEmpty()
+            // For "Where's he gone?" — skip past the pronoun to find the participle.
+            val effectiveNext = when {
+                w1 in PERFECT_ADVERBS                                -> w2
+                key in WH_WORDS && w1 in SUBJECT_PRONOUNS            -> w2
+                else                                                 -> w1
+            }
+            val resolved = when {
+                looksLikePastParticiple(effectiveNext)               -> "$word has"
+                effectiveNext == "got" || effectiveNext == "gotten"  -> "$word has"
+                key in PRONOUNS_S || key in WH_WORDS                 -> "${word}s"
+                // Possessive on a noun: drop apostrophe. If the word already
+                // ends in 's' (e.g. "James's", "boss's"), don't double it up.
+                word.endsWith("s", ignoreCase = true)                -> word
+                else                                                 -> "${word}s"
+            }
+            applyCase(m.value, resolved)
+        }
+
+        // 4. Mop up plural possessives and any remaining 's possessives.
+        out = out.replace(POSSESSIVE_S_APOSTROPHE, "$1s")
+        out = out.replace(POSSESSIVE_APOSTROPHE_S, "$1s")
+
+        // 5. Strip any leftover stray apostrophes (e.g. "rock 'n' roll").
+        return out.replace("'", "")
+    }
+
     private fun startPlaybackJobs() {
         // Playback consumer
         playbackJob = playbackScope.launch {
             try {
-                for ((sentence, audioData, originalIndex) in synthesisChannel) {
+                for ((processed, original, audioData) in synthesisChannel) {
                     if (!isNarrating) break
 
                     val startFrame = totalBytesWritten / 2
                     val numFrames = audioData.size / 2
                     val endFrame = startFrame + numFrames
 
-                    sentenceMetadataQueue.add(SentenceMetadata(sentence, startFrame, endFrame, originalIndex))
+                    sentenceMetadataQueue.add(SentenceMetadata(processed, original, startFrame, endFrame))
 
                     try {
                         if (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -534,7 +784,6 @@ class PocketTtsManager private constructor(context: Context) {
         // shared that thread, onSentenceStarted would only fire between write() calls
         // (i.e., between chunks) instead of at the actual playback position.
         trackingJob = trackingScope.launch {
-            var lastStartedIndex = -1
             while (isActive && isNarrating) {
                 val head = try {
                     audioTrack?.playbackHeadPosition?.toLong() ?: 0L
@@ -547,10 +796,7 @@ class PocketTtsManager private constructor(context: Context) {
 
                 val current = sentenceMetadataQueue.peek()
                 if (current != null && head >= current.startFrame) {
-                    if (current.originalIndex > lastStartedIndex) {
-                        listener?.onSentenceStarted(current.text)
-                        lastStartedIndex = current.originalIndex
-                    }
+                    listener?.onSentenceStarted(current.text, current.originalText)
                 }
 
                 delay(50) // High frequency for tight sync
@@ -635,44 +881,42 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
-    fun cloneVoice(wavName: String? = null) {
-        synthesisScope.launch {
-            if (!isEngineReady) {
-                Log.e(TAG, "cloneVoice: engine not initialised, call start() first")
-                return@launch
-            }
-
-            val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
-            val wavFile = when {
-                wavName != null -> File(voicesDir, wavName)
-                else -> voicesDir.listFiles()
-                    ?.firstOrNull { it.name.endsWith(".wav", ignoreCase = true) }
-            }
-
-            if (wavFile == null || !wavFile.exists()) {
-                Log.e(TAG, "cloneVoice: no .wav file found in ${voicesDir.absolutePath}")
-                return@launch
-            }
-
-            Log.i(TAG, "cloneVoice: using ${wavFile.name}")
-            if (!loadVoiceFromWav(wavFile.absolutePath)) {
-                Log.e(TAG, "cloneVoice: loadVoiceFromWav failed for ${wavFile.absolutePath}")
-                return@launch
-            }
-
-            val stem = wavFile.nameWithoutExtension
-            val outFile = File(voicesDir, "$stem.safetensors")
-            if (saveVoiceAsSafetensors(outFile.absolutePath)) {
-                Log.i(TAG, "cloneVoice: saved ${outFile.absolutePath}")
-            } else {
-                Log.w(TAG, "cloneVoice: save failed for ${outFile.absolutePath}")
-            }
-
-            if (audioTrack == null) setupAudioTrack()
-            isInitialized = true
-
-            speak("I've cloned this new voice and saved it to my memory, you can now select it and start listening.")
+    suspend fun cloneVoice(wavName: String? = null) = withContext(Dispatchers.Default) {
+        if (!isEngineReady) {
+            Log.e(TAG, "cloneVoice: engine not initialised, call start() first")
+            return@withContext
         }
+
+        val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
+        val wavFile = when {
+            wavName != null -> File(voicesDir, wavName)
+            else -> voicesDir.listFiles()
+                ?.firstOrNull { it.name.endsWith(".wav", ignoreCase = true) }
+        }
+
+        if (wavFile == null || !wavFile.exists()) {
+            Log.e(TAG, "cloneVoice: no .wav file found in ${voicesDir.absolutePath}")
+            return@withContext
+        }
+
+        Log.i(TAG, "cloneVoice: using ${wavFile.name}")
+        if (!loadVoiceFromWav(wavFile.absolutePath)) {
+            Log.e(TAG, "cloneVoice: loadVoiceFromWav failed for ${wavFile.absolutePath}")
+            return@withContext
+        }
+
+        val stem = wavFile.nameWithoutExtension
+        val outFile = File(voicesDir, "$stem.safetensors")
+        if (saveVoiceAsSafetensors(outFile.absolutePath)) {
+            Log.i(TAG, "cloneVoice: saved ${outFile.absolutePath}")
+        } else {
+            Log.w(TAG, "cloneVoice: save failed for ${outFile.absolutePath}")
+        }
+
+        if (audioTrack == null) setupAudioTrack()
+        isInitialized = true
+
+        speak("I've cloned this new voice and saved it to my memory, you can now select it and start listening.")
     }
 
     fun pause() {

@@ -565,11 +565,11 @@ class EbookReaderFragment : Fragment() {
         }
 
         ttsManager?.setListener(object : PocketTtsListener {
-            override fun onSentenceStarted(text: String) {
+            override fun onSentenceStarted(text: String, originalText: String) {
                 modelLoadingJob.cancel()
                 snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
-                    highlightAndScrollToSentence(text)
+                    highlightAndScrollToSentence(originalText)
                 }
             }
 

@@ -106,8 +106,12 @@ dependencies {
     }
     ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.25.0")  // ← did this one get changed too?
 
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.ext.junit)
+    androidTestImplementation(libs.espresso.core)
 }
 
 tasks.named("preBuild") {

@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui.reader
+package com.krossreg.frostbooksplayer.ui
 
 import android.view.LayoutInflater
 import android.view.View
@@ -11,7 +11,7 @@ import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 
 class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHolder>() {
-    
+
     private var chapters: List<AudioFile> = emptyList()
     private var books: List<AudioBook> = emptyList()
     private var isShowingBooks: Boolean = false
@@ -50,20 +50,20 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
         if (isShowingBooks) {
             val book = books[position]
             holder.chapterNo.text = book.name
-            
+
             val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
             val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-            
+
             val percent = if (totalDuration > 0) {
                 ((totalElapsed / totalDuration) * 100).toInt()
             } else 0
-            
+
             holder.percCompleted?.text = "$percent %"
-            
+
             val remainingSecs = (totalDuration - totalElapsed).toInt()
             val remainingMins = remainingSecs / 60
             holder.timeLeft?.text = if (remainingMins > 60) "${remainingMins/60}h ${remainingMins%60}m left" else "$remainingMins mins left"
-            
+
             holder.chapProgress?.max = totalDuration.toInt()
             holder.chapProgress?.progress = totalElapsed.toInt()
 
@@ -73,7 +73,7 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
         } else {
             val chapter = chapters[position]
             holder.chapterNo.text = chapter.name
-            
+
             var percent = if (chapter.durationinSecs > 0) {
                 (chapter.elapsedSeconds / chapter.durationinSecs * 100).toInt()
             } else 0
@@ -86,13 +86,13 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
             } else if (chapter.elapsedSeconds >= chapter.durationinSecs && chapter.durationinSecs > 0) {
                 percent = 100
             }
-            
+
             holder.percCompleted?.text = "$percent %"
-            
+
             val remainingSecs = (chapter.durationinSecs - chapter.elapsedSeconds).toInt()
             val remainingMins = remainingSecs / 60
             holder.timeLeft?.text = "$remainingMins mins left"
-            
+
             holder.chapProgress?.max = chapter.durationinSecs.toInt()
             holder.chapProgress?.progress = chapter.elapsedSeconds.toInt()
 
@@ -106,10 +106,10 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
         return if (isShowingBooks) books.size else chapters.size
     }
 
-    class ViewHolder(itemView: View):RecyclerView.ViewHolder(itemView){
-       var chapterNo:TextView = itemView.findViewById(R.id.ab_chapter_title)
-       var percCompleted:TextView? = itemView.findViewById(R.id.percCompleted)
-       var timeLeft :TextView? = itemView.findViewById(R.id.timeLeft)
-       var chapProgress :ProgressBar? = itemView.findViewById(R.id.chapProgress)
+    class ViewHolder(itemView: View): RecyclerView.ViewHolder(itemView){
+       var chapterNo: TextView = itemView.findViewById(R.id.ab_chapter_title)
+       var percCompleted: TextView? = itemView.findViewById(R.id.percCompleted)
+       var timeLeft : TextView? = itemView.findViewById(R.id.timeLeft)
+       var chapProgress : ProgressBar? = itemView.findViewById(R.id.chapProgress)
     }
 }
