@@ -39,6 +39,9 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _paragraphs = MutableLiveData<List<String>>()
     val paragraphs: LiveData<List<String>> = _paragraphs
 
+    private val _newParagraphs = MutableLiveData<List<String>>()
+    val newParagraphs: LiveData<List<String>> = _newParagraphs
+
     private val _appendContent = MutableLiveData<ChapterContent?>()
     val appendContent: LiveData<ChapterContent?> = _appendContent
 
@@ -119,10 +122,15 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
                 // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
                 launch(Dispatchers.Default) {
-                    val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
                     val newPs = splitToSentences(formattedContent)
+                    
+                    // Update the full list safely
+                    val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
                     currentPs.addAll(newPs)
                     _paragraphs.postValue(currentPs)
+                    
+                    // Notify about just the new ones for seamless TTS enqueueing
+                    _newParagraphs.postValue(newPs)
                 }
             } else {
                 loadChapter(next)

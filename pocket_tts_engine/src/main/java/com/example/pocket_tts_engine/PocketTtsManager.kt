@@ -435,6 +435,21 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     /**
+     * Narrate a list of pre-split sentences. Avoids re-chunking on the main thread.
+     */
+    fun narrate(sentences: List<String>, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+        stop()
+        if (!isInitialized) return
+
+        isNarrating = true
+        activeProducers.set(0)
+        synthesisChannel = Channel(QUEUE_DEPTH)
+
+        startPlaybackJobs()
+        enqueue(sentences, temperature, lsdSteps)
+    }
+
+    /**
      * Enqueue more text to the current narration session without stopping.
      * This allows for seamless transitions between chapters/paragraphs.
      */
@@ -450,13 +465,67 @@ class PocketTtsManager private constructor(context: Context) {
             return
         }
 
-        val chunks = chunkText(text)
-        Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
+        activeProducers.incrementAndGet()
+        synthesisScope.launch {
+            try {
+                // Move chunking to background thread
+                val chunks = chunkText(text)
+                Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
+                
+                chunks.forEach { original ->
+                    if (!isNarrating || !isActive) return@forEach
+                    val trimmed = original.trim()
+                    if (trimmed.isEmpty()) return@forEach
+
+                    val text1 = preprocessText(trimmed)
+                    val processed = stripUnspokenCharacters(text1)
+
+                    val buffer = try {
+                        synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Synthesis failed for chunk: $processed", e)
+                        null
+                    } ?: return@forEach
+
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+
+                    if (!isNarrating) return@forEach
+                    try {
+                        synthesisChannel.send(Triple(processed, original, bytes))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Channel send failed: ${e.message}")
+                        return@forEach
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Synthesis producer ended: ${e.message}")
+            } finally {
+                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                    try { synthesisChannel.close() } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
+    /**
+     * Enqueue a list of pre-split sentences.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun enqueue(sentences: List<String>, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+        if (!isInitialized) return
+        currentTemperature = temperature
+        currentLsdSteps = lsdSteps
+
+        if (!isNarrating || synthesisChannel.isClosedForSend) {
+            narrate(sentences, temperature, lsdSteps)
+            return
+        }
 
         activeProducers.incrementAndGet()
         synthesisScope.launch {
             try {
-                chunks.forEach { original ->
+                sentences.forEach { original ->
                     if (!isNarrating || !isActive) return@forEach
                     val trimmed = original.trim()
                     if (trimmed.isEmpty()) return@forEach
@@ -784,6 +853,7 @@ class PocketTtsManager private constructor(context: Context) {
         // shared that thread, onSentenceStarted would only fire between write() calls
         // (i.e., between chunks) instead of at the actual playback position.
         trackingJob = trackingScope.launch {
+            var lastSentText: String? = null
             while (isActive && isNarrating) {
                 val head = try {
                     audioTrack?.playbackHeadPosition?.toLong() ?: 0L
@@ -795,7 +865,8 @@ class PocketTtsManager private constructor(context: Context) {
                 }
 
                 val current = sentenceMetadataQueue.peek()
-                if (current != null && head >= current.startFrame) {
+                if (current != null && head >= current.startFrame && current.text != lastSentText) {
+                    lastSentText = current.text
                     listener?.onSentenceStarted(current.text, current.originalText)
                 }
 

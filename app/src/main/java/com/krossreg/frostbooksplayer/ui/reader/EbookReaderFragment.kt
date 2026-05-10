@@ -58,11 +58,6 @@ class EbookReaderFragment : Fragment() {
     private var isTtsPlaying = false
     private var lastHighlightCharOffset = 0
 
-    // BUG FIX 4 state: flipped true when a chapter is appended while TTS is
-    // playing, so onNarrationComplete knows to look for newly-arrived
-    // paragraphs and re-narrate them instead of treating playback as ended.
-    private var pendingChapterAppendedDuringTts = false
-
     private lateinit var readerTextView: TextView
     private lateinit var readerContentLayout: LinearLayout
     private lateinit var topBar: View
@@ -194,6 +189,19 @@ class EbookReaderFragment : Fragment() {
             }
         }
 
+        viewModel.newParagraphs.observe(viewLifecycleOwner) { newPs ->
+            if (isTtsPlaying && newPs != null && newPs.isNotEmpty()) {
+                val sharedPrefs = requireContext().getSharedPreferences(
+                    getString(R.string.preferences_open_books),
+                    Context.MODE_PRIVATE
+                )
+                val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
+                val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
+                
+                // Seamlessly enqueue the new sentences from the next chapter
+                ttsManager?.enqueue(newPs, temp, lsdSteps)
+            }
+        }
 
         viewModel.content.observe(viewLifecycleOwner) { content ->
             lastHighlightCharOffset = 0
@@ -261,7 +269,8 @@ class EbookReaderFragment : Fragment() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            this.text = text
+            // Use BufferType.SPANNABLE so we can update spans in-place later
+            setText(text, TextView.BufferType.SPANNABLE)
             // Apply current settings
             applyIndividualTextViewSettings(this)
         }
@@ -410,20 +419,6 @@ class EbookReaderFragment : Fragment() {
                 readerTextView.setText(builder, TextView.BufferType.SPANNABLE)
 
                 loadedChapters.add(ChapterBoundary(nextIndex, currentHeight))
-
-                // BUG FIX 4: do NOT call ttsManager.enqueue while narration is
-                // active. The engine was treating the call as a redirect, not
-                // an append, which made narration jump forward into the new
-                // chapter mid-sentence and skip everything that was still
-                // queued from the previous page. Instead, we just record that
-                // a chapter arrived during playback and let the existing
-                // narration finish on its own. onNarrationComplete will then
-                // pick up the paragraphs that came in afterwards via a
-                // re-narrate (with a short retry loop because the paragraph
-                // postValue might not have propagated yet).
-                if (isTtsPlaying) {
-                    pendingChapterAppendedDuringTts = true
-                }
 
                 isLoadingNext = false
 
@@ -575,24 +570,6 @@ class EbookReaderFragment : Fragment() {
 
             override fun onNarrationComplete() {
                 lifecycleScope.launch(Dispatchers.Main) {
-                    // BUG FIX 4: if a new chapter was appended during this
-                    // narration burst, the engine has just finished what it
-                    // was originally given. Don't tear down playback yet —
-                    // pick up the newly-arrived paragraphs and feed them in
-                    // as a fresh narrate() call. The retry loop covers the
-                    // race where the appended chapter's paragraph split (a
-                    // background postValue from splitToSentences) hasn't yet
-                    // landed in viewModel.paragraphs.value at the moment the
-                    // engine signalled completion.
-                    if (pendingChapterAppendedDuringTts) {
-                        pendingChapterAppendedDuringTts = false
-                        if (tryResumeNarrationAfterAppend(attemptsRemaining = 8)) {
-                            // Resume in flight — keep playback state alive and
-                            // the listener attached.
-                            return@launch
-                        }
-                    }
-
                     isTtsPlaying = false
                     lastHighlightCharOffset = 0
                     playTtsButton.setImageResource(R.drawable.ic_btn_play)
@@ -604,7 +581,7 @@ class EbookReaderFragment : Fragment() {
         isTtsPlaying = true
         playTtsButton.setImageResource(R.drawable.ic_pause)
 
-        val textToSpeak = paragraphs.subList(startIndex, paragraphs.size).joinToString(" ")
+        val textToSpeak = paragraphs.subList(startIndex, paragraphs.size)
         ttsManager?.narrate(textToSpeak, temp, lsdSteps)
     }
 
@@ -707,7 +684,19 @@ class EbookReaderFragment : Fragment() {
         // Save position continuously as TTS reads
         viewModel.saveCurrentPosition(startIndex)
 
-        val spannable = SpannableString(readerTextView.text)
+        // BUG FIX: updating spans directly on the existing text is MUCH faster
+        // than calling setText() with a new SpannableString, which triggers
+        // a full re-layout and re-measure. This eliminates unresponsiveness
+        // as the book grows.
+        val currentText = readerTextView.text
+        val spannable = if (currentText is android.text.Spannable) {
+            currentText
+        } else {
+            val s = SpannableString(currentText)
+            readerTextView.setText(s, TextView.BufferType.SPANNABLE)
+            s
+        }
+
         for (span in spannable.getSpans(0, spannable.length, BackgroundColorSpan::class.java)) {
             spannable.removeSpan(span)
         }
@@ -716,7 +705,7 @@ class EbookReaderFragment : Fragment() {
             BackgroundColorSpan(highlightColor),
             startIndex, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
-        readerTextView.setText(spannable, TextView.BufferType.SPANNABLE)
+        // No need for readerTextView.text = spannable because we modified it in place
 
         readerTextView.post {
             val layout = readerTextView.layout ?: return@post
@@ -752,84 +741,10 @@ class EbookReaderFragment : Fragment() {
         }
     }
 
-    /**
-     * BUG FIX 4 helper. Called when the engine signalled completion but a
-     * chapter was appended during the just-finished burst. Tries to find the
-     * paragraphs that arrived after [lastHighlightCharOffset] and feeds them
-     * to the engine via narrate(). Because viewModel.paragraphs is updated
-     * via postValue from a Default-dispatcher splitter, the new paragraphs
-     * may not be visible the instant onNarrationComplete fires — we retry on
-     * the main thread with a small delay until they show up or attempts are
-     * exhausted.
-     *
-     * Returns true if a resume is in flight (either narrate() was called
-     * just now OR a retry has been scheduled). Returns false only when no
-     * attempts remain AND nothing new was found, in which case the caller
-     * should proceed with normal teardown.
-     */
-    private fun tryResumeNarrationAfterAppend(attemptsRemaining: Int): Boolean {
-        val paragraphs = viewModel.paragraphs.value
-        val fullText = readerTextView.text?.toString().orEmpty()
-
-        if (paragraphs != null && paragraphs.isNotEmpty() && fullText.isNotEmpty()) {
-            // Find the first paragraph whose occurrence in the rendered text
-            // starts at or past lastHighlightCharOffset. Walking the list in
-            // order and tracking a moving offset mirrors how
-            // getCurrentVisibleParagraphIndex resolves paragraphs to text
-            // positions, so the two stay consistent.
-            var scan = 0
-            var resumeIndex = -1
-            for (i in paragraphs.indices) {
-                val p = paragraphs[i]
-                val pos = fullText.indexOf(p, scan)
-                if (pos == -1) continue
-                if (pos >= lastHighlightCharOffset) {
-                    resumeIndex = i
-                    break
-                }
-                scan = pos + p.length
-            }
-
-            if (resumeIndex != -1 && resumeIndex < paragraphs.size) {
-                val sharedPrefs = requireContext().getSharedPreferences(
-                    getString(R.string.preferences_open_books),
-                    Context.MODE_PRIVATE
-                )
-                val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
-                val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
-                val textToSpeak = paragraphs.subList(resumeIndex, paragraphs.size).joinToString(" ")
-                if (textToSpeak.isNotBlank()) {
-                    ttsManager?.narrate(textToSpeak, temp, lsdSteps)
-                    return true
-                }
-            }
-        }
-
-        // Nothing resumable yet. Either the splitter postValue is still in
-        // flight or there really isn't any new content (e.g. last chapter).
-        if (attemptsRemaining > 0) {
-            lifecycleScope.launch(Dispatchers.Main) {
-                delay(150)
-                if (!tryResumeNarrationAfterAppend(attemptsRemaining - 1)) {
-                    // Out of retries with nothing new — fall through to the
-                    // same teardown the listener would have done.
-                    isTtsPlaying = false
-                    lastHighlightCharOffset = 0
-                    playTtsButton.setImageResource(R.drawable.ic_btn_play)
-                    activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-            }
-            return true
-        }
-
-        return false
-    }
-
     private fun stopTts() {
         ttsManager?.stop()
         isTtsPlaying = false
         lastHighlightCharOffset = 0
-        pendingChapterAppendedDuringTts = false
         playTtsButton.setImageResource(R.drawable.ic_btn_play)
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
