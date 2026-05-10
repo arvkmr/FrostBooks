@@ -41,8 +41,6 @@ class AudioBookPlayer(
     private val mPlayListeners = ArrayList<PlayListener>()
     private var mNotificationDataListener: NotificationDataListener? = null
 
-    var pendingIntent: PendingIntent? = null
-    var notificationStyle: NotificationStyle? = null
     var artWork: Bitmap? = null
 
     private val afChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->

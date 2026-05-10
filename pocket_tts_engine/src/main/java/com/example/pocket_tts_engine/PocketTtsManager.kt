@@ -28,6 +28,7 @@ import java.util.concurrent.Executors
 interface PocketTtsListener {
     fun onSentenceStarted(text: String, originalText: String = text)
     fun onNarrationComplete() {}
+    fun onPlaybackStateChanged(isPlaying: Boolean) {}
 }
 
 class PocketTtsManager private constructor(context: Context) {
@@ -70,9 +71,33 @@ class PocketTtsManager private constructor(context: Context) {
     )
 
     private var listener: PocketTtsListener? = null
+    private val listeners = mutableListOf<PocketTtsListener>()
 
     fun setListener(listener: PocketTtsListener?) {
         this.listener = listener
+    }
+
+    fun addListener(listener: PocketTtsListener) {
+        if (!listeners.contains(listener)) listeners.add(listener)
+    }
+
+    fun removeListener(listener: PocketTtsListener) {
+        listeners.remove(listener)
+    }
+
+    private fun notifySentenceStarted(text: String, originalText: String) {
+        listener?.onSentenceStarted(text, originalText)
+        listeners.forEach { it.onSentenceStarted(text, originalText) }
+    }
+
+    private fun notifyNarrationComplete() {
+        listener?.onNarrationComplete()
+        listeners.forEach { it.onNarrationComplete() }
+    }
+
+    private fun notifyPlaybackStateChanged(isPlaying: Boolean) {
+        listener?.onPlaybackStateChanged(isPlaying)
+        listeners.forEach { it.onPlaybackStateChanged(isPlaying) }
     }
 
     private var isInitialized = false
@@ -91,11 +116,14 @@ class PocketTtsManager private constructor(context: Context) {
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)
 
-    data class SentenceMetadata(val text: String, val originalText: String, val startFrame: Long, val endFrame: Long)
+    class SentenceMetadata(val text: String, val originalText: String, val startFrame: Long, val endFrame: Long) {
+        @Volatile var isStartedNotified: Boolean = false
+    }
 
     private var playbackJob: Job? = null
 
     @Volatile private var isNarrating = false
+    @Volatile private var isPaused = false
     @Volatile private var currentTemperature: Float = 0.7f
     @Volatile private var currentLsdSteps: Int = 1
 
@@ -271,73 +299,9 @@ class PocketTtsManager private constructor(context: Context) {
         Log.d(TAG, "Updated TTS parameters: temp=$temperature, lsdSteps=$lsdSteps")
     }
 
-    // ── Execution provider selection ────────────────────────────────────────
-    //
-    // Relies on the custom ORT build (libs/onnxruntime-release.aar) which
-    // includes QNN, NNAPI, and XNNPACK. If you ever switch back to a Maven
-    // AAR, revisit this — the standard `onnxruntime-android-qnn` is QNN-only
-    // and the standard `onnxruntime-android` lacks QNN.
-    //
-    // Default policy:
-    //   * Snapdragon SoC          →  ["qnn", "xnnpack"]
-    //   * Other SoC + Android 10+ →  ["nnapi", "xnnpack"]
-    //   * Older / fallback        →  ["xnnpack"]
-    //
-    // XNNPACK is always last as a CPU accelerator. ORT applies EPs in order
-    // and falls through per-op, so listing QNN first means "use the NPU
-    // where you can, accelerated CPU otherwise."
-    //
-    // Note on QNN HTP + dynamic shapes: lm_main has dynamic state shapes and
-    // QNN HTP refuses to compile those. The C++ side wraps each session's
-    // EP application in try/catch and ORT falls back per-op to XNNPACK/CPU
-    // for that session. So you'll see QNN accelerate encoder/decoder/
-    // conditioner/lm_flow but lm_main staying on XNNPACK — expected.
-    //
-    // Note on QNN HTP + FP32 models: HTP only supports quantized models. If
-    // useInt8=false (high-quality mode), QNN nodes won't compile and ORT
-    // falls through to XNNPACK. That's why XNNPACK matters even on
-    // Snapdragon — it's the FP32 path's fast lane.
     private fun detectBestProviders(): Array<String> {
-        val sdk = Build.VERSION.SDK_INT
-        val socMfr   = if (sdk >= Build.VERSION_CODES.S) Build.SOC_MANUFACTURER else "<API<31>"
-        val socModel = if (sdk >= Build.VERSION_CODES.S) Build.SOC_MODEL        else "<API<31>"
-        Log.i(TAG, "SoC: manufacturer=$socMfr model=$socModel " +
-                "hardware=${Build.HARDWARE} board=${Build.BOARD}")
-
-        val isSnapdragon = isSnapdragonSoc()
-
-        if (isHighPerformanceMode) {
-            return emptyArray() // Fallback to plain CPU with max threads (handled in C++)
-        }
-
-        return when {
-            isSnapdragon -> arrayOf( "xnnpack")
-            else         -> arrayOf("xnnpack")
-        }
+        return arrayOf( "xnnpack")
     }
-
-    private fun isSnapdragonSoc(): Boolean {
-        // Build.SOC_MANUFACTURER is the canonical signal but only exists on
-        // API 31+. Fall back to HARDWARE/BOARD strings which leak the SoC
-        // family on virtually every Snapdragon device shipped since 2015.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val mfr = Build.SOC_MANUFACTURER.lowercase()
-            if (mfr.contains("qti") || mfr.contains("qualcomm")) return true
-        }
-        val hw = (Build.HARDWARE ?: "").lowercase()
-        val board = (Build.BOARD ?: "").lowercase()
-        return hw.contains("qcom") ||
-                hw.startsWith("sm")  ||  // sm8550, sm8650, sm7250 ...
-                hw.startsWith("sdm") ||  // sdm845, sdm855 ...
-                hw.startsWith("msm") ||
-                board.contains("msm")
-    }
-
-    // hasQnnLibraries() removed: File.exists() doesn't work against APKs
-    // built with extractNativeLibs="false" (the default since AGP 3.6) —
-    // native libs stay packed inside the APK and are dlopen'd directly.
-    // SoC detection is sufficient; the C++ try/catch on
-    // AppendExecutionProvider("QNN", ...) is the runtime safety net.
 
     private fun setupAudioTrack() {
         if (audioTrack != null) {
@@ -427,6 +391,7 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         isNarrating = true
+        notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisChannel = Channel(QUEUE_DEPTH)
 
@@ -442,6 +407,7 @@ class PocketTtsManager private constructor(context: Context) {
         if (!isInitialized) return
 
         isNarrating = true
+        notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisChannel = Channel(QUEUE_DEPTH)
 
@@ -666,6 +632,7 @@ class PocketTtsManager private constructor(context: Context) {
     private val UNAMBIGUOUS_CONTRACTIONS = mapOf(
         // 'm
         "i'm" to "I am",
+        "it's" to "its",
         // 're
         "we're" to "we are", "you're" to "you are", "they're" to "they are",
         "who're" to "who are", "what're" to "what are", "where're" to "where are",
@@ -833,13 +800,17 @@ class PocketTtsManager private constructor(context: Context) {
                 if (isNarrating) {
                     val bytesQueued = totalBytesWritten
                     while (isNarrating) {
+                        if (isPaused) {
+                            delay(100)
+                            continue
+                        }
                         val head = audioTrack?.playbackHeadPosition?.toLong() ?: 0L
                         if (head * 2 >= bytesQueued) break
                         delay(100)
                     }
                     if (isNarrating) {
                         isNarrating = false
-                        withContext(Dispatchers.Main) { listener?.onNarrationComplete() }
+                        withContext(Dispatchers.Main) { notifyNarrationComplete() }
                     }
                 }
             } catch (e: Exception) {
@@ -853,24 +824,42 @@ class PocketTtsManager private constructor(context: Context) {
         // shared that thread, onSentenceStarted would only fire between write() calls
         // (i.e., between chunks) instead of at the actual playback position.
         trackingJob = trackingScope.launch {
-            var lastSentText: String? = null
             while (isActive && isNarrating) {
+                if (isPaused) {
+                    delay(100)
+                    continue
+                }
                 val head = try {
                     audioTrack?.playbackHeadPosition?.toLong() ?: 0L
                 } catch (e: Exception) { 0L }
 
-                // Remove sentences that are fully finished playing
-                while (sentenceMetadataQueue.isNotEmpty() && (sentenceMetadataQueue.peek()?.endFrame ?: Long.MAX_VALUE) <= head) {
-                    sentenceMetadataQueue.poll()
+                // 1. Notify start for any sentence that has reached its startFrame
+                //    but hasn't been notified yet.
+                val iterator = sentenceMetadataQueue.iterator()
+                while (iterator.hasNext()) {
+                    val meta = iterator.next()
+                    if (head >= meta.startFrame && head < meta.endFrame) {
+                        if (!meta.isStartedNotified) {
+                            meta.isStartedNotified = true
+                            notifySentenceStarted(meta.text, meta.originalText)
+                        }
+                        // We only notify the first active one per tick
+                        break 
+                    } else if (head >= meta.endFrame) {
+                        // Already finished playing. If we missed the start notification
+                        // (e.g. very short sentence), notify it now before removing.
+                        if (!meta.isStartedNotified) {
+                            meta.isStartedNotified = true
+                            notifySentenceStarted(meta.text, meta.originalText)
+                        }
+                        sentenceMetadataQueue.remove(meta)
+                    } else {
+                        // Future sentence
+                        break
+                    }
                 }
 
-                val current = sentenceMetadataQueue.peek()
-                if (current != null && head >= current.startFrame && current.text != lastSentText) {
-                    lastSentText = current.text
-                    listener?.onSentenceStarted(current.text, current.originalText)
-                }
-
-                delay(50) // High frequency for tight sync
+                delay(30) // Faster polling for better sync
             }
         }
     }
@@ -930,8 +919,12 @@ class PocketTtsManager private constructor(context: Context) {
      *   4. Pause and flush AudioTrack to silence any leftover buffered audio.
      */
     fun stop() {
+        val wasNarrating = isNarrating
         isNarrating = false
+        isPaused = false
         activeProducers.set(0)
+        
+        if (wasNarrating) notifyPlaybackStateChanged(false)
 
         try { synthesisChannel.close() } catch (_: Throwable) {}
 
@@ -991,9 +984,20 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     fun pause() {
-        isNarrating = false
+        isPaused = true
         try { audioTrack?.pause() } catch (_: Exception) {}
+        notifyPlaybackStateChanged(false)
     }
+
+    fun resume() {
+        if (!isPaused) return
+        isPaused = false
+        try { audioTrack?.play() } catch (_: Exception) {}
+        notifyPlaybackStateChanged(true)
+    }
+
+    fun isPlaying() = isNarrating && !isPaused
+    fun isNarrating() = isNarrating
 
     fun release() {
         stop()

@@ -22,6 +22,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.core.Chapter
 import android.graphics.BitmapFactory
 import com.google.android.material.snackbar.Snackbar
@@ -39,6 +41,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsListener
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
@@ -89,6 +92,15 @@ class EbookReaderFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         setupViews(view)
+        
+        // Re-attach to TTS if it's already playing in the background
+        ttsManager = PocketTtsManager.getInstance(requireContext())
+        if (ttsManager?.isNarrating() == true) {
+            isTtsPlaying = ttsManager?.isPlaying() ?: false
+            playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
+            attachTtsListener()
+        }
+
         setupWindowInsets()
         setupViewModel()
         setupListeners()
@@ -526,6 +538,7 @@ class EbookReaderFragment : Fragment() {
         if (isTtsPlaying) stopTts() else startTts()
     }
 
+    @OptIn(UnstableApi::class)
     private fun startTts() {
         val context = requireContext()
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -537,11 +550,13 @@ class EbookReaderFragment : Fragment() {
 
         if (ttsManager == null) {
             ttsManager = PocketTtsManager.getInstance(context)
-            val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
-            val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
-            val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
-            ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice, quality)
         }
+        
+        // Ensure engine is started
+        val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
+        val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
+        ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice, quality)
 
         val paragraphs = viewModel.paragraphs.value ?: return
         if (paragraphs.isEmpty()) return
@@ -550,19 +565,40 @@ class EbookReaderFragment : Fragment() {
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
+        attachTtsListener()
+
+        isTtsPlaying = true
+        playTtsButton.setImageResource(R.drawable.ic_pause)
+
+        // 1. Start narration first so ttsManager.isNarrating() is true immediately
+        val textToSpeak = paragraphs.subList(startIndex, paragraphs.size)
+        ttsManager?.narrate(textToSpeak, temp, lsdSteps)
+
+        // 2. Link with Media3PlayerService for background playback
+        viewModel.ebook.value?.let { ebook ->
+            val ttsPlayer = PlayerInstance.getTtsPlayer()
+            ttsPlayer.setEbook(ebook)
+            ttsPlayer.onPlayStarted()
+            PlayerInstance.startService()
+        }
+    }
+
+    private fun attachTtsListener() {
         // Snackbar logic for warming up/loading models
         val snackbar = Snackbar.make(requireView(), "Warming up TTS Engine", Snackbar.LENGTH_INDEFINITE)
-        snackbar.show()
+        if (ttsManager?.isNarrating() == false) {
+            snackbar.show()
+        }
 
         val modelLoadingJob = lifecycleScope.launch {
             delay(4000)
-            snackbar.setText("Initializing AI Narration")
+            if (snackbar.isShown) snackbar.setText("Initializing AI Narration")
         }
 
         ttsManager?.setListener(object : PocketTtsListener {
             override fun onSentenceStarted(text: String, originalText: String) {
                 modelLoadingJob.cancel()
-                snackbar.dismiss()
+                if (snackbar.isShown) snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
                     highlightAndScrollToSentence(originalText)
                 }
@@ -576,13 +612,20 @@ class EbookReaderFragment : Fragment() {
                     activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
+
+            override fun onPlaybackStateChanged(isPlaying: Boolean) {
+                lifecycleScope.launch(Dispatchers.Main) {
+                    isTtsPlaying = isPlaying
+                    if (isPlaying) {
+                        playTtsButton.setImageResource(R.drawable.ic_pause)
+                        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        playTtsButton.setImageResource(R.drawable.ic_btn_play)
+                        activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+            }
         })
-
-        isTtsPlaying = true
-        playTtsButton.setImageResource(R.drawable.ic_pause)
-
-        val textToSpeak = paragraphs.subList(startIndex, paragraphs.size)
-        ttsManager?.narrate(textToSpeak, temp, lsdSteps)
     }
 
     private fun getCurrentVisibleParagraphIndex(): Int {
@@ -624,52 +667,46 @@ class EbookReaderFragment : Fragment() {
         val sentenceTrimmed = sentence.trim()
         if (sentenceTrimmed.isEmpty() || fullText.isEmpty()) return
 
-        // BUG FIX 3a: layered fallback. The TTS engine occasionally emits a
-        // sentence whose whitespace/punctuation differs from the rendered text
-        // (e.g. NBSP vs space, smart quotes normalized, line breaks collapsed
-        // to spaces). The original `indexOf` lookup returned -1 for those and
-        // the function silently bailed, which visually looked like the
-        // highlight skipping a sentence. We now try, in order:
-        //   (1) exact match starting from lastHighlightCharOffset,
-        //   (2) exact match from the start of the text,
-        //   (3) whitespace-tolerant regex restricted to a window around
-        //       lastHighlightCharOffset (regex over the whole text on every
-        //       sentence is too costly on long chapters).
-        var startIndex = fullText.indexOf(sentenceTrimmed, lastHighlightCharOffset)
-        var matchLength = sentenceTrimmed.length
+        // Search for the sentence. We prefer matches starting from our last
+        // known position to avoid jumping back to earlier identical sentences.
+        // We look in a window around the last offset first.
+        val searchWindow = 5000
+        val searchStart = (lastHighlightCharOffset - 500).coerceAtLeast(0)
+        val searchEnd = (lastHighlightCharOffset + searchWindow).coerceAtMost(fullText.length)
+        
+        var startIndex = fullText.indexOf(sentenceTrimmed, searchStart)
+        
+        // If not found in the forward window, try the whole text but
+        // prioritize matches AFTER the last offset.
+        if (startIndex == -1 || startIndex > searchEnd) {
+            startIndex = fullText.indexOf(sentenceTrimmed, lastHighlightCharOffset)
+        }
 
+        // Final fallback: search from the beginning if we still haven't found it
         if (startIndex == -1) {
             startIndex = fullText.indexOf(sentenceTrimmed)
         }
 
+        var matchLength = sentenceTrimmed.length
+
         if (startIndex == -1) {
-            // Build a whitespace-tolerant pattern: collapse runs of whitespace
-            // in the emitted sentence into \s+, and escape every non-whitespace
-            // run as a literal. This tolerates the common engine vs renderer
-            // mismatches without paying for a fully fuzzy match.
+            // Build a whitespace-tolerant pattern if exact match fails
             val pattern = sentenceTrimmed
                 .split(Regex("\\s+"))
                 .filter { it.isNotEmpty() }
                 .joinToString("\\s+") { Regex.escape(it) }
 
             if (pattern.isNotEmpty()) {
-                // Search a window around the last known position. Window size
-                // is generous (~4x sentence length on each side, min 2k chars)
-                // to absorb the case where TTS jumped a few sentences.
-                val window = (sentenceTrimmed.length * 4).coerceAtLeast(2000)
-                val windowStart = (lastHighlightCharOffset - window).coerceAtLeast(0)
-                val windowEnd = (lastHighlightCharOffset + window).coerceAtMost(fullText.length)
-                val haystack = fullText.substring(windowStart, windowEnd)
-
-                val match = Regex(pattern).find(haystack)
+                val regex = Regex(pattern)
+                // Try searching in the window first
+                val haystack = fullText.substring(searchStart, (searchEnd + 1000).coerceAtMost(fullText.length))
+                val match = regex.find(haystack)
                 if (match != null) {
-                    startIndex = windowStart + match.range.first
+                    startIndex = searchStart + match.range.first
                     matchLength = match.range.last - match.range.first + 1
                 } else {
-                    // Last-ditch: regex over the full text. Rare path; only hit
-                    // when both exact lookups failed AND the windowed regex
-                    // missed (e.g. very long sentence near a chapter boundary).
-                    val fullMatch = Regex(pattern).find(fullText)
+                    // Last ditch: search full text
+                    val fullMatch = regex.find(fullText, lastHighlightCharOffset) ?: regex.find(fullText)
                     if (fullMatch != null) {
                         startIndex = fullMatch.range.first
                         matchLength = fullMatch.range.last - fullMatch.range.first + 1
@@ -679,43 +716,29 @@ class EbookReaderFragment : Fragment() {
         }
 
         if (startIndex == -1) return
+        
+        // Update offset for the next call
         lastHighlightCharOffset = startIndex + matchLength
 
         // Save position continuously as TTS reads
         viewModel.saveCurrentPosition(startIndex)
 
-        // BUG FIX: updating spans directly on the existing text is MUCH faster
-        // than calling setText() with a new SpannableString, which triggers
-        // a full re-layout and re-measure. This eliminates unresponsiveness
-        // as the book grows.
-        val currentText = readerTextView.text
-        val spannable = if (currentText is android.text.Spannable) {
-            currentText
-        } else {
-            val s = SpannableString(currentText)
-            readerTextView.setText(s, TextView.BufferType.SPANNABLE)
-            s
-        }
-
-        for (span in spannable.getSpans(0, spannable.length, BackgroundColorSpan::class.java)) {
+        // Update spans in-place for performance
+        val spannable = readerTextView.text as? android.text.Spannable ?: return
+        
+        val backgroundSpans = spannable.getSpans(0, spannable.length, BackgroundColorSpan::class.java)
+        for (span in backgroundSpans) {
             spannable.removeSpan(span)
         }
+        
         val end = (startIndex + matchLength).coerceAtMost(spannable.length)
         spannable.setSpan(
             BackgroundColorSpan(highlightColor),
             startIndex, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
-        // No need for readerTextView.text = spannable because we modified it in place
 
         readerTextView.post {
             val layout = readerTextView.layout ?: return@post
-            // BUG FIX 3b: a sentence that wraps over multiple lines was being
-            // checked using only its FIRST line. If the top of the sentence was
-            // on-screen but the bottom was clipped below the fold, the
-            // visibility check passed and we never scrolled — the user couldn't
-            // see the rest of the highlighted sentence. Use the last line of
-            // the sentence (its bottom) as the off-screen criterion, then
-            // page-flip so the sentence's top lands at the top of the view.
             val firstLine = layout.getLineForOffset(startIndex)
             val lastLine = layout.getLineForOffset(end)
             val sentenceTop = layout.getLineTop(firstLine) + readerTextView.paddingTop
@@ -723,26 +746,23 @@ class EbookReaderFragment : Fragment() {
             val scrollViewHeight = scrollView.height
             val currentScrollY = scrollView.scrollY
 
-            // Off-screen if any part of the sentence is outside the viewport:
-            // bottom past the fold, OR top above the current scroll position.
             val isOffScreen = sentenceBottom > (currentScrollY + scrollViewHeight) ||
                     sentenceTop < currentScrollY
 
             if (isOffScreen) {
                 if (isEinkDevice()) {
-                    // Hard jump for E-Ink
                     scrollView.scrollTo(0, sentenceTop)
                 } else {
-                    // Smooth page flip for LCD/OLED
-                    // We scroll the sentence to the top of the view
                     scrollView.smoothScrollTo(0, sentenceTop)
                 }
             }
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun stopTts() {
         ttsManager?.stop()
+        PlayerInstance.getTtsPlayer().stop()
         isTtsPlaying = false
         lastHighlightCharOffset = 0
         playTtsButton.setImageResource(R.drawable.ic_btn_play)
@@ -826,12 +846,14 @@ class EbookReaderFragment : Fragment() {
 
     override fun onStop() {
         super.onStop()
-        if (isTtsPlaying) ttsManager?.pause()
+        // No auto-pause here to support background playback via Media3PlayerService
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
-        ttsManager?.stop()
+        // No auto-stop here to support background playback via Media3PlayerService
+        // But we should clear the listener to avoid memory leaks
+        ttsManager?.setListener(null)
 
         setImmersiveMode(false)
 

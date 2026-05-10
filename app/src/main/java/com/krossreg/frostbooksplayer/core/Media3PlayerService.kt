@@ -33,6 +33,7 @@ import java.io.ByteArrayOutputStream
 class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
 
     private var mediaSession: MediaSession? = null
+    private var ttsMediaSession: MediaSession? = null
 
     // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
     private var lastMediaId = ""
@@ -186,6 +187,30 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         // Push initial metadata so the notification shows book title + artwork
         // immediately rather than appearing blank.
         updateMetadataIfChanged(audioBookPlayer)
+
+        setupTtsSession()
+    }
+
+    private fun setupTtsSession() {
+        val ttsPlayer = try {
+            PlayerInstance.getTtsPlayer()
+        } catch (e: Exception) {
+            return
+        }
+
+        val pendingIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(
+                this, 1, it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
+
+        ttsMediaSession = MediaSession.Builder(this, ttsPlayer)
+            .setId("TtsSession")
+            .apply { pendingIntent?.let { setSessionActivity(it) } }
+            .build()
+
+        addSession(ttsMediaSession!!)
     }
 
     /**
@@ -207,23 +232,34 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
-            updateMetadataIfChanged(PlayerInstance.getInstance())
+            val abp = PlayerInstance.getInstance()
+            updateMetadataIfChanged(abp)
         } catch (e: Exception) {
-            Log.e(TAG, "Error in onStartCommand", e)
+            // AudioBookPlayer not initialized, ignore
         }
+        
+        // Ensure TTS session is also initialized if it was missed in onCreate
+        if (ttsMediaSession == null) {
+            setupTtsSession()
+        }
+
         return super.onStartCommand(intent, flags, startId)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        // Return active session if available
+        if (ttsMediaSession?.player?.playWhenReady == true) return ttsMediaSession
+        return mediaSession ?: ttsMediaSession
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null
-            || !player.playWhenReady
-            || player.mediaItemCount == 0
-            || player.playbackState == Player.STATE_ENDED
-        ) {
+        val ttsPlayer = ttsMediaSession?.player
+        
+        val audiobookActive = player != null && player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        val ttsActive = ttsPlayer != null && ttsPlayer.playWhenReady && ttsPlayer.playbackState != Player.STATE_ENDED
+
+        if (!audiobookActive && !ttsActive) {
             stopSelf()
         }
     }
@@ -236,6 +272,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             abp.removeStateListener(this)
         } catch (_: Exception) {}
         mediaSession?.run { release(); mediaSession = null }
+        ttsMediaSession?.run { release(); ttsMediaSession = null }
         super.onDestroy()
     }
 

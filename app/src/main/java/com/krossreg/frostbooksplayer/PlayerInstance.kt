@@ -7,15 +7,24 @@ import android.os.Build
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.Media3PlayerService
 import com.krossreg.frostbooksplayer.core.State
+import com.krossreg.frostbooksplayer.core.TtsPlayer
 
 @SuppressLint("StaticFieldLeak")
 object PlayerInstance {
 
     private var audioBookPlayer: AudioBookPlayer? = null
+    private var ttsPlayer: TtsPlayer? = null
     private var mContext: Context? = null
 
     fun getInstance() :AudioBookPlayer  {
         return audioBookPlayer!!;
+    }
+
+    fun getTtsPlayer(): TtsPlayer {
+        if (ttsPlayer == null && mContext != null) {
+            ttsPlayer = TtsPlayer(mContext!!)
+        }
+        return ttsPlayer!!
     }
 
     fun initialize(
