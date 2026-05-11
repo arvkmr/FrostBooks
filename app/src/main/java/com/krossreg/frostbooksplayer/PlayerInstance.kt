@@ -50,11 +50,11 @@ object PlayerInstance {
     fun startService() {
         if (mContext != null) {
             val intent = Intent(mContext, Media3PlayerService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) {
-                mContext!!.startForegroundService(intent)
-            } else {
-                mContext!!.startService(intent)
-            }
+            // Use startService instead of startForegroundService.
+            // Media3's MediaSessionService will handle transitioning to foreground
+            // when playback actually starts. This avoids ForegroundServiceStartNotAllowedException
+            // and the 5-second startForeground() requirement when paused.
+            mContext!!.startService(intent)
         }
     }
 

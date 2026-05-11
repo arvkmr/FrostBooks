@@ -214,20 +214,16 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     /**
-     * KEY FIX: force [startInForeground] = true on every notification update.
+     * Let Media3 handle the foreground state.
      *
-     * Media3 passes `startInForeground = false` whenever the player is paused
-     * or idle — meaning it posts a regular notification without calling
-     * [startForeground]. But because this service is launched via
-     * [Context.startForegroundService], Android requires [startForeground] to
-     * be called within 5 seconds of [onCreate], regardless of playback state.
+     * We no longer force [startInForeground] = true because that can cause
+     * [ForegroundServiceStartNotAllowedException] if the notification is updated
+     * while the app is in the background and not currently playing.
      *
-     * Passing `true` unconditionally is correct for an audiobook app: the
-     * service only lives while a book is active, so staying foreground the
-     * whole time is intentional.
+     * Media3 will automatically call [startForeground] when playback starts.
      */
     override fun onUpdateNotification(session: MediaSession, startInForeground: Boolean) {
-        super.onUpdateNotification(session, /* startInForeground = */ true)
+        super.onUpdateNotification(session, startInForeground)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -394,9 +390,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     /**
-     * Called when initialization fails. We must satisfy the FGS contract
-     * (call [startForeground] before [stopSelf]) to avoid a
-     * RemoteServiceException on API 26+.
+     * Called when initialization fails.
      */
     private fun abortWithForeground() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -405,7 +399,14 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
-        startForeground(NOTIFICATION_ID, notification)
+        
+        // Only call startForeground if we are on a version that requires it or if we were started as foreground.
+        // On Android 14+, we must also specify the type.
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
         stopSelf()
     }
 
