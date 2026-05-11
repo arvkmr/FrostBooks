@@ -18,15 +18,18 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
 
+      @Query("UPDATE audiobooks SET isExcluded = 1 WHERE audioBookId = :audioBookId")
+      suspend fun excludeBook(audioBookId: Long)
+
       @Query("select * from audiobooks where audioBookId = :audioBookId")
       @Transaction
       suspend fun getAudioBookSync(audioBookId: Long): AudioBookAndFiles?
 
-      @Query("select * from audiobooks")
+      @Query("select * from audiobooks where isExcluded = 0")
       @Transaction
       fun getAudioBooks():LiveData<List<AudioBookAndFiles>>
 
-      @Query("select * from audiobooks")
+      @Query("select * from audiobooks where isExcluded = 0")
       @Transaction
       suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles>
 
@@ -40,19 +43,19 @@ interface AudiobookDao {
       @Query("DELETE FROM audiobooks")
       suspend fun deleteAllBooks()
 
-      @Query("select * from audiobooks where collectionId = :collectionId")
+      @Query("select * from audiobooks where collectionId = :collectionId and isExcluded = 0")
       @Transaction
       fun getBooksInCollection(collectionId: Long): LiveData<List<AudioBookAndFiles>>
 
-      @Query("select * from audiobooks where collectionId = :collectionId")
+      @Query("select * from audiobooks where collectionId = :collectionId and isExcluded = 0")
       @Transaction
       suspend fun getBooksInCollectionSync(collectionId: Long): List<AudioBookAndFiles>
 
-      @Query("select * from audiobooks where collectionId IS NULL")
+      @Query("select * from audiobooks where collectionId IS NULL and isExcluded = 0")
       @Transaction
       fun getRootLevelBooks(): LiveData<List<AudioBookAndFiles>>
 
-      @Query("select * from audiobooks where collectionId IS NULL")
+      @Query("select * from audiobooks where collectionId IS NULL and isExcluded = 0")
       @Transaction
       suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles>
 

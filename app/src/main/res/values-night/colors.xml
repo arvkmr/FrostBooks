@@ -23,4 +23,5 @@
 
     <!-- Themed Tints -->
     <color name="icon_tint">#AEBBDA</color>
+    <color name="button_text_color">#000000</color>
 </resources>

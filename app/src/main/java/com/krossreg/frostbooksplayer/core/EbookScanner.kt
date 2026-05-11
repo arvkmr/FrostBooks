@@ -107,7 +107,13 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
         val path = ebookUri.toString()
         
         val existing = ebookDao.getEbookByPath(path)
-        if (existing != null) return
+        if (existing != null) {
+            if (existing.isExcluded) {
+                Log.d(TAG, "Ebook already exists but is excluded: $name")
+                return
+            }
+            return
+        }
 
         var title = name.substringBeforeLast(".")
         var author = "Unknown"

@@ -741,6 +741,10 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         
         val existingBook = repository.getAudioBookBySourceSync(source)
         if (existingBook != null) {
+            if (existingBook.book.isExcluded) {
+                Log.d(TAG, "    - Book '$displayName' is excluded, skipping.")
+                return
+            }
             Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $displayName")
             if (existingBook.book.collectionId != parentCollectionId) {
                 Log.d(TAG, "    - Updating book '$displayName' collectionId to $parentCollectionId")

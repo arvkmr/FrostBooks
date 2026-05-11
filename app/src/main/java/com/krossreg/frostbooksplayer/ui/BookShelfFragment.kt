@@ -16,12 +16,21 @@ import androidx.navigation.fragment.findNavController
 import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import androidx.recyclerview.widget.ItemTouchHelper
+import android.graphics.Canvas
+import androidx.appcompat.widget.SearchView
+import androidx.appcompat.widget.PopupMenu
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import android.net.Uri
+import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
+import android.content.Context
 
-class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener {
+class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener {
 
     companion object {
         fun newInstance() = BookShelfFragment()
@@ -31,11 +40,15 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private lateinit var adapter: AudioRecyclerAdapter
     
     private var backButton: ImageButton? = null
-    private var btnToggleLayout: ImageButton? = null
+    private var btnSort: ImageButton? = null
     private var breadcrumbTrail: TextView? = null
     private var bookshelfTitle: TextView? = null
     private var recyclerView: RecyclerView? = null
     private var playlistStart: View? = null
+    private var searchView: SearchView? = null
+    private var btnSearch: ImageButton? = null
+    private var swipeRefresh: SwipeRefreshLayout? = null
+    private var syncProgress: LinearProgressIndicator? = null
     
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -48,11 +61,15 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         super.onViewCreated(view, savedInstanceState)
         
         backButton = view.findViewById(R.id.back_button)
-        btnToggleLayout = view.findViewById(R.id.btn_toggle_layout)
+        btnSort = view.findViewById(R.id.btn_sort)
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
         bookshelfTitle = view.findViewById(R.id.bookshelf_title)
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
         playlistStart = view.findViewById(R.id.playlistStart)
+        searchView = view.findViewById(R.id.search_view)
+        btnSearch = view.findViewById(R.id.search)
+        swipeRefresh = view.findViewById(R.id.swipe_refresh)
+        syncProgress = view.findViewById(R.id.sync_progress)
         
         val database = (activity as? MainActivity)?.database
         if (database != null) {
@@ -67,7 +84,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Handle system back button
             requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (viewModel.currentViewMode.value != ViewMode.ROOT) {
+                    if (searchView?.visibility == View.VISIBLE) {
+                        closeSearch()
+                    } else if (viewModel.currentViewMode.value != ViewMode.ROOT) {
                         viewModel.navigateBack()
                     } else {
                         isEnabled = false
@@ -82,9 +101,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             adapter.setUseListLayout(true)
             recyclerView?.adapter = adapter
             adapter.addOnClickListener(this)
+            adapter.addOnDeleteClickListener(this)
             adapter.addOnCollectionClickListener(this)
             
-            btnToggleLayout?.visibility = View.GONE
+            setupSwipeToDelete()
+            setupSearch()
+            setupSort()
+            setupSwipeRefresh()
             
             // Observe view mode changes
             viewModel.currentViewMode.observe(viewLifecycleOwner) { viewMode ->
@@ -94,9 +117,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                     viewModel.rootCollections.value?.let {
                         adapter.setCollections(it)
                     }
-                    // Update books - use setAudioBooks instead of notifyDataSetChanged for smooth updates
+                    // Update books
                     viewModel.rootLevelBooks.value?.let {
-                        adapter.setAudioBooks(viewModel.getAudioBooksAsDomainModels(it))
+                        viewModel.refreshData()
                     }
                 }
             }
@@ -106,12 +129,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 updateBreadcrumbUI(trail)
             }
             
-            // Observe filtered books - use setAudioBooks for smooth updates
+            // Observe filtered books
             viewModel.filteredBooks.observe(viewLifecycleOwner) { books ->
-                if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
-                    if (books != null) {
-                        adapter.setAudioBooks(books)
-                    }
+                if (books != null) {
+                    adapter.setAudioBooks(books)
                 }
             }
             
@@ -124,19 +145,105 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 }
             }
             
-            // Observe root collections - use setAudioBooks for smooth updates
+            // Observe root collections
             viewModel.rootCollections.observe(viewLifecycleOwner) { collections ->
                 if (viewModel.currentViewMode.value == ViewMode.ROOT && collections != null) {
                     adapter.setCollections(collections)
                 }
             }
             
-            // Observe books from ViewModel - use setAudioBooks instead of notifyDataSetChanged
-            viewModel.rootLevelBooks.observe(viewLifecycleOwner) { audioBookAndFiles ->
-                if (viewModel.currentViewMode.value == ViewMode.ROOT && audioBookAndFiles != null) {
-                    val audioBooks = viewModel.getAudioBooksAsDomainModels(audioBookAndFiles)
-                    adapter.setAudioBooks(audioBooks)
+            // Observe books from ViewModel
+            viewModel.rootLevelBooks.observe(viewLifecycleOwner) {
+                viewModel.refreshData()
+            }
+        }
+    }
+
+    private fun setupSearch() {
+        btnSearch?.setOnClickListener {
+            if (searchView?.visibility == View.GONE) {
+                searchView?.visibility = View.VISIBLE
+                searchView?.isIconified = false
+                searchView?.requestFocus()
+                breadcrumbTrail?.visibility = View.GONE
+            } else {
+                closeSearch()
+            }
+        }
+
+        searchView?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+            override fun onQueryTextSubmit(query: String?): Boolean {
+                return false
+            }
+
+            override fun onQueryTextChange(newText: String?): Boolean {
+                viewModel.setSearchQuery(newText ?: "")
+                return true
+            }
+        })
+
+        searchView?.setOnCloseListener {
+            closeSearch()
+            true
+        }
+    }
+
+    private fun closeSearch() {
+        searchView?.setQuery("", false)
+        searchView?.visibility = View.GONE
+        breadcrumbTrail?.visibility = View.VISIBLE
+        viewModel.setSearchQuery("")
+    }
+
+    private fun setupSort() {
+        btnSort?.setImageResource(R.drawable.ic_grid) // Using existing grid icon for now or a generic sort icon
+        btnSort?.setOnClickListener {
+            val popup = PopupMenu(requireContext(), it)
+            popup.menu.add(0, 1, 0, "Sort by Name")
+            popup.menu.add(0, 2, 1, "Sort by Date Added")
+            
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> viewModel.setSortOrder(BookShelfViewModel.SortOrder.NAME)
+                    2 -> viewModel.setSortOrder(BookShelfViewModel.SortOrder.DATE_ADDED)
                 }
+                true
+            }
+            popup.show()
+        }
+    }
+
+    private fun setupSwipeRefresh() {
+        swipeRefresh?.setOnRefreshListener {
+            triggerLibrarySync()
+        }
+    }
+
+    private fun triggerLibrarySync() {
+        val database = (activity as? MainActivity)?.database
+        if (database != null) {
+            val repository = AudioRepository(
+                database.getAudioBookDao(),
+                database.getAudioFileDao(),
+                database.getBookmarkDao(),
+                database.getCollectionDao()
+            )
+            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
+            if (!baseUri.isNullOrEmpty()) {
+                syncProgress?.visibility = View.VISIBLE
+                // We'll need a way to know when sync finishes to hide progress and swipe refresh
+                // For now, just fire and forget, and hide after a delay or if we implement a listener
+                LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository)
+                
+                // Hide after 2 seconds as a simple workaround for now
+                view?.postDelayed({
+                    swipeRefresh?.isRefreshing = false
+                    syncProgress?.visibility = View.GONE
+                    viewModel.refreshData()
+                }, 2000)
+            } else {
+                swipeRefresh?.isRefreshing = false
             }
         }
     }
@@ -181,7 +288,11 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
     
     fun onBackClicked() {
-        viewModel.navigateBack()
+        if (searchView?.visibility == View.VISIBLE) {
+            closeSearch()
+        } else {
+            viewModel.navigateBack()
+        }
     }
     
     override fun onItemClick(book: AudioBook) {
@@ -207,6 +318,60 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     
     override fun onCollectionClick(collection: CollectionEntity) {
         viewModel.navigateToCollection(collection)
+    }
+
+    override fun onDeleteClick(book: AudioBook) {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Delete Book")
+            .setMessage("Are you sure you want to delete '${book.name}'? It will be removed from your library but the files will remain on your device.")
+            .setPositiveButton("Delete") { _, _ ->
+                adapter.setSwipedPosition(-1)
+                viewModel.deleteBook(book)
+            }
+            .setNegativeButton("Cancel") { dialog, _ ->
+                dialog.dismiss()
+                adapter.setSwipedPosition(-1)
+            }
+            .show()
+    }
+
+    private fun setupSwipeToDelete() {
+        val swipeHandler = object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
+            override fun onMove(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean = false
+            
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
+                val position = viewHolder.bindingAdapterPosition
+                adapter.setSwipedPosition(position)
+            }
+
+            override fun onChildDraw(
+                c: Canvas,
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                dX: Float,
+                dY: Float,
+                actionState: Int,
+                isCurrentlyActive: Boolean
+            ) {
+                if (viewHolder is AudioRecyclerAdapter.ViewHolder && viewHolder.viewType == 0) {
+                    val foregroundView = viewHolder.foregroundView
+                    val limit = -resources.displayMetrics.density * 80 
+                    val newDX = if (dX < limit) limit else dX
+                    getDefaultUIUtil().onDraw(c, recyclerView, foregroundView, newDX, dY, actionState, isCurrentlyActive)
+                } else {
+                    super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
+                }
+            }
+
+            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+                if (viewHolder is AudioRecyclerAdapter.ViewHolder) {
+                    getDefaultUIUtil().clearView(viewHolder.foregroundView)
+                }
+                super.clearView(recyclerView, viewHolder)
+            }
+        }
+        val itemTouchHelper = ItemTouchHelper(swipeHandler)
+        itemTouchHelper.attachToRecyclerView(recyclerView)
     }
 }
 

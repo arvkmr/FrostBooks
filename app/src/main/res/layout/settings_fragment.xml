@@ -116,7 +116,7 @@
                     android:text="@string/btn_sync_library"
                     android:textAllCaps="false"
                     android:backgroundTint="@color/colorPrimary80"
-                    android:textColor="@android:color/white"
+                    android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
                 <Button
@@ -127,7 +127,7 @@
                     android:text="@string/btn_change_folder"
                     android:textAllCaps="false"
                     android:backgroundTint="@color/colorPrimary80"
-                    android:textColor="@android:color/white" />
+                    android:textColor="@color/button_text_color" />
             </LinearLayout>
 
             <RelativeLayout
@@ -160,83 +160,6 @@
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true" />
             </RelativeLayout>
-
-            <RelativeLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp">
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:layout_toStartOf="@+id/switch_create_collections"
-                    android:layout_alignParentStart="true">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/label_create_collections"
-                        android:textAppearance="@style/TextStyleH3"
-                        android:textColor="@color/colorNeutral100" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/desc_create_collections"
-                        android:textAppearance="@style/TextStyleLight"
-                        android:textColor="@color/colorNeutral60" />
-                </LinearLayout>
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switch_create_collections"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_alignParentEnd="true"
-                    android:layout_centerVertical="true" />
-            </RelativeLayout>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/label_collection_art"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100" />
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/desc_collection_art"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <com.google.android.material.button.MaterialButtonToggleGroup
-                android:id="@+id/toggle_collection_art"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                app:singleSelection="true"
-                app:selectionRequired="true">
-                <Button
-                    android:id="@+id/btn_art_grid"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/art_grid"
-                    android:textAllCaps="false" />
-                <Button
-                    android:id="@+id/btn_art_first"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/art_first"
-                    android:textAllCaps="false" />
-                <Button
-                    android:id="@+id/btn_art_initials"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/art_initials"
-                    android:textAllCaps="false" />
-            </com.google.android.material.button.MaterialButtonToggleGroup>
 
             <!-- EBOOKS LIBRARY SECTION -->
             <TextView
@@ -279,7 +202,7 @@
                     android:text="Sync Ebooks"
                     android:textAllCaps="false"
                     android:backgroundTint="@color/colorPrimary80"
-                    android:textColor="@android:color/white"
+                    android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
                 <Button
@@ -290,7 +213,7 @@
                     android:text="Change Folder"
                     android:textAllCaps="false"
                     android:backgroundTint="@color/colorPrimary80"
-                    android:textColor="@android:color/white" />
+                    android:textColor="@color/button_text_color" />
             </LinearLayout>
 
             <!-- PLAYBACK SECTION -->
@@ -434,46 +357,6 @@
                 android:valueTo="1.5"
                 android:stepSize="0.1" />
 
-
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/label_tts_quality"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100"
-                android:layout_marginTop="8dp" />
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/desc_tts_quality"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-            <com.google.android.material.button.MaterialButtonToggleGroup
-                android:id="@+id/toggle_tts_quality"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                app:singleSelection="true"
-                app:selectionRequired="true">
-                <Button
-                    android:id="@+id/btn_quality_medium"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/quality_medium"
-                    android:textAllCaps="false" />
-                <Button
-                    android:id="@+id/btn_quality_high"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/quality_high"
-                    android:textAllCaps="false" />
-            </com.google.android.material.button.MaterialButtonToggleGroup>
-
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -502,7 +385,8 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose_language"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80" />
+                    android:backgroundTint="@color/colorPrimary80"
+                    android:textColor="@color/button_text_color" />
             </LinearLayout>
 
             <TextView
@@ -539,7 +423,8 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose_voice"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80" />
+                    android:backgroundTint="@color/colorPrimary80"
+                    android:textColor="@color/button_text_color" />
             </LinearLayout>
 
             <Button
@@ -549,7 +434,8 @@
                 android:layout_marginTop="8dp"
                 android:text="@string/btn_clone_voice"
                 android:textAllCaps="false"
-                android:backgroundTint="@color/colorPrimary80" />
+                android:backgroundTint="@color/colorPrimary80"
+                android:textColor="@color/button_text_color" />
 
             <TextView
                 android:layout_width="wrap_content"
@@ -565,7 +451,8 @@
                 android:layout_marginTop="8dp"
                 android:text="@string/clone_voice_from_audiobook_btn"
                 android:textAllCaps="false"
-                android:backgroundTint="@color/colorPrimary80" />
+                android:backgroundTint="@color/colorPrimary80"
+                android:textColor="@color/button_text_color" />
 
             <TextView
                 android:layout_width="wrap_content"

@@ -11,6 +11,7 @@ import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
+import java.util.Locale
 
 class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() {
 
@@ -29,6 +30,13 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     private val _filteredCollections = MutableLiveData<List<CollectionEntity>>()
     val filteredCollections: LiveData<List<CollectionEntity>> = _filteredCollections
 
+    private var currentSearchQuery: String = ""
+    private var currentSortOrder: SortOrder = SortOrder.DATE_ADDED
+
+    enum class SortOrder {
+        NAME, DATE_ADDED
+    }
+
     fun refreshData() {
         viewModelScope.launch {
             val viewMode = _currentViewMode.value
@@ -37,14 +45,49 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 if (currentTrail != null && currentTrail.isNotEmpty()) {
                     val currentCollection = currentTrail.last()
                     val books = repository.getBooksInCollection(currentCollection.id)
-                    _filteredBooks.value = getAudioBooksAsDomainModels(books)
-                    
-                    // The collections observer will automatically pick up changes to sub-collections
-                    // because it's observing a LiveData from Room.
+                    _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
+                }
+            } else {
+                // In ROOT mode, we might need to manually trigger update if search/sort changes
+                rootLevelBooks.value?.let {
+                    _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(it))
                 }
             }
-            // For ROOT mode, the LiveData in repository (rootLevelBooks and rootCollections)
-            // are already being observed by the Fragment, and Room will auto-update them.
+        }
+    }
+
+    fun setSearchQuery(query: String) {
+        currentSearchQuery = query
+        refreshData()
+    }
+
+    fun setSortOrder(order: SortOrder) {
+        currentSortOrder = order
+        refreshData()
+    }
+
+    private fun applyFilterAndSort(books: List<AudioBook>): List<AudioBook> {
+        var result = books
+        if (currentSearchQuery.isNotBlank()) {
+            val query = currentSearchQuery.lowercase(Locale.getDefault())
+            result = result.filter { 
+                it.name.lowercase(Locale.getDefault()).contains(query) || 
+                it.author.lowercase(Locale.getDefault()).contains(query) 
+            }
+        }
+
+        result = when (currentSortOrder) {
+            SortOrder.NAME -> result.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            SortOrder.DATE_ADDED -> result.sortedByDescending { it.addedOn }
+        }
+
+        return result
+    }
+
+    fun deleteBook(book: AudioBook) {
+        viewModelScope.launch {
+            repository.excludeAudioBook(book.audioBookId)
+            refreshData()
         }
     }
 
@@ -69,9 +112,9 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             _breadcrumbTrail.value = currentTrail + collection
             
             val books = repository.getBooksInCollection(collection.id)
-            _filteredBooks.value = getAudioBooksAsDomainModels(books)
+            _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
             
-            // Update collection if needed (cover art or count check)
+            // Update collection if needed
             if (collection.coverArt == null || collection.coverArt.isEmpty()) {
                 if (books.isNotEmpty()) {
                     val firstBook = books[0]
@@ -125,7 +168,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 val parentCollection = newTrail.last()
                 _currentViewMode.value = ViewMode.COLLECTION
                 val books = repository.getBooksInCollection(parentCollection.id)
-                _filteredBooks.value = getAudioBooksAsDomainModels(books)
+                _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
                 
                 subCollectionsLiveData = repository.getCollectionsInCollection(parentCollection.id)
                 subCollectionsObserver = androidx.lifecycle.Observer { collections ->
@@ -150,6 +193,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         _breadcrumbTrail.value = emptyList()
         _filteredBooks.value = emptyList()
         _filteredCollections.value = emptyList()
+        refreshData()
     }
     
     override fun onCleared() {

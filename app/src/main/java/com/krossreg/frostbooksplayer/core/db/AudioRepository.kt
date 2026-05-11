@@ -82,6 +82,10 @@ class AudioRepository(
         audioBookDao.delete(audioBookEntity)
     }
 
+    suspend fun excludeAudioBook(audioBookId: Long) {
+        audioBookDao.excludeBook(audioBookId)
+    }
+
     suspend fun updateBookFinishedStatus(audioBookId: Long, isFinished: Boolean) {
         audioBookDao.updateFinishedStatus(audioBookId, isFinished)
     }

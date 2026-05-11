@@ -5,13 +5,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface EbookDao {
-    @Query("SELECT * FROM ebooks ORDER BY addedOn DESC")
+    @Query("SELECT * FROM ebooks WHERE isExcluded = 0 ORDER BY addedOn DESC")
     fun getAllEbooks(): Flow<List<EbookEntity>>
 
-    @Query("SELECT * FROM ebooks WHERE collectionId = :collectionId")
+    @Query("SELECT * FROM ebooks WHERE collectionId = :collectionId AND isExcluded = 0")
     fun getEbooksByCollection(collectionId: Long): Flow<List<EbookEntity>>
 
-    @Query("SELECT * FROM ebooks WHERE collectionId IS NULL")
+    @Query("SELECT * FROM ebooks WHERE collectionId IS NULL AND isExcluded = 0")
     fun getRootEbooks(): Flow<List<EbookEntity>>
 
     @Query("SELECT * FROM ebooks WHERE path = :path LIMIT 1")
@@ -25,6 +25,9 @@ interface EbookDao {
 
     @Update
     suspend fun updateEbook(ebook: EbookEntity)
+
+    @Query("UPDATE ebooks SET isExcluded = 1 WHERE id = :id")
+    suspend fun excludeEbook(id: Int)
 
     @Delete
     suspend fun deleteEbook(ebook: EbookEntity)

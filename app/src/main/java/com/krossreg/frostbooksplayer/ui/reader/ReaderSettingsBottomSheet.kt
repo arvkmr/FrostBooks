@@ -9,6 +9,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -73,7 +75,8 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
 
         // TTS Voice
         val currentVoiceText = view.findViewById<TextView>(R.id.reader_current_voice)
-        currentVoiceText.text = ttsPrefs.getString("tts_voice", "alba.safetensors")
+        val currentVoice = ttsPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        currentVoiceText.text = formatVoiceName(currentVoice)
 
         view.findViewById<Button>(R.id.btn_reader_choose_voice).setOnClickListener {
             showVoicePickerDialog(ttsPrefs, currentVoiceText)
@@ -82,28 +85,15 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
         // TTS Temperature
         val tempVal = view.findViewById<TextView>(R.id.reader_tts_temp_val)
         val sliderTemp = view.findViewById<Slider>(R.id.reader_slider_tts_temp)
-        val savedTemp = ttsPrefs.getFloat("tts_temperature", 0.7f).coerceIn(0.3f, 1.5f)
+        val savedTemp = ttsPrefs.getFloat("tts_temperature", 0.7f).coerceIn(0.1f, 1.5f)
         sliderTemp.value = savedTemp
         tempVal.text = "%.1f".format(savedTemp)
         sliderTemp.addOnChangeListener { _, value, _ ->
             tempVal.text = "%.1f".format(value)
             ttsPrefs.edit().putFloat("tts_temperature", value).apply()
-            val lsdSteps = ttsPrefs.getInt("tts_lsd_steps", 1)
-            PocketTtsManager.Companion.getInstance(requireContext()).updateParameters(value, lsdSteps)
-        }
-
-        // TTS Quality (LSD Steps)
-        val qualityVal = view.findViewById<TextView>(R.id.reader_tts_quality_val)
-        val sliderQuality = view.findViewById<Slider>(R.id.reader_slider_tts_quality)
-        val savedQuality = ttsPrefs.getInt("tts_lsd_steps", 1).coerceIn(1, 10)
-        sliderQuality.value = savedQuality.toFloat()
-        qualityVal.text = savedQuality.toString()
-        sliderQuality.addOnChangeListener { _, value, _ ->
-            val intVal = value.toInt()
-            qualityVal.text = intVal.toString()
-            ttsPrefs.edit().putInt("tts_lsd_steps", intVal).apply()
-            val currentTemp = ttsPrefs.getFloat("tts_temperature", 0.7f)
-            PocketTtsManager.Companion.getInstance(requireContext()).updateParameters(currentTemp, intVal)
+            // In reader we don't need to restart engine just to update temp if we pass it to speak()
+            // But we can update the manager's cached value
+            PocketTtsManager.getInstance(requireContext()).updateParameters(value, ttsPrefs.getInt("tts_lsd_steps", 1))
         }
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {
@@ -111,31 +101,119 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
         }
     }
 
+    private fun formatVoiceName(name: String): String {
+        return name.removeSuffix(".safetensors")
+            .replace("_", " ")
+            .split(" ")
+            .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+    }
+
     private fun showVoicePickerDialog(ttsPrefs: SharedPreferences, currentVoiceText: TextView) {
         val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-        val voices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
-            ?.map { it.name }?.toTypedArray() ?: arrayOf()
+        val allVoices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
+            ?.map { it.name } ?: listOf()
 
-        if (voices.isEmpty()) {
+        if (allVoices.isEmpty()) {
             AlertDialog.Builder(requireContext())
                 .setTitle("No voices found")
-                .setMessage("Add voices in Settings → Read Aloud → Choose Voice.")
+                .setMessage("Add voices in main Settings → Read Aloud → Choose Voice.")
                 .setPositiveButton("OK", null)
                 .show()
             return
         }
 
-        AlertDialog.Builder(requireContext())
-            .setTitle("Choose a voice")
-            .setItems(voices) { _, which ->
-                val selected = voices[which]
-                ttsPrefs.edit().putString("tts_voice", selected).apply()
-                currentVoiceText.text = selected
-                val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-                val language = PocketTtsLanguage.Companion.fromCode(languageCode)
-                val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
-                PocketTtsManager.Companion.getInstance(requireContext()).restart(language, selected, quality)
+        // Filter voices into categories (Matching SettingsFragment)
+        val malePrefixes = listOf( "alba", "bill_boerst", "caro_davy", "charles", "george", "jean", "marius", "paul", "stuart_bell")
+        val femalePrefixes = listOf("anna", "azelma", "michael", "azelma", "cosette" ,"eponine","eve","jane","mary", "fantine","vera")
+
+        val maleVoices = mutableListOf<String>()
+        val femaleVoices = mutableListOf<String>()
+        val customVoices = mutableListOf<String>()
+
+        allVoices.forEach { name ->
+            val lower = name.lowercase()
+            when {
+                malePrefixes.any { lower.startsWith(it) } -> maleVoices.add(name)
+                femalePrefixes.any { lower.startsWith(it) } -> femaleVoices.add(name)
+                else -> customVoices.add(name)
             }
-            .show()
+        }
+
+        val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.bottom_sheet_chapters, null)
+        val recyclerView = dialogView.findViewById<RecyclerView>(R.id.chapters_recycler_view)
+        val title = dialogView.findViewById<TextView>(R.id.chapters_title)
+        title.text = "Choose a voice"
+        recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        
+        val dialog = AlertDialog.Builder(requireContext())
+            .setView(dialogView)
+            .create()
+
+        val adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            private val HEADER = 0
+            private val ITEM = 1
+            
+            private val items = mutableListOf<Pair<Int, String>>()
+            
+            init {
+                if (maleVoices.isNotEmpty()) {
+                    items.add(HEADER to "Male Voices")
+                    maleVoices.sorted().forEach { items.add(ITEM to it) }
+                }
+                if (femaleVoices.isNotEmpty()) {
+                    items.add(HEADER to "Female Voices")
+                    femaleVoices.sorted().forEach { items.add(ITEM to it) }
+                }
+                if (customVoices.isNotEmpty()) {
+                    items.add(HEADER to "Custom / Cloned Voices")
+                    customVoices.sorted().forEach { items.add(ITEM to it) }
+                }
+            }
+
+            override fun getItemViewType(position: Int) = items[position].first
+            override fun getItemCount() = items.size
+
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                return if (viewType == HEADER) {
+                    val view = LayoutInflater.from(parent.context).inflate(R.layout.item_chapter, parent, false)
+                    object : RecyclerView.ViewHolder(view) {}
+                } else {
+                    val view = LayoutInflater.from(parent.context).inflate(R.layout.item_voice, parent, false)
+                    object : RecyclerView.ViewHolder(view) {}
+                }
+            }
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                val (type, value) = items[position]
+                if (type == HEADER) {
+                    val tv = holder.itemView.findViewById<TextView>(R.id.chapter_title)
+                    tv.text = value
+                    tv.setTypeface(null, android.graphics.Typeface.BOLD)
+                    tv.setTextColor(requireContext().getColor(R.color.colorNeutral60))
+                } else {
+                    val tv = holder.itemView.findViewById<TextView>(R.id.voice_name)
+                    // Hide delete button in reader settings to avoid accidental deletion
+                    holder.itemView.findViewById<View>(R.id.btn_delete_voice)?.visibility = View.GONE
+                    
+                    tv.text = formatVoiceName(value)
+                    
+                    holder.itemView.setOnClickListener {
+                        ttsPrefs.edit().putString("tts_voice", value).apply()
+                        currentVoiceText.text = formatVoiceName(value)
+                        
+                        // Restart engine with new voice
+                        val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+                        val language = PocketTtsLanguage.fromCode(languageCode)
+                        val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
+                        PocketTtsManager.getInstance(requireContext()).restart(language, value, quality)
+                        
+                        dialog.dismiss()
+                    }
+                }
+            }
+        }
+
+        recyclerView.adapter = adapter
+        dialog.show()
     }
 }

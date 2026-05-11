@@ -200,7 +200,6 @@ class SettingsFragment : Fragment() {
 
     private fun setupTtsSection(view: View) {
         val sliderTemp: Slider = view.findViewById(R.id.slider_tts_temp)
-        val toggleQuality: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_tts_quality)
         val btnChooseVoice: Button = view.findViewById(R.id.btn_choose_voice)
         val btnCloneVoice: Button = view.findViewById(R.id.btn_clone_voice)
         val btnChooseLanguage: Button = view.findViewById(R.id.btn_choose_language)
@@ -208,18 +207,6 @@ class SettingsFragment : Fragment() {
         viewModel.ttsTemperature.value?.let { sliderTemp.value = it }
         sliderTemp.addOnChangeListener { _, value, _ ->
             viewModel.setTtsTemperature(value)
-        }
-
-
-        val quality = viewModel.ttsQuality.value
-        if (quality == "medium") toggleQuality.check(R.id.btn_quality_medium)
-        else toggleQuality.check(R.id.btn_quality_high)
-
-        toggleQuality.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (isChecked) {
-                val selectedQuality = if (checkedId == R.id.btn_quality_medium) "medium" else "high"
-                viewModel.setTtsQuality(selectedQuality)
-            }
         }
 
         btnChooseVoice.setOnClickListener {
@@ -461,8 +448,6 @@ class SettingsFragment : Fragment() {
         val btnSync: Button = view.findViewById(R.id.btn_sync)
         val btnChangeFolder: Button = view.findViewById(R.id.btn_change_folder)
         val switchRemoveMissing: SwitchMaterial = view.findViewById(R.id.switch_remove_missing)
-        val switchCreateCollections: SwitchMaterial = view.findViewById(R.id.switch_create_collections)
-        val toggleCollectionArt: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_collection_art)
 
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
@@ -488,30 +473,6 @@ class SettingsFragment : Fragment() {
         switchRemoveMissing.isChecked = sharedPrefs.getBoolean("remove_missing", true)
         switchRemoveMissing.setOnCheckedChangeListener { _, isChecked ->
             sharedPrefs.edit { putBoolean("remove_missing", isChecked) }
-        }
-
-        switchCreateCollections.isChecked = sharedPrefs.getBoolean("create_collections", true)
-        switchCreateCollections.setOnCheckedChangeListener { _, isChecked ->
-            sharedPrefs.edit { putBoolean("create_collections", isChecked) }
-        }
-
-        val artMode = sharedPrefs.getString("collection_art_mode", "grid")
-        when (artMode) {
-            "grid" -> toggleCollectionArt.check(R.id.btn_art_grid)
-            "first" -> toggleCollectionArt.check(R.id.btn_art_first)
-            "initials" -> toggleCollectionArt.check(R.id.btn_art_initials)
-        }
-        
-        toggleCollectionArt.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (isChecked) {
-                val mode = when (checkedId) {
-                    R.id.btn_art_grid -> "grid"
-                    R.id.btn_art_first -> "first"
-                    R.id.btn_art_initials -> "initials"
-                    else -> "grid"
-                }
-                sharedPrefs.edit { putString("collection_art_mode", mode) }
-            }
         }
     }
 

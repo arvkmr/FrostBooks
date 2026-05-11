@@ -20,7 +20,8 @@ class AudioBookEntity(
     var collectionId: Long? = null,
     var isLiked:Boolean,
     var addedOn:Long,
-    var isFinished:Boolean
+    var isFinished:Boolean,
+    var isExcluded: Boolean = false
 
     )
 

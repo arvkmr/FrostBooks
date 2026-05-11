@@ -25,6 +25,7 @@
 
     <!-- Themed Tints -->
     <color name="icon_tint">@color/colorNeutral100</color>
+    <color name="button_text_color">#FFFFFF</color>
 
     <!-- Reader Themes -->
     <color name="reader_sepia_bg">#F4ECD8</color>

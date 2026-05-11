@@ -17,5 +17,6 @@ data class EbookEntity(
     val lastReadChapter: Int = 0,
     val isFinished: Boolean = false,
     val isLiked: Boolean = false,
+    val isExcluded: Boolean = false,
     val ebookId: Long = (Math.random() * 9000000000L).toLong() + 1000000000L
 )
