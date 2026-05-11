@@ -585,19 +585,13 @@ class EbookReaderFragment : Fragment() {
 
     private fun attachTtsListener() {
         // Snackbar logic for warming up/loading models
-        val snackbar = Snackbar.make(requireView(), "Warming up TTS Engine", Snackbar.LENGTH_INDEFINITE)
+        val snackbar = Snackbar.make(requireView(), "Initializing AI Narration", Snackbar.LENGTH_INDEFINITE)
         if (ttsManager?.isNarrating() == false) {
             snackbar.show()
         }
 
-        val modelLoadingJob = lifecycleScope.launch {
-            delay(4000)
-            if (snackbar.isShown) snackbar.setText("Initializing AI Narration")
-        }
-
         ttsManager?.setListener(object : PocketTtsListener {
             override fun onSentenceStarted(text: String, originalText: String) {
-                modelLoadingJob.cancel()
                 if (snackbar.isShown) snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
                     highlightAndScrollToSentence(originalText)
