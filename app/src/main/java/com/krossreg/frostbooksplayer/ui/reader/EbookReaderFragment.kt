@@ -10,6 +10,7 @@ import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -60,6 +61,8 @@ class EbookReaderFragment : Fragment() {
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
     private var lastHighlightCharOffset = 0
+    private var currentTtsStartIndex = 0
+    private var ttsSentenceCounter = 0
 
     private lateinit var readerTextView: TextView
     private lateinit var readerContentLayout: LinearLayout
@@ -73,7 +76,13 @@ class EbookReaderFragment : Fragment() {
 
     private var highlightColor: Int = "#ADD8E6".toColorInt()
 
-    private data class ChapterBoundary(val index: Int, var startY: Int)
+    private data class TextViewRange(val textView: TextView, val startInChapter: Int, val endInChapter: Int)
+    private data class ChapterBoundary(
+        val index: Int,
+        var startCharOffset: Int,
+        val container: View,
+        val ranges: List<TextViewRange>
+    )
     private val loadedChapters = mutableListOf<ChapterBoundary>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,43 +153,24 @@ class EbookReaderFragment : Fragment() {
             if (event != null) {
                 val newContent = event.content
                 val prependedIndex = event.chapterIndex
+                val addedChars = newContent.length
+                
+                // Shift existing chapters' global offsets
+                loadedChapters.forEach { it.startCharOffset += addedChars }
 
-                // Use SpannableStringBuilder so we keep any TTS BackgroundColorSpan
-                // currently applied to the body text (plain-string concat would
-                // strip every span on the existing text).
-                val previousHeight = readerTextView.height
-                val builder = SpannableStringBuilder()
-                    .append(newContent)
-                    .append(readerTextView.text)
-                readerTextView.setText(builder, TextView.BufferType.SPANNABLE)
+                // Create the new chapter container with LOCAL offsets (relative to 0)
+                val (container, ranges) = renderChapter(newContent, prependedIndex)
+                readerContentLayout.addView(container, 0)
+                
+                // Add to tracking list at the start
+                loadedChapters.add(0, ChapterBoundary(prependedIndex, 0, container, ranges))
 
-                readerTextView.post {
-                    val newHeight = readerTextView.height
-                    val addedHeight = newHeight - previousHeight
-                    if (addedHeight > 0) {
-                        scrollView.scrollBy(0, addedHeight)
-
-                        // Shift every existing chapter boundary down by the
-                        // amount we just inserted, then record the new chapter
-                        // at y=0. NOTE: previously this was tagged with
-                        // currentChapterIndex.value (the chapter the user was
-                        // *viewing*); the prepended chapter's index now comes
-                        // straight from the event.
-                        loadedChapters.forEach { it.startY += addedHeight }
-                        loadedChapters.add(0, ChapterBoundary(prependedIndex, 0))
-                    }
+                container.post {
+                    val addedHeight = container.height
+                    if (addedHeight > 0) scrollView.scrollBy(0, addedHeight)
                     isLoadingPrevious = false
                 }
-
-                if (isTtsPlaying) {
-                    // Prepending while playing TTS is rare but we should handle it
-                    // by shifting the highlight cursor so it doesn't jump back to
-                    // the beginning of the text.
-                    lastHighlightCharOffset += newContent.length
-                }
-
-                // Drop the value so a config-change replay doesn't insert this
-                // same chapter a second time.
+                if (isTtsPlaying) lastHighlightCharOffset += addedChars
                 viewModel.consumePrependContent()
             }
         }
@@ -211,39 +201,80 @@ class EbookReaderFragment : Fragment() {
                 val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
                 
                 // Seamlessly enqueue the new sentences from the next chapter
-                ttsManager?.enqueue(newPs, temp, lsdSteps)
+                ttsManager?.enqueue(newPs.map { it.text }, temp, lsdSteps)
             }
         }
 
         viewModel.content.observe(viewLifecycleOwner) { content ->
+            isLoadingNext = true
+            isLoadingPrevious = true
             lastHighlightCharOffset = 0
             loadedChapters.clear()
-            loadedChapters.add(ChapterBoundary(viewModel.currentChapterIndex.value ?: 0, 0))
-
-            renderContent(content)
+            readerContentLayout.removeAllViews()
+            
+            val currentIndex = viewModel.currentChapterIndex.value ?: 0
+            val (container, ranges) = renderChapter(content, currentIndex)
+            readerContentLayout.addView(container)
+            
+            val chapter = ChapterBoundary(currentIndex, 0, container, ranges)
+            loadedChapters.add(chapter)
 
             viewModel.ebook.value?.let { ebook ->
-                scrollView.post {
-                    scrollView.scrollTo(0, ebook.lastReadPosition)
+                container.post {
+                    val targetCharOffset = if (ebook.lastReadChapter == currentIndex) ebook.lastReadPosition else 0
+                    
+                    if (targetCharOffset == 0) {
+                        scrollView.scrollTo(0, 0)
+                    } else {
+                        val tvRange = chapter.ranges.find { it.startInChapter <= targetCharOffset && it.endInChapter > targetCharOffset }
+                            ?: chapter.ranges.firstOrNull()
+                        
+                        if (tvRange != null) {
+                            val layout = tvRange.textView.layout
+                            if (layout != null) {
+                                val relOffset = (targetCharOffset - tvRange.startInChapter).coerceAtLeast(0)
+                                val line = layout.getLineForOffset(relOffset.coerceAtMost(tvRange.textView.text.length))
+                                val lineTop = layout.getLineTop(line)
+                                scrollView.scrollTo(0, container.top + tvRange.textView.top + lineTop)
+                            }
+                        } else {
+                            scrollView.scrollTo(0, 0)
+                        }
+                    }
+                    isLoadingNext = false
+                    isLoadingPrevious = false
                 }
             }
         }
     }
 
-    private fun renderContent(content: String) {
-        readerContentLayout.removeAllViews()
+    private fun renderChapter(content: String, chapterIndex: Int): Pair<View, List<TextViewRange>> {
+        val chapterContainer = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            tag = chapterIndex
+            setOnClickListener { toggleControls() }
+        }
         
-        // Split content by our image placeholders
+        val ranges = mutableListOf<TextViewRange>()
+        var currentOffsetInChapter = 0
+
         val parts = content.split(Regex("\\[IMAGE:.*?\\]"))
         val matches = Regex("\\[IMAGE:(.*?)\\]").findAll(content).toList()
         
         for (i in parts.indices) {
-            val textPart = parts[i].trim()
+            val textPart = parts[i]
             if (textPart.isNotEmpty()) {
                 val textView = createReaderTextView(textPart)
-                readerContentLayout.addView(textView)
-                // If it's the first text view, update the reference for TTS
-                if (i == 0) readerTextView = textView
+                chapterContainer.addView(textView)
+                
+                val range = TextViewRange(textView, currentOffsetInChapter, currentOffsetInChapter + textPart.length)
+                ranges.add(range)
+                currentOffsetInChapter += textPart.length
+                readerTextView = textView
             }
             
             if (i < matches.size) {
@@ -252,45 +283,36 @@ class EbookReaderFragment : Fragment() {
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        setMargins(0, 32, 0, 32)
-                    }
+                    ).apply { setMargins(0, 32, 0, 32) }
                     adjustViewBounds = true
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                readerContentLayout.addView(imageView)
+                chapterContainer.addView(imageView)
                 
-                // Load image asynchronously
                 lifecycleScope.launch(Dispatchers.IO) {
                     val ebook = viewModel.ebook.value ?: return@launch
                     val imageData = EpubParser.getImage(requireContext(), Uri.parse(ebook.path), imageHref)
                     if (imageData != null) {
                         val bitmap = BitmapFactory.decodeByteArray(imageData, 0, imageData.size)
-                        withContext(Dispatchers.Main) {
-                            imageView.setImageBitmap(bitmap)
-                        }
+                        withContext(Dispatchers.Main) { imageView.setImageBitmap(bitmap) }
                     }
                 }
+                currentOffsetInChapter += matches[i].value.length
             }
         }
+        return Pair(chapterContainer, ranges)
     }
 
     private fun createReaderTextView(text: String): TextView {
-        val textView = TextView(requireContext()).apply {
+        return TextView(requireContext()).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            // Use BufferType.SPANNABLE so we can update spans in-place later
             setText(text, TextView.BufferType.SPANNABLE)
-            // Apply current settings
             applyIndividualTextViewSettings(this)
+            setOnClickListener { toggleControls() }
         }
-        
-        // Add click listener to toggle controls
-        textView.setOnClickListener { toggleControls() }
-        
-        return textView
     }
 
     private fun applyIndividualTextViewSettings(textView: TextView) {
@@ -317,43 +339,27 @@ class EbookReaderFragment : Fragment() {
     private var isLoadingNext = false
 
     private fun setupListeners() {
-        readerTextView.setOnClickListener {
-            toggleControls()
-        }
+        scrollView.setOnClickListener { toggleControls() }
+        readerContentLayout.setOnClickListener { toggleControls() }
 
         view?.findViewById<View>(R.id.btn_reader_back)?.setOnClickListener {
             requireActivity().onBackPressedDispatcher.onBackPressed()
         }
 
-        playTtsButton.setOnClickListener {
-            toggleTts()
-        }
+        playTtsButton.setOnClickListener { toggleTts() }
 
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
-            viewModel.prevChapter(false)
-            scrollView.scrollTo(0, 0)
+            viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
         }
 
         view?.findViewById<View>(R.id.btn_next_chapter)?.setOnClickListener {
-            viewModel.nextChapter(false)
-            scrollView.scrollTo(0, 0)
+            viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) + 1)
         }
 
         view?.findViewById<View>(R.id.btn_reader_chapters)?.setOnClickListener {
             val chapters = viewModel.chapters.value
-            when {
-                chapters == null -> {
-                    Toast.makeText(requireContext(), "Still loading book…", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                chapters.isEmpty() -> {
-                    Toast.makeText(requireContext(), "No chapters found in this book", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                else -> ChaptersBottomSheet(
-                    chapters,
-                    viewModel.currentChapterIndex.value ?: 0
-                ) { index ->
+            if (chapters != null) {
+                ChaptersBottomSheet(chapters, viewModel.currentChapterIndex.value ?: 0) { index ->
                     viewModel.loadChapter(index)
                     scrollView.scrollTo(0, 0)
                 }.show(childFragmentManager, "Chapters")
@@ -361,40 +367,70 @@ class EbookReaderFragment : Fragment() {
         }
 
         view?.findViewById<View>(R.id.btn_reader_settings)?.setOnClickListener {
-            ReaderSettingsBottomSheet {
-                applyReaderSettings()
-            }.show(childFragmentManager, "ReaderSettings")
+            ReaderSettingsBottomSheet { applyReaderSettings() }.show(childFragmentManager, "ReaderSettings")
         }
 
         scrollView.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
             val child = v.getChildAt(0)
             val maxScroll = child.height - v.height
 
+            if (isLoadingNext || isLoadingPrevious) return@OnScrollChangeListener
+
             if (maxScroll > 0) {
-                // Determine current visible chapter
-                val currentChapter = loadedChapters.findLast { it.startY <= scrollY + 100 } ?: loadedChapters.firstOrNull()
+                var currentChapterBoundary: ChapterBoundary? = null
+                var currentContainer: View? = null
 
-                if (currentChapter != null) {
-                    val nextChapter = loadedChapters.find { it.startY > currentChapter.startY }
-                    val chapterHeight = if (nextChapter != null) {
-                        nextChapter.startY - currentChapter.startY
-                    } else {
-                        child.height - currentChapter.startY
+                for (i in 0 until readerContentLayout.childCount) {
+                    val container = readerContentLayout.getChildAt(i)
+                    // The "active" chapter is the one that covers the majority of the top area.
+                    // We check if the container's top is within the first 1/3 of the screen.
+                    // This prevents the heading from flipping prematurely while the previous 
+                    // chapter is still mostly visible.
+                    if (container.top <= scrollY + (v.height / 3)) {
+                        currentContainer = container
                     }
+                }
 
-                    val chapterProgress = if (chapterHeight > 0) {
-                        (scrollY - currentChapter.startY).toFloat() / (chapterHeight - v.height).coerceAtLeast(1)
-                    } else 0f
+                if (currentContainer != null) {
+                    val chapterIndex = currentContainer.tag as Int
+                    currentChapterBoundary = loadedChapters.find { it.index == chapterIndex }
+                    
+                    val chapterHeight = currentContainer.height
+                    val scrollOffsetInChapter = (scrollY - currentContainer.top).coerceAtLeast(0)
+                    
+                    val chapterProgress = if (chapterHeight > v.height) {
+                        scrollOffsetInChapter.toFloat() / (chapterHeight - v.height)
+                    } else 1.0f
 
-                    // Update ProgressBar for the current chapter
                     progressBar.progress = (chapterProgress.coerceIn(0f, 1f) * 100).toInt()
 
-                    // Book-wide progress calculation
                     val chapters = viewModel.chapters.value
                     val totalChapters = chapters?.size ?: 1
-                    val bookProgress = (currentChapter.index + chapterProgress.coerceIn(0f, 1f)) / totalChapters
+                    val bookProgress = (chapterIndex + chapterProgress.coerceIn(0f, 1f)) / totalChapters
 
-                    viewModel.updateProgress(bookProgress, scrollY - currentChapter.startY, currentChapter.index)
+                    var topTv: TextView? = null
+                    var topTvStartInChapter = 0
+                    
+                    currentChapterBoundary?.let { b ->
+                        for (range in b.ranges) {
+                            val tvAbsTop = range.textView.top + currentContainer.top
+                            if (tvAbsTop <= scrollY + 50) {
+                                topTv = range.textView
+                                topTvStartInChapter = range.startInChapter
+                            }
+                        }
+                    }
+
+                    topTv?.let { tv ->
+                        val layout = tv.layout
+                        if (layout != null) {
+                            val relY = (scrollY - (tv.top + currentContainer.top)).coerceAtLeast(0)
+                            val line = layout.getLineForVertical(relY)
+                            val charOffsetInTv = layout.getLineStart(line)
+                            val chapterRelativeOffset = (topTvStartInChapter + charOffsetInTv).coerceAtLeast(0)
+                            viewModel.updateProgress(bookProgress, chapterRelativeOffset, chapterIndex)
+                        }
+                    }
                 }
 
                 if (scrollY >= maxScroll - 50 && !isLoadingNext) {
@@ -418,24 +454,18 @@ class EbookReaderFragment : Fragment() {
             if (event != null) {
                 val newContent = event.content
                 val nextIndex = event.chapterIndex
-                val currentHeight = readerTextView.height
+                
+                // Sum the lengths of all currently loaded chapters to find the next start offset
+                var totalOffset = 0
+                loadedChapters.forEach { ch ->
+                    totalOffset += ch.ranges.lastOrNull()?.endInChapter ?: 0
+                }
 
-                // Use SpannableStringBuilder so the current TTS highlight span
-                // (BackgroundColorSpan) on the existing text isn't lost. Plain
-                // String concat collapses to a non-spannable CharSequence and
-                // wipes every span. The ViewModel's formatted content already
-                // begins with "\n\n", so we don't add another separator here.
-                val builder = SpannableStringBuilder()
-                    .append(readerTextView.text)
-                    .append(newContent)
-                readerTextView.setText(builder, TextView.BufferType.SPANNABLE)
-
-                loadedChapters.add(ChapterBoundary(nextIndex, currentHeight))
+                val (container, ranges) = renderChapter(newContent, nextIndex)
+                readerContentLayout.addView(container)
+                loadedChapters.add(ChapterBoundary(nextIndex, totalOffset, container, ranges))
 
                 isLoadingNext = false
-
-                // Drop the value so a config-change replay doesn't insert this
-                // same chapter a second time.
                 viewModel.consumeAppendContent()
             }
         }
@@ -446,7 +476,6 @@ class EbookReaderFragment : Fragment() {
         topBar.isVisible = show
         bottomBar.isVisible = show
         if (show) {
-            // Re-apply insets now that the bar is visible
             ViewCompat.requestApplyInsets(requireView())
         }
         setImmersiveMode(!show)
@@ -454,105 +483,61 @@ class EbookReaderFragment : Fragment() {
 
     private fun setImmersiveMode(immersive: Boolean) {
         val window = requireActivity().window
-
-        // Ensure content can draw behind system bars
         WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        // Make navigation bar translucent for this fragment
         window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val controller = window.insetsController
             if (immersive) {
-                // Hide only status bars, keep navigation bar visible and translucent
                 controller?.hide(WindowInsets.Type.statusBars())
-                controller?.systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             } else {
                 controller?.show(WindowInsets.Type.statusBars())
             }
         } else {
             @Suppress("DEPRECATION")
-            if (immersive) {
-                window.decorView.systemUiVisibility = (
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                        )
+            window.decorView.systemUiVisibility = if (immersive) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_FULLSCREEN
             } else {
-                window.decorView.systemUiVisibility = (
-                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        )
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             }
         }
     }
 
     private fun loadEbookContent(ebook: EbookEntity) {
-
         lifecycleScope.launch(Dispatchers.IO) {
-
             try {
                 val uri = Uri.parse(ebook.path)
                 if (ebook.path.lowercase().endsWith(".epub")) {
-                    // 1. Call the fast metadata loader
                     val chapters = EpubParser.parseEpubMetadata(requireContext(), uri)
-
                     withContext(Dispatchers.Main) {
                         if (chapters.isEmpty()) {
-                            readerTextView.text = getString(R.string.error_loading_content)
-                            return@withContext
+                            Toast.makeText(requireContext(), R.string.error_loading_content, Toast.LENGTH_LONG).show()
+                        } else {
+                            viewModel.setChapters(chapters, ebook.lastReadChapter, ebook.lastReadPosition, uri, requireContext().applicationContext)
                         }
-
-                        // Set the lightweight chapters list and provide context/uri for lazy loading content
-                        viewModel.setChapters(
-                            chapters = chapters,
-                            startIndex = ebook.lastReadChapter,
-                            startPosition = ebook.lastReadPosition,
-                            uri = uri,
-                            context = requireContext().applicationContext
-                        )
                     }
                 } else {
-                    val inputStream: InputStream? =
-                        requireContext().contentResolver.openInputStream(uri)
-                    val content = inputStream?.bufferedReader()?.use { it.readText() }
-                        ?: "Error loading content"
-                    withContext(Dispatchers.Main) {
-                        viewModel.setContent(content)
-                    }
+                    val content = requireContext().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: "Error"
+                    withContext(Dispatchers.Main) { viewModel.setContent(content) }
                 }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    readerTextView.text = getString(R.string.error_loading_content)
-                }
+                withContext(Dispatchers.Main) { Toast.makeText(requireContext(), R.string.error_loading_content, Toast.LENGTH_LONG).show() }
             }
         }
     }
 
-    private fun toggleTts() {
-        if (isTtsPlaying) stopTts() else startTts()
-    }
+    private fun toggleTts() { if (isTtsPlaying) stopTts() else startTts() }
 
     @OptIn(UnstableApi::class)
     private fun startTts() {
         val context = requireContext()
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
-        val sharedPrefs = context.getSharedPreferences(
-            getString(R.string.preferences_open_books),
-            Context.MODE_PRIVATE
-        )
-
-        if (ttsManager == null) {
-            ttsManager = PocketTtsManager.getInstance(context)
-        }
+        if (ttsManager == null) ttsManager = PocketTtsManager.getInstance(context)
         
-        // Ensure engine is started
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
         val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
@@ -561,20 +546,16 @@ class EbookReaderFragment : Fragment() {
         val paragraphs = viewModel.paragraphs.value ?: return
         if (paragraphs.isEmpty()) return
 
-        val startIndex = getCurrentVisibleParagraphIndex()
+        currentTtsStartIndex = getTtsStartIndex()
+        ttsSentenceCounter = 0
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
         attachTtsListener()
-
         isTtsPlaying = true
         playTtsButton.setImageResource(R.drawable.ic_pause)
+        ttsManager?.narrate(paragraphs.subList(currentTtsStartIndex, paragraphs.size).map { it.text }, temp, lsdSteps)
 
-        // 1. Start narration first so ttsManager.isNarrating() is true immediately
-        val textToSpeak = paragraphs.subList(startIndex, paragraphs.size)
-        ttsManager?.narrate(textToSpeak, temp, lsdSteps)
-
-        // 2. Link with Media3PlayerService for background playback
         viewModel.ebook.value?.let { ebook ->
             val ttsPlayer = PlayerInstance.getTtsPlayer()
             ttsPlayer.setEbook(ebook)
@@ -584,171 +565,136 @@ class EbookReaderFragment : Fragment() {
     }
 
     private fun attachTtsListener() {
-        // Snackbar logic for warming up/loading models
         val snackbar = Snackbar.make(requireView(), "Initializing AI Narration", Snackbar.LENGTH_INDEFINITE)
-        if (ttsManager?.isNarrating() == false) {
-            snackbar.show()
-        }
+        if (ttsManager?.isNarrating() == false) snackbar.show()
 
         ttsManager?.setListener(object : PocketTtsListener {
             override fun onSentenceStarted(text: String, originalText: String) {
                 if (snackbar.isShown) snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
-                    highlightAndScrollToSentence(originalText)
+                    val paragraphs = viewModel.paragraphs.value ?: return@launch
+                    val currentIndex = (currentTtsStartIndex + ttsSentenceCounter).coerceAtMost(paragraphs.size - 1)
+                    highlightAndScrollToSentence(paragraphs[currentIndex])
+                    ttsSentenceCounter++
                 }
             }
-
             override fun onNarrationComplete() {
                 lifecycleScope.launch(Dispatchers.Main) {
                     isTtsPlaying = false
                     lastHighlightCharOffset = 0
+                    ttsSentenceCounter = 0
                     playTtsButton.setImageResource(R.drawable.ic_btn_play)
                     activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
-
             override fun onPlaybackStateChanged(isPlaying: Boolean) {
                 lifecycleScope.launch(Dispatchers.Main) {
                     isTtsPlaying = isPlaying
-                    if (isPlaying) {
-                        playTtsButton.setImageResource(R.drawable.ic_pause)
-                        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    } else {
-                        playTtsButton.setImageResource(R.drawable.ic_btn_play)
-                        activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    }
+                    playTtsButton.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
+                    if (isPlaying) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
         })
     }
 
-    private fun getCurrentVisibleParagraphIndex(): Int {
+    private fun getTtsStartIndex(): Int {
         val paragraphs = viewModel.paragraphs.value ?: return 0
-        val layout = readerTextView.layout ?: return 0
         val scrollY = scrollView.scrollY
-        val paddingTop = readerTextView.paddingTop
+        val viewportBottom = scrollY + scrollView.height
 
-        val firstVisibleLine = layout.getLineForVertical(scrollY + paddingTop)
-        val firstVisibleChar = layout.getLineStart(firstVisibleLine).coerceAtLeast(0)
-
-        val fullText = readerTextView.text.toString()
-        var offset = 0
-        paragraphs.forEachIndexed { index, paragraph ->
-            val found = fullText.indexOf(paragraph, offset)
-            if (found == -1) return@forEachIndexed
-            val end = found + paragraph.length
-            if (end > firstVisibleChar) return index
-            offset = end
-        }
-        return 0
-    }
-
-    private fun isEinkDevice(): Boolean {
-        val manufacturer = Build.MANUFACTURER.lowercase()
-        val model = Build.MODEL.lowercase()
-        return manufacturer.contains("onyx") ||
-                manufacturer.contains("boox") ||
-                manufacturer.contains("boyue") ||
-                manufacturer.contains("moaan") ||
-                manufacturer.contains("pocketbook") ||
-                model.contains("eink") ||
-                model.contains("epaper") ||
-                model.contains("hisense")
-    }
-
-    private fun highlightAndScrollToSentence(sentence: String) {
-        val fullText = readerTextView.text.toString()
-        val sentenceTrimmed = sentence.trim()
-        if (sentenceTrimmed.isEmpty() || fullText.isEmpty()) return
-
-        // Search for the sentence. We prefer matches starting from our last
-        // known position to avoid jumping back to earlier identical sentences.
-        // We look in a window around the last offset first.
-        val searchWindow = 5000
-        val searchStart = (lastHighlightCharOffset - 500).coerceAtLeast(0)
-        val searchEnd = (lastHighlightCharOffset + searchWindow).coerceAtMost(fullText.length)
-        
-        var startIndex = fullText.indexOf(sentenceTrimmed, searchStart)
-        
-        // If not found in the forward window, try the whole text but
-        // prioritize matches AFTER the last offset.
-        if (startIndex == -1 || startIndex > searchEnd) {
-            startIndex = fullText.indexOf(sentenceTrimmed, lastHighlightCharOffset)
-        }
-
-        // Final fallback: search from the beginning if we still haven't found it
-        if (startIndex == -1) {
-            startIndex = fullText.indexOf(sentenceTrimmed)
-        }
-
-        var matchLength = sentenceTrimmed.length
-
-        if (startIndex == -1) {
-            // Build a whitespace-tolerant pattern if exact match fails
-            val pattern = sentenceTrimmed
-                .split(Regex("\\s+"))
-                .filter { it.isNotEmpty() }
-                .joinToString("\\s+") { Regex.escape(it) }
-
-            if (pattern.isNotEmpty()) {
-                val regex = Regex(pattern)
-                // Try searching in the window first
-                val haystack = fullText.substring(searchStart, (searchEnd + 1000).coerceAtMost(fullText.length))
-                val match = regex.find(haystack)
-                if (match != null) {
-                    startIndex = searchStart + match.range.first
-                    matchLength = match.range.last - match.range.first + 1
-                } else {
-                    // Last ditch: search full text
-                    val fullMatch = regex.find(fullText, lastHighlightCharOffset) ?: regex.find(fullText)
-                    if (fullMatch != null) {
-                        startIndex = fullMatch.range.first
-                        matchLength = fullMatch.range.last - fullMatch.range.first + 1
+        // 1. Check if there's a visible highlight
+        for (chapter in loadedChapters) {
+            for (range in chapter.ranges) {
+                val absTvTop = range.textView.top + chapter.container.top
+                val spannable = range.textView.text as? android.text.Spannable ?: continue
+                val highlightSpans = spannable.getSpans(0, spannable.length, BackgroundColorSpan::class.java)
+                if (highlightSpans.isNotEmpty()) {
+                    val startInTv = spannable.getSpanStart(highlightSpans[0])
+                    val layout = range.textView.layout
+                    if (layout != null) {
+                        val absHighlightTop = absTvTop + layout.getLineTop(layout.getLineForOffset(startInTv))
+                        if (absHighlightTop >= scrollY && absHighlightTop <= viewportBottom) {
+                            val globalStart = chapter.startCharOffset + range.startInChapter + startInTv
+                            val index = paragraphs.indexOfFirst { it.start == globalStart }
+                            if (index != -1) return index
+                        }
                     }
                 }
             }
         }
 
-        if (startIndex == -1) return
-        
-        // Update offset for the next call
-        lastHighlightCharOffset = startIndex + matchLength
+        // 2. Fallback: Start from viewport top
+        for (chapter in loadedChapters) {
+            if (chapter.container.bottom > scrollY) {
+                for (range in chapter.ranges) {
+                    val absTvTop = range.textView.top + chapter.container.top
+                    if (range.textView.bottom + chapter.container.top > scrollY) {
+                        val layout = range.textView.layout ?: continue
+                        val relY = (scrollY - absTvTop).coerceAtLeast(0)
+                        val charOffsetInTv = layout.getLineStart(layout.getLineForVertical(relY))
+                        val globalStart = chapter.startCharOffset + range.startInChapter + charOffsetInTv
+                        val index = paragraphs.indexOfFirst { it.start >= globalStart }
+                        if (index != -1) return index
+                    }
+                }
+            }
+        }
+        return 0
+    }
 
-        // Save position continuously as TTS reads
-        viewModel.saveCurrentPosition(startIndex)
+    private fun isEinkDevice(): Boolean {
+        val m = Build.MANUFACTURER.lowercase()
+        val mod = Build.MODEL.lowercase()
+        return m.contains("onyx") || m.contains("boox") || m.contains("boyue") || m.contains("moaan") || m.contains("pocketbook") || mod.contains("eink") || mod.contains("epaper") || m.contains("hisense")
+    }
 
-        // Update spans in-place for performance
-        val spannable = readerTextView.text as? android.text.Spannable ?: return
+    private fun highlightAndScrollToSentence(sentence: EbookReaderViewModel.SentenceOffset) {
+        val start = sentence.start
+        val end = sentence.end
+        var foundRange: TextViewRange? = null
+        var foundChapter: ChapterBoundary? = null
         
-        val backgroundSpans = spannable.getSpans(0, spannable.length, BackgroundColorSpan::class.java)
-        for (span in backgroundSpans) {
-            spannable.removeSpan(span)
+        for (chapter in loadedChapters) {
+            val relStart = start - chapter.startCharOffset
+            val relEnd = end - chapter.startCharOffset
+            val range = chapter.ranges.find { it.startInChapter <= relStart && it.endInChapter >= relEnd }
+            if (range != null) {
+                foundRange = range
+                foundChapter = chapter
+                break
+            }
+        }
+        if (foundRange == null || foundChapter == null) return
+        
+        val textView = foundRange.textView
+        val startInTv = (start - foundChapter.startCharOffset) - foundRange.startInChapter
+        val endInTv = (end - foundChapter.startCharOffset) - foundRange.startInChapter
+
+        viewModel.saveCurrentPosition(start - foundChapter.startCharOffset)
+
+        for (chapter in loadedChapters) {
+            for (range in chapter.ranges) {
+                val s = range.textView.text as? android.text.Spannable ?: continue
+                val spans = s.getSpans(0, s.length, BackgroundColorSpan::class.java)
+                for (span in spans) s.removeSpan(span)
+            }
         }
         
-        val end = (startIndex + matchLength).coerceAtMost(spannable.length)
-        spannable.setSpan(
-            BackgroundColorSpan(highlightColor),
-            startIndex, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
+        val spannable = textView.text as? android.text.Spannable ?: return
+        spannable.setSpan(BackgroundColorSpan(highlightColor), startInTv, endInTv.coerceAtMost(spannable.length), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
-        readerTextView.post {
-            val layout = readerTextView.layout ?: return@post
-            val firstLine = layout.getLineForOffset(startIndex)
-            val lastLine = layout.getLineForOffset(end)
-            val sentenceTop = layout.getLineTop(firstLine) + readerTextView.paddingTop
-            val sentenceBottom = layout.getLineBottom(lastLine) + readerTextView.paddingTop
-            val scrollViewHeight = scrollView.height
-            val currentScrollY = scrollView.scrollY
-
-            val isOffScreen = sentenceBottom > (currentScrollY + scrollViewHeight) ||
-                    sentenceTop < currentScrollY
-
-            if (isOffScreen) {
-                if (isEinkDevice()) {
-                    scrollView.scrollTo(0, sentenceTop)
-                } else {
-                    scrollView.smoothScrollTo(0, sentenceTop)
-                }
+        textView.post {
+            val layout = textView.layout ?: return@post
+            val absTvTop = textView.top + foundChapter.container.top
+            val sentenceTop = absTvTop + layout.getLineTop(layout.getLineForOffset(startInTv))
+            val sentenceBottom = absTvTop + layout.getLineBottom(layout.getLineForOffset(endInTv.coerceAtMost(spannable.length)))
+            
+            val sy = scrollView.scrollY
+            val sh = scrollView.height
+            if (sentenceBottom > (sy + sh) || sentenceTop < sy) {
+                if (isEinkDevice()) scrollView.scrollTo(0, sentenceTop)
+                else scrollView.smoothScrollTo(0, sentenceTop)
             }
         }
     }
@@ -764,15 +710,17 @@ class EbookReaderFragment : Fragment() {
     }
 
     private fun applyReaderSettings() {
-        val sharedPrefs = requireContext().getSharedPreferences(
-            "reader_prefs", Context.MODE_PRIVATE
-        )
+        val sharedPrefs = requireContext().getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
         val fontSize = sharedPrefs.getFloat("font_size", 18f)
         val lineSpacing = sharedPrefs.getFloat("line_spacing", 1.2f)
         val theme = sharedPrefs.getString("reader_theme", "light")
 
-        readerTextView.textSize = fontSize
-        readerTextView.setLineSpacing(0f, lineSpacing)
+        loadedChapters.forEach { chapter ->
+            chapter.ranges.forEach { range ->
+                range.textView.textSize = fontSize
+                range.textView.setLineSpacing(0f, lineSpacing)
+            }
+        }
 
         val barColor: Int
         val iconTint: Int
@@ -780,80 +728,49 @@ class EbookReaderFragment : Fragment() {
 
         when (theme) {
             "sepia" -> {
-                // Hardcoded Sepia theme (Independent of App Theme)
                 val bgColor = "#F4ECD8".toColorInt()
                 val textColor = "#5B4636".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
-                readerTextView.setTextColor(textColor)
-
+                loadedChapters.forEach { it.ranges.forEach { r -> r.textView.setTextColor(textColor) } }
                 barColor = "#E6F4EBD8".toColorInt()
                 iconTint = "#5B4636".toColorInt()
                 titleColor = "#5B4636".toColorInt()
                 highlightColor = "#E3D1A3".toColorInt()
             }
             "dark" -> {
-                // Hardcoded Dark theme (Independent of App Theme)
                 val bgColor = "#121212".toColorInt()
                 val textColor = "#E0E0E0".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
-                readerTextView.setTextColor(textColor)
-
+                loadedChapters.forEach { it.ranges.forEach { r -> r.textView.setTextColor(textColor) } }
                 barColor = "#E6222222".toColorInt()
                 iconTint = "#FFFFFF".toColorInt()
                 titleColor = "#FFFFFF".toColorInt()
                 highlightColor = "#3E4A59".toColorInt()
             }
             else -> {
-                // Hardcoded Light theme (Independent of App Theme)
                 val bgColor = "#FFFFFF".toColorInt()
                 val textColor = "#0F1E53".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
-                readerTextView.setTextColor(textColor)
-
+                loadedChapters.forEach { it.ranges.forEach { r -> r.textView.setTextColor(textColor) } }
                 barColor = "#E6FFFFFF".toColorInt()
                 iconTint = "#0F1E53".toColorInt()
                 titleColor = "#0F1E53".toColorInt()
                 highlightColor = "#ADD8E6".toColorInt()
             }
         }
-
         topBar.setBackgroundColor(barColor)
         bottomBar.setBackgroundColor(barColor)
-
-        // Tint icons and title
-        val topTitle = view?.findViewById<TextView>(R.id.reader_book_title_top)
-        topTitle?.setTextColor(titleColor)
+        view?.findViewById<TextView>(R.id.reader_book_title_top)?.setTextColor(titleColor)
         chapterProgressText.setTextColor(titleColor)
-
-        val imageButtons = listOf(
-            R.id.btn_reader_back,
-            R.id.btn_reader_chapters,
-            R.id.btn_prev_chapter,
-            R.id.btn_next_chapter,
-            R.id.btn_reader_settings
-        )
-        imageButtons.forEach { id ->
-            view?.findViewById<ImageButton>(id)?.imageTintList =
-                ColorStateList.valueOf(iconTint)
+        listOf(R.id.btn_reader_back, R.id.btn_reader_chapters, R.id.btn_prev_chapter, R.id.btn_next_chapter, R.id.btn_reader_settings).forEach { id ->
+            view?.findViewById<ImageButton>(id)?.imageTintList = ColorStateList.valueOf(iconTint)
         }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // No auto-pause here to support background playback via Media3PlayerService
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
-        // No auto-stop here to support background playback via Media3PlayerService
-        // But we should clear the listener to avoid memory leaks
         ttsManager?.setListener(null)
-
         setImmersiveMode(false)
-
-        // Restore DecorFitsSystemWindows to true for other fragments
-        activity?.window?.let { window ->
-            WindowCompat.setDecorFitsSystemWindows(window, true)
-        }
+        activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, true) }
     }
 }

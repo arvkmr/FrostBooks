@@ -128,8 +128,20 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         val audioBookPlayer = try {
             PlayerInstance.getInstance()
         } catch (e: Exception) {
-            Log.e(TAG, "PlayerInstance not initialized", e)
-            abortWithForeground(); return
+            Log.w(TAG, "PlayerInstance not initialized, attempting auto-initialization")
+            try {
+                val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(this)
+                PlayerInstance.initialize(
+                    applicationContext,
+                    db.getBookmarkDao(),
+                    db.getAudioFileDao(),
+                    db.getAudioBookDao()
+                )
+                PlayerInstance.getInstance()
+            } catch (initException: Exception) {
+                Log.e(TAG, "Failed to initialize PlayerInstance", initException)
+                abortWithForeground(); return
+            }
         }
 
         val exoPlayer = (audioBookPlayer.getCurrentPlayer() as? ExoAudioPlayer)?.exoPlayer
@@ -195,7 +207,18 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         val ttsPlayer = try {
             PlayerInstance.getTtsPlayer()
         } catch (e: Exception) {
-            return
+            try {
+                val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(this)
+                PlayerInstance.initialize(
+                    applicationContext,
+                    db.getBookmarkDao(),
+                    db.getAudioFileDao(),
+                    db.getAudioBookDao()
+                )
+                PlayerInstance.getTtsPlayer()
+            } catch (e: Exception) {
+                return
+            }
         }
 
         val pendingIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -227,12 +250,24 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        try {
-            val abp = PlayerInstance.getInstance()
-            updateMetadataIfChanged(abp)
+        val abp = try {
+            PlayerInstance.getInstance()
         } catch (e: Exception) {
-            // AudioBookPlayer not initialized, ignore
+            try {
+                val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(this)
+                PlayerInstance.initialize(
+                    applicationContext,
+                    db.getBookmarkDao(),
+                    db.getAudioFileDao(),
+                    db.getAudioBookDao()
+                )
+                PlayerInstance.getInstance()
+            } catch (e: Exception) {
+                null
+            }
         }
+        
+        abp?.let { updateMetadataIfChanged(it) }
         
         // Ensure TTS session is also initialized if it was missed in onCreate
         if (ttsMediaSession == null) {

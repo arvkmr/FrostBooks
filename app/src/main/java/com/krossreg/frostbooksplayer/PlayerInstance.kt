@@ -17,12 +17,13 @@ object PlayerInstance {
     private var mContext: Context? = null
 
     fun getInstance() :AudioBookPlayer  {
-        return audioBookPlayer!!;
+        return audioBookPlayer ?: throw IllegalStateException("PlayerInstance not initialized")
     }
 
     fun getTtsPlayer(): TtsPlayer {
-        if (ttsPlayer == null && mContext != null) {
-            ttsPlayer = TtsPlayer(mContext!!)
+        if (ttsPlayer == null) {
+            val context = mContext ?: throw IllegalStateException("PlayerInstance not initialized")
+            ttsPlayer = TtsPlayer(context)
         }
         return ttsPlayer!!
     }

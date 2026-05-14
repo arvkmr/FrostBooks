@@ -12,6 +12,9 @@ import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
@@ -23,6 +26,11 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
      * needs to be loaded.
      */
     data class ChapterContent(val content: String, val chapterIndex: Int)
+
+    /**
+     * Represents a sentence's text and its exact location in the displayed TextView.
+     */
+    data class SentenceOffset(val text: String, val start: Int, val end: Int)
 
     private val _ebook = MutableLiveData<EbookEntity?>()
     val ebook: LiveData<EbookEntity?> = _ebook
@@ -36,11 +44,11 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _content = MutableLiveData<String>()
     val content: LiveData<String> = _content
 
-    private val _paragraphs = MutableLiveData<List<String>>()
-    val paragraphs: LiveData<List<String>> = _paragraphs
+    private val _paragraphs = MutableLiveData<List<SentenceOffset>>()
+    val paragraphs: LiveData<List<SentenceOffset>> = _paragraphs
 
-    private val _newParagraphs = MutableLiveData<List<String>>()
-    val newParagraphs: LiveData<List<String>> = _newParagraphs
+    private val _newParagraphs = MutableLiveData<List<SentenceOffset>>()
+    val newParagraphs: LiveData<List<SentenceOffset>> = _newParagraphs
 
     private val _appendContent = MutableLiveData<ChapterContent?>()
     val appendContent: LiveData<ChapterContent?> = _appendContent
@@ -64,6 +72,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
     private var bookUri: Uri? = null
     private var applicationContext: Context? = null
+    private val contentMutex = Mutex()
 
     fun loadEbook(id: Int) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -73,20 +82,24 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     }
 
     fun setContent(text: String) {
-        val chapterList = _chapters.value
-        val index = _currentChapterIndex.value ?: 0
-        val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
+        viewModelScope.launch {
+            contentMutex.withLock {
+                val chapterList = _chapters.value
+                val index = _currentChapterIndex.value ?: 0
+                val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
 
-        val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
+                val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
 
-        _content.value = displayContent
-        _appendContent.value = null
-        _prependContent.value = null
+                _content.value = displayContent
+                _appendContent.value = null
+                _prependContent.value = null
 
-        // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
-        viewModelScope.launch(Dispatchers.Default) {
-            val sentences = splitToSentences(displayContent)
-            _paragraphs.postValue(sentences)
+                // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                val sentenceOffsets = withContext(Dispatchers.Default) {
+                    splitToSentences(displayContent)
+                }
+                _paragraphs.value = sentenceOffsets
+            }
         }
     }
 
@@ -120,17 +133,21 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             if (append) {
                 _appendContent.value = ChapterContent(formattedContent, next)
 
-                // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
-                launch(Dispatchers.Default) {
-                    val newPs = splitToSentences(formattedContent)
+                contentMutex.withLock {
+                    val currentText = _content.value ?: ""
+                    val baseOffset = currentText.length
                     
-                    // Update the full list safely
+                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                    val newPs = withContext(Dispatchers.Default) {
+                        splitToSentences(formattedContent, baseOffset)
+                    }
+                    
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
                     currentPs.addAll(newPs)
-                    _paragraphs.postValue(currentPs)
+                    _paragraphs.value = currentPs
                     
                     // Notify about just the new ones for seamless TTS enqueueing
-                    _newParagraphs.postValue(newPs)
+                    _newParagraphs.value = newPs
                 }
             } else {
                 loadChapter(next)
@@ -160,12 +177,22 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             if (prepend) {
                 _prependContent.value = ChapterContent(formattedContent, prev)
 
-                // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
-                launch(Dispatchers.Default) {
+                contentMutex.withLock {
+                    val addedLength = formattedContent.length
+
+                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
+                    val newPs = withContext(Dispatchers.Default) {
+                        splitToSentences(formattedContent, 0)
+                    }
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                    val newPs = splitToSentences(formattedContent)
-                    currentPs.addAll(0, newPs)
-                    _paragraphs.postValue(currentPs)
+                    
+                    // Shift existing sentence offsets
+                    val shiftedPs = currentPs.map { it.copy(start = it.start + addedLength, end = it.end + addedLength) }
+                    
+                    val combined = mutableListOf<SentenceOffset>()
+                    combined.addAll(newPs)
+                    combined.addAll(shiftedPs)
+                    _paragraphs.value = combined
                 }
             } else {
                 loadChapter(prev)
@@ -191,6 +218,10 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     fun saveCurrentPosition(charOffset: Int) {
         val currentBook = _ebook.value ?: return
         val currentChapter = _currentChapterIndex.value ?: return
+
+        val now = System.currentTimeMillis()
+        if (now - lastSaveTime < SAVE_THROTTLE_MS) return
+        lastSaveTime = now
 
         viewModelScope.launch(Dispatchers.IO) {
             val updatedBook = currentBook.copy(
@@ -219,18 +250,28 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         }
     }
 
-    fun loadChapter(index: Int, initialScroll: Int = 0) {
+    fun loadChapter(index: Int, initialCharOffset: Int = 0) {
         val chapterList = _chapters.value ?: return
         if (index in chapterList.indices) {
+            // Re-anchor the loaded range to this chapter synchronously
             _currentChapterIndex.value = index
-            // Re-anchor the loaded range to this chapter; the previously
-            // appended/prepended content is fully replaced by setContent().
             highestLoadedChapter = index
             lowestLoadedChapter = index
+            
             viewModelScope.launch {
+                // Load Current - this replaces the full content and clears appends/prepends
                 val content = getChapterContent(index)
                 setContent(content)
-                updateChapterProgress(index, initialScroll)
+                
+                // Sliding Window: Load Prev and Next in the background
+                if (index > 0) {
+                    prevChapter(true)
+                }
+                if (index < chapterList.size - 1) {
+                    nextChapter(true)
+                }
+                
+                updateChapterProgress(index, initialCharOffset)
             }
         }
     }
@@ -255,64 +296,87 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         return ""
     }
 
-    private fun updateChapterProgress(chapterIndex: Int, scrollY: Int = 0) {
+    private fun updateChapterProgress(chapterIndex: Int, charOffset: Int = 0) {
         val currentBook = _ebook.value ?: return
         viewModelScope.launch(Dispatchers.IO) {
             ebookDao.updateEbook(currentBook.copy(
                 lastReadChapter = chapterIndex,
-                lastReadPosition = scrollY
+                lastReadPosition = charOffset
             ))
             _ebook.postValue(ebookDao.getEbookById(currentBook.id))
         }
     }
 
-    private fun splitToSentences(text: String): List<String> {
-        // Split by paragraph first, then by sentence within paragraphs
-        val blocks = text.split(Regex("\\n\\s*\\n|\\n")).filter { it.isNotBlank() }
-        val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*")
-
-        // Minimum chunk length for TTS. Sentences shorter than this are merged
-        // with the next sentence in the SAME paragraph block. We never fuse
-        // across block boundaries — a paragraph break is a meaningful pause and
-        // gluing across it produces awkward narration.
+    private fun splitToSentences(text: String, baseOffset: Int = 0): List<SentenceOffset> {
+        // Use a regex that splits after punctuation or at newlines
+        val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*|\\n")
         val minChunkLength = 60
-
-        val allSentences = mutableListOf<String>()
-        for (block in blocks) {
-            val rawSentences = block.split(sentenceRegex).filter { it.isNotBlank() }
-
-            // Greedy merge within this block: accumulate until we cross the
-            // threshold, then emit. Trailing fragment (if any) is appended to
-            // the previous emitted chunk so we don't leave a tiny tail behind.
-            val merged = mutableListOf<String>()
-            val buffer = StringBuilder()
-            for (s in rawSentences) {
-                if (buffer.isNotEmpty()) buffer.append(' ')
-                buffer.append(s.trim())
-                if (buffer.length >= minChunkLength) {
-                    merged.add(buffer.toString())
-                    buffer.setLength(0)
-                }
+        val results = mutableListOf<SentenceOffset>()
+        
+        var bufferStart = 0
+        val matches = sentenceRegex.findAll(text)
+        
+        for (match in matches) {
+            val splitPoint = match.range.last + 1
+            if (splitPoint - bufferStart >= minChunkLength) {
+                results.add(SentenceOffset(
+                    text.substring(bufferStart, splitPoint),
+                    baseOffset + bufferStart,
+                    baseOffset + splitPoint
+                ))
+                bufferStart = splitPoint
             }
-            if (buffer.isNotEmpty()) {
-                if (merged.isNotEmpty()) {
-                    merged[merged.size - 1] = merged.last() + " " + buffer.toString()
-                } else {
-                    merged.add(buffer.toString())
-                }
-            }
-            allSentences.addAll(merged)
         }
-        return allSentences
+        
+        if (bufferStart < text.length) {
+            if (results.isNotEmpty()) {
+                // Merge trailing text into the last sentence to avoid tiny chunks
+                val last = results.removeAt(results.size - 1)
+                results.add(SentenceOffset(
+                    text.substring(last.start - baseOffset, text.length),
+                    last.start,
+                    baseOffset + text.length
+                ))
+            } else {
+                results.add(SentenceOffset(
+                    text.substring(bufferStart, text.length),
+                    baseOffset + bufferStart,
+                    baseOffset + text.length
+                ))
+            }
+        }
+        return results
     }
+
+    private var lastSaveTime = 0L
+    private val SAVE_THROTTLE_MS = 1000L
 
     fun updateProgress(bookPercent: Float, charOffset: Int, chapterIndex: Int) {
         val currentBook = _ebook.value ?: return
 
-        // Update current chapter index if it changed during scroll
+        // CRITICAL: Update current chapter index IMMEDIATELY so the heading/UI stays in sync
         if (_currentChapterIndex.value != chapterIndex) {
-            _currentChapterIndex.postValue(chapterIndex)
+            _currentChapterIndex.value = chapterIndex
+            
+            // DYNAMIC SLIDING WINDOW:
+            // When the active chapter changes via scroll, we ensure the neighbors are loaded.
+            // If we just scrolled into Chapter N, we need N-1 and N+1 available.
+            val chapterList = _chapters.value
+            if (chapterList != null) {
+                // If N+1 is not yet in the 'highestLoaded' range, append it.
+                if (chapterIndex + 1 in chapterList.indices && chapterIndex + 1 > highestLoadedChapter) {
+                    nextChapter(append = true)
+                }
+                // If N-1 is not yet in the 'lowestLoaded' range, prepend it.
+                if (chapterIndex - 1 in chapterList.indices && chapterIndex - 1 < lowestLoadedChapter) {
+                    prevChapter(prepend = true)
+                }
+            }
         }
+
+        val now = System.currentTimeMillis()
+        if (now - lastSaveTime < SAVE_THROTTLE_MS) return
+        lastSaveTime = now
 
         viewModelScope.launch(Dispatchers.IO) {
             ebookDao.updateEbook(currentBook.copy(
