@@ -103,77 +103,40 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         }
     }
 
-    fun nextChapter(append: Boolean = false) {
+    fun nextChapter(append: Boolean = false, tag: String = "unknown") {
         val chapterList = _chapters.value ?: return
-        // BUG FIX: When appending, advance from the last appended chapter (not the
-        // currently *visible* one). The scroll-listener updates currentChapterIndex
-        // via postValue, so by the time this method runs inside a single
-        // onScrollChange callback, currentChapterIndex.value is still stale and the
-        // same "next" chapter would be requested every time, causing duplicate
-        // appends and breaking TTS.
         val baseIndex = if (append) highestLoadedChapter else (_currentChapterIndex.value ?: 0)
         val next = baseIndex + 1
         if (next !in chapterList.indices) return
 
-        // BUG FIX (race): reserve the slot SYNCHRONOUSLY at the call site, before
-        // launching the coroutine. viewModelScope.launch dispatches via Main.immediate,
-        // but getChapterContent may suspend (Uri/EpubParser I/O), at which point a
-        // second nextChapter(true) from a queued scroll callback would observe the
-        // pre-launch highestLoadedChapter and request the same chapter again. Moving
-        // the assignment ahead of launch closes that window.
+        android.util.Log.d("EbookReaderVM", "nextChapter(append=$append, tag=$tag) requesting index $next. highestLoadedChapter was $highestLoadedChapter")
+
         if (append) {
             highestLoadedChapter = next
         }
 
         viewModelScope.launch {
             if (append) {
-                // BUG FIX (concurrent append ordering): wrap the ENTIRE append path
-                // (IO + _appendContent set + paragraphs + _newParagraphs set) in the
-                // mutex. Two nextChapter(append=true) calls can be in flight at the
-                // same time — one from updateProgress (when the active chapter
-                // advances) and one from the scroll listener (when scrollY hits
-                // maxScroll-50 because the next chapter isn't rendered yet). The
-                // synchronous `highestLoadedChapter` reservation prevents both calls
-                // from requesting the SAME chapter, but it doesn't enforce the ORDER
-                // in which their coroutines complete their IO and write state. With
-                // _appendContent.value being set OUTSIDE the mutex (as it was), the
-                // coroutine whose getChapterContent resumed first would push its
-                // chapter to the fragment AND fire _newParagraphs first, regardless
-                // of which chapter was reserved first. That caused later-numbered
-                // chapters to be enqueued to the TTS engine BEFORE earlier ones, so
-                // the engine played them in receive-order rather than chapter-order
-                // — which the user perceives as chapters being read in the wrong
-                // order / interleaved. Kotlin's Mutex is FIFO-fair, so wrapping the
-                // whole body forces the earlier-reserved chapter to complete (render
-                // + enqueue) before the later one starts. The cost is loss of
-                // parallelism between IO calls, which is fine — sequential is what
-                // we actually want here.
                 contentMutex.withLock {
+                    android.util.Log.d("EbookReaderVM", "nextChapter(append=true) processing index $next inside mutex")
                     val title = chapterList[next].title
                     val newContent = getChapterContent(next)
                     val formattedContent = "\n\n$title\n\n$newContent"
 
                     _appendContent.value = ChapterContent(formattedContent, next)
 
-                    // Derive the base offset from the *cumulative* loaded content
-                    // (i.e. the end of the last known paragraph), NOT from
-                    // _content.length. _content only ever holds the chapter that was
-                    // last passed to setContent(); it is never updated by prepend or
-                    // append. Reading the last paragraph's end is always correct
-                    // because splitToSentences tiles the full text (its trailing-
-                    // merge guarantees last.end == baseOffset + length).
                     val baseOffset = _paragraphs.value?.lastOrNull()?.end ?: 0
 
-                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
                     val newPs = withContext(Dispatchers.Default) {
                         splitToSentences(formattedContent, baseOffset)
                     }
+
+                    android.util.Log.d("EbookReaderVM", "nextChapter(append=true) index $next split into ${newPs.size} paragraphs. baseOffset=$baseOffset")
 
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
                     currentPs.addAll(newPs)
                     _paragraphs.value = currentPs
 
-                    // Notify about just the new ones for seamless TTS enqueueing
                     _newParagraphs.value = newPs
                 }
             } else {
@@ -299,7 +262,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
                     prevChapter(true)
                 }
                 if (index < chapterList.size - 1) {
-                    nextChapter(true)
+                    nextChapter(true, tag = "loadChapter")
                 }
 
                 updateChapterProgress(index, initialCharOffset)
@@ -396,7 +359,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             if (chapterList != null) {
                 // If N+1 is not yet in the 'highestLoaded' range, append it.
                 if (chapterIndex + 1 in chapterList.indices && chapterIndex + 1 > highestLoadedChapter) {
-                    nextChapter(append = true)
+                    nextChapter(append = true, tag = "updateProgress")
                 }
                 // If N-1 is not yet in the 'lowestLoaded' range, prepend it.
                 if (chapterIndex - 1 in chapterList.indices && chapterIndex - 1 < lowestLoadedChapter) {

@@ -3,8 +3,8 @@
     <!-- Dark Mode / OLED Optimized -->
     <color name="colorBG_light">#000000</color> <!-- OLED Black -->
     <color name="colorPrimary5">#080f2a</color>
-    <color name="colorPrimary10">#0F1E53</color>
-    <color name="colorPrimary15">#0F1E53</color>
+    <color name="colorPrimary10">#800F1E53</color>
+    <color name="colorPrimary15">#800F1E53</color>
     <color name="colorPrimary20">#273565</color>
     <color name="colorPrimary30">#5F6E9C</color>
     <color name="colorPrimary40">#AEBBDA</color>

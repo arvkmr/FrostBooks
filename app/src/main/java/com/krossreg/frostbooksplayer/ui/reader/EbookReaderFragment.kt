@@ -204,6 +204,7 @@ class EbookReaderFragment : Fragment() {
 
         viewModel.newParagraphs.observe(viewLifecycleOwner) { newPs ->
             if (isTtsPlaying && newPs != null && newPs.isNotEmpty()) {
+                Log.d("EbookReaderFrag", "newParagraphs observed: ${newPs.size} sentences. First: ${newPs.first().text.take(30)}")
                 val sharedPrefs = requireContext().getSharedPreferences(
                     getString(R.string.preferences_open_books),
                     Context.MODE_PRIVATE
@@ -452,7 +453,7 @@ class EbookReaderFragment : Fragment() {
 
                 if (scrollY >= maxScroll - 50 && !isLoadingNext) {
                     isLoadingNext = true
-                    viewModel.nextChapter(true)
+                    viewModel.nextChapter(true, tag = "scrollListener")
                 } else if (scrollY <= 50 && !isLoadingPrevious) {
                     isLoadingPrevious = true
                     viewModel.prevChapter(true)

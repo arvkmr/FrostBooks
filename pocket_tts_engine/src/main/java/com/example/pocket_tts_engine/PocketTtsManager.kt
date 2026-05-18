@@ -18,6 +18,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -126,6 +128,8 @@ class PocketTtsManager private constructor(context: Context) {
     @Volatile private var isPaused = false
     @Volatile private var currentTemperature: Float = 0.7f
     @Volatile private var currentLsdSteps: Int = 1
+
+    private val synthesisMutex = Mutex()
 
     companion object {
         private const val TAG = "PocketTtsManager"
@@ -433,42 +437,47 @@ class PocketTtsManager private constructor(context: Context) {
 
         activeProducers.incrementAndGet()
         synthesisScope.launch {
-            try {
-                // Move chunking to background thread
-                val chunks = chunkText(text)
-                Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
-                
-                chunks.forEach { original ->
-                    if (!isNarrating || !isActive) return@forEach
-                    val trimmed = original.trim()
-                    if (trimmed.isEmpty()) return@forEach
+            synthesisMutex.withLock {
+                try {
+                    // Move chunking to background thread
+                    val chunks = chunkText(text)
+                    Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
 
-                    val text1 = preprocessText(trimmed)
-                    val processed = stripUnspokenCharacters(text1)
+                    chunks.forEach { original ->
+                        if (!isNarrating || !isActive) return@forEach
+                        val trimmed = original.trim()
+                        if (trimmed.isEmpty()) return@forEach
 
-                    val buffer = try {
-                        synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Synthesis failed for chunk: $processed", e)
-                        null
-                    } ?: return@forEach
+                        val text1 = preprocessText(trimmed)
+                        val processed = stripUnspokenCharacters(text1)
 
-                    val bytes = ByteArray(buffer.remaining())
-                    buffer.get(bytes)
+                        val buffer = try {
+                            synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Synthesis failed for chunk: $processed", e)
+                            null
+                        } ?: return@forEach
 
-                    if (!isNarrating) return@forEach
-                    try {
-                        synthesisChannel.send(Triple(processed, original, bytes))
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Channel send failed: ${e.message}")
-                        return@forEach
+                        val bytes = ByteArray(buffer.remaining())
+                        buffer.get(bytes)
+
+                        if (!isNarrating) return@forEach
+                        try {
+                            synthesisChannel.send(Triple(processed, original, bytes))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Channel send failed: ${e.message}")
+                            return@forEach
+                        }
                     }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Synthesis producer ended: ${e.message}")
-            } finally {
-                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
-                    try { synthesisChannel.close() } catch (_: Throwable) {}
+                } catch (e: Exception) {
+                    Log.w(TAG, "Synthesis producer ended: ${e.message}")
+                } finally {
+                    if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                        try {
+                            synthesisChannel.close()
+                        } catch (_: Throwable) {
+                        }
+                    }
                 }
             }
         }
@@ -483,6 +492,8 @@ class PocketTtsManager private constructor(context: Context) {
         currentTemperature = temperature
         currentLsdSteps = lsdSteps
 
+        Log.d(TAG, "enqueue called with ${sentences.size} sentences. isNarrating=$isNarrating")
+
         if (!isNarrating || synthesisChannel.isClosedForSend) {
             narrate(sentences, temperature, lsdSteps)
             return
@@ -490,38 +501,46 @@ class PocketTtsManager private constructor(context: Context) {
 
         activeProducers.incrementAndGet()
         synthesisScope.launch {
-            try {
-                sentences.forEach { original ->
-                    if (!isNarrating || !isActive) return@forEach
-                    val trimmed = original.trim()
-                    if (trimmed.isEmpty()) return@forEach
+            synthesisMutex.withLock {
+                try {
+                    sentences.forEachIndexed { index, original ->
+                        if (!isNarrating || !isActive) return@forEachIndexed
+                        val trimmed = original.trim()
+                        if (trimmed.isEmpty()) return@forEachIndexed
 
-                    val text1 = preprocessText(trimmed)
-                    val processed = stripUnspokenCharacters(text1)
+                        val text1 = preprocessText(trimmed)
+                        val processed = stripUnspokenCharacters(text1)
 
-                    val buffer = try {
-                        synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Synthesis failed for chunk: $processed", e)
-                        null
-                    } ?: return@forEach
+                        Log.d(TAG, "Synthesizing sentence $index/${sentences.size}: ${processed.take(30)}...")
 
-                    val bytes = ByteArray(buffer.remaining())
-                    buffer.get(bytes)
+                        val buffer = try {
+                            synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Synthesis failed for chunk: $processed", e)
+                            null
+                        } ?: return@forEachIndexed
 
-                    if (!isNarrating) return@forEach
-                    try {
-                        synthesisChannel.send(Triple(processed, original, bytes))
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Channel send failed: ${e.message}")
-                        return@forEach
+                        val bytes = ByteArray(buffer.remaining())
+                        buffer.get(bytes)
+
+                        if (!isNarrating) return@forEachIndexed
+                        try {
+                            Log.d(TAG, "Sending to channel sentence $index: ${processed.take(20)}")
+                            synthesisChannel.send(Triple(processed, original, bytes))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Channel send failed: ${e.message}")
+                            return@forEachIndexed
+                        }
                     }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Synthesis producer ended: ${e.message}")
-            } finally {
-                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
-                    try { synthesisChannel.close() } catch (_: Throwable) {}
+                } catch (e: Exception) {
+                    Log.w(TAG, "Synthesis producer ended: ${e.message}")
+                } finally {
+                    if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                        try {
+                            synthesisChannel.close()
+                        } catch (_: Throwable) {
+                        }
+                    }
                 }
             }
         }

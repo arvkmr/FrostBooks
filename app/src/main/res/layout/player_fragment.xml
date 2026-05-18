@@ -93,6 +93,7 @@
         android:layout_marginEnd="0dp"
         android:progressTint="@color/colorPrimary100"
         android:thumbTint="@color/colorPrimary100"
+        android:indeterminateTint="@color/colorPrimary100"
         app:layout_constraintBottom_toTopOf="@+id/chapterTitle"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
@@ -147,6 +148,7 @@
         android:paddingEnd="40dp"
         android:progressTint="@color/colorPrimary80"
         android:thumbTint="@color/colorPrimary80"
+        android:indeterminateTint="@color/colorPrimary80"
         app:layout_constraintBottom_toTopOf="@+id/stopBtn"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
@@ -280,7 +282,6 @@
         android:background="@android:color/transparent"
         android:minWidth="48dp"
         android:minHeight="48dp"
-        app:tint="@color/icon_tint"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toStartOf="@+id/sleepTimerButton"
         app:layout_constraintHorizontal_bias="0.5"

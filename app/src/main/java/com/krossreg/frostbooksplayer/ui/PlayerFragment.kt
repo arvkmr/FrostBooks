@@ -239,7 +239,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private fun updateUI(book: AudioBook?, state: State) {
-        if (book == null) return
+        if (book == null || !::progressBar.isInitialized || !::chapterProgressBar.isInitialized) return
         
         bookTitle.text = book.name
         author.text = book.author
@@ -248,6 +248,23 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         stopBtn.setImageResource(
             if (state == State.PLAYING) R.drawable.ic_btn_stop else R.drawable.ic_btn_play
         )
+
+        val isStalled = state == State.STALLED
+        progressBar.isIndeterminate = isStalled
+        chapterProgressBar.isIndeterminate = isStalled
+
+        // Enable/disable based on state to prevent seeking while loading
+        progressBar.isEnabled = !isStalled
+        chapterProgressBar.isEnabled = !isStalled
+
+        // Adjust thumb alpha to hide it during indeterminate state
+        if (isStalled) {
+            progressBar.thumb?.mutate()?.alpha = 0
+            chapterProgressBar.thumb?.mutate()?.alpha = 0
+        } else {
+            progressBar.thumb?.mutate()?.alpha = 255
+            chapterProgressBar.thumb?.mutate()?.alpha = 255
+        }
 
         loadCover(book.albumArtURL)
     }
