@@ -119,6 +119,14 @@
                     android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/progress_sync"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:visibility="gone"
+                    android:indeterminate="true" />
+
                 <Button
                     android:id="@+id/btn_change_folder"
                     android:layout_width="0dp"
@@ -204,6 +212,14 @@
                     android:backgroundTint="@color/colorPrimary80"
                     android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/progress_sync_ebooks"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:visibility="gone"
+                    android:indeterminate="true" />
 
                 <Button
                     android:id="@+id/btn_change_ebooks_folder"
@@ -426,6 +442,14 @@
                     android:backgroundTint="@color/colorPrimary80"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/progress_voice_load"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                android:indeterminate="true" />
 
             <Button
                 android:id="@+id/btn_clone_voice"

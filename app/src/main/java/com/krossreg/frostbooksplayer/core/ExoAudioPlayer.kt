@@ -37,15 +37,18 @@ class ExoAudioPlayer
      */
     override var volume = 1f
         set(newVolume) {
-
             field = newVolume
-            mPlayer.player.volume = field
+            if (!enThread { mPlayer.player.volume = field }) {
+                mPlayer.player.volume = field
+            }
         }
 
     override var playbackRate = 1f
         set(newRate) {
             field = newRate
-            mPlayer.player.setPlaybackSpeed(field)
+            if (!enThread { mPlayer.player.setPlaybackSpeed(field) }) {
+                mPlayer.player.setPlaybackSpeed(field)
+            }
         }
 
     constructor(
@@ -171,8 +174,10 @@ class ExoAudioPlayer
 
 
     override fun destroy() {
-        mPlayer.player.release()
-        flush()
+        if (!enThread { destroy() }) {
+            mPlayer.player.release()
+            flush()
+        }
     }
 
     init {
@@ -292,24 +297,28 @@ class ExoAudioPlayer
     }
 
     override fun flush() {
-        mTrackList.clear()
-        mPathToWindowIndex.clear()
-        mPlayer.player.clearMediaItems()
-        mPlayer.play = null
-        mPlayer.bStartHasBeenReported = false
-        mPlayer.bFinishHasBeenReported = false
-    }
-
-    override fun flushAndIncludeCurrent(bTrue: Boolean) {
-        if (bTrue) {
+        if (!enThread { flush() }) {
             mTrackList.clear()
             mPathToWindowIndex.clear()
-            pendingSeekPosition = null
-            mPlayer.player.stop()
             mPlayer.player.clearMediaItems()
             mPlayer.play = null
             mPlayer.bStartHasBeenReported = false
             mPlayer.bFinishHasBeenReported = false
+        }
+    }
+
+    override fun flushAndIncludeCurrent(bTrue: Boolean) {
+        if (!enThread { flushAndIncludeCurrent(bTrue) }) {
+            if (bTrue) {
+                mTrackList.clear()
+                mPathToWindowIndex.clear()
+                pendingSeekPosition = null
+                mPlayer.player.stop()
+                mPlayer.player.clearMediaItems()
+                mPlayer.play = null
+                mPlayer.bStartHasBeenReported = false
+                mPlayer.bFinishHasBeenReported = false
+            }
         }
     }
 
@@ -318,119 +327,129 @@ class ExoAudioPlayer
     }
 
     override fun addAudioAssets(play: List<AudioFile>) {
-        val startWindowIndex = mPlayer.player.mediaItemCount
-        
-        // Group consecutive chapters that share the same file path into single MediaItems
-        val mediaItemsToAdd = mutableListOf<MediaItem>()
-        var currentPath = ""
-        
-        for (file in play) {
-            if (!mTrackList.contains(file)) {
-                mTrackList.add(file)
-            }
+        if (!enThread { addAudioAssets(play) }) {
+            val startWindowIndex = mPlayer.player.mediaItemCount
             
-            // Only create a new MediaItem when the actual physical file path changes
-            if (file.path != currentPath) {
-                currentPath = file.path
-                
-                val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
-                    .setTitle(file.album)
-                    .setArtist(file.artist)
-                    .setIsPlayable(true)
-                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-
-                file.cover?.let { bytes ->
-                    if (isValidImageData(bytes)) {
-                        metadataBuilder.setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    }
+            // Group consecutive chapters that share the same file path into single MediaItems
+            val mediaItemsToAdd = mutableListOf<MediaItem>()
+            var currentPath = ""
+            
+            for (file in play) {
+                if (!mTrackList.contains(file)) {
+                    mTrackList.add(file)
                 }
                 
-                val item = MediaItem.Builder()
-                    .setUri(currentPath)
-                    .setMediaId(currentPath)
-                    .setMediaMetadata(metadataBuilder.build())
-                    // Notice: NO CLIPPING CONFIGURATION!
-                    .build()
-                
-                mediaItemsToAdd.add(item)
-            }
-        }
-        
-        mPlayer.player.addMediaItems(mediaItemsToAdd)
-        
-        // Map unique paths to their ExoPlayer window index
-        var windowOffset = 0
-        var lastPath = ""
-        for (file in play) {
-            if (file.path != lastPath) {
-                mPathToWindowIndex[file.path] = startWindowIndex + windowOffset
-                windowOffset++
-                lastPath = file.path
-            }
-        }
+                // Only create a new MediaItem when the actual physical file path changes
+                if (file.path != currentPath) {
+                    currentPath = file.path
+                    
+                    val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(file.album)
+                        .setArtist(file.artist)
+                        .setIsPlayable(true)
+                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
 
-        if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
-            mPlayer.player.prepare()
+                    file.cover?.let { bytes ->
+                        if (isValidImageData(bytes)) {
+                            metadataBuilder.setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                        }
+                    }
+                    
+                    val item = MediaItem.Builder()
+                        .setUri(currentPath)
+                        .setMediaId(currentPath)
+                        .setMediaMetadata(metadataBuilder.build())
+                        // Notice: NO CLIPPING CONFIGURATION!
+                        .build()
+                    
+                    mediaItemsToAdd.add(item)
+                }
+            }
+            
+            mPlayer.player.addMediaItems(mediaItemsToAdd)
+            
+            // Map unique paths to their ExoPlayer window index
+            var windowOffset = 0
+            var lastPath = ""
+            for (file in play) {
+                if (file.path != lastPath) {
+                    mPathToWindowIndex[file.path] = startWindowIndex + windowOffset
+                    windowOffset++
+                    lastPath = file.path
+                }
+            }
+
+            if (mPlayer.player.playbackState == Player.STATE_IDLE || mPlayer.player.playbackState == Player.STATE_ENDED) {
+                mPlayer.player.prepare()
+            }
         }
     }
 
     override fun play() {
-        bPaused = false
-        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+        if (!enThread { play() }) {
+            bPaused = false
+            mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
 
-        if (mPlayer.player.playbackState == Player.STATE_IDLE) {
-            mPlayer.player.prepare()
+            if (mPlayer.player.playbackState == Player.STATE_IDLE) {
+                mPlayer.player.prepare()
+            }
+            mPlayer.player.play()
         }
-        mPlayer.player.play()
     }
 
     override fun skip() {
-        bPaused = false
-        mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
-        
-        val currentFile = mPlayer.play
-        if (currentFile != null) {
-            val currentIndex = mTrackList.indexOf(currentFile)
-            if (currentIndex != -1 && currentIndex < mTrackList.size - 1) {
-                seekToFile(currentIndex + 1)
-                return
+        if (!enThread { skip() }) {
+            bPaused = false
+            mMainHandler?.sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+            
+            val currentFile = mPlayer.play
+            if (currentFile != null) {
+                val currentIndex = mTrackList.indexOf(currentFile)
+                if (currentIndex != -1 && currentIndex < mTrackList.size - 1) {
+                    seekToFile(currentIndex + 1)
+                    return
+                }
             }
+            
+            if (mPlayer.player.hasNextMediaItem()) mPlayer.player.seekToNextMediaItem()
         }
-        
-        if (mPlayer.player.hasNextMediaItem()) mPlayer.player.seekToNextMediaItem()
     }
 
     override fun seekToFile(fileIndex: Int) {
-        if (fileIndex < 0 || fileIndex >= mTrackList.size) return
-        
-        val file = mTrackList[fileIndex]
-        mPlayer.play = file
-        mPlayer.bStartHasBeenReported = false // Reset so the UI updates
-        
-        val windowIndex = mPathToWindowIndex[file.path] ?: 0
-        val absolutePositionMs = file.startTimeMs
-        
-        mPlayer.player.seekTo(windowIndex, absolutePositionMs)
+        if (!enThread { seekToFile(fileIndex) }) {
+            if (fileIndex < 0 || fileIndex >= mTrackList.size) return
+            
+            val file = mTrackList[fileIndex]
+            mPlayer.play = file
+            mPlayer.bStartHasBeenReported = false // Reset so the UI updates
+            
+            val windowIndex = mPathToWindowIndex[file.path] ?: 0
+            val absolutePositionMs = file.startTimeMs
+            
+            mPlayer.player.seekTo(windowIndex, absolutePositionMs)
+        }
     }
 
     override fun seekTo(seconds: Float) {
-        val currentFile = mPlayer.play
-        
-        if (currentFile == null) {
-            mPlayer.player.seekTo((seconds * 1000).toLong())
-            return
-        }
+        if (!enThread { seekTo(seconds) }) {
+            val currentFile = mPlayer.play
+            
+            if (currentFile == null) {
+                mPlayer.player.seekTo((seconds * 1000).toLong())
+                return
+            }
 
-        if (mPlayer.player.playbackState == Player.STATE_BUFFERING) {
-            pendingSeekPosition = seconds
-            return
-        }
+            if (mPlayer.player.playbackState == Player.STATE_BUFFERING) {
+                pendingSeekPosition = seconds
+                return
+            }
 
-        // Calculate the absolute position in the physical file
-        val windowIndex = mPathToWindowIndex[currentFile.path] ?: mPlayer.player.currentMediaItemIndex
-        val absolutePositionMs = currentFile.startTimeMs + (seconds * 1000).toLong()
-        
-        mPlayer.player.seekTo(windowIndex, absolutePositionMs)
+            // Calculate the absolute position in the physical file
+            val windowIndex = mPathToWindowIndex[currentFile.path] ?: mPlayer.player.currentMediaItemIndex
+            val absolutePositionMs = currentFile.startTimeMs + (seconds * 1000).toLong()
+            
+            mPlayer.player.seekTo(windowIndex, absolutePositionMs)
+        }
     }
 
 
@@ -449,11 +468,13 @@ class ExoAudioPlayer
 
 
     override fun pause() {
-        Log.d("ExoAudioPlayer", "Pause")
-        bPaused = true
-        mMainHandler?.sendEmptyMessage(CANCEL_MESSAGE)
-        mPlayer.player.pause()
-        updateToState(State.PAUSED)
+        if (!enThread { pause() }) {
+            Log.d("ExoAudioPlayer", "Pause")
+            bPaused = true
+            mMainHandler?.sendEmptyMessage(CANCEL_MESSAGE)
+            mPlayer.player.pause()
+            updateToState(State.PAUSED)
+        }
     }
 
 

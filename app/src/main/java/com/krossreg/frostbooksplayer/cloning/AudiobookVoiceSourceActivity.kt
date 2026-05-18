@@ -5,69 +5,81 @@ import android.content.Intent
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
-import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
-import com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.example.pocket_tts_engine.PocketTtsManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.LinkedList
 
-/**
- * Activity that lets the user pick an audiobook, then a chapter, then a 10-second
- * segment to extract as a WAV for voice cloning.
- *
- * Flow:
- *   1. Book list (RecyclerView)
- *   2. Chapter list (RecyclerView)
- *   3. Segment picker (slider + preview + capture)
- */
 class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
-    private enum class Step { BOOK_LIST, CHAPTER_LIST, SEGMENT_PICKER }
+    private enum class Step(val index: Int) { 
+        BOOK_LIST(0), 
+        CHAPTER_LIST(1), 
+        SEGMENT_PICKER(2), 
+        CLONING_PROGRESS(3), 
+        TEST_VOICE(4) 
+    }
     private var currentStep = Step.BOOK_LIST
 
     private var books: List<AudioBookAndFiles> = emptyList()
+    private var filteredBooks: List<AudioBookAndFiles> = emptyList()
+    
     private var selectedBook: AudioBook? = null
     private var selectedChapter: AudioFile? = null
+    private var filteredChapters: List<AudioFile> = emptyList()
+    
     private var mediaPlayer: MediaPlayer? = null
+    private lateinit var viewFlipper: ViewFlipper
+    private lateinit var btnBack: View
+    private lateinit var tvTitle: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_audiobook_voice_source)
 
-        findViewById<TextView>(R.id.tv_title).text = getString(R.string.clone_voice_from_audiobook_title)
+        viewFlipper = findViewById(R.id.view_flipper)
+        btnBack = findViewById(R.id.btn_back)
+        tvTitle = findViewById(R.id.tv_title)
 
-        findViewById<View>(R.id.btn_back).setOnClickListener {
-            when (currentStep) {
-                Step.BOOK_LIST -> finish()
-                Step.CHAPTER_LIST -> showBookList()
-                Step.SEGMENT_PICKER -> showChapterList()
-            }
+        btnBack.setOnClickListener {
+            handleBackNavigation()
         }
 
+        setupSearch()
         loadBooks()
+    }
+
+    private fun handleBackNavigation() {
+        when (currentStep) {
+            Step.BOOK_LIST -> finish()
+            Step.CHAPTER_LIST -> showBookList()
+            Step.SEGMENT_PICKER -> showChapterList()
+            Step.CLONING_PROGRESS -> { /* Disable back during cloning */ }
+            Step.TEST_VOICE -> finish() // Or allow going back to re-clone? Usually finish is safer.
+        }
     }
 
     private fun loadBooks() {
@@ -76,6 +88,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
             val bookList = database.getAudioBookDao().getAllAudioBooksSync()
             withContext(Dispatchers.Main) {
                 books = bookList
+                filteredBooks = books
                 if (books.isEmpty()) {
                     AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
                         .setTitle("No Audiobooks")
@@ -89,18 +102,63 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupSearch() {
+        findViewById<EditText>(R.id.et_search_books).addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                filterBooks(s.toString())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        findViewById<EditText>(R.id.et_search_chapters).addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                filterChapters(s.toString())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    private fun filterBooks(query: String) {
+        filteredBooks = if (query.isEmpty()) {
+            books
+        } else {
+            books.filter { 
+                it.book.name.contains(query, ignoreCase = true) || 
+                it.book.author.contains(query, ignoreCase = true) 
+            }
+        }
+        val recyclerView = findViewById<RecyclerView>(R.id.recycler_books)
+        (recyclerView.adapter as? BookAdapter)?.updateList(filteredBooks)
+    }
+
+    private fun filterChapters(query: String) {
+        val allChapters = selectedBook?.audioFileList ?: return
+        filteredChapters = if (query.isEmpty()) {
+            allChapters
+        } else {
+            allChapters.filter { it.name.contains(query, ignoreCase = true) }
+        }
+        val recyclerView = findViewById<RecyclerView>(R.id.recycler_chapters)
+        (recyclerView.adapter as? ChapterAdapter)?.updateList(filteredChapters)
+    }
+
+    private fun showStep(step: Step) {
+        currentStep = step
+        viewFlipper.displayedChild = step.index
+    }
+
     // ── Book List ──────────────────────────────────────────────────────────
 
     private fun showBookList() {
-        currentStep = Step.BOOK_LIST
-        updateTitle("Select an Audiobook")
-        findViewById<View>(R.id.btn_back).visibility = View.GONE
-        findViewById<View>(R.id.recycler_view).visibility = View.VISIBLE
-        findViewById<View>(R.id.segment_picker_container).visibility = View.GONE
+        showStep(Step.BOOK_LIST)
+        tvTitle.text = "Select an Audiobook"
+        btnBack.visibility = View.GONE
 
-        val recyclerView = findViewById<RecyclerView>(R.id.recycler_view)
+        val recyclerView = findViewById<RecyclerView>(R.id.recycler_books)
         recyclerView.layoutManager = LinearLayoutManager(this)
-        recyclerView.adapter = BookAdapter(books) { book ->
+        recyclerView.adapter = BookAdapter(filteredBooks) { book ->
             selectedBook = book
             showChapterList()
         }
@@ -110,15 +168,14 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
     private fun showChapterList() {
         val book = selectedBook ?: return
-        currentStep = Step.CHAPTER_LIST
-        updateTitle("Select a Chapter – ${book.name}")
-        findViewById<View>(R.id.btn_back).visibility = View.VISIBLE
-        findViewById<View>(R.id.recycler_view).visibility = View.VISIBLE
-        findViewById<View>(R.id.segment_picker_container).visibility = View.GONE
+        showStep(Step.CHAPTER_LIST)
+        tvTitle.text = "Select a Chapter"
+        btnBack.visibility = View.VISIBLE
 
-        val recyclerView = findViewById<RecyclerView>(R.id.recycler_view)
+        filteredChapters = book.audioFileList
+        val recyclerView = findViewById<RecyclerView>(R.id.recycler_chapters)
         recyclerView.layoutManager = LinearLayoutManager(this)
-        recyclerView.adapter = ChapterAdapter(book.audioFileList) { file ->
+        recyclerView.adapter = ChapterAdapter(filteredChapters) { file ->
             selectedChapter = file
             showSegmentPicker()
         }
@@ -128,20 +185,18 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
     private fun showSegmentPicker() {
         val chapter = selectedChapter ?: return
-        currentStep = Step.SEGMENT_PICKER
-        updateTitle("Pick Segment – ${chapter.name}")
-        findViewById<View>(R.id.btn_back).visibility = View.VISIBLE
-        findViewById<View>(R.id.recycler_view).visibility = View.GONE
-        findViewById<View>(R.id.segment_picker_container).visibility = View.VISIBLE
+        showStep(Step.SEGMENT_PICKER)
+        tvTitle.text = "Pick Segment"
+        btnBack.visibility = View.VISIBLE
 
         findViewById<TextView>(R.id.tv_duration).text = "Duration: ${formatTime(chapter.durationinSecs)}"
         findViewById<TextView>(R.id.tv_chapter_name).text = chapter.name
 
         val slider: Slider = findViewById(R.id.slider_segment)
-        slider.valueFrom = 0f
-        slider.valueTo = (chapter.durationinSecs - 10f).coerceAtLeast(0f)
-        slider.value = 0f
         slider.stepSize = 0f
+        slider.valueFrom = 0f
+        slider.valueTo = (chapter.durationinSecs - 10f).coerceAtLeast(0.1f)
+        slider.value = 0f
 
         updatePositionText(slider.value, findViewById(R.id.tv_position))
 
@@ -164,40 +219,27 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_capture).setOnClickListener {
             val book = selectedBook ?: return@setOnClickListener
             val chapter = selectedChapter ?: return@setOnClickListener
-            val slider: Slider = findViewById(R.id.slider_segment)
             val startVal = slider.value
 
-            val narrator = book.narrator
+            val input = EditText(this)
+            input.hint = "Voice Name"
+            if (book.narrator.isNotBlank()) {
+                input.text.append(book.narrator)
+            } else {
+                val safeName = book.name.replace("[^a-zA-Z0-9\\-_.]".toRegex(), "_")
+                input.text.append("clone_${safeName}")
+            }
 
-                val input = EditText(this)
-                input.hint = "Voice Name"
-                if(narrator.isNotBlank()){
-                    input.text.append( narrator)
-                } else {
-                    val safeName = book.name.replace("[^a-zA-Z0-9\\-_.]".toRegex(), "_")
-                    val fileName = "clone_${safeName}"
-                    input.text.append(fileName)
+            AlertDialog.Builder(this)
+                .setTitle("Name your voice")
+                .setView(input)
+                .setPositiveButton("Clone") { _, _ ->
+                    val name = input.text.toString().ifBlank { "Cloned Voice" }
+                    startExtractionFlow(book, chapter, startVal, name)
                 }
-                AlertDialog.Builder(this)
-                    .setTitle("Name your voice")
-                    .setView(input)
-                    .setPositiveButton("Clone") { _, _ ->
-                        val name = input.text.toString().ifBlank { "Cloned Voice" }
-                        startExtractionFlow(book, chapter, startVal, name)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-
+                .setNegativeButton("Cancel", null)
+                .show()
         }
-    }
-
-    private fun startExtractionFlow(book: AudioBook, chapter: AudioFile, startSeconds: Float, voiceName: String) {
-        findViewById<Button>(R.id.btn_capture).isEnabled = false
-        findViewById<Button>(R.id.btn_preview).isEnabled = false
-        findViewById<LinearProgressIndicator>(R.id.progress_extraction).isIndeterminate = true
-        findViewById<LinearProgressIndicator>(R.id.progress_extraction).visibility = View.VISIBLE
-
-        extractAndClone(book, chapter, startSeconds, voiceName)
     }
 
     private fun updatePositionText(value: Float, textView: TextView) {
@@ -216,7 +258,9 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
             mediaPlayer = MediaPlayer().apply {
                 setDataSource(this@AudiobookVoiceSourceActivity, Uri.parse(chapter.path))
                 prepare()
-                seekTo((startPosition * 1000).toInt())
+                // IMPORTANT: M4B chapters have a startTimeMs offset
+                val absoluteStartMs = (chapter.startTimeMs + (startPosition * 1000)).toInt()
+                seekTo(absoluteStartMs)
                 start()
                 setOnCompletionListener {
                     mediaPlayer = null
@@ -224,7 +268,6 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                     previewStopHandler.removeCallbacks(stopPreviewRunnable)
                 }
             }
-            // Stop after 10 seconds
             previewStopHandler.postDelayed(stopPreviewRunnable, 10000)
         } catch (e: Exception) {
             Log.e("AudiobookVoiceSource", "Preview failed", e)
@@ -238,18 +281,36 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         mediaPlayer = null
     }
 
+    // ── Extraction & Cloning ───────────────────────────────────────────────
+
+    private fun startExtractionFlow(book: AudioBook, chapter: AudioFile, startSeconds: Float, voiceName: String) {
+        showStep(Step.CLONING_PROGRESS)
+        tvTitle.text = "Cloning..."
+        btnBack.visibility = View.GONE
+        
+        val progressBar: LinearProgressIndicator = findViewById(R.id.progress_extraction)
+        progressBar.isIndeterminate = true
+        
+        // Correct offset for M4B
+        val absoluteStartSeconds = (chapter.startTimeMs / 1000f) + startSeconds
+        extractAndClone(book, chapter, absoluteStartSeconds, voiceName)
+    }
+
     private fun extractAndClone(book: AudioBook, chapter: AudioFile, startSeconds: Float, customVoiceName: String) {
         CoroutineScope(Dispatchers.IO).launch {
             val voicesDir = File(applicationContext.filesDir, "pocket_tts/voices")
             if (!voicesDir.exists()) voicesDir.mkdirs()
 
             val safeVoiceName = customVoiceName.replace("[^a-zA-Z0-9\\-_]".toRegex(), "_")
-            val fileName = "$safeVoiceName.wav"
-            val uri = Uri.parse(chapter.path)
+            val fileName = "${safeVoiceName}.wav"
+            
+            val progressBar: LinearProgressIndicator = findViewById(R.id.progress_extraction)
+            val statusLabel: TextView = findViewById(R.id.tv_progress_status)
+            val label: TextView = findViewById(R.id.tv_extraction_label)
 
-            val result = AudioSegmentExtractor.extractSegment(
+            AudioSegmentExtractor.extractSegment(
                 context = applicationContext,
-                uri = uri,
+                uri = Uri.parse(chapter.path),
                 startSeconds = startSeconds,
                 durationSeconds = 10f,
                 outputDir = voicesDir,
@@ -257,13 +318,16 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                 listener = object : AudioSegmentExtractor.ProgressListener {
                     override fun onProgress(percent: Int) {
                         runOnUiThread {
-                            findViewById<LinearProgressIndicator>(R.id.progress_extraction).progress = percent
+                            progressBar.isIndeterminate = false
+                            progressBar.progress = percent
+                            label.text = "Extracting audio: $percent%"
                         }
                     }
 
                     override fun onComplete(wavPath: String) {
                         runOnUiThread {
-                            Toast.makeText(applicationContext, "Audio extracted! Generating versions and cloning...", Toast.LENGTH_SHORT).show()
+                            statusLabel.text = "Generating voice versions..."
+                            progressBar.isIndeterminate = true
                         }
                         
                         CoroutineScope(Dispatchers.IO).launch {
@@ -275,25 +339,23 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                             val fastFile = File(voicesDir, fastFileName)
                             val veryFastFile = File(voicesDir, veryFastFileName)
 
-                            // 1.0x - Normal
                             File(wavPath).renameTo(normalFile)
                             
-                            // 1.15x - Fast
+                            runOnUiThread { label.text = "Optimizing: Fast Version" }
                             AudioSegmentExtractor.changeSpeed(normalFile, fastFile, 1.15f)
                             
-                            // 1.4x - Very Fast
+                            runOnUiThread { label.text = "Optimizing: Turbo Version" }
                             AudioSegmentExtractor.changeSpeed(normalFile, veryFastFile, 1.4f)
 
                             val ttsManager = PocketTtsManager.getInstance(applicationContext)
                             
-                            // Trigger voice cloning sequentially to ensure each one completes
+                            runOnUiThread { statusLabel.text = "Finalizing Voice..." }
                             ttsManager.cloneVoice(normalFileName)
                             ttsManager.cloneVoice(fastFileName)
                             ttsManager.cloneVoice(veryFastFileName)
 
                             runOnUiThread {
-                                Toast.makeText(applicationContext, "Cloning complete for 3 voice versions", Toast.LENGTH_LONG).show()
-                                finish()
+                                showVoiceTest(safeVoiceName)
                             }
                         }
                     }
@@ -303,30 +365,70 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                             AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
                                 .setTitle("Extraction Failed")
                                 .setMessage(message)
-                                .setPositiveButton("OK") { _, _ -> finish() }
+                                .setPositiveButton("OK") { _, _ -> showBookList() }
                                 .show()
                         }
                     }
                 }
             )
-
-            if (result == null) {
-                runOnUiThread {
-                    AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
-                        .setTitle("Extraction Failed")
-                        .setMessage("Could not extract audio segment.")
-                        .setPositiveButton("OK") { _, _ -> finish() }
-                        .show()
-                }
-            }
         }
     }
 
-    private fun updateTitle(title: String) {
-        findViewById<TextView>(R.id.tv_title).text = title
+    // ── Voice Test ─────────────────────────────────────────────────────────
+
+    private fun showVoiceTest(voiceBaseName: String) {
+        showStep(Step.TEST_VOICE)
+        tvTitle.text = "Voice Ready!"
+        btnBack.visibility = View.GONE // Navigation is done via finish button
+
+        val toggleGroup: MaterialButtonToggleGroup = findViewById(R.id.toggle_group_versions)
+        val etTest: EditText = findViewById(R.id.et_test_text)
+        val btnSpeak: Button = findViewById(R.id.btn_speak_test)
+        val btnFinish: Button = findViewById(R.id.btn_finish_cloning)
+        val testProgress: View = findViewById(R.id.progress_test_voice)
+
+        btnSpeak.setOnClickListener {
+            val text = etTest.text.toString().ifBlank { "This is my new voice. How does it sound?" }
+            val suffix = when (toggleGroup.checkedButtonId) {
+                R.id.btn_ver_fast -> "_fast"
+                R.id.btn_ver_very_fast -> "_very_fast"
+                else -> "_normal"
+            }
+            val voiceName = "${voiceBaseName}${suffix}.safetensors"
+            
+            btnSpeak.isEnabled = false
+            testProgress.visibility = View.VISIBLE
+            
+            CoroutineScope(Dispatchers.Main).launch {
+                val tts = PocketTtsManager.getInstance(applicationContext)
+                withContext(Dispatchers.Default) {
+                    tts.stop()
+                    tts.start(voiceName = voiceName)
+                }
+
+                // Async loop to wait for initialization
+                var timeout = 0
+                while (!tts.isInitialized() && timeout < 100) { // Max 10 seconds
+                    delay(100)
+                    timeout++
+                }
+
+                testProgress.visibility = View.GONE
+                btnSpeak.isEnabled = true
+                
+                if (tts.isInitialized()) {
+                    Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice loaded: ${suffix.removePrefix("_")}", Toast.LENGTH_SHORT).show()
+                    tts.speak(text)
+                } else {
+                    Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        btnFinish.setOnClickListener {
+            finish()
+        }
     }
-
-
 
     override fun onDestroy() {
         super.onDestroy()
@@ -343,13 +445,19 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 // ── Book Adapter ─────────────────────────────────────────────────────────────
 
 private class BookAdapter(
-    private val books: List<AudioBookAndFiles>,
+    private var books: List<AudioBookAndFiles>,
     private val onItemClick: (AudioBook) -> Unit
 ) : RecyclerView.Adapter<BookAdapter.ViewHolder>() {
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.tv_book_title)
         val author: TextView = view.findViewById(R.id.tv_book_author)
+        val cover: ImageView = view.findViewById(R.id.iv_cover)
+    }
+
+    fun updateList(newList: List<AudioBookAndFiles>) {
+        books = newList
+        notifyDataSetChanged()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -363,6 +471,18 @@ private class BookAdapter(
         val files = books[position].bookFiles
         holder.title.text = entity.name
         holder.author.text = entity.author
+        
+        if (entity.imageURL.isNotEmpty()) {
+            val file = File(entity.imageURL)
+            if (file.exists()) {
+                holder.cover.setImageURI(Uri.fromFile(file))
+            } else {
+                holder.cover.setImageResource(R.drawable.book_default)
+            }
+        } else {
+            holder.cover.setImageResource(R.drawable.book_default)
+        }
+
         holder.itemView.setOnClickListener {
             val audioBook = AudioBook().apply {
                 audioBookId = entity.audioBookId
@@ -401,13 +521,19 @@ private class BookAdapter(
 // ── Chapter Adapter ──────────────────────────────────────────────────────────
 
 private class ChapterAdapter(
-    private val chapters: LinkedList<AudioFile>,
+    private var chapters: List<AudioFile>,
     private val onItemClick: (AudioFile) -> Unit
 ) : RecyclerView.Adapter<ChapterAdapter.ViewHolder>() {
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.tv_book_title)
         val duration: TextView = view.findViewById(R.id.tv_book_author)
+        val cover: ImageView = view.findViewById(R.id.iv_cover)
+    }
+
+    fun updateList(newList: List<AudioFile>) {
+        chapters = newList
+        notifyDataSetChanged()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -420,6 +546,7 @@ private class ChapterAdapter(
         val chapter = chapters[position]
         holder.title.text = chapter.name
         holder.duration.text = formatTime(chapter.durationinSecs)
+        holder.cover.setImageResource(R.drawable.ic_chapters)
         holder.itemView.setOnClickListener { onItemClick(chapter) }
     }
 
@@ -427,7 +554,12 @@ private class ChapterAdapter(
 }
 
 private fun formatTime(seconds: Float): String {
-    val m = seconds / 60
+    val h = (seconds / 3600).toInt()
+    val m = ((seconds % 3600) / 60).toInt()
     val s = (seconds % 60).toInt()
-    return "${m.toInt()}:${String.format("%02d", s)}"
+    return if (h > 0) {
+        String.format("%d:%02d:%02d", h, m, s)
+    } else {
+        String.format("%d:%02d", m, s)
+    }
 }

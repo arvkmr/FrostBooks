@@ -30,10 +30,14 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
+import android.widget.Toast
 
 class SettingsFragment : Fragment() {
 
@@ -436,16 +440,40 @@ class SettingsFragment : Fragment() {
             return
         }
 
-        val ttsManager = PocketTtsManager.getInstance(requireContext())
-        val quality = viewModel.ttsQuality.value ?: "medium"
-        val temp = viewModel.ttsTemperature.value ?: 0.7f
-        ttsManager.restart(language, voiceName, quality, null)
-        ttsManager.speak("This is a test of the selected voice.", temp, 8)
+        val voiceLoadProgress: View = view?.findViewById(R.id.progress_voice_load) ?: return
+        voiceLoadProgress.visibility = View.VISIBLE
+        
+        lifecycleScope.launch {
+            val ttsManager = PocketTtsManager.getInstance(requireContext())
+            val quality = viewModel.ttsQuality.value ?: "medium"
+            val temp = viewModel.ttsTemperature.value ?: 0.7f
+            
+            withContext(Dispatchers.Default) {
+                ttsManager.restart(language, voiceName, quality, null)
+            }
+            
+            // Wait for engine to be ready
+            var timeout = 0
+            while (!ttsManager.isInitialized() && timeout < 100) {
+                delay(100)
+                timeout++
+            }
+
+            voiceLoadProgress.visibility = View.GONE
+            
+            if (ttsManager.isInitialized()) {
+                Toast.makeText(requireContext(), "Voice loaded: ${voiceName.removeSuffix(".safetensors")}", Toast.LENGTH_SHORT).show()
+                ttsManager.speak("This is a test of the selected voice.", temp, 8)
+            } else {
+                Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
 
     private fun setupLibrarySection(view: View) {
         val btnSync: Button = view.findViewById(R.id.btn_sync)
+        val progressSync: View = view.findViewById(R.id.progress_sync)
         val btnChangeFolder: Button = view.findViewById(R.id.btn_change_folder)
         val switchRemoveMissing: SwitchMaterial = view.findViewById(R.id.switch_remove_missing)
 
@@ -461,8 +489,19 @@ class SettingsFragment : Fragment() {
                     database.getBookmarkDao(),
                     database.getCollectionDao()
                 )
-                LibraryBuilderSAF(Uri.parse(path), requireContext().applicationContext, repository)
-                viewModel.updateBookCount()
+                
+                progressSync.visibility = View.VISIBLE
+                btnSync.isEnabled = false
+                
+                lifecycleScope.launch(Dispatchers.IO) {
+                    LibraryBuilderSAF(Uri.parse(path), requireContext().applicationContext, repository)
+                    withContext(Dispatchers.Main) {
+                        viewModel.updateBookCount()
+                        progressSync.visibility = View.GONE
+                        btnSync.isEnabled = true
+                        Toast.makeText(requireContext(), "Library sync complete", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
 
@@ -478,6 +517,7 @@ class SettingsFragment : Fragment() {
 
     private fun setupEbooksSection(view: View) {
         val btnSyncEbooks: Button = view.findViewById(R.id.btn_sync_ebooks)
+        val progressEbooks: View = view.findViewById(R.id.progress_sync_ebooks)
         val btnChangeEbooksFolder: Button = view.findViewById(R.id.btn_change_ebooks_folder)
         
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -486,7 +526,18 @@ class SettingsFragment : Fragment() {
             val path = sharedPrefs.getString("ebooks_directory", "")
             if (!path.isNullOrEmpty()) {
                 val database = AudioDatabase.getDatabase(requireContext())
-                EbookScanner(Uri.parse(path), requireContext().applicationContext, database.getEbookDao())
+                
+                progressEbooks.visibility = View.VISIBLE
+                btnSyncEbooks.isEnabled = false
+                
+                lifecycleScope.launch(Dispatchers.IO) {
+                    EbookScanner(Uri.parse(path), requireContext().applicationContext, database.getEbookDao())
+                    withContext(Dispatchers.Main) {
+                        progressEbooks.visibility = View.GONE
+                        btnSyncEbooks.isEnabled = true
+                        Toast.makeText(requireContext(), "Ebook sync complete", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
 

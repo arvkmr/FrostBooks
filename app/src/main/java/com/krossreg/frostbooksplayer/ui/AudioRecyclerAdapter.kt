@@ -6,7 +6,9 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.util.Log
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
@@ -14,8 +16,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.AudioFile
-import com.krossreg.frostbooksplayer.core.CoverApi
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.ArrayList
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 
 class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer.core.db.AudioRepository? = null) : RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
@@ -80,18 +81,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         val oldPos = swipedPosition
         if (oldPos == position) return
         swipedPosition = position
-        if (oldPos != -1) notifyItemChanged(oldPos, "SWIPE_STATE_CHANGED")
-        if (swipedPosition != -1) notifyItemChanged(swipedPosition, "SWIPE_STATE_CHANGED")
+        if (oldPos != -1) notifyItemChanged(oldPos, PAYLOAD_SWIPE)
+        if (swipedPosition != -1) notifyItemChanged(swipedPosition, PAYLOAD_SWIPE)
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.contains("SWIPE_STATE_CHANGED")) {
-            val isSwiped = position == swipedPosition
-            val density = holder.itemView.context.resources.displayMetrics.density
-            holder.foregroundView.translationX = if (isSwiped) -80 * density else 0f
-            holder.deleteBackground?.visibility = if (isSwiped) View.VISIBLE else View.INVISIBLE
-            holder.deleteBackground?.isClickable = isSwiped
-            holder.deleteBackground?.isFocusable = isSwiped
+        if (payloads.contains(PAYLOAD_SWIPE)) {
+            holder.applySwipeState(position == swipedPosition, animate = true)
         } else {
             onBindViewHolder(holder, position)
         }
@@ -188,10 +184,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         when (getItemViewType(position)) {
             VIEW_TYPE_COLLECTION -> {
                 val collection = collections[position]
-                holder.deleteBackground?.visibility = View.INVISIBLE
-                holder.deleteBackground?.isClickable = false
-                holder.deleteBackground?.isFocusable = false
-                holder.bindCollection(collection, defaultImage, collectionListener)
+                holder.applySwipeState(false, animate = false)
+                holder.bindCollection(collection, defaultImage)
             }
             else -> {
                 val bookPosition = when (viewType) {
@@ -202,12 +196,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 if (bookPosition in audiobooks.indices) {
                     val book = audiobooks[bookPosition]
                     val isSwiped = position == swipedPosition
-                    holder.deleteBackground?.isClickable = isSwiped
-                    holder.deleteBackground?.isFocusable = isSwiped
-                    holder.bindBook(book, defaultImage, listener, showProgress, deleteClickListener, isSwiped)
+                    holder.bindBook(book, defaultImage, showProgress, isSwiped)
                 }
             }
         }
+    }
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        super.onViewRecycled(holder)
+        holder.cancelSwipeAnimation()
     }
 
     private fun byteArrayToBitmap(data: ByteArray): Bitmap? {
@@ -233,11 +230,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     companion object {
         private const val VIEW_TYPE_BOOK = 0
         private const val VIEW_TYPE_COLLECTION = 1
+        private const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
+        private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
         private val authorImageCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
     }
 
-    inner class ViewHolder(itemView: View, val viewType: Int): RecyclerView.ViewHolder(itemView) {
+    inner class ViewHolder(itemView: View, val itemType: Int): RecyclerView.ViewHolder(itemView) {
         var bookImage: ImageView = itemView.findViewById(R.id.audioImg)
         var bookTitle: TextView = itemView.findViewById(R.id.audioTitle)
         var bookAuthor: TextView = itemView.findViewById(R.id.audioAuthor)
@@ -246,13 +245,142 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         var deleteBackground: View? = itemView.findViewById(R.id.delete_background)
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
 
-        fun bindBook(book: AudioBook, defaultImage: Int, listener: OnItemClickListener?, showProgress: Boolean = false, deleteClickListener: OnDeleteClickListener? = null, isSwiped: Boolean = false) {
+        private val density = itemView.context.resources.displayMetrics.density
+        private val swipeWidthPx = 80f * density
+        private val openThreshold = swipeWidthPx / 2f
+        private val touchSlop = ViewConfiguration.get(itemView.context).scaledTouchSlop
+
+        private var downX = 0f
+        private var downY = 0f
+        private var startTranslation = 0f
+        private var isDragging = false
+
+        init {
+            if (deleteBackground != null) {
+                foregroundView.setOnTouchListener { v, event -> handleForegroundTouch(v, event) }
+                foregroundView.setOnClickListener {
+                    val pos = bindingAdapterPosition
+                    if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                    
+                    val book = getAudioBookAt(pos)
+                    val collection = if (this@AudioRecyclerAdapter.viewType == ViewType.MIXED && pos < collections.size) collections[pos] else null
+                    
+                    when {
+                        pos == swipedPosition -> setSwipedPosition(-1)
+                        swipedPosition != -1 -> setSwipedPosition(-1)
+                        book != null -> listener?.onItemClick(book)
+                        collection != null -> collectionListener?.onCollectionClick(collection)
+                    }
+                }
+                deleteBackground?.setOnClickListener {
+                    val pos = bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION && pos == swipedPosition) {
+                        getAudioBookAt(pos)?.let { deleteClickListener?.onDeleteClick(it) }
+                    }
+                }
+            }
+        }
+
+        fun cancelSwipeAnimation() {
+            foregroundView.animate().cancel()
+        }
+
+        fun applySwipeState(isSwiped: Boolean, animate: Boolean) {
+            if (isDragging) return
+            if (deleteBackground == null) return
+            
+            foregroundView.animate().cancel()
+            val target = if (isSwiped) -swipeWidthPx else 0f
+            deleteBackground?.isClickable = isSwiped
+            deleteBackground?.isFocusable = isSwiped
+            
+            if (animate && foregroundView.translationX != target) {
+                if (isSwiped) deleteBackground?.visibility = View.VISIBLE
+                foregroundView.animate()
+                    .translationX(target)
+                    .setDuration(SWIPE_ANIM_DURATION)
+                    .withEndAction {
+                        if (!isSwiped) deleteBackground?.visibility = View.INVISIBLE
+                    }
+                    .start()
+            } else {
+                foregroundView.translationX = target
+                deleteBackground?.visibility = if (isSwiped) View.VISIBLE else View.INVISIBLE
+            }
+        }
+
+        private fun handleForegroundTouch(v: View, event: MotionEvent): Boolean {
+            if (deleteBackground == null) return false
+            
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startTranslation = foregroundView.translationX
+                    isDragging = false
+                    foregroundView.animate().cancel()
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+
+                    if (!isDragging && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                        isDragging = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        val cancel = MotionEvent.obtain(event).also { it.action = MotionEvent.ACTION_CANCEL }
+                        v.onTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+
+                    if (isDragging) {
+                        val newTx = (startTranslation + dx).coerceIn(-swipeWidthPx, 0f)
+                        foregroundView.translationX = newTx
+                        if (newTx < 0f && deleteBackground?.visibility != View.VISIBLE) {
+                            deleteBackground?.visibility = View.VISIBLE
+                        }
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!isDragging) return false
+                    isDragging = false
+                    settleDrag()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        isDragging = false
+                        settleDrag()
+                    }
+                    return false
+                }
+            }
+            return false
+        }
+
+        private fun settleDrag() {
+            val pos = bindingAdapterPosition
+            if (pos == RecyclerView.NO_POSITION) return
+            val shouldBeSwiped = foregroundView.translationX <= -openThreshold
+            val oldSwiped = swipedPosition
+            swipedPosition = when {
+                shouldBeSwiped -> pos
+                oldSwiped == pos -> -1
+                else -> oldSwiped
+            }
+            applySwipeState(shouldBeSwiped, animate = true)
+            if (oldSwiped != -1 && oldSwiped != pos && shouldBeSwiped) {
+                notifyItemChanged(oldSwiped, PAYLOAD_SWIPE)
+            }
+        }
+
+        fun bindBook(book: AudioBook, defaultImage: Int, showProgress: Boolean = false, isSwiped: Boolean = false) {
             bookAuthor.text = book.author
             bookTitle.text = book.name
             
-            val density = itemView.context.resources.displayMetrics.density
-            foregroundView.translationX = if (isSwiped) -80 * density else 0f
-            deleteBackground?.visibility = if (isSwiped) View.VISIBLE else View.INVISIBLE
+            applySwipeState(isSwiped, animate = false)
             
             // Set the book as tag for view recycling check
             val previousBook = itemView.tag as? AudioBook
@@ -320,25 +448,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 fetchFromWeb(book)
             }
             
-            foregroundView.setOnClickListener { 
-                android.util.Log.d("SwipeTouch", "Foreground click on ${book.name}, isSwiped=$isSwiped")
-                if (isSwiped) {
-                    setSwipedPosition(-1)
-                } else {
-                    listener?.onItemClick(book) 
-                }
-            }
-            
-            deleteBackground?.setOnClickListener {
-                android.util.Log.d("SwipeTouch", "Delete background click on ${book.name}, isSwiped=$isSwiped")
-                if (isSwiped) {
-                    deleteClickListener?.onDeleteClick(book)
-                }
-            }
-            
-            // Ensure delete button is clickable only when visible
-            deleteBackground?.isClickable = isSwiped
-            deleteBackground?.isFocusable = isSwiped
+            // OnClickListener is now in init
         }
 
         private fun fetchFromWeb(book: AudioBook) {
@@ -370,11 +480,12 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             }
         }
 
-        fun bindCollection(collection: CollectionEntity, defaultImage: Int, listener: OnCollectionClickListener?) {
+        fun bindCollection(collection: CollectionEntity, defaultImage: Int) {
             bookTitle.text = collection.name
             bookAuthor.text = "${collection.bookCount} books"
             bookProgress?.visibility = View.GONE
-            foregroundView.translationX = 0f
+            
+            applySwipeState(false, animate = false)
             
             val previousPath = (itemView.tag as? CollectionEntity)?.path
             itemView.tag = collection
@@ -412,7 +523,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 bookImage.setImageBitmap(bitmap)
             }
 
-            foregroundView.setOnClickListener { listener?.onCollectionClick(collection) }
+        // OnClickListener is now in init
         }
 
         private fun byteArrayToBitmap(data: ByteArray): Bitmap? {

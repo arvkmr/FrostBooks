@@ -88,23 +88,31 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     private fun notifySentenceStarted(text: String, originalText: String) {
-        listener?.onSentenceStarted(text, originalText)
-        listeners.forEach { it.onSentenceStarted(text, originalText) }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            listener?.onSentenceStarted(text, originalText)
+            listeners.forEach { it.onSentenceStarted(text, originalText) }
+        }
     }
 
     private fun notifyNarrationComplete() {
-        listener?.onNarrationComplete()
-        listeners.forEach { it.onNarrationComplete() }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            listener?.onNarrationComplete()
+            listeners.forEach { it.onNarrationComplete() }
+        }
     }
 
     private fun notifyPlaybackStateChanged(isPlaying: Boolean) {
-        listener?.onPlaybackStateChanged(isPlaying)
-        listeners.forEach { it.onPlaybackStateChanged(isPlaying) }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            listener?.onPlaybackStateChanged(isPlaying)
+            listeners.forEach { it.onPlaybackStateChanged(isPlaying) }
+        }
     }
 
     private var isInitialized = false
     private var isEngineReady = false
     private var isHighPerformanceMode = false
+
+    fun isInitialized(): Boolean = isInitialized
 
     // The channel is replaced ONLY by narrate() at the very start of a new
     // narration session, and only after stop() has cleanly closed and
@@ -113,10 +121,13 @@ class PocketTtsManager private constructor(context: Context) {
     @Volatile
     private var synthesisChannel: Channel<Triple<String, String, ByteArray>> = Channel(QUEUE_DEPTH)
 
+    private val synthesisGeneration = AtomicInteger(0)
+
     private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)
+    private val activeSynthesisJobs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
 
     class SentenceMetadata(val text: String, val originalText: String, val startFrame: Long, val endFrame: Long) {
         @Volatile var isStartedNotified: Boolean = false
@@ -196,18 +207,16 @@ class PocketTtsManager private constructor(context: Context) {
                 isHighPerformanceMode = true
             }
             
-            withContext(Dispatchers.Main) {
-                initializeEngine(language, voiceName, quality, providersOverride)
-            }
+            initializeEngine(language, voiceName, quality, providersOverride)
         }
     }
 
-    private fun initializeEngine(
+    private suspend fun initializeEngine(
         language: PocketTtsLanguage,
         voiceName: String?,
         quality: String,
         providersOverride: Array<String>?
-    ) {
+    ) = synthesisMutex.withLock {
         val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
@@ -217,7 +226,7 @@ class PocketTtsManager private constructor(context: Context) {
 
         if (!initEngine(modelsDir.absolutePath, useInt8, providers)) {
             Log.e(TAG, "Failed to initialize PocketTTS Engine")
-            return
+            return@withLock
         }
         isEngineReady = true
 
@@ -228,18 +237,18 @@ class PocketTtsManager private constructor(context: Context) {
 
         if (targetVoice == null) {
             Log.e(TAG, "No .safetensors voice files found in ${voicesDir.absolutePath}")
-            return
+            return@withLock
         }
 
         val voiceFile = File(voicesDir, targetVoice)
         if (!voiceFile.exists()) {
             Log.e(TAG, "Voice file not found: ${voiceFile.absolutePath}")
-            return
+            return@withLock
         }
 
         if (!loadVoice(voiceFile.absolutePath)) {
             Log.e(TAG, "Failed to load voice: $targetVoice")
-            return
+            return@withLock
         }
 
         setupAudioTrack()
@@ -247,11 +256,11 @@ class PocketTtsManager private constructor(context: Context) {
         Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
     }
 
-    private suspend fun shouldEnterHighPerformanceMode(language: PocketTtsLanguage): Boolean = withContext(Dispatchers.Default) {
+    private suspend fun shouldEnterHighPerformanceMode(language: PocketTtsLanguage): Boolean = synthesisMutex.withLock {
         val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
         // Temporary init for benchmark
         val benchmarkProviders = arrayOf("xnnpack")
-        if (!initEngine(modelsDir.absolutePath, true, benchmarkProviders)) return@withContext false
+        if (!initEngine(modelsDir.absolutePath, true, benchmarkProviders)) return@withLock false
         
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
         val targetVoice = voicesDir.listFiles()
@@ -259,7 +268,7 @@ class PocketTtsManager private constructor(context: Context) {
         
         if (targetVoice == null || !loadVoice(targetVoice.absolutePath)) {
             releaseEngine()
-            return@withContext false
+            return@withLock false
         }
 
         val testText = "Benchmark."
@@ -272,7 +281,7 @@ class PocketTtsManager private constructor(context: Context) {
         
         releaseEngine()
         
-        if (buffer == null) return@withContext false
+        if (buffer == null) return@withLock false
         
         val synthesisMs = (endTime - startTime) / 1_000_000
         val audioMs = (buffer.remaining() / 2) * 1000L / SAMPLE_RATE
@@ -301,6 +310,33 @@ class PocketTtsManager private constructor(context: Context) {
         currentTemperature = temperature
         currentLsdSteps = lsdSteps
         Log.d(TAG, "Updated TTS parameters: temp=$temperature, lsdSteps=$lsdSteps")
+    }
+
+    /**
+     * Hot-swap the current voice while active. Subsequent synthesis will use the new voice.
+     * Narrations in-flight in the AudioTrack buffer will continue with the old voice until
+     * those chunks finish playing.
+     */
+    suspend fun switchVoice(voiceName: String) = withContext(Dispatchers.Default) {
+        if (!isEngineReady) {
+            Log.e(TAG, "switchVoice: engine not initialized")
+            return@withContext
+        }
+
+        val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
+        val voiceFile = File(voicesDir, voiceName)
+        if (!voiceFile.exists()) {
+            Log.e(TAG, "switchVoice: voice file not found: ${voiceFile.absolutePath}")
+            return@withContext
+        }
+
+        synthesisMutex.withLock {
+            if (loadVoice(voiceFile.absolutePath)) {
+                Log.i(TAG, "switchVoice: voice hot-swapped to $voiceName")
+            } else {
+                Log.e(TAG, "switchVoice: failed to load voice $voiceName")
+            }
+        }
     }
 
     private fun detectBestProviders(): Array<String> {
@@ -397,6 +433,7 @@ class PocketTtsManager private constructor(context: Context) {
         isNarrating = true
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
+        synthesisGeneration.incrementAndGet()
         synthesisChannel = Channel(QUEUE_DEPTH)
 
         startPlaybackJobs()
@@ -413,6 +450,7 @@ class PocketTtsManager private constructor(context: Context) {
         isNarrating = true
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
+        synthesisGeneration.incrementAndGet()
         synthesisChannel = Channel(QUEUE_DEPTH)
 
         startPlaybackJobs()
@@ -436,47 +474,52 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         activeProducers.incrementAndGet()
+        val generation = synthesisGeneration.get()
         synthesisScope.launch {
-            synthesisMutex.withLock {
-                try {
-                    // Move chunking to background thread
-                    val chunks = chunkText(text)
-                    Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
+            val currentJob = coroutineContext[Job]!!
+            activeSynthesisJobs.add(currentJob)
+            try {
+                // Move chunking to background thread
+                val chunks = chunkText(text)
+                Log.d(TAG, "Enqueuing ${chunks.size} chunks starting at index $startIndex")
 
-                    chunks.forEach { original ->
-                        if (!isNarrating || !isActive) return@forEach
-                        val trimmed = original.trim()
-                        if (trimmed.isEmpty()) return@forEach
+                chunks.forEach { original ->
+                    if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEach
+                    val trimmed = original.trim()
+                    if (trimmed.isEmpty()) return@forEach
 
-                        val text1 = preprocessText(trimmed)
-                        val processed = stripUnspokenCharacters(text1)
+                    val text1 = preprocessText(trimmed)
+                    val processed = stripUnspokenCharacters(text1)
 
-                        val buffer = try {
+                    val buffer = synthesisMutex.withLock {
+                        if (!isNarrating || !isActive || !isEngineReady || generation != synthesisGeneration.get()) return@withLock null
+                        try {
                             synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
                         } catch (e: Exception) {
                             Log.e(TAG, "Synthesis failed for chunk: $processed", e)
                             null
-                        } ?: return@forEach
-
-                        val bytes = ByteArray(buffer.remaining())
-                        buffer.get(bytes)
-
-                        if (!isNarrating) return@forEach
-                        try {
-                            synthesisChannel.send(Triple(processed, original, bytes))
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Channel send failed: ${e.message}")
-                            return@forEach
                         }
+                    } ?: return@forEach
+
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+
+                    if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEach
+                    try {
+                        synthesisChannel.send(Triple(processed, original, bytes))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Channel send failed: ${e.message}")
+                        return@forEach
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Synthesis producer ended: ${e.message}")
-                } finally {
-                    if (activeProducers.decrementAndGet() == 0 && isNarrating) {
-                        try {
-                            synthesisChannel.close()
-                        } catch (_: Throwable) {
-                        }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Synthesis producer ended: ${e.message}")
+            } finally {
+                activeSynthesisJobs.remove(currentJob)
+                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                    try {
+                        synthesisChannel.close()
+                    } catch (_: Throwable) {
                     }
                 }
             }
@@ -500,46 +543,51 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         activeProducers.incrementAndGet()
+        val generation = synthesisGeneration.get()
         synthesisScope.launch {
-            synthesisMutex.withLock {
-                try {
-                    sentences.forEachIndexed { index, original ->
-                        if (!isNarrating || !isActive) return@forEachIndexed
-                        val trimmed = original.trim()
-                        if (trimmed.isEmpty()) return@forEachIndexed
+            val currentJob = coroutineContext[Job]!!
+            activeSynthesisJobs.add(currentJob)
+            try {
+                sentences.forEachIndexed { index, original ->
+                    if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEachIndexed
+                    val trimmed = original.trim()
+                    if (trimmed.isEmpty()) return@forEachIndexed
 
-                        val text1 = preprocessText(trimmed)
-                        val processed = stripUnspokenCharacters(text1)
+                    val text1 = preprocessText(trimmed)
+                    val processed = stripUnspokenCharacters(text1)
 
-                        Log.d(TAG, "Synthesizing sentence $index/${sentences.size}: ${processed.take(30)}...")
+                    Log.d(TAG, "Synthesizing sentence $index/${sentences.size}: ${processed.take(30)}...")
 
-                        val buffer = try {
+                    val buffer = synthesisMutex.withLock {
+                        if (!isNarrating || !isActive || !isEngineReady || generation != synthesisGeneration.get()) return@withLock null
+                        try {
                             synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
                         } catch (e: Exception) {
                             Log.e(TAG, "Synthesis failed for chunk: $processed", e)
                             null
-                        } ?: return@forEachIndexed
-
-                        val bytes = ByteArray(buffer.remaining())
-                        buffer.get(bytes)
-
-                        if (!isNarrating) return@forEachIndexed
-                        try {
-                            Log.d(TAG, "Sending to channel sentence $index: ${processed.take(20)}")
-                            synthesisChannel.send(Triple(processed, original, bytes))
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Channel send failed: ${e.message}")
-                            return@forEachIndexed
                         }
+                    } ?: return@forEachIndexed
+
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+
+                    if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEachIndexed
+                    try {
+                        Log.d(TAG, "Sending to channel sentence $index: ${processed.take(20)}")
+                        synthesisChannel.send(Triple(processed, original, bytes))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Channel send failed: ${e.message}")
+                        return@forEachIndexed
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Synthesis producer ended: ${e.message}")
-                } finally {
-                    if (activeProducers.decrementAndGet() == 0 && isNarrating) {
-                        try {
-                            synthesisChannel.close()
-                        } catch (_: Throwable) {
-                        }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Synthesis producer ended: ${e.message}")
+            } finally {
+                activeSynthesisJobs.remove(currentJob)
+                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                    try {
+                        synthesisChannel.close()
+                    } catch (_: Throwable) {
                     }
                 }
             }
@@ -962,10 +1010,10 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
-    suspend fun cloneVoice(wavName: String? = null) = withContext(Dispatchers.Default) {
+    suspend fun cloneVoice(wavName: String? = null) = synthesisMutex.withLock {
         if (!isEngineReady) {
             Log.e(TAG, "cloneVoice: engine not initialised, call start() first")
-            return@withContext
+            return@withLock
         }
 
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
@@ -977,13 +1025,13 @@ class PocketTtsManager private constructor(context: Context) {
 
         if (wavFile == null || !wavFile.exists()) {
             Log.e(TAG, "cloneVoice: no .wav file found in ${voicesDir.absolutePath}")
-            return@withContext
+            return@withLock
         }
 
         Log.i(TAG, "cloneVoice: using ${wavFile.name}")
         if (!loadVoiceFromWav(wavFile.absolutePath)) {
             Log.e(TAG, "cloneVoice: loadVoiceFromWav failed for ${wavFile.absolutePath}")
-            return@withContext
+            return@withLock
         }
 
         val stem = wavFile.nameWithoutExtension
@@ -1011,6 +1059,48 @@ class PocketTtsManager private constructor(context: Context) {
         isPaused = false
         try { audioTrack?.play() } catch (_: Exception) {}
         notifyPlaybackStateChanged(true)
+    }
+
+    /**
+     * Prevents the synthesis channel from closing during a seamless voice switch.
+     * Should be called before flushPending() and re-enqueuing.
+     */
+    fun prepareForSeamlessSwitch() {
+        activeProducers.incrementAndGet()
+    }
+
+    /**
+     * Releases the hold on the synthesis channel after a seamless switch.
+     */
+    fun finalizeSeamlessSwitch() {
+        if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+            try { synthesisChannel.close() } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Stops current synthesis and drains the channel. Does NOT stop AudioTrack
+     * or clear the hardware buffer.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun flushPending() {
+        synthesisGeneration.incrementAndGet()
+        synchronized(activeSynthesisJobs) {
+            activeSynthesisJobs.forEach { it.cancel() }
+            activeSynthesisJobs.clear()
+        }
+        
+        while (!synthesisChannel.isEmpty) {
+            synthesisChannel.tryReceive()
+        }
+    }
+
+    /**
+     * Returns the original texts of sentences that are currently in the 
+     * AudioTrack hardware buffer (passed to write() but not finished playing).
+     */
+    fun getSentencesInHardwareBuffer(): List<String> {
+        return sentenceMetadataQueue.map { it.originalText }
     }
 
     fun isPlaying() = isNarrating && !isPaused

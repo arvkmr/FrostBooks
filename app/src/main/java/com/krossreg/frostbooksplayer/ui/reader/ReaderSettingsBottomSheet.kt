@@ -8,7 +8,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.pocket_tts_engine.PocketTtsLanguage
@@ -17,9 +19,16 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
 import com.krossreg.frostbooksplayer.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
-class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : BottomSheetDialogFragment() {
+class ReaderSettingsBottomSheet(
+    private val onSettingsChanged: () -> Unit,
+    private val onVoiceChanged: () -> Unit = {}
+) : BottomSheetDialogFragment() {
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -201,11 +210,41 @@ class ReaderSettingsBottomSheet(private val onSettingsChanged: () -> Unit) : Bot
                         ttsPrefs.edit().putString("tts_voice", value).apply()
                         currentVoiceText.text = formatVoiceName(value)
                         
-                        // Restart engine with new voice
-                        val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-                        val language = PocketTtsLanguage.fromCode(languageCode)
-                        val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
-                        PocketTtsManager.getInstance(requireContext()).restart(language, value, quality)
+                        // Show progress and switch voice
+                        val progress: View? = view?.findViewById(R.id.progress_reader_voice_load)
+                        progress?.visibility = View.VISIBLE
+                        
+                        lifecycleScope.launch {
+                            val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+                            val language = PocketTtsLanguage.fromCode(languageCode)
+                            val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
+                            
+                            val tts = PocketTtsManager.getInstance(requireContext())
+                            
+                            if (tts.isNarrating()) {
+                                // Trigger seamless takeover managed by fragment
+                                onVoiceChanged()
+                            } else {
+                                // Full restart if not active
+                                withContext(Dispatchers.Default) {
+                                    tts.restart(language, value, quality)
+                                }
+                                
+                                // Wait for ready state - reduced timeout to 5s
+                                var timeout = 0
+                                while (!tts.isInitialized() && timeout < 50) {
+                                    delay(100)
+                                    timeout++
+                                }
+                            }
+
+                            progress?.visibility = View.GONE
+                            if (tts.isInitialized()) {
+                                Toast.makeText(requireContext(), "Voice loaded: ${formatVoiceName(value)}", Toast.LENGTH_SHORT).show()
+                            } else if (!tts.isNarrating()) {
+                                Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         
                         dialog.dismiss()
                     }

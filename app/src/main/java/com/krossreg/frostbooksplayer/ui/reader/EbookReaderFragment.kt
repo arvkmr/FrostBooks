@@ -388,7 +388,10 @@ class EbookReaderFragment : Fragment() {
         }
 
         view?.findViewById<View>(R.id.btn_reader_settings)?.setOnClickListener {
-            ReaderSettingsBottomSheet { applyReaderSettings() }.show(childFragmentManager, "ReaderSettings")
+            ReaderSettingsBottomSheet(
+                onSettingsChanged = { applyReaderSettings() },
+                onVoiceChanged = { refreshTtsVoice() }
+            ).show(childFragmentManager, "ReaderSettings")
         }
 
         scrollView.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
@@ -749,6 +752,46 @@ class EbookReaderFragment : Fragment() {
         ttsSentenceQueue.clear()
         playTtsButton.setImageResource(R.drawable.ic_btn_play)
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun refreshTtsVoice() {
+        val tts = ttsManager ?: return
+        if (!tts.isNarrating()) return
+
+        val sharedPrefs = requireContext().getSharedPreferences(
+            getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        )
+        val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
+        val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
+
+        lifecycleScope.launch {
+            // 1. Prevent engine from closing channel while we swap
+            tts.prepareForSeamlessSwitch()
+
+            // 2. Hot-swap the voice in the engine
+            withContext(Dispatchers.Default) {
+                tts.switchVoice(voice)
+            }
+
+            // 3. Find out what's currently in the hardware buffer
+            val inHardwareBuffer = tts.getSentencesInHardwareBuffer()
+
+            // 4. Flush the synthesis queue (sentences that haven't reached hardware)
+            tts.flushPending()
+
+            // 5. Re-enqueue all future sentences that aren't already in hardware
+            // Use the fragment's queue as the source of truth for pending sentences.
+            val toReenqueue = ttsSentenceQueue.filter { it.text !in inHardwareBuffer }
+            if (toReenqueue.isNotEmpty()) {
+                Log.d("EbookReaderFrag", "Re-enqueuing ${toReenqueue.size} sentences for seamless voice switch.")
+                tts.enqueue(toReenqueue.map { it.text }, temp, lsdSteps)
+            }
+
+            // 6. Release the hold
+            tts.finalizeSeamlessSwitch()
+        }
     }
 
     private fun applyReaderSettings() {

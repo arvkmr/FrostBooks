@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AudioBookPlayer(
     private val mContext: Context,
@@ -408,7 +409,9 @@ class AudioBookPlayer(
         mSleepTimerJob?.cancel()
         mSleepTimerJob = ioScope.launch {
             delay(minutes * 60 * 1000L)
-            pause()
+            withContext(Dispatchers.Main) {
+                pause()
+            }
         }
     }
 

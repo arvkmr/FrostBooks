@@ -33,7 +33,6 @@
             android:textAppearance="@style/TextStyleH2"
             android:textColor="@color/colorNeutral100"
             android:textSize="20sp"
-            android:layout_marginTop="32dp"
             app:layout_constraintStart_toEndOf="@id/btn_back"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
@@ -47,101 +46,262 @@
         android:layout_height="1dp"
         android:background="@color/colorNeutral40" />
 
-    <!-- Book/Chapter List -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recycler_view"
+    <ViewFlipper
+        android:id="@+id/view_flipper"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:visibility="gone"
-        android:padding="8dp" />
+        android:layout_weight="1">
 
-    <!-- Segment Picker -->
-    <LinearLayout
-        android:id="@+id/segment_picker_container"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:orientation="vertical"
-        android:padding="24dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/tv_chapter_name"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Chapter Name"
-            android:textAppearance="@style/TextStyleH3"
-            android:textColor="@color/colorNeutral100"
-            android:textSize="16sp"
-            android:gravity="center"
-            android:layout_marginBottom="4dp" />
-
-        <TextView
-            android:id="@+id/tv_duration"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Duration: 0:00"
-            android:textAppearance="@style/TextStyleLight"
-            android:textColor="@color/colorNeutral60"
-            android:textSize="13sp"
-            android:gravity="center"
-            android:layout_marginBottom="24dp" />
-
-        <TextView
-            android:id="@+id/tv_position"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Start: 0:00 → End: 0:10"
-            android:textAppearance="@style/TextStyleLight"
-            android:textColor="@color/colorPrimary80"
-            android:textSize="14sp"
-            android:gravity="center"
-            android:layout_marginBottom="16dp" />
-
-        <com.google.android.material.slider.Slider
-            android:id="@+id/slider_segment"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:valueFrom="0"
-            android:valueTo="100"
-            android:value="0"
-            android:stepSize="1"
-            android:layout_marginBottom="24dp" />
-
+        <!-- STEP 0: Book List -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <EditText
+                android:id="@+id/et_search_books"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Search books..."
+                android:layout_margin="16dp"
+                android:padding="12dp"
+                android:background="@drawable/bg_search_edittext"
+                android:drawableStart="@android:drawable/ic_menu_search"
+                android:drawablePadding="8dp"
+                android:inputType="text" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_books"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="8dp" />
+        </LinearLayout>
+
+        <!-- STEP 1: Chapter List -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <EditText
+                android:id="@+id/et_search_chapters"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Search chapters..."
+                android:layout_margin="16dp"
+                android:padding="12dp"
+                android:background="@drawable/bg_search_edittext"
+                android:drawableStart="@android:drawable/ic_menu_search"
+                android:drawablePadding="8dp"
+                android:inputType="text" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_chapters"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="8dp" />
+        </LinearLayout>
+
+        <!-- STEP 2: Segment Picker -->
+        <LinearLayout
+            android:id="@+id/segment_picker_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <TextView
+                android:id="@+id/tv_chapter_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Chapter Name"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:textSize="18sp"
+                android:gravity="center"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:id="@+id/tv_duration"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Duration: 0:00"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="14sp"
+                android:gravity="center"
+                android:layout_marginBottom="32dp" />
+
+            <TextView
+                android:id="@+id/tv_position"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Start: 0:00 → End: 0:10"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorPrimary80"
+                android:textSize="16sp"
+                android:gravity="center"
+                android:layout_marginBottom="16dp" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/slider_segment"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:valueFrom="0"
+                android:valueTo="100"
+                android:value="0"
+                android:stepSize="0"
+                android:layout_marginBottom="32dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center">
+
+                <Button
+                    android:id="@+id/btn_preview"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Preview"
+                    android:layout_marginEnd="8dp"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+
+                <Button
+                    android:id="@+id/btn_capture"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Capture &amp; Clone"
+                    android:layout_marginStart="8dp" />
+
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- STEP 3: Cloning Progress -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
             android:gravity="center"
-            android:layout_marginTop="16dp">
+            android:padding="32dp">
 
-            <Button
-                android:id="@+id/btn_preview"
-                android:layout_width="0dp"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Preview"
-                android:layout_marginEnd="8dp"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+                android:text="Cloning Voice"
+                android:textAppearance="@style/TextStyleH2"
+                android:layout_marginBottom="8dp"/>
 
-            <Button
-                android:id="@+id/btn_capture"
-                android:layout_width="0dp"
+            <TextView
+                android:id="@+id/tv_progress_status"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Capture &amp; Clone"
-                android:layout_marginStart="8dp" />
+                android:text="Generating voice versions..."
+                android:textAppearance="@style/TextStyleLight"
+                android:layout_marginBottom="32dp"/>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/progress_extraction"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp" />
+
+            <TextView
+                android:id="@+id/tv_extraction_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Extracting audio..."
+                android:textSize="12sp" />
 
         </LinearLayout>
 
-        <com.google.android.material.progressindicator.LinearProgressIndicator
-            android:id="@+id/progress_extraction"
+        <!-- STEP 4: Test Voice -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:visibility="gone"
-            android:layout_marginTop="16dp" />
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="24dp">
 
-    </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Test Your New Voice"
+                android:textAppearance="@style/TextStyleH2"
+                android:layout_marginBottom="8dp"/>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Select a version and enter text to sample it."
+                android:textAppearance="@style/TextStyleLight"
+                android:layout_marginBottom="24dp"/>
+
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/toggle_group_versions"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="24dp"
+                app:singleSelection="true"
+                app:checkedButton="@+id/btn_ver_normal">
+                <Button
+                    android:id="@+id/btn_ver_normal"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Normal"/>
+                <Button
+                    android:id="@+id/btn_ver_fast"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Fast"/>
+                <Button
+                    android:id="@+id/btn_ver_very_fast"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Turbo"/>
+            </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            <EditText
+                android:id="@+id/et_test_text"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="top"
+                android:padding="16dp"
+                android:hint="Type something to hear the voice..."
+                android:background="@drawable/bg_search_edittext"
+                android:layout_marginBottom="24dp" />
+
+            <Button
+                android:id="@+id/btn_speak_test"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Listen"
+                android:layout_marginBottom="12dp"/>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/progress_test_voice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone"
+                app:indeterminateAnimationType="disjoint"
+                android:indeterminate="true" />
+
+            <Button
+                android:id="@+id/btn_finish_cloning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Finish &amp; Use Voice"
+                style="@style/Widget.MaterialComponents.Button.TextButton"/>
+
+        </LinearLayout>
+
+    </ViewFlipper>
 
 </LinearLayout>
