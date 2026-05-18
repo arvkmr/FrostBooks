@@ -676,10 +676,8 @@ class PocketTtsManager private constructor(context: Context) {
         """\b(\w+)'d\b(?:(?=\s+(\w+)(?:\s+(\w+))?))?""",
         RegexOption.IGNORE_CASE
     )
-    private val APOSTROPHE_S_REGEX = Regex(
-        """\b(\w+)'s\b(?:(?=\s+(\w+)(?:\s+(\w+))?))?""",
-        RegexOption.IGNORE_CASE
-    )
+
+    private val APOSTROPHE_S_REGEX = Regex("""\b(\w+)'s\b""", RegexOption.IGNORE_CASE)
 
     private val POSSESSIVE_S_APOSTROPHE = Regex("""([A-Za-z])s'\b""")
     private val POSSESSIVE_APOSTROPHE_S = Regex("""([A-Za-z])'s\b""")

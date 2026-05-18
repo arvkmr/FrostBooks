@@ -60,9 +60,12 @@ class EbookReaderFragment : Fragment() {
     private lateinit var viewModel: EbookReaderViewModel
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
-    private var lastHighlightCharOffset = 0
-    private var currentTtsStartIndex = 0
-    private var ttsSentenceCounter = 0
+    // Queue of sentences currently in TTS engine's queue, in playback order.
+    // This is the source of truth for which sentence is being narrated next,
+    // and it is shifted in lockstep with the engine. Replaces the brittle
+    // (currentTtsStartIndex + sentenceCounter) bookkeeping which broke whenever
+    // the paragraphs list mutated (prepend/append) during narration.
+    private val ttsSentenceQueue = ArrayDeque<EbookReaderViewModel.SentenceOffset>()
 
     private lateinit var readerTextView: TextView
     private lateinit var readerContentLayout: LinearLayout
@@ -101,7 +104,7 @@ class EbookReaderFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         setupViews(view)
-        
+
         // Re-attach to TTS if it's already playing in the background
         ttsManager = PocketTtsManager.getInstance(requireContext())
         if (ttsManager?.isNarrating() == true) {
@@ -154,14 +157,14 @@ class EbookReaderFragment : Fragment() {
                 val newContent = event.content
                 val prependedIndex = event.chapterIndex
                 val addedChars = newContent.length
-                
+
                 // Shift existing chapters' global offsets
                 loadedChapters.forEach { it.startCharOffset += addedChars }
 
                 // Create the new chapter container with LOCAL offsets (relative to 0)
                 val (container, ranges) = renderChapter(newContent, prependedIndex)
                 readerContentLayout.addView(container, 0)
-                
+
                 // Add to tracking list at the start
                 loadedChapters.add(0, ChapterBoundary(prependedIndex, 0, container, ranges))
 
@@ -170,7 +173,15 @@ class EbookReaderFragment : Fragment() {
                     if (addedHeight > 0) scrollView.scrollBy(0, addedHeight)
                     isLoadingPrevious = false
                 }
-                if (isTtsPlaying) lastHighlightCharOffset += addedChars
+                // Keep the in-flight TTS queue's offsets aligned with the
+                // ViewModel's paragraph offsets after the prepend shift.
+                if (isTtsPlaying && ttsSentenceQueue.isNotEmpty()) {
+                    val shifted = ttsSentenceQueue.map {
+                        it.copy(start = it.start + addedChars, end = it.end + addedChars)
+                    }
+                    ttsSentenceQueue.clear()
+                    ttsSentenceQueue.addAll(shifted)
+                }
                 viewModel.consumePrependContent()
             }
         }
@@ -199,36 +210,45 @@ class EbookReaderFragment : Fragment() {
                 )
                 val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
                 val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
-                
+
+                // Mirror the engine: append to our local queue first so
+                // onSentenceStarted can resolve these sentences correctly.
+                ttsSentenceQueue.addAll(newPs)
                 // Seamlessly enqueue the new sentences from the next chapter
                 ttsManager?.enqueue(newPs.map { it.text }, temp, lsdSteps)
             }
+            // Consume even when not playing so the event isn't re-delivered
+            // on config changes (rotation, etc.).
+            if (newPs != null) viewModel.consumeNewParagraphs()
         }
 
         viewModel.content.observe(viewLifecycleOwner) { content ->
             isLoadingNext = true
             isLoadingPrevious = true
-            lastHighlightCharOffset = 0
+            // Reset the in-flight TTS queue when the rendered chapter context
+            // is rebuilt. If TTS is mid-narration during a re-attach, the
+            // text-match fallback in onSentenceStarted will rebuild it.
+            ttsSentenceQueue.clear()
             loadedChapters.clear()
             readerContentLayout.removeAllViews()
-            
+
             val currentIndex = viewModel.currentChapterIndex.value ?: 0
             val (container, ranges) = renderChapter(content, currentIndex)
             readerContentLayout.addView(container)
-            
+
             val chapter = ChapterBoundary(currentIndex, 0, container, ranges)
             loadedChapters.add(chapter)
 
             viewModel.ebook.value?.let { ebook ->
                 container.post {
                     val targetCharOffset = if (ebook.lastReadChapter == currentIndex) ebook.lastReadPosition else 0
-                    
+
                     if (targetCharOffset == 0) {
                         scrollView.scrollTo(0, 0)
                     } else {
                         val tvRange = chapter.ranges.find { it.startInChapter <= targetCharOffset && it.endInChapter > targetCharOffset }
                             ?: chapter.ranges.firstOrNull()
-                        
+
                         if (tvRange != null) {
                             val layout = tvRange.textView.layout
                             if (layout != null) {
@@ -258,25 +278,25 @@ class EbookReaderFragment : Fragment() {
             tag = chapterIndex
             setOnClickListener { toggleControls() }
         }
-        
+
         val ranges = mutableListOf<TextViewRange>()
         var currentOffsetInChapter = 0
 
         val parts = content.split(Regex("\\[IMAGE:.*?\\]"))
         val matches = Regex("\\[IMAGE:(.*?)\\]").findAll(content).toList()
-        
+
         for (i in parts.indices) {
             val textPart = parts[i]
             if (textPart.isNotEmpty()) {
                 val textView = createReaderTextView(textPart)
                 chapterContainer.addView(textView)
-                
+
                 val range = TextViewRange(textView, currentOffsetInChapter, currentOffsetInChapter + textPart.length)
                 ranges.add(range)
                 currentOffsetInChapter += textPart.length
                 readerTextView = textView
             }
-            
+
             if (i < matches.size) {
                 val imageHref = matches[i].groupValues[1]
                 val imageView = ImageView(requireContext()).apply {
@@ -288,7 +308,7 @@ class EbookReaderFragment : Fragment() {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
                 chapterContainer.addView(imageView)
-                
+
                 lifecycleScope.launch(Dispatchers.IO) {
                     val ebook = viewModel.ebook.value ?: return@launch
                     val imageData = EpubParser.getImage(requireContext(), Uri.parse(ebook.path), imageHref)
@@ -329,7 +349,7 @@ class EbookReaderFragment : Fragment() {
             "dark" -> textView.setTextColor("#E0E0E0".toColorInt())
             else -> textView.setTextColor("#0F1E53".toColorInt())
         }
-        
+
         val params = TextViewCompat.getTextMetricsParams(textView)
         val precomputedText = PrecomputedTextCompat.create(textView.text, params)
         TextViewCompat.setPrecomputedText(textView, precomputedText)
@@ -382,11 +402,8 @@ class EbookReaderFragment : Fragment() {
 
                 for (i in 0 until readerContentLayout.childCount) {
                     val container = readerContentLayout.getChildAt(i)
-                    // The "active" chapter is the one that covers the majority of the top area.
-                    // We check if the container's top is within the first 1/3 of the screen.
-                    // This prevents the heading from flipping prematurely while the previous 
-                    // chapter is still mostly visible.
                     if (container.top <= scrollY + (v.height / 3)) {
+
                         currentContainer = container
                     }
                 }
@@ -394,10 +411,10 @@ class EbookReaderFragment : Fragment() {
                 if (currentContainer != null) {
                     val chapterIndex = currentContainer.tag as Int
                     currentChapterBoundary = loadedChapters.find { it.index == chapterIndex }
-                    
+
                     val chapterHeight = currentContainer.height
                     val scrollOffsetInChapter = (scrollY - currentContainer.top).coerceAtLeast(0)
-                    
+
                     val chapterProgress = if (chapterHeight > v.height) {
                         scrollOffsetInChapter.toFloat() / (chapterHeight - v.height)
                     } else 1.0f
@@ -410,7 +427,7 @@ class EbookReaderFragment : Fragment() {
 
                     var topTv: TextView? = null
                     var topTvStartInChapter = 0
-                    
+
                     currentChapterBoundary?.let { b ->
                         for (range in b.ranges) {
                             val tvAbsTop = range.textView.top + currentContainer.top
@@ -454,7 +471,7 @@ class EbookReaderFragment : Fragment() {
             if (event != null) {
                 val newContent = event.content
                 val nextIndex = event.chapterIndex
-                
+
                 // Sum the lengths of all currently loaded chapters to find the next start offset
                 var totalOffset = 0
                 loadedChapters.forEach { ch ->
@@ -537,7 +554,7 @@ class EbookReaderFragment : Fragment() {
         val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
         if (ttsManager == null) ttsManager = PocketTtsManager.getInstance(context)
-        
+
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
         val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
@@ -546,15 +563,19 @@ class EbookReaderFragment : Fragment() {
         val paragraphs = viewModel.paragraphs.value ?: return
         if (paragraphs.isEmpty()) return
 
-        currentTtsStartIndex = getTtsStartIndex()
-        ttsSentenceCounter = 0
+        val startIndex = getTtsStartIndex()
+        val sentencesToNarrate = paragraphs.subList(startIndex, paragraphs.size)
+        // Seed the queue with exactly the sentences we hand to the engine, in order.
+        ttsSentenceQueue.clear()
+        ttsSentenceQueue.addAll(sentencesToNarrate)
+
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
         attachTtsListener()
         isTtsPlaying = true
         playTtsButton.setImageResource(R.drawable.ic_pause)
-        ttsManager?.narrate(paragraphs.subList(currentTtsStartIndex, paragraphs.size).map { it.text }, temp, lsdSteps)
+        ttsManager?.narrate(sentencesToNarrate.map { it.text }, temp, lsdSteps)
 
         viewModel.ebook.value?.let { ebook ->
             val ttsPlayer = PlayerInstance.getTtsPlayer()
@@ -572,17 +593,37 @@ class EbookReaderFragment : Fragment() {
             override fun onSentenceStarted(text: String, originalText: String) {
                 if (snackbar.isShown) snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
-                    val paragraphs = viewModel.paragraphs.value ?: return@launch
-                    val currentIndex = (currentTtsStartIndex + ttsSentenceCounter).coerceAtMost(paragraphs.size - 1)
-                    highlightAndScrollToSentence(paragraphs[currentIndex])
-                    ttsSentenceCounter++
+                    // Fast path: the head of our queue matches what the engine
+                    // just started. This is the common case and keeps us in
+                    // lockstep with the engine regardless of any prepend/append
+                    // that mutated the paragraphs list.
+                    val head = ttsSentenceQueue.firstOrNull()
+                    val sentence = if (head != null && head.text == originalText) {
+                        ttsSentenceQueue.removeFirst()
+                    } else {
+                        // Slow path / re-attach: queue is empty or out of sync
+                        // (e.g. fragment was recreated mid-TTS, or an event
+                        // was dropped). Re-anchor by text-matching against
+                        // the current paragraphs, then rebuild the tail of
+                        // the queue from there. Sentences are long enough
+                        // (>= minChunkLength) that exact duplicates are
+                        // extremely unlikely.
+                        val paragraphs = viewModel.paragraphs.value ?: return@launch
+                        val matchIdx = paragraphs.indexOfFirst { it.text == originalText }
+                        if (matchIdx < 0) return@launch
+                        ttsSentenceQueue.clear()
+                        if (matchIdx + 1 < paragraphs.size) {
+                            ttsSentenceQueue.addAll(paragraphs.subList(matchIdx + 1, paragraphs.size))
+                        }
+                        paragraphs[matchIdx]
+                    }
+                    highlightAndScrollToSentence(sentence)
                 }
             }
             override fun onNarrationComplete() {
                 lifecycleScope.launch(Dispatchers.Main) {
                     isTtsPlaying = false
-                    lastHighlightCharOffset = 0
-                    ttsSentenceCounter = 0
+                    ttsSentenceQueue.clear()
                     playTtsButton.setImageResource(R.drawable.ic_btn_play)
                     activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
@@ -654,7 +695,7 @@ class EbookReaderFragment : Fragment() {
         val end = sentence.end
         var foundRange: TextViewRange? = null
         var foundChapter: ChapterBoundary? = null
-        
+
         for (chapter in loadedChapters) {
             val relStart = start - chapter.startCharOffset
             val relEnd = end - chapter.startCharOffset
@@ -666,7 +707,7 @@ class EbookReaderFragment : Fragment() {
             }
         }
         if (foundRange == null || foundChapter == null) return
-        
+
         val textView = foundRange.textView
         val startInTv = (start - foundChapter.startCharOffset) - foundRange.startInChapter
         val endInTv = (end - foundChapter.startCharOffset) - foundRange.startInChapter
@@ -680,7 +721,7 @@ class EbookReaderFragment : Fragment() {
                 for (span in spans) s.removeSpan(span)
             }
         }
-        
+
         val spannable = textView.text as? android.text.Spannable ?: return
         spannable.setSpan(BackgroundColorSpan(highlightColor), startInTv, endInTv.coerceAtMost(spannable.length), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
@@ -689,7 +730,7 @@ class EbookReaderFragment : Fragment() {
             val absTvTop = textView.top + foundChapter.container.top
             val sentenceTop = absTvTop + layout.getLineTop(layout.getLineForOffset(startInTv))
             val sentenceBottom = absTvTop + layout.getLineBottom(layout.getLineForOffset(endInTv.coerceAtMost(spannable.length)))
-            
+
             val sy = scrollView.scrollY
             val sh = scrollView.height
             if (sentenceBottom > (sy + sh) || sentenceTop < sy) {
@@ -704,7 +745,7 @@ class EbookReaderFragment : Fragment() {
         ttsManager?.stop()
         PlayerInstance.getTtsPlayer().stop()
         isTtsPlaying = false
-        lastHighlightCharOffset = 0
+        ttsSentenceQueue.clear()
         playTtsButton.setImageResource(R.drawable.ic_btn_play)
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

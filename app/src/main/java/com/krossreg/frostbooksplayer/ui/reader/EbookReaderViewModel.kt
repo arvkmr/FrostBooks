@@ -47,8 +47,8 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _paragraphs = MutableLiveData<List<SentenceOffset>>()
     val paragraphs: LiveData<List<SentenceOffset>> = _paragraphs
 
-    private val _newParagraphs = MutableLiveData<List<SentenceOffset>>()
-    val newParagraphs: LiveData<List<SentenceOffset>> = _newParagraphs
+    private val _newParagraphs = MutableLiveData<List<SentenceOffset>?>()
+    val newParagraphs: LiveData<List<SentenceOffset>?> = _newParagraphs
 
     private val _appendContent = MutableLiveData<ChapterContent?>()
     val appendContent: LiveData<ChapterContent?> = _appendContent
@@ -126,26 +126,53 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         }
 
         viewModelScope.launch {
-            val title = chapterList[next].title
-            val newContent = getChapterContent(next)
-            val formattedContent = "\n\n$title\n\n$newContent"
-
             if (append) {
-                _appendContent.value = ChapterContent(formattedContent, next)
-
+                // BUG FIX (concurrent append ordering): wrap the ENTIRE append path
+                // (IO + _appendContent set + paragraphs + _newParagraphs set) in the
+                // mutex. Two nextChapter(append=true) calls can be in flight at the
+                // same time — one from updateProgress (when the active chapter
+                // advances) and one from the scroll listener (when scrollY hits
+                // maxScroll-50 because the next chapter isn't rendered yet). The
+                // synchronous `highestLoadedChapter` reservation prevents both calls
+                // from requesting the SAME chapter, but it doesn't enforce the ORDER
+                // in which their coroutines complete their IO and write state. With
+                // _appendContent.value being set OUTSIDE the mutex (as it was), the
+                // coroutine whose getChapterContent resumed first would push its
+                // chapter to the fragment AND fire _newParagraphs first, regardless
+                // of which chapter was reserved first. That caused later-numbered
+                // chapters to be enqueued to the TTS engine BEFORE earlier ones, so
+                // the engine played them in receive-order rather than chapter-order
+                // — which the user perceives as chapters being read in the wrong
+                // order / interleaved. Kotlin's Mutex is FIFO-fair, so wrapping the
+                // whole body forces the earlier-reserved chapter to complete (render
+                // + enqueue) before the later one starts. The cost is loss of
+                // parallelism between IO calls, which is fine — sequential is what
+                // we actually want here.
                 contentMutex.withLock {
-                    val currentText = _content.value ?: ""
-                    val baseOffset = currentText.length
-                    
+                    val title = chapterList[next].title
+                    val newContent = getChapterContent(next)
+                    val formattedContent = "\n\n$title\n\n$newContent"
+
+                    _appendContent.value = ChapterContent(formattedContent, next)
+
+                    // Derive the base offset from the *cumulative* loaded content
+                    // (i.e. the end of the last known paragraph), NOT from
+                    // _content.length. _content only ever holds the chapter that was
+                    // last passed to setContent(); it is never updated by prepend or
+                    // append. Reading the last paragraph's end is always correct
+                    // because splitToSentences tiles the full text (its trailing-
+                    // merge guarantees last.end == baseOffset + length).
+                    val baseOffset = _paragraphs.value?.lastOrNull()?.end ?: 0
+
                     // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
                     val newPs = withContext(Dispatchers.Default) {
                         splitToSentences(formattedContent, baseOffset)
                     }
-                    
+
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
                     currentPs.addAll(newPs)
                     _paragraphs.value = currentPs
-                    
+
                     // Notify about just the new ones for seamless TTS enqueueing
                     _newParagraphs.value = newPs
                 }
@@ -185,10 +212,10 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
                         splitToSentences(formattedContent, 0)
                     }
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
-                    
+
                     // Shift existing sentence offsets
                     val shiftedPs = currentPs.map { it.copy(start = it.start + addedLength, end = it.end + addedLength) }
-                    
+
                     val combined = mutableListOf<SentenceOffset>()
                     combined.addAll(newPs)
                     combined.addAll(shiftedPs)
@@ -212,6 +239,10 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
 
     fun consumePrependContent() {
         if (_prependContent.value != null) _prependContent.value = null
+    }
+
+    fun consumeNewParagraphs() {
+        if (_newParagraphs.value != null) _newParagraphs.value = null
     }
 
     // Saves position accurately during TTS
@@ -257,12 +288,12 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             _currentChapterIndex.value = index
             highestLoadedChapter = index
             lowestLoadedChapter = index
-            
+
             viewModelScope.launch {
                 // Load Current - this replaces the full content and clears appends/prepends
                 val content = getChapterContent(index)
                 setContent(content)
-                
+
                 // Sliding Window: Load Prev and Next in the background
                 if (index > 0) {
                     prevChapter(true)
@@ -270,7 +301,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
                 if (index < chapterList.size - 1) {
                     nextChapter(true)
                 }
-                
+
                 updateChapterProgress(index, initialCharOffset)
             }
         }
@@ -312,10 +343,10 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*|\\n")
         val minChunkLength = 60
         val results = mutableListOf<SentenceOffset>()
-        
+
         var bufferStart = 0
         val matches = sentenceRegex.findAll(text)
-        
+
         for (match in matches) {
             val splitPoint = match.range.last + 1
             if (splitPoint - bufferStart >= minChunkLength) {
@@ -327,7 +358,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
                 bufferStart = splitPoint
             }
         }
-        
+
         if (bufferStart < text.length) {
             if (results.isNotEmpty()) {
                 // Merge trailing text into the last sentence to avoid tiny chunks
@@ -357,7 +388,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         // CRITICAL: Update current chapter index IMMEDIATELY so the heading/UI stays in sync
         if (_currentChapterIndex.value != chapterIndex) {
             _currentChapterIndex.value = chapterIndex
-            
+
             // DYNAMIC SLIDING WINDOW:
             // When the active chapter changes via scroll, we ensure the neighbors are loaded.
             // If we just scrolled into Chapter N, we need N-1 and N+1 available.

@@ -7,31 +7,31 @@
     android:background="@android:color/transparent">
 
     <!-- Background Layer (Delete Button) -->
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/delete_background"
-        android:layout_width="match_parent"
+        android:layout_width="80dp"
         android:layout_height="match_parent"
         android:layout_marginBottom="1dp"
-        android:gravity="end|center_vertical"
-        android:orientation="horizontal"
+        android:layout_gravity="end"
         android:background="#FF4444"
-        android:paddingEnd="24dp"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true"
+        android:visibility="invisible">
 
         <ImageView
             android:layout_width="32dp"
             android:layout_height="32dp"
+            android:layout_gravity="center"
             android:src="@drawable/ic_delete_2"
             app:tint="@android:color/white" />
-    </LinearLayout>
+    </FrameLayout>
 
     <!-- Foreground Layer (Main Content) -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/foreground_view"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/ic_bg_gradient"
+        android:background="@android:color/transparent"
         android:paddingBottom="15dp"
         android:clickable="true"
         android:focusable="true">

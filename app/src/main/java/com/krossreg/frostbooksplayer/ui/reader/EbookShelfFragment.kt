@@ -23,6 +23,7 @@ import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import android.content.Context
+import android.view.MotionEvent
 
 class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener {
 
@@ -66,10 +67,10 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         adapter.setOnDeleteClickListener(this)
         recyclerView?.adapter = adapter
 
-        setupSwipeToDelete()
         setupSearch()
         setupSort()
         setupSwipeRefresh()
+
 
         val database = (activity as? MainActivity)?.database
         if (database != null) {
@@ -182,41 +183,5 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
             .show()
     }
 
-    private fun setupSwipeToDelete() {
-        val swipeHandler = object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
-            override fun onMove(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean = false
-            
-            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
-                adapter.setSwipedPosition(viewHolder.bindingAdapterPosition)
-            }
 
-            override fun onChildDraw(
-                c: Canvas,
-                recyclerView: RecyclerView,
-                viewHolder: RecyclerView.ViewHolder,
-                dX: Float,
-                dY: Float,
-                actionState: Int,
-                isCurrentlyActive: Boolean
-            ) {
-                if (viewHolder is EbookRecyclerAdapter.EbookViewHolder) {
-                    val foregroundView = viewHolder.foregroundView
-                    val limit = -resources.displayMetrics.density * 80 
-                    val newDX = if (dX < limit) limit else dX
-                    getDefaultUIUtil().onDraw(c, recyclerView, foregroundView, newDX, dY, actionState, isCurrentlyActive)
-                } else {
-                    super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
-                }
-            }
-
-            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
-                if (viewHolder is EbookRecyclerAdapter.EbookViewHolder) {
-                    getDefaultUIUtil().clearView(viewHolder.foregroundView)
-                }
-                super.clearView(recyclerView, viewHolder)
-            }
-        }
-        val itemTouchHelper = ItemTouchHelper(swipeHandler)
-        itemTouchHelper.attachToRecyclerView(recyclerView)
-    }
 }

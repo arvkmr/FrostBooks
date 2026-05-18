@@ -78,9 +78,23 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
 
     fun setSwipedPosition(position: Int) {
         val oldPos = swipedPosition
+        if (oldPos == position) return
         swipedPosition = position
-        if (oldPos != -1) notifyItemChanged(oldPos)
-        if (swipedPosition != -1) notifyItemChanged(swipedPosition)
+        if (oldPos != -1) notifyItemChanged(oldPos, "SWIPE_STATE_CHANGED")
+        if (swipedPosition != -1) notifyItemChanged(swipedPosition, "SWIPE_STATE_CHANGED")
+    }
+
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains("SWIPE_STATE_CHANGED")) {
+            val isSwiped = position == swipedPosition
+            val density = holder.itemView.context.resources.displayMetrics.density
+            holder.foregroundView.translationX = if (isSwiped) -80 * density else 0f
+            holder.deleteBackground?.visibility = if (isSwiped) View.VISIBLE else View.INVISIBLE
+            holder.deleteBackground?.isClickable = isSwiped
+            holder.deleteBackground?.isFocusable = isSwiped
+        } else {
+            onBindViewHolder(holder, position)
+        }
     }
 
     fun getSwipedPosition() = swipedPosition
@@ -174,6 +188,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         when (getItemViewType(position)) {
             VIEW_TYPE_COLLECTION -> {
                 val collection = collections[position]
+                holder.deleteBackground?.visibility = View.INVISIBLE
+                holder.deleteBackground?.isClickable = false
+                holder.deleteBackground?.isFocusable = false
                 holder.bindCollection(collection, defaultImage, collectionListener)
             }
             else -> {
@@ -185,6 +202,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 if (bookPosition in audiobooks.indices) {
                     val book = audiobooks[bookPosition]
                     val isSwiped = position == swipedPosition
+                    holder.deleteBackground?.isClickable = isSwiped
+                    holder.deleteBackground?.isFocusable = isSwiped
                     holder.bindBook(book, defaultImage, listener, showProgress, deleteClickListener, isSwiped)
                 }
             }
@@ -233,6 +252,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             
             val density = itemView.context.resources.displayMetrics.density
             foregroundView.translationX = if (isSwiped) -80 * density else 0f
+            deleteBackground?.visibility = if (isSwiped) View.VISIBLE else View.INVISIBLE
             
             // Set the book as tag for view recycling check
             val previousBook = itemView.tag as? AudioBook
@@ -301,6 +321,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             }
             
             foregroundView.setOnClickListener { 
+                android.util.Log.d("SwipeTouch", "Foreground click on ${book.name}, isSwiped=$isSwiped")
                 if (isSwiped) {
                     setSwipedPosition(-1)
                 } else {
@@ -309,8 +330,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             }
             
             deleteBackground?.setOnClickListener {
-                deleteClickListener?.onDeleteClick(book)
+                android.util.Log.d("SwipeTouch", "Delete background click on ${book.name}, isSwiped=$isSwiped")
+                if (isSwiped) {
+                    deleteClickListener?.onDeleteClick(book)
+                }
             }
+            
+            // Ensure delete button is clickable only when visible
+            deleteBackground?.isClickable = isSwiped
+            deleteBackground?.isFocusable = isSwiped
         }
 
         private fun fetchFromWeb(book: AudioBook) {

@@ -29,6 +29,7 @@ import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import android.content.Context
+import android.view.MotionEvent
 
 class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener {
 
@@ -104,6 +105,16 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             adapter.addOnDeleteClickListener(this)
             adapter.addOnCollectionClickListener(this)
             
+            // Stop fling on first touch to allow immediate click
+            recyclerView?.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                    if (e.action == MotionEvent.ACTION_DOWN && rv.scrollState == RecyclerView.SCROLL_STATE_SETTLING) {
+                        rv.stopScroll()
+                    }
+                    return false
+                }
+            })
+
             setupSwipeToDelete()
             setupSearch()
             setupSort()
@@ -336,12 +347,47 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     private fun setupSwipeToDelete() {
-        val swipeHandler = object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
+        val swipeHandler = object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT) {
             override fun onMove(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean = false
             
+            override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {
+                val position = viewHolder.bindingAdapterPosition
+                // Disable swiping for collections (VIEW_TYPE_COLLECTION = 1)
+                if (viewHolder.itemViewType == 1) {
+                    return 0
+                }
+                return if (adapter.getSwipedPosition() == position) {
+                    ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
+                } else {
+                    ItemTouchHelper.LEFT
+                }
+            }
+
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
                 val position = viewHolder.bindingAdapterPosition
-                adapter.setSwipedPosition(position)
+                if (direction == ItemTouchHelper.LEFT) {
+                    adapter.setSwipedPosition(position)
+                } else {
+                    adapter.setSwipedPosition(-1)
+                }
+                
+                // Force a focus clear to ensure the next tap is handled correctly
+                recyclerView?.requestFocus()
+            }
+
+            override fun getSwipeThreshold(viewHolder: RecyclerView.ViewHolder): Float {
+                val position = viewHolder.bindingAdapterPosition
+                val isSwiped = adapter.getSwipedPosition() == position
+                if (isSwiped) {
+                    val density = resources.displayMetrics.density
+                    val width = viewHolder.itemView.width
+                    if (width > 0) {
+                        // Very low threshold for unsticking (20dp)
+                        return (20 * density) / width
+                    }
+                    return 0.05f
+                }
+                return 0.3f
             }
 
             override fun onChildDraw(
@@ -353,10 +399,35 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 actionState: Int,
                 isCurrentlyActive: Boolean
             ) {
-                if (viewHolder is AudioRecyclerAdapter.ViewHolder && viewHolder.viewType == 0) {
+                if (viewHolder is AudioRecyclerAdapter.ViewHolder && viewHolder.itemViewType == 0) {
                     val foregroundView = viewHolder.foregroundView
-                    val limit = -resources.displayMetrics.density * 80 
-                    val newDX = if (dX < limit) limit else dX
+                    val deleteBackground = viewHolder.deleteBackground
+                    val position = viewHolder.bindingAdapterPosition
+                    val isCurrentlySwiped = adapter.getSwipedPosition() == position
+                    val density = resources.displayMetrics.density
+                    val limit = -80 * density
+                    
+                    if (isCurrentlyActive) {
+                        android.util.Log.d("SwipeTouch", "Item $position active swipe: dX=$dX, isSwiped=$isCurrentlySwiped")
+                    }
+
+                    // If stuck, dX=0 is visually at -80dp.
+                    val baseTranslation = if (isCurrentlySwiped) limit else 0f
+                    var newDX = dX + baseTranslation
+                    
+                    // Constrain movement
+                    if (newDX < limit) newDX = limit
+                    if (newDX > 0f) newDX = 0f
+                    
+                    // Handle background visibility
+                    if (newDX < 0) {
+                        deleteBackground?.visibility = View.VISIBLE
+                    } else {
+                        if (!isCurrentlySwiped && !isCurrentlyActive) {
+                            deleteBackground?.visibility = View.INVISIBLE
+                        }
+                    }
+
                     getDefaultUIUtil().onDraw(c, recyclerView, foregroundView, newDX, dY, actionState, isCurrentlyActive)
                 } else {
                     super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
@@ -366,6 +437,14 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
                 if (viewHolder is AudioRecyclerAdapter.ViewHolder) {
                     getDefaultUIUtil().clearView(viewHolder.foregroundView)
+                    val position = viewHolder.bindingAdapterPosition
+                    if (position == adapter.getSwipedPosition() && position != -1) {
+                        val density = resources.displayMetrics.density
+                        viewHolder.foregroundView.translationX = -80 * density
+                        viewHolder.deleteBackground?.visibility = View.VISIBLE
+                    } else {
+                        viewHolder.deleteBackground?.visibility = View.INVISIBLE
+                    }
                 }
                 super.clearView(recyclerView, viewHolder)
             }
