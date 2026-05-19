@@ -1098,7 +1098,7 @@ public:
         };
 
         for (const auto& config : configs) {
-            notify("Processing " + config.label + " version...");
+            notify("Processing " + config.label + " file...");
 
             std::vector<float> processed_samples;
             if (config.speed == 1.0f) {
@@ -1115,7 +1115,7 @@ public:
                 sonicDestroyStream(stream);
             }
 
-            notify("Cloning " + config.label + " version...");
+            notify("Cloning"  + config.label + " file...\"");
             if (!loadVoiceFromSamplesLocked(processed_samples)) {
                 LOGE("Failed to clone %s version", config.label.c_str());
                 return false;
