@@ -42,7 +42,7 @@ class SettingsViewModel(
         _ebooksFolderPath.value = sharedPreferences.getString("ebooks_directory", "Not selected") ?: "Not selected"
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
         _ttsQuality.value = sharedPreferences.getString("tts_quality", "medium") ?: "medium"
-        _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba") ?: "alba"
         _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }
 
@@ -65,6 +65,13 @@ class SettingsViewModel(
     fun setTtsLanguage(language: String) {
         sharedPreferences.edit().putString("tts_language", language).apply()
         _ttsLanguage.value = language
+    }
+
+    fun refreshTtsSettings() {
+        _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
+        _ttsQuality.value = sharedPreferences.getString("tts_quality", "medium") ?: "medium"
+        _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba") ?: "alba"
+        _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }
 
     fun updateBookCount() {

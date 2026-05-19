@@ -159,6 +159,11 @@ class SettingsFragment : Fragment() {
         observeViewModel(view)
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshTtsSettings()
+    }
+
     private fun observeViewModel(view: View) {
         val folderPathText: TextView = view.findViewById(R.id.folder_path)
         val bookCountText: TextView = view.findViewById(R.id.book_count)
@@ -192,7 +197,7 @@ class SettingsFragment : Fragment() {
 
         val currentVoiceText: TextView = view.findViewById(R.id.text_current_voice)
         viewModel.ttsVoice.observe(viewLifecycleOwner) { voice ->
-            currentVoiceText.text = voice
+            currentVoiceText.text = formatVoiceName(voice)
         }
 
         val currentLanguageText: TextView = view.findViewById(R.id.text_current_language)
@@ -200,6 +205,17 @@ class SettingsFragment : Fragment() {
             val language = PocketTtsLanguage.fromCode(code)
             currentLanguageText.text = language.name.lowercase().replaceFirstChar { it.uppercase() }
         }
+    }
+
+    private fun formatVoiceName(name: String): String {
+        return name.removeSuffix(".safetensors")
+            .removeSuffix("_very_fast")
+            .removeSuffix("_fast")
+            .removeSuffix("_brisk")
+            .removeSuffix("_normal")
+            .replace("_", " ")
+            .split(" ")
+            .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
     }
 
     private fun setupTtsSection(view: View) {
@@ -236,7 +252,16 @@ class SettingsFragment : Fragment() {
         val allVoices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
             ?.map { it.name } ?: listOf()
 
-        if (allVoices.isEmpty()) {
+        // Filter out speed variants and get unique base names
+        val baseVoices = allVoices.map { 
+            it.removeSuffix(".safetensors")
+              .removeSuffix("_very_fast")
+              .removeSuffix("_brisk")
+              .removeSuffix("_fast")
+              .removeSuffix("_normal")
+        }.distinct().map { "$it.safetensors" }
+
+        if (baseVoices.isEmpty()) {
             AlertDialog.Builder(requireContext())
                 .setTitle(R.string.tts_no_voices_title)
                 .setMessage(R.string.tts_no_voices_message)
@@ -253,7 +278,7 @@ class SettingsFragment : Fragment() {
         val femaleVoices = mutableListOf<String>()
         val customVoices = mutableListOf<String>()
 
-        allVoices.forEach { name ->
+        baseVoices.forEach { name ->
             val lower = name.lowercase()
             when {
                 malePrefixes.any { lower.startsWith(it) } -> maleVoices.add(name)
@@ -316,16 +341,19 @@ class SettingsFragment : Fragment() {
                     val tv = holder.itemView.findViewById<TextView>(R.id.voice_name)
                     val btnDelete = holder.itemView.findViewById<View>(R.id.btn_delete_voice)
                     
-                    val formattedName = value.removeSuffix(".safetensors")
-                        .replace("_", " ")
-                        .split(" ")
-                        .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+                    val formattedName = formatVoiceName(value)
                     
                     tv.text = formattedName
                     
                     holder.itemView.setOnClickListener {
-                        viewModel.setTtsVoice(value)
-                        testVoice(value)
+                        val cleanBaseName = value.removeSuffix(".safetensors")
+                            .removeSuffix("_very_fast")
+                            .removeSuffix("_fast")
+                            .removeSuffix("_brisk")
+                            .removeSuffix("_normal")
+                        
+                        viewModel.setTtsVoice(cleanBaseName)
+                        testVoice(cleanBaseName)
                         dialog.dismiss()
                     }
 
@@ -334,10 +362,15 @@ class SettingsFragment : Fragment() {
                             .setTitle("Delete Voice?")
                             .setMessage("Are you sure you want to delete '$formattedName'?")
                             .setPositiveButton("Delete") { _, _ ->
-                                File(voicesDir, value).delete()
-                                // Also delete associated .wav if it exists (for cloned voices)
-                                val wavName = value.removeSuffix(".safetensors") + ".wav"
-                                File(voicesDir, wavName).delete()
+                                val baseName = value.removeSuffix(".safetensors")
+                                    .removeSuffix("_very_fast")
+                                    .removeSuffix("_fast")
+                                    .removeSuffix("_brisk")
+                                    .removeSuffix("_normal")
+                                val extensionsToDelete = listOf(".safetensors", "_normal.safetensors", "_fast.safetensors", "_brisk.safetensors", "_very_fast.safetensors", ".wav")
+                                extensionsToDelete.forEach { ext ->
+                                    File(voicesDir, "$baseName$ext").delete()
+                                }
                                 showVoicePickerDialog() // Refresh
                                 dialog.dismiss()
                             }
@@ -448,8 +481,27 @@ class SettingsFragment : Fragment() {
             val quality = viewModel.ttsQuality.value ?: "medium"
             val temp = viewModel.ttsTemperature.value ?: 0.7f
             
+            // In main settings, we use _normal for testing if not specified
+            val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
+            val suffix = when (speed) {
+                "fast" -> "_fast"
+                "brisk" -> "_brisk"
+                "turbo" -> "_very_fast"
+                else -> "_normal"
+            }
+            val cleanBaseName = voiceName.removeSuffix(".safetensors")
+                .removeSuffix("_very_fast")
+                .removeSuffix("_fast")
+                .removeSuffix("_normal")
+                .removeSuffix("_brisk")
+
+            val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
+            val suffixedName = "$cleanBaseName$suffix.safetensors"
+            val fullVoiceName = if (File(voicesDir, suffixedName).exists()) suffixedName else "$cleanBaseName.safetensors"
+
             withContext(Dispatchers.Default) {
-                ttsManager.restart(language, voiceName, quality, null)
+                ttsManager.restart(language, fullVoiceName, quality, null)
             }
             
             // Wait for engine to be ready

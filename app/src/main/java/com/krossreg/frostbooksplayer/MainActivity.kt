@@ -91,19 +91,11 @@ class MainActivity : AppCompatActivity() {
             val ttsPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
             val language = PocketTtsLanguage.fromCode(languageCode)
-            val voice = ttsPrefs.getString("tts_voice", "alba.safetensors")
+            val baseVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+            val voice = getSpeedAwareVoiceName(applicationContext, baseVoice)
             val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
 
             ttsManager.start(language, voice, quality)
-
-            // Then kick off the benchmark
-//            lifecycleScope.launch {
-//                val benchmark = PocketTtsBenchmark(applicationContext)
-//                benchmark.run(
-//                    configs = PocketTtsBenchmark.standardConfigs(),
-//                    iterations = 5
-//                )
-//            }
         }
         val repository = AudioRepository(
             database.getAudioBookDao(),
@@ -288,6 +280,31 @@ class MainActivity : AppCompatActivity() {
             for (file in files) {
                 repository.deleteAudioFile(file.path)
             }
+        }
+    }
+
+    private fun getSpeedAwareVoiceName(context: Context, baseVoiceName: String): String {
+        val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
+        val suffix = when (speed) {
+            "fast" -> "_fast"
+            "brisk" -> "_brisk"
+            "turbo" -> "_very_fast"
+            else -> "_normal"
+        }
+        val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
+            .removeSuffix("_very_fast")
+            .removeSuffix("_fast")
+            .removeSuffix("_brisk")
+            .removeSuffix("_normal")
+            
+        val voicesDir = File(context.filesDir, "pocket_tts/voices")
+        val suffixedName = "$cleanBaseName$suffix.safetensors"
+        
+        return if (File(voicesDir, suffixedName).exists()) {
+            suffixedName
+        } else {
+            "$cleanBaseName.safetensors"
         }
     }
 

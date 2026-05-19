@@ -33,6 +33,10 @@ interface PocketTtsListener {
     fun onPlaybackStateChanged(isPlaying: Boolean) {}
 }
 
+interface CloneListener {
+    fun onProgress(message: String)
+}
+
 class PocketTtsManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
@@ -172,6 +176,7 @@ class PocketTtsManager private constructor(context: Context) {
     external fun loadVoiceFromWav(voicePath: String): Boolean
     external fun saveVoiceAsSafetensors(voicePath: String): Boolean
     external fun synthesizeAudioChunk(text: String, temperature: Float, lsdSteps: Int): ByteBuffer?
+    external fun nativeCloneVoiceBatch(wavPath: String, voicesDir: String, voiceBaseName: String, listener: CloneListener): Boolean
     external fun releaseEngine()
 
     /**
@@ -1058,7 +1063,25 @@ class PocketTtsManager private constructor(context: Context) {
         if (audioTrack == null) setupAudioTrack()
         isInitialized = true
 
-        speak("I've cloned this new voice and saved it to my memory, you can now select it and start listening.")
+    }
+
+    suspend fun cloneVoiceBatch(wavPath: String, voiceBaseName: String, listener: CloneListener) = synthesisMutex.withLock {
+        if (!isEngineReady) {
+            Log.e(TAG, "cloneVoiceBatch: engine not initialised")
+            return@withLock
+        }
+
+        val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
+        if (!voicesDir.exists()) voicesDir.mkdirs()
+
+        Log.i(TAG, "Starting nativeCloneVoiceBatch for $voiceBaseName")
+        val success = nativeCloneVoiceBatch(wavPath, voicesDir.absolutePath, voiceBaseName, listener)
+        
+        if (success) {
+            isInitialized = true
+        } else {
+            Log.e(TAG, "nativeCloneVoiceBatch failed")
+        }
     }
 
     fun pause() {

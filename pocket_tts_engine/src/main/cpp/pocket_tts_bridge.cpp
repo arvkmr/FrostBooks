@@ -28,6 +28,9 @@
 // SentencePiece
 #include "sentencepiece_processor.h"
 
+// Sonic
+#include "sonic.h"
+
 #define TAG "PocketTtsBridge"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
@@ -856,6 +859,68 @@ public:
         return out;
     }
 
+    // ---- Audio Gate ----
+    // Removes breathing noises and silence by attenuating low-power blocks.
+    // IMPORTANT: Samples MUST be normalized (peaks near 1.0f) before calling this!
+    static void applyAudioGate(std::vector<float>& samples, int sampleRate = 24000) {
+        // --- GATE TUNING PARAMETERS ---
+        const float THRESH_OPEN_DB = -28.0f;
+        const float THRESH_CLOSE_DB = -36.0f;
+        const float ATTENUATION_TARGET = 0.05f;
+
+        const float thresh_open_sq = std::pow(10.0f, THRESH_OPEN_DB / 10.0f);
+        const float thresh_close_sq = std::pow(10.0f, THRESH_CLOSE_DB / 10.0f);
+
+        const int windowSize = (sampleRate * 10) / 1000;   // 10ms analysis blocks
+        const int holdSamples = (sampleRate * 200) / 1000; // 200ms hold
+
+        const float attackCoef = 0.95f;
+        const float releaseCoef = 0.999f;
+
+        int keepOpenCountdown = 0;
+        bool isOpen = true;
+
+        float currentGain = 1.0f;
+        float targetGain = 1.0f;
+
+        for (size_t i = 0; i < samples.size(); i += windowSize) {
+            size_t currentWindowSize = std::min((size_t)windowSize, samples.size() - i);
+
+            float powerSum = 0.0f;
+            for (size_t j = 0; j < currentWindowSize; ++j) {
+                powerSum += samples[i + j] * samples[i + j];
+            }
+            float blockPower = powerSum / currentWindowSize;
+
+            if (blockPower > thresh_open_sq) {
+                isOpen = true;
+                keepOpenCountdown = holdSamples;
+            } else if (blockPower < thresh_close_sq) {
+                keepOpenCountdown -= currentWindowSize;
+                if (keepOpenCountdown <= 0) {
+                    isOpen = false;
+                    keepOpenCountdown = 0;
+                }
+            } else {
+                if (isOpen) {
+                    keepOpenCountdown -= currentWindowSize;
+                    if (keepOpenCountdown <= 0) {
+                        isOpen = false;
+                        keepOpenCountdown = 0;
+                    }
+                }
+            }
+
+            targetGain = isOpen ? 1.0f : ATTENUATION_TARGET;
+
+            for (size_t j = 0; j < currentWindowSize; ++j) {
+                float smoothingCoef = (targetGain > currentGain) ? attackCoef : releaseCoef;
+                currentGain = (smoothingCoef * currentGain) + ((1.0f - smoothingCoef) * targetGain);
+                samples[i + j] *= currentGain;
+            }
+        }
+    }
+
     // ---- Run mimi_encoder on a loaded+resampled audio buffer ----
     // Returns embeddings as flat float32 with shape [1, num_frames, conditioning_dim].
     bool runMimiEncoder(const std::vector<float>& mono_samples_24k,
@@ -900,6 +965,10 @@ public:
     // ---- Public: build voice_base_ from a WAV file ----
     bool loadVoiceFromWav(const std::string& wavPath) {
         std::lock_guard<std::mutex> lock(engine_mutex_);
+        return loadVoiceFromWavLocked(wavPath);
+    }
+
+    bool loadVoiceFromWavLocked(const std::string& wavPath) {
         try {
             std::vector<float> samples;
             int src_sr = 0;
@@ -912,67 +981,154 @@ public:
                 samples = resampleLanczos(samples, src_sr, bundle_.sample_rate);
             }
 
-            // Peak-normalize if the input clips (defensive only; well-mastered
-            // WAVs pass through unchanged).
+            // Peak-normalize
             float peak = 0.0f;
             for (float s : samples) peak = std::max(peak, std::abs(s));
-            if (peak > 1.0f) {
+            if (peak > 0.0001f) {
                 float inv = 1.0f / peak;
                 for (auto& s : samples) s *= inv;
-                LOGI("loadVoiceFromWav: peak-normalized (peak=%.3f)", peak);
+                LOGI("loadVoiceFromWav: normalized (peak=%.3f)", peak);
             }
 
-            // Encode audio -> embeddings [1, N, conditioning_dim]
-            std::vector<float>   emb;
-            std::vector<int64_t> emb_shape;
-            if (!runMimiEncoder(samples, emb, emb_shape)) return false;
+            // Apply audio gate to remove breathing noises/room tone
+            applyAudioGate(samples, bundle_.sample_rate);
+            LOGI("loadVoiceFromWav: applied audio gate");
 
-            // Reset LM state and run voice-conditioning prefill, mirroring
-            // Python's _condition_with_voice_embeddings. The call is
-            //     flow_lm_main({sequence: empty, text_embeddings: voice_emb})
-            // with `voice_emb` optionally prefixed by bos_before_voice.
-            lm_state_ = initState(bundle_.flow_manifest);
-
-            std::vector<float>   final_emb;
-            std::vector<int64_t> final_shape;
-            const int64_t cond_dim = (int64_t) bundle_.conditioning_dim;
-
-            if (!bos_before_voice_.empty() && bundle_.insert_bos_before_voice) {
-                // Prepend BOS embedding along the sequence dimension.
-                int64_t voice_frames = emb_shape[1];
-                int64_t total_frames = 1 + voice_frames;
-                final_emb.resize((size_t)(total_frames * cond_dim));
-                std::memcpy(final_emb.data(),
-                            bos_before_voice_.data(),
-                            (size_t)(cond_dim * sizeof(float)));
-                std::memcpy(final_emb.data() + cond_dim,
-                            emb.data(),
-                            (size_t)(voice_frames * cond_dim * sizeof(float)));
-                final_shape = {1, total_frames, cond_dim};
-                LOGI("loadVoiceFromWav: prepended BOS (final shape [1,%lld,%lld])",
-                     (long long) total_frames, (long long) cond_dim);
-            } else {
-                final_emb   = std::move(emb);
-                final_shape = emb_shape;
-            }
-
-            if (!prefillEmbedding(final_emb.data(),
-                                  (int64_t) final_emb.size(),
-                                  final_shape)) {
-                LOGE("loadVoiceFromWav: prefill failed");
-                return false;
-            }
-
-            voice_base_   = cloneState(lm_state_);
-            voice_loaded_ = true;
-            captureVoiceStepIndices();
-            LOGI("Voice loaded from WAV: %s  (%lld conditioning frames)",
-                 wavPath.c_str(), (long long) final_shape[1]);
-            return true;
+            return loadVoiceFromSamplesLocked(samples);
         } catch (const std::exception& e) {
             LOGE("loadVoiceFromWav failed: %s", e.what());
             return false;
         }
+    }
+
+    bool loadVoiceFromSamplesLocked(const std::vector<float>& samples) {
+        // Encode audio -> embeddings [1, N, conditioning_dim]
+        std::vector<float>   emb;
+        std::vector<int64_t> emb_shape;
+        if (!runMimiEncoder(samples, emb, emb_shape)) return false;
+
+        // Reset LM state and run voice-conditioning prefill, mirroring
+        // Python's _condition_with_voice_embeddings. The call is
+        //     flow_lm_main({sequence: empty, text_embeddings: voice_emb})
+        // with `voice_emb` optionally prefixed by bos_before_voice.
+        lm_state_ = initState(bundle_.flow_manifest);
+
+        std::vector<float>   final_emb;
+        std::vector<int64_t> final_shape;
+        const int64_t cond_dim = (int64_t) bundle_.conditioning_dim;
+
+        if (!bos_before_voice_.empty() && bundle_.insert_bos_before_voice) {
+            // Prepend BOS embedding along the sequence dimension.
+            int64_t voice_frames = emb_shape[1];
+            int64_t total_frames = 1 + voice_frames;
+            final_emb.resize((size_t)(total_frames * cond_dim));
+            std::memcpy(final_emb.data(),
+                        bos_before_voice_.data(),
+                        (size_t)(cond_dim * sizeof(float)));
+            std::memcpy(final_emb.data() + cond_dim,
+                        emb.data(),
+                        (size_t)(voice_frames * cond_dim * sizeof(float)));
+            final_shape = {1, total_frames, cond_dim};
+            LOGI("loadVoiceFromWav: prepended BOS (final shape [1,%lld,%lld])",
+                 (long long) total_frames, (long long) cond_dim);
+        } else {
+            final_emb   = std::move(emb);
+            final_shape = emb_shape;
+        }
+
+        if (!prefillEmbedding(final_emb.data(),
+                              (int64_t) final_emb.size(),
+                              final_shape)) {
+            LOGE("loadVoiceFromWav: prefill failed");
+            return false;
+        }
+
+        voice_base_   = cloneState(lm_state_);
+        voice_loaded_ = true;
+        captureVoiceStepIndices();
+        LOGI("Voice loaded from samples: (%lld conditioning frames)",
+             (long long) final_shape[1]);
+        return true;
+    }
+
+    // Helper for batch cloning with speed changes
+    bool cloneVoiceBatch(const std::string& wavPath, const std::string& voicesDir,
+                        const std::string& voiceBaseName, JNIEnv* env, jobject listener) {
+        std::lock_guard<std::mutex> lock(engine_mutex_);
+
+        jclass listenerClass = env->GetObjectClass(listener);
+        jmethodID onProgressMethod = env->GetMethodID(listenerClass, "onProgress", "(Ljava/lang/String;)V");
+
+        auto notify = [&](const std::string& msg) {
+            jstring jmsg = env->NewStringUTF(msg.c_str());
+            env->CallVoidMethod(listener, onProgressMethod, jmsg);
+            env->DeleteLocalRef(jmsg);
+        };
+
+        notify("Reading source audio...");
+        std::vector<float> base_samples;
+        int src_sr = 0;
+        if (!readWavFile(wavPath, base_samples, src_sr)) return false;
+
+        if (src_sr != bundle_.sample_rate) {
+            notify("Resampling to 24kHz...");
+            base_samples = resampleLanczos(base_samples, src_sr, bundle_.sample_rate);
+        }
+
+        // Peak-normalize
+        float peak = 0.0f;
+        for (float s : base_samples) peak = std::max(peak, std::abs(s));
+        if (peak > 0.0001f) {
+            float inv = 1.0f / peak;
+            for (auto& s : base_samples) s *= inv;
+        }
+
+        applyAudioGate(base_samples, bundle_.sample_rate);
+
+        struct SpeedConfig {
+            std::string suffix;
+            float speed;
+            std::string label;
+        };
+        std::vector<SpeedConfig> configs = {
+            {"_normal", 1.0f, "1st"},
+            {"_brisk", 1.15f, "2nd"},
+            {"_fast", 1.4f, "3rd"},
+            {"_very_fast", 1.8f, "4th"}
+        };
+
+        for (const auto& config : configs) {
+            notify("Processing " + config.label + " version...");
+
+            std::vector<float> processed_samples;
+            if (config.speed == 1.0f) {
+                processed_samples = base_samples;
+            } else {
+                // Use libsonic for speed change
+                sonicStream stream = sonicCreateStream(bundle_.sample_rate, 1);
+                sonicSetSpeed(stream, config.speed);
+                sonicWriteFloatToStream(stream, base_samples.data(), base_samples.size());
+                sonicFlushStream(stream);
+                int numSamples = sonicSamplesAvailable(stream);
+                processed_samples.resize(numSamples);
+                sonicReadFloatFromStream(stream, processed_samples.data(), numSamples);
+                sonicDestroyStream(stream);
+            }
+
+            notify("Cloning " + config.label + " version...");
+            if (!loadVoiceFromSamplesLocked(processed_samples)) {
+                LOGE("Failed to clone %s version", config.label.c_str());
+                return false;
+            }
+
+            std::string outPath = voicesDir + "/" + voiceBaseName + config.suffix + ".safetensors";
+            if (!saveVoiceAsSafetensors(outPath)) {
+                LOGE("Failed to save %s", outPath.c_str());
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // ---- Serialize voice_base_ to a .safetensors file ----
@@ -1938,6 +2094,26 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
     if (!buf) return nullptr;
     std::memcpy(buf, audio.data(), bytes);
     return env->NewDirectByteBuffer(buf, (jlong) bytes);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_pocket_1tts_1engine_PocketTtsManager_nativeCloneVoiceBatch(
+        JNIEnv* env, jobject /*thiz*/, jstring wav_path, jstring voices_dir,
+        jstring voice_base_name, jobject listener) {
+    if (!g_engine) return JNI_FALSE;
+    const char* c_wav = env->GetStringUTFChars(wav_path, nullptr);
+    const char* c_dir = env->GetStringUTFChars(voices_dir, nullptr);
+    const char* c_name = env->GetStringUTFChars(voice_base_name, nullptr);
+
+    std::string wPath(c_wav ? c_wav : "");
+    std::string vDir(c_dir ? c_dir : "");
+    std::string vName(c_name ? c_name : "");
+
+    env->ReleaseStringUTFChars(wav_path, c_wav);
+    env->ReleaseStringUTFChars(voices_dir, c_dir);
+    env->ReleaseStringUTFChars(voice_base_name, c_name);
+
+    return g_engine->cloneVoiceBatch(wPath, vDir, vName, env, listener) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

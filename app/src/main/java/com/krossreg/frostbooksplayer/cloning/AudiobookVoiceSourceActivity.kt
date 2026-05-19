@@ -12,6 +12,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.core.content.edit
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,6 +25,7 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.example.pocket_tts_engine.CloneListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -192,7 +194,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         val slider: Slider = findViewById(R.id.slider_segment)
         slider.stepSize = 0f
         slider.valueFrom = 0f
-        slider.valueTo = (chapter.durationinSecs - 10f).coerceAtLeast(0.1f)
+        slider.valueTo = (chapter.durationinSecs - 15f).coerceAtLeast(0.1f)
         slider.value = 0f
 
         updatePositionText(slider.value, findViewById(R.id.tv_position))
@@ -240,7 +242,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
     }
 
     private fun updatePositionText(value: Float, textView: TextView) {
-        textView.text = "Start: ${formatTime(value)} → End: ${formatTime(value + 10f)}"
+        textView.text = "Start: ${formatTime(value)} → End: ${formatTime(value + 15f)}"
     }
 
     private var previewStopHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -265,7 +267,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                     previewStopHandler.removeCallbacks(stopPreviewRunnable)
                 }
             }
-            previewStopHandler.postDelayed(stopPreviewRunnable, 10000)
+            previewStopHandler.postDelayed(stopPreviewRunnable, 15000)
         } catch (e: Exception) {
             Log.e("AudiobookVoiceSource", "Preview failed", e)
             Toast.makeText(this, "Could not start preview", Toast.LENGTH_SHORT).show()
@@ -309,7 +311,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                 context = applicationContext,
                 uri = Uri.parse(chapter.path),
                 startSeconds = startSeconds,
-                durationSeconds = 10f,
+                durationSeconds = 15f,
                 outputDir = voicesDir,
                 outputFileName = fileName,
                 listener = object : AudioSegmentExtractor.ProgressListener {
@@ -323,35 +325,36 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
                     override fun onComplete(wavPath: String) {
                         runOnUiThread {
-                            statusLabel.text = "Generating voice versions..."
+                            statusLabel.text = "Initializing Cloning..."
                             progressBar.isIndeterminate = true
                         }
                         
                         CoroutineScope(Dispatchers.IO).launch {
-                            val normalFileName = "${safeVoiceName}_normal.wav"
-                            val fastFileName = "${safeVoiceName}_fast.wav"
-                            val veryFastFileName = "${safeVoiceName}_very_fast.wav"
-
-                            val normalFile = File(voicesDir, normalFileName)
-                            val fastFile = File(voicesDir, fastFileName)
-                            val veryFastFile = File(voicesDir, veryFastFileName)
-
-                            File(wavPath).renameTo(normalFile)
-                            
-                            runOnUiThread { label.text = "Optimizing: Fast Version" }
-                            AudioSegmentExtractor.changeSpeed(normalFile, fastFile, 1.15f)
-                            
-                            runOnUiThread { label.text = "Optimizing: Turbo Version" }
-                            AudioSegmentExtractor.changeSpeed(normalFile, veryFastFile, 1.4f)
-
                             val ttsManager = PocketTtsManager.getInstance(applicationContext)
                             
-                            runOnUiThread { statusLabel.text = "Finalizing Voice..." }
-                            ttsManager.cloneVoice(normalFileName)
-                            ttsManager.cloneVoice(fastFileName)
-                            ttsManager.cloneVoice(veryFastFileName)
+                            ttsManager.cloneVoiceBatch(
+                                wavPath = wavPath,
+                                voiceBaseName = safeVoiceName,
+                                listener = object : CloneListener {
+                                    override fun onProgress(message: String) {
+                                        runOnUiThread {
+                                            label.text = message
+                                            statusLabel.text = "Generating Voice Versions..."
+                                        }
+                                    }
+                                }
+                            )
+
+                            // Cleanup the temporary WAV file if needed, though C++ layer might have used it.
+                            // The C++ layer doesn't delete it, so we can.
+                            File(wavPath).delete()
 
                             runOnUiThread {
+                                val sharedPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                                sharedPrefs.edit {
+                                    putString("tts_voice", safeVoiceName)
+                                    putString("tts_speed", "normal")
+                                }
                                 Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice cloning successful!", Toast.LENGTH_LONG).show()
                                 finish()
                             }

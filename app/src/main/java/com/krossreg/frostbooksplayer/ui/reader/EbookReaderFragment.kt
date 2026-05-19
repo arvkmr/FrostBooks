@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.InputStream
 
 class EbookReaderFragment : Fragment() {
@@ -563,7 +564,8 @@ class EbookReaderFragment : Fragment() {
         if (ttsManager == null) ttsManager = PocketTtsManager.getInstance(context)
 
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
-        val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        val baseVoice = sharedPrefs.getString("tts_voice", "alba") ?: "alba"
+        val voice = getSpeedAwareVoiceName(context, baseVoice)
         val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
         ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice, quality)
 
@@ -770,7 +772,8 @@ class EbookReaderFragment : Fragment() {
             getString(R.string.preferences_open_books),
             Context.MODE_PRIVATE
         )
-        val voice = sharedPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        val baseVoice = sharedPrefs.getString("tts_voice", "alba") ?: "alba"
+        val voice = getSpeedAwareVoiceName(requireContext(), baseVoice)
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
@@ -800,6 +803,31 @@ class EbookReaderFragment : Fragment() {
 
             // 6. Release the hold
             tts.finalizeSeamlessSwitch()
+        }
+    }
+
+    private fun getSpeedAwareVoiceName(context: Context, baseVoiceName: String): String {
+        val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
+        val suffix = when (speed) {
+            "fast" -> "_fast"
+            "brisk" -> "_brisk"
+            "turbo" -> "_very_fast"
+            else -> "_normal"
+        }
+        val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
+            .removeSuffix("_very_fast")
+            .removeSuffix("_fast")
+            .removeSuffix("_brisk")
+            .removeSuffix("_normal")
+            
+        val voicesDir = File(context.filesDir, "pocket_tts/voices")
+        val suffixedName = "$cleanBaseName$suffix.safetensors"
+        
+        return if (File(voicesDir, suffixedName).exists()) {
+            suffixedName
+        } else {
+            "$cleanBaseName.safetensors"
         }
     }
 

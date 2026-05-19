@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.core.content.edit
 
 class ReaderSettingsBottomSheet(
     private val onSettingsChanged: () -> Unit,
@@ -82,9 +83,34 @@ class ReaderSettingsBottomSheet(
             }
         }
 
+        // Voice Speed
+        val toggleSpeed = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_reader_speed)
+        when (ttsPrefs.getString("tts_speed", "normal")) {
+            "normal" -> toggleSpeed.check(R.id.btn_reader_speed_normal)
+            "brisk" -> toggleSpeed.check(R.id.btn_reader_speed_brisk)
+            "fast" -> toggleSpeed.check(R.id.btn_reader_speed_fast)
+            "turbo" -> toggleSpeed.check(R.id.btn_reader_speed_turbo)
+        }
+        toggleSpeed.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                val speed = when (checkedId) {
+                    R.id.btn_reader_speed_normal -> "normal"
+                    R.id.btn_reader_speed_brisk -> "brisk"
+                    R.id.btn_reader_speed_fast -> "fast"
+                    R.id.btn_reader_speed_turbo -> "turbo"
+                    else -> "normal"
+                }
+                ttsPrefs.edit { putString("tts_speed", speed) }
+                
+                // If a voice is already selected, restart it with the new speed
+                val currentVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+                updateTtsVoice(currentVoice, ttsPrefs, view.findViewById(R.id.progress_reader_voice_load))
+            }
+        }
+
         // TTS Voice
         val currentVoiceText = view.findViewById<TextView>(R.id.reader_current_voice)
-        val currentVoice = ttsPrefs.getString("tts_voice", "alba.safetensors") ?: "alba.safetensors"
+        val currentVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
         currentVoiceText.text = formatVoiceName(currentVoice)
 
         view.findViewById<Button>(R.id.btn_reader_choose_voice).setOnClickListener {
@@ -99,7 +125,7 @@ class ReaderSettingsBottomSheet(
         tempVal.text = "%.1f".format(savedTemp)
         sliderTemp.addOnChangeListener { _, value, _ ->
             tempVal.text = "%.1f".format(value)
-            ttsPrefs.edit().putFloat("tts_temperature", value).apply()
+            ttsPrefs.edit { putFloat("tts_temperature", value) }
             // In reader we don't need to restart engine just to update temp if we pass it to speak()
             // But we can update the manager's cached value
             PocketTtsManager.getInstance(requireContext()).updateParameters(value, ttsPrefs.getInt("tts_lsd_steps", 1))
@@ -112,9 +138,82 @@ class ReaderSettingsBottomSheet(
 
     private fun formatVoiceName(name: String): String {
         return name.removeSuffix(".safetensors")
+            .removeSuffix("_very_fast")
+            .removeSuffix("_fast")
+            .removeSuffix("_brisk")
+            .removeSuffix("_normal")
             .replace("_", " ")
             .split(" ")
             .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+    }
+
+    private fun getFullVoiceName(baseName: String, speed: String): String {
+        val suffix = when (speed) {
+            "fast" -> "_fast"
+            "brisk" -> "_brisk"
+            "turbo" -> "_very_fast"
+            else -> "_normal"
+        }
+        val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
+        val cleanBaseName = baseName.removeSuffix(".safetensors")
+            .removeSuffix("_very_fast")
+            .removeSuffix("_brisk")
+            .removeSuffix("_fast")
+            .removeSuffix("_normal")
+            
+        val suffixedName = "$cleanBaseName$suffix.safetensors"
+        return if (File(voicesDir, suffixedName).exists()) {
+            suffixedName
+        } else {
+            "$cleanBaseName.safetensors"
+        }
+    }
+
+    private fun updateTtsVoice(baseVoiceName: String, ttsPrefs: SharedPreferences, progress: View?) {
+        val speed = ttsPrefs.getString("tts_speed", "normal") ?: "normal"
+        val fullVoiceName = getFullVoiceName(baseVoiceName, speed)
+        val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
+            .removeSuffix("_very_fast")
+            .removeSuffix("_brisk")
+            .removeSuffix("_fast")
+            .removeSuffix("_normal")
+        
+        ttsPrefs.edit { putString("tts_voice", cleanBaseName) }
+        
+        progress?.visibility = View.VISIBLE
+        
+        lifecycleScope.launch {
+            val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+            val language = PocketTtsLanguage.fromCode(languageCode)
+            val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
+            
+            val tts = PocketTtsManager.getInstance(requireContext())
+            
+            if (tts.isNarrating()) {
+                // Trigger seamless takeover managed by fragment
+                onVoiceChanged()
+            } else {
+                // Full restart if not active
+                withContext(Dispatchers.Default) {
+                    tts.restart(language, fullVoiceName, quality)
+                }
+                
+                // Wait for ready state - set timeout to 10s
+                var timeout = 0
+                while (!tts.isInitialized() && timeout < 100) {
+                    delay(100)
+                    timeout++
+                }
+            }
+
+            progress?.visibility = View.GONE
+            if (tts.isInitialized()) {
+                if (!tts.isNarrating())Toast.makeText(requireContext(), "Voice loaded: ${formatVoiceName(fullVoiceName)}", Toast.LENGTH_SHORT).show()
+                 else Toast.makeText(requireContext(), "Voice loaded: ${formatVoiceName(fullVoiceName)} \nNext sentence will be in the new voice", Toast.LENGTH_SHORT).show()
+            } else if (!tts.isNarrating()) {
+                Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun showVoicePickerDialog(ttsPrefs: SharedPreferences, currentVoiceText: TextView) {
@@ -122,7 +221,16 @@ class ReaderSettingsBottomSheet(
         val allVoices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
             ?.map { it.name } ?: listOf()
 
-        if (allVoices.isEmpty()) {
+        // Filter out speed variants and get unique base names
+        val baseVoices = allVoices.map { 
+            it.removeSuffix(".safetensors")
+              .removeSuffix("_very_fast")
+              .removeSuffix("_brisk")
+              .removeSuffix("_fast")
+              .removeSuffix("_normal")
+        }.distinct().map { "$it.safetensors" }
+
+        if (baseVoices.isEmpty()) {
             AlertDialog.Builder(requireContext())
                 .setTitle("No voices found")
                 .setMessage("Add voices in main Settings → Read Aloud → Choose Voice.")
@@ -139,7 +247,7 @@ class ReaderSettingsBottomSheet(
         val femaleVoices = mutableListOf<String>()
         val customVoices = mutableListOf<String>()
 
-        allVoices.forEach { name ->
+        baseVoices.forEach { name ->
             val lower = name.lowercase()
             when {
                 malePrefixes.any { lower.startsWith(it) } -> maleVoices.add(name)
@@ -207,44 +315,10 @@ class ReaderSettingsBottomSheet(
                     tv.text = formatVoiceName(value)
                     
                     holder.itemView.setOnClickListener {
-                        ttsPrefs.edit().putString("tts_voice", value).apply()
                         currentVoiceText.text = formatVoiceName(value)
                         
-                        // Show progress and switch voice
-                        val progress: View? = view?.findViewById(R.id.progress_reader_voice_load)
-                        progress?.visibility = View.VISIBLE
-                        
-                        lifecycleScope.launch {
-                            val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-                            val language = PocketTtsLanguage.fromCode(languageCode)
-                            val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
-                            
-                            val tts = PocketTtsManager.getInstance(requireContext())
-                            
-                            if (tts.isNarrating()) {
-                                // Trigger seamless takeover managed by fragment
-                                onVoiceChanged()
-                            } else {
-                                // Full restart if not active
-                                withContext(Dispatchers.Default) {
-                                    tts.restart(language, value, quality)
-                                }
-                                
-                                // Wait for ready state - reduced timeout to 5s
-                                var timeout = 0
-                                while (!tts.isInitialized() && timeout < 50) {
-                                    delay(100)
-                                    timeout++
-                                }
-                            }
-
-                            progress?.visibility = View.GONE
-                            if (tts.isInitialized()) {
-                                Toast.makeText(requireContext(), "Voice loaded: ${formatVoiceName(value)}", Toast.LENGTH_SHORT).show()
-                            } else if (!tts.isNarrating()) {
-                                Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        // Update voice with current speed
+                        updateTtsVoice(value, ttsPrefs, view?.findViewById(R.id.progress_reader_voice_load))
                         
                         dialog.dismiss()
                     }

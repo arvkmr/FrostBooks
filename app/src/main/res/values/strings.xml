@@ -198,5 +198,6 @@
     <string name="btn_capture_clone">Capture &amp; Clone</string>
     <string name="segment_position">Start: %1$s → End: %2$s</string>
     <string name="segment_duration">Duration: %1$s</string>
+    <string name="select_a_15_clip">Select a 15 second clip with only a single speaker/character and no extra effects or noise</string>
 
 </resources>

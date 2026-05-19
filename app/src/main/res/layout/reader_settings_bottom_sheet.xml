@@ -94,6 +94,59 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:text="TTS Speed"
+        android:layout_marginTop="16dp"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorNeutral60" />
+
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/toggle_reader_speed"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        app:singleSelection="true"
+        app:selectionRequired="true">
+
+        <Button
+            android:id="@+id/btn_reader_speed_normal"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="1x"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btn_reader_speed_brisk"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="1.15x"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btn_reader_speed_fast"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="1.4x"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/btn_reader_speed_turbo"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="1.8x"
+            android:textAllCaps="false" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:text="Read Aloud"
         android:layout_marginTop="24dp"
         android:textAppearance="@style/TextStyleLight"
@@ -107,6 +160,7 @@
         android:gravity="center_vertical">
 
         <TextView
+            android:id="@+id/reader_current_voice"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -123,14 +177,6 @@
             android:backgroundTint="@color/colorPrimary80"
             android:textColor="@color/button_text_color" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/reader_current_voice"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:textAppearance="@style/TextStyleLight"
-        android:textColor="@color/colorNeutral60" />
 
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/progress_reader_voice_load"

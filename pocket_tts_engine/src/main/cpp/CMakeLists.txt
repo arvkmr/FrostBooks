@@ -39,7 +39,7 @@ set_target_properties(onnxruntime PROPERTIES
     IMPORTED_LOCATION "${ORT_DIR}/lib/${ANDROID_ABI}/libonnxruntime.so")
 
 # ── JNI bridge ───────────────────────────────────────────────────────────────
-add_library(pocket_tts_engine SHARED pocket_tts_bridge.cpp)
+add_library(pocket_tts_engine SHARED pocket_tts_bridge.cpp sonic.c)
 
 target_include_directories(pocket_tts_engine PRIVATE
     ${ORT_DIR}/include

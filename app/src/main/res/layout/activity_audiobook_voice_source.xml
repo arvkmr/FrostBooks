@@ -4,11 +4,13 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
+    android:layout_marginTop="24dp"
     android:background="@color/colorNeutral10">
 
     <!-- Toolbar -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
+
         android:layout_height="wrap_content"
         android:padding="16dp">
 
@@ -30,9 +32,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:text="@string/clone_voice_from_audiobook_title"
-            android:textAppearance="@style/TextStyleH2"
+            android:textAppearance="@style/TextStyleH1"
             android:textColor="@color/colorNeutral100"
-            android:textSize="20sp"
             app:layout_constraintStart_toEndOf="@id/btn_back"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
@@ -110,11 +111,23 @@
             android:orientation="vertical"
             android:padding="24dp">
 
+
             <TextView
                 android:id="@+id/tv_chapter_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Chapter Name"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:textSize="18sp"
+                android:gravity="center"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:id="@+id/tv_instructions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/select_a_15_clip"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100"
                 android:textSize="18sp"
