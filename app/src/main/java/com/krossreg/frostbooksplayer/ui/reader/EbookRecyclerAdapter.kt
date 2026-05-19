@@ -81,6 +81,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         private val img: ImageView = itemView.findViewById(R.id.audioImg)
         private val title: TextView = itemView.findViewById(R.id.audioTitle)
         private val author: TextView = itemView.findViewById(R.id.audioAuthor)
+        private val rightArrow: ImageView? = itemView.findViewById(R.id.rightArrow)
         val foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         val deleteBackground: View? = itemView.findViewById(R.id.delete_background)
 
@@ -209,6 +210,13 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         fun bind(ebook: EbookEntity) {
             title.text = ebook.name
             author.text = ebook.author
+
+            if (ebook.isFinished) {
+                rightArrow?.visibility = View.VISIBLE
+                rightArrow?.setImageResource(R.drawable.ic_check)
+            } else {
+                rightArrow?.visibility = View.GONE
+            }
 
             val previousEbook = itemView.tag as? EbookEntity
             itemView.tag = ebook

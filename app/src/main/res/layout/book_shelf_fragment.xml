@@ -10,6 +10,7 @@
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/bookshelf"
+        android:layout_marginBottom="8dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
@@ -24,6 +25,7 @@
             android:layout_marginTop="28dp"
             android:layout_marginStart="32dp"
             android:visibility="gone"
+            app:tint="@color/icon_tint"
             />
 
         <androidx.appcompat.widget.SearchView
@@ -61,7 +63,7 @@
             app:layout_constraintBottom_toBottomOf="@+id/search"
             app:srcCompat="@drawable/ic_grid"
             android:background="@android:color/transparent"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="16dp"
             android:visibility="visible"
             app:tint="@color/icon_tint"
             />
@@ -90,7 +92,7 @@
             android:layout_marginTop="8dp"
             android:layout_marginStart="32dp"
             android:textSize="14sp"
-            android:textAppearance="@style/TextStyleH3"
+            android:textAppearance="@style/TextStyleH1"
             android:textColor="@color/colorNeutral80"
             android:visibility="gone"
             />
@@ -104,16 +106,6 @@
             app:layout_constraintTop_toBottomOf="@id/bookshelf_title"
             android:layout_marginTop="8dp" />
 
-        <View
-            android:id="@+id/playlistStart"
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="#c0c0c0"
-            app:layout_constraintTop_toBottomOf="@id/sync_progress"
-            android:layout_marginTop="15dp"
-            app:layout_constraintStart_toStartOf="@id/bookshelf_title"
-            android:layout_marginStart="32dp"
-            />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout

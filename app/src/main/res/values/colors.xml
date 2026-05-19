@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
+    <color name="color_blue">#0030DC</color>
 
     <color name="colorBG_light">#FAFAFF</color>
+    <color name="colorBG_dark">#000000</color>
     <color name="colorPrimary5">#F2F4FD</color>
     <color name="colorPrimary10">#E6EBFC</color>
     <color name="colorPrimary15">#E5EBFB</color>

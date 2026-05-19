@@ -244,6 +244,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         var foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         var deleteBackground: View? = itemView.findViewById(R.id.delete_background)
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
+        var rightArrow: ImageView? = itemView.findViewById(R.id.rightArrow)
 
         private val density = itemView.context.resources.displayMetrics.density
         private val swipeWidthPx = 80f * density
@@ -381,6 +382,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             bookTitle.text = book.name
             
             applySwipeState(isSwiped, animate = false)
+
+            if (book.isFinished) {
+                rightArrow?.visibility = View.VISIBLE
+                rightArrow?.setImageResource(R.drawable.ic_check)
+            } else {
+                rightArrow?.visibility = View.GONE
+            }
             
             // Set the book as tag for view recycling check
             val previousBook = itemView.tag as? AudioBook
@@ -484,6 +492,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             bookTitle.text = collection.name
             bookAuthor.text = "${collection.bookCount} books"
             bookProgress?.visibility = View.GONE
+
+            rightArrow?.visibility = View.VISIBLE
+            rightArrow?.setImageResource(R.drawable.ic_right)
             
             applySwipeState(false, animate = false)
             

@@ -43,7 +43,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private var breadcrumbTrail: TextView? = null
     private var bookshelfTitle: TextView? = null
     private var recyclerView: RecyclerView? = null
-    private var playlistStart: View? = null
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var swipeRefresh: SwipeRefreshLayout? = null
@@ -64,7 +63,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
         bookshelfTitle = view.findViewById(R.id.bookshelf_title)
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
-        playlistStart = view.findViewById(R.id.playlistStart)
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
         swipeRefresh = view.findViewById(R.id.swipe_refresh)
@@ -270,13 +268,11 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 adapter.setViewType(AudioRecyclerAdapter.ViewType.MIXED)
                 backButton?.visibility = View.GONE
                 bookshelfTitle?.visibility = View.GONE
-                playlistStart?.visibility = View.VISIBLE
             }
             is ViewMode.COLLECTION -> {
                 adapter.setViewType(AudioRecyclerAdapter.ViewType.MIXED)
                 backButton?.visibility = View.VISIBLE
                 bookshelfTitle?.visibility = View.VISIBLE
-                playlistStart?.visibility = View.VISIBLE
             }
         }
     }

@@ -32,6 +32,12 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
      */
     data class SentenceOffset(val text: String, val start: Int, val end: Int)
 
+    /**
+     * Represents a group of sentences just appended to the book, allowing
+     * the TTS engine to seamlessly continue narration.
+     */
+    data class NewSentences(val sentences: List<SentenceOffset>, val chapterIndex: Int)
+
     private val _ebook = MutableLiveData<EbookEntity?>()
     val ebook: LiveData<EbookEntity?> = _ebook
 
@@ -47,8 +53,8 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
     private val _paragraphs = MutableLiveData<List<SentenceOffset>>()
     val paragraphs: LiveData<List<SentenceOffset>> = _paragraphs
 
-    private val _newParagraphs = MutableLiveData<List<SentenceOffset>?>()
-    val newParagraphs: LiveData<List<SentenceOffset>?> = _newParagraphs
+    private val _newParagraphs = MutableLiveData<NewSentences?>()
+    val newParagraphs: LiveData<NewSentences?> = _newParagraphs
 
     private val _appendContent = MutableLiveData<ChapterContent?>()
     val appendContent: LiveData<ChapterContent?> = _appendContent
@@ -137,7 +143,7 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
                     currentPs.addAll(newPs)
                     _paragraphs.value = currentPs
 
-                    _newParagraphs.value = newPs
+                    _newParagraphs.value = NewSentences(newPs, next)
                 }
             } else {
                 loadChapter(next)

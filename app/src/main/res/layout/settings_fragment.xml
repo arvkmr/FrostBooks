@@ -115,7 +115,7 @@
                     android:layout_weight="1"
                     android:text="@string/btn_sync_library"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80"
+                    android:backgroundTint="@color/color_blue"
                     android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
@@ -134,7 +134,7 @@
                     android:layout_weight="1"
                     android:text="@string/btn_change_folder"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80"
+                    android:backgroundTint="@color/color_blue"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -209,7 +209,7 @@
                     android:layout_weight="1"
                     android:text="Sync Ebooks"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80"
+                    android:backgroundTint="@color/color_blue"
                     android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
@@ -228,7 +228,7 @@
                     android:layout_weight="1"
                     android:text="Change Folder"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80"
+                    android:backgroundTint="@color/color_blue"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -401,7 +401,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose_language"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80"
+                    android:backgroundTint="@color/color_blue"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -439,7 +439,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose_voice"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/colorPrimary80"
+                    android:backgroundTint="@color/color_blue"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -458,7 +458,7 @@
                 android:layout_marginTop="8dp"
                 android:text="@string/btn_clone_voice"
                 android:textAllCaps="false"
-                android:backgroundTint="@color/colorPrimary80"
+                android:backgroundTint="@color/color_blue"
                 android:textColor="@color/button_text_color" />
 
             <TextView
@@ -475,7 +475,7 @@
                 android:layout_marginTop="8dp"
                 android:text="@string/clone_voice_from_audiobook_btn"
                 android:textAllCaps="false"
-                android:backgroundTint="@color/colorPrimary80"
+                android:backgroundTint="@color/color_blue"
                 android:textColor="@color/button_text_color" />
 
             <TextView

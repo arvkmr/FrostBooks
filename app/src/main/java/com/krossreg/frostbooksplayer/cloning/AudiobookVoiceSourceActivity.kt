@@ -16,7 +16,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
 import com.krossreg.frostbooksplayer.R
@@ -39,8 +38,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         BOOK_LIST(0), 
         CHAPTER_LIST(1), 
         SEGMENT_PICKER(2), 
-        CLONING_PROGRESS(3), 
-        TEST_VOICE(4) 
+        CLONING_PROGRESS(3)
     }
     private var currentStep = Step.BOOK_LIST
 
@@ -78,7 +76,6 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
             Step.CHAPTER_LIST -> showBookList()
             Step.SEGMENT_PICKER -> showChapterList()
             Step.CLONING_PROGRESS -> { /* Disable back during cloning */ }
-            Step.TEST_VOICE -> finish() // Or allow going back to re-clone? Usually finish is safer.
         }
     }
 
@@ -227,7 +224,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                 input.text.append(book.narrator)
             } else {
                 val safeName = book.name.replace("[^a-zA-Z0-9\\-_.]".toRegex(), "_")
-                input.text.append("clone_${safeName}")
+                input.text.append("clone_$safeName")
             }
 
             AlertDialog.Builder(this)
@@ -293,10 +290,10 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         
         // Correct offset for M4B
         val absoluteStartSeconds = (chapter.startTimeMs / 1000f) + startSeconds
-        extractAndClone(book, chapter, absoluteStartSeconds, voiceName)
+        extractAndClone(chapter, absoluteStartSeconds, voiceName)
     }
 
-    private fun extractAndClone(book: AudioBook, chapter: AudioFile, startSeconds: Float, customVoiceName: String) {
+    private fun extractAndClone(chapter: AudioFile, startSeconds: Float, customVoiceName: String) {
         CoroutineScope(Dispatchers.IO).launch {
             val voicesDir = File(applicationContext.filesDir, "pocket_tts/voices")
             if (!voicesDir.exists()) voicesDir.mkdirs()
@@ -355,7 +352,8 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                             ttsManager.cloneVoice(veryFastFileName)
 
                             runOnUiThread {
-                                showVoiceTest(safeVoiceName)
+                                Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice cloning successful!", Toast.LENGTH_LONG).show()
+                                finish()
                             }
                         }
                     }
@@ -371,62 +369,6 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                     }
                 }
             )
-        }
-    }
-
-    // ── Voice Test ─────────────────────────────────────────────────────────
-
-    private fun showVoiceTest(voiceBaseName: String) {
-        showStep(Step.TEST_VOICE)
-        tvTitle.text = "Voice Ready!"
-        btnBack.visibility = View.GONE // Navigation is done via finish button
-
-        val toggleGroup: MaterialButtonToggleGroup = findViewById(R.id.toggle_group_versions)
-        val etTest: EditText = findViewById(R.id.et_test_text)
-        val btnSpeak: Button = findViewById(R.id.btn_speak_test)
-        val btnFinish: Button = findViewById(R.id.btn_finish_cloning)
-        val testProgress: View = findViewById(R.id.progress_test_voice)
-
-        btnSpeak.setOnClickListener {
-            val text = etTest.text.toString().ifBlank { "This is my new voice. How does it sound?" }
-            val suffix = when (toggleGroup.checkedButtonId) {
-                R.id.btn_ver_fast -> "_fast"
-                R.id.btn_ver_very_fast -> "_very_fast"
-                else -> "_normal"
-            }
-            val voiceName = "${voiceBaseName}${suffix}.safetensors"
-            
-            btnSpeak.isEnabled = false
-            testProgress.visibility = View.VISIBLE
-            
-            CoroutineScope(Dispatchers.Main).launch {
-                val tts = PocketTtsManager.getInstance(applicationContext)
-                withContext(Dispatchers.Default) {
-                    tts.stop()
-                    tts.start(voiceName = voiceName)
-                }
-
-                // Async loop to wait for initialization
-                var timeout = 0
-                while (!tts.isInitialized() && timeout < 100) { // Max 10 seconds
-                    delay(100)
-                    timeout++
-                }
-
-                testProgress.visibility = View.GONE
-                btnSpeak.isEnabled = true
-                
-                if (tts.isInitialized()) {
-                    Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice loaded: ${suffix.removePrefix("_")}", Toast.LENGTH_SHORT).show()
-                    tts.speak(text)
-                } else {
-                    Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice loading timed out", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        btnFinish.setOnClickListener {
-            finish()
         }
     }
 

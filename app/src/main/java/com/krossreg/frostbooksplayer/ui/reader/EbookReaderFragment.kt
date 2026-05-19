@@ -60,6 +60,8 @@ class EbookReaderFragment : Fragment() {
     private lateinit var viewModel: EbookReaderViewModel
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
+    private var highestEnqueuedChapter: Int = -1
+
     // Queue of sentences currently in TTS engine's queue, in playback order.
     // This is the source of truth for which sentence is being narrated next,
     // and it is shifted in lockstep with the engine. Replaces the brittle
@@ -202,25 +204,26 @@ class EbookReaderFragment : Fragment() {
             }
         }
 
-        viewModel.newParagraphs.observe(viewLifecycleOwner) { newPs ->
-            if (isTtsPlaying && newPs != null && newPs.isNotEmpty()) {
-                Log.d("EbookReaderFrag", "newParagraphs observed: ${newPs.size} sentences. First: ${newPs.first().text.take(30)}")
-                val sharedPrefs = requireContext().getSharedPreferences(
-                    getString(R.string.preferences_open_books),
-                    Context.MODE_PRIVATE
-                )
-                val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
-                val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
+        viewModel.newParagraphs.observe(viewLifecycleOwner) { event ->
+            if (isTtsPlaying && event != null && event.sentences.isNotEmpty()) {
+                if (event.chapterIndex > highestEnqueuedChapter) {
+                    Log.d("EbookReaderFrag", "Enqueuing new chapter ${event.chapterIndex}. Sentences: ${event.sentences.size}")
+                    highestEnqueuedChapter = event.chapterIndex
+                    
+                    val sharedPrefs = requireContext().getSharedPreferences(
+                        getString(R.string.preferences_open_books),
+                        Context.MODE_PRIVATE
+                    )
+                    val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
+                    val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
-                // Mirror the engine: append to our local queue first so
-                // onSentenceStarted can resolve these sentences correctly.
-                ttsSentenceQueue.addAll(newPs)
-                // Seamlessly enqueue the new sentences from the next chapter
-                ttsManager?.enqueue(newPs.map { it.text }, temp, lsdSteps)
+                    ttsSentenceQueue.addAll(event.sentences)
+                    ttsManager?.enqueue(event.sentences.map { it.text }, temp, lsdSteps)
+                } else {
+                    Log.d("EbookReaderFrag", "Skipping enqueue for chapter ${event.chapterIndex} (already enqueued up to $highestEnqueuedChapter)")
+                }
             }
-            // Consume even when not playing so the event isn't re-delivered
-            // on config changes (rotation, etc.).
-            if (newPs != null) viewModel.consumeNewParagraphs()
+            if (event != null) viewModel.consumeNewParagraphs()
         }
 
         viewModel.content.observe(viewLifecycleOwner) { content ->
@@ -569,6 +572,11 @@ class EbookReaderFragment : Fragment() {
 
         val startIndex = getTtsStartIndex()
         val sentencesToNarrate = paragraphs.subList(startIndex, paragraphs.size)
+        
+        // Track the highest chapter index that we are currently enqueuing.
+        highestEnqueuedChapter = loadedChapters.lastOrNull()?.index ?: -1
+        Log.d("EbookReaderFrag", "startTts: enqueuing up to chapter $highestEnqueuedChapter")
+
         // Seed the queue with exactly the sentences we hand to the engine, in order.
         ttsSentenceQueue.clear()
         ttsSentenceQueue.addAll(sentencesToNarrate)
@@ -770,16 +778,17 @@ class EbookReaderFragment : Fragment() {
             // 1. Prevent engine from closing channel while we swap
             tts.prepareForSeamlessSwitch()
 
-            // 2. Hot-swap the voice in the engine
+            // 2. Find out what's currently in the hardware buffer
+            val inHardwareBuffer = tts.getSentencesInHardwareBuffer()
+
+            // 3. Flush the synthesis queue (sentences that haven't reached hardware)
+            // This also cancels the current synthesis job, releasing the engine lock.
+            tts.flushPending()
+
+            // 4. Hot-swap the voice in the engine
             withContext(Dispatchers.Default) {
                 tts.switchVoice(voice)
             }
-
-            // 3. Find out what's currently in the hardware buffer
-            val inHardwareBuffer = tts.getSentencesInHardwareBuffer()
-
-            // 4. Flush the synthesis queue (sentences that haven't reached hardware)
-            tts.flushPending()
 
             // 5. Re-enqueue all future sentences that aren't already in hardware
             // Use the fragment's queue as the source of truth for pending sentences.
