@@ -4,84 +4,61 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-KrossBooks (package `com.krossreg.frostbooksplayer`, app name "FrostBooks") is an Android audiobook player with an on-device TTS engine. It consists of two Gradle modules:
+FrostBooks (package `com.krossreg.frostbooksplayer`) is a sophisticated Android audiobook player and ebook reader with a custom on-device TTS engine.
 
-- **`:app`** — the Android application
-- **`:pocket_tts_engine`** — an Android library wrapping a C++ ONNX-based TTS engine via JNI
+- **`:app`** — The Android application (Kotlin, MVVM).
+- **`:pocket_tts_engine`** — JNI library wrapping a C++ Kokoro-style ONNX TTS engine.
 
 ## Build Commands
 
 ```bash
-# Build debug APK
+# Build & Install
 ./gradlew assembleDebug
-
-# Install on connected device
 ./gradlew installDebug
 
-# Run unit tests
+# Testing
 ./gradlew test
-
-# Run instrumented tests
 ./gradlew connectedAndroidTest
 
-# Clean build
-./gradlew clean
-
-# Extract ONNX Runtime native libs (required before first build of pocket_tts_engine)
-./gradlew :pocket_tts_engine:extractOrt
-
-# Fetch TTS model/voice assets
-./gradlew :pocket_tts_engine:fetchPocketTtsAssets
+# TTS Engine Setup (required)
+./gradlew :pocket_tts_engine:extractOrt           # Extracts ONNX Runtime native libs
+./gradlew :pocket_tts_engine:fetchPocketTtsAssets  # Fetches models/voice assets (Windows/PowerShell)
 ```
 
-Build tools: Android Gradle Plugin 9.1.1, Kotlin 2.2.10, compileSdk 36, minSdk 26, Java 21.
+**Environment:** AGP 9.1.1, Kotlin 2.2.10, Java 21, compileSdk 36, minSdk 26.
 
-## Architecture
+## Architecture & Logic
 
-### App Module (`app/`)
+### Playback & Service (`:app`)
 
-**Entry point:** `MainActivity` initializes the Room database, `PlayerInstance` singleton, and `PocketTtsManager`. It hosts a `BottomNavigationView` with four top-level destinations: Home, Bookshelf, Bookmarks, Settings, plus a Player and EbookReader destination.
+- **Dual MediaSessions**: `Media3PlayerService` manages two `MediaSession` instances: one for the `ExoPlayer`-based audiobook player and one for the `TtsPlayer`-based ebook narrator. It intelligently switches between them based on which is active or was last playing.
+- **AudioBookPlayer**: High-level manager for chapters, bookmarks, and sleep timers (fixed or end-of-chapter).
+- **ExoAudioPlayer**: Wraps `ExoPlayer`. Unlike standard implementations, it **does not use ClippingConfiguration**. Instead, it manages logical chapters and physical files manually, using `seekTo` with absolute offsets (`startTimeMs`) to ensure smooth playback of large M4B/MP3 files without stalls.
+- **TtsPlayer**: Implements `SimpleBasePlayer` (Media3) to wrap `PocketTtsManager` for ebook narration, providing lock-screen and notification controls for AI speech.
 
-**Playback stack (layered):**
+### E-book Reader
 
-```
-AudioBookPlayer          ← high-level audiobook logic (chapters, seek, sleep timer, audio focus)
-    └── MixingAudioPlayer (interface)
-            └── ExoAudioPlayer   ← wraps a single Media3 ExoPlayer instance
-```
+- **EbookReaderFragment**: Features infinite scroll (loads/renders chapters dynamically) and a deep integration with the TTS engine.
+- **Seamless Voice Switching**: Allows hot-swapping TTS voices during active narration by flushing the synthesis queue while preserving the hardware playback buffer, then re-enqueuing future sentences with the new voice.
+- **E-ink Optimization**: Detects E-ink devices (Boox, Onyx, etc.) to use discrete `scrollTo` instead of animations for high-latency displays.
 
-- `PlayerInstance` — app-wide singleton that owns the `AudioBookPlayer` and starts `Media3PlayerService` when playback begins.
-- `Media3PlayerService extends MediaSessionService` — foreground service providing lock-screen/notification controls. It wires ExoPlayer into a `MediaSession` with custom prev/next chapter buttons (`CMD_PREV_CHAPTER`, `CMD_NEXT_CHAPTER`). Must always call `startForeground` — see the `onUpdateNotification` override that forces `startInForeground = true`.
-- `ExoAudioPlayer` — queues `AudioFile` objects, uses `MediaItem.ClippingConfiguration` to play chapters embedded in a single file (e.g., .m4b with internal chapters), and applies a pending-seek pattern for seeks requested before the player reaches `STATE_READY`.
+### Library & Scanner
 
-**Library scanning:** `LibraryBuilderSAF` scans a user-selected SAF tree URI. It classifies each folder as `BOOK`, `COLLECTION`, or `EMPTY` using `M4bClassifier` (for .m4b files) and heuristics (duration, part-name patterns, album-tag diversity). Books are inserted into Room; chapters inside a single audio file are split into individual `AudioBookFileEntity` rows using `startTimeMs` offsets.
+- **LibraryBuilderSAF**: Exclusive use of Storage Access Framework (SAF). Recursively scans trees to create hierarchical `Collection` and `AudioBook` entries.
+- **M4bClassifier**: Weighted scoring system (filename patterns, duration, disc/track tags, chapter count) to distinguish between standalone books and multi-file parts.
+- **Chapter Extraction**: Extracts internal metadata from M4B/MP4 files using both `MetadataRetriever` and a manual fallback that parses the `tx3g` text track.
 
-**Database (Room):** `AudioDatabase` (version 4, `fallbackToDestructiveMigration`) contains:
-- `AudioBookEntity` / `AudiobookDao`
-- `AudioBookFileEntity` / `AudioFileDao`
-- `BookmarkEntity` / `BookmarkDao`
-- `CollectionEntity` / `CollectionDao`
-- `EbookEntity` / `EbookDao`
+### TTS Engine (`:pocket_tts_engine`)
 
-**E-book support:** `EpubParser` + `EbookScanner` for .epub files; `EbookReaderFragment` + `EbookReaderViewModel` drive reading. `PocketTtsManager` can narrate e-book text.
-
-**UI pattern:** MVVM — each Fragment has a corresponding ViewModel. Shared preferences key is `R.string.preferences_open_books`. The mini-player in `MainActivity` is global across all fragments except Player and EbookReader.
-
-### pocket_tts_engine Module
-
-A C++/JNI library that runs a Kokoro-style TTS model (ONNX) on-device.
-
-- **JNI bridge:** `pocket_tts_bridge.cpp` (CMake target). ONNX Runtime 1.25.0 is extracted from its AAR via the `extractOrt` Gradle task into `src/main/cpp/ort/`.
-- **Kotlin API:** `PocketTtsManager` (singleton). Call `start(voiceName, quality)` to initialize; `narrate(text)` to speak; `stop()` to cancel.
-- **Models:** stored in `assets/pocket_tts/models/` and copied to internal storage on first run. `quality = "medium"` uses int8 models; `quality = "high"` uses fp32 models.
-- **Voices:** `.safetensors` files in `assets/pocket_tts/voices/`. New voices can be cloned from a `.wav` via `cloneVoice()`.
-- **Execution providers:** XNNPACK by default; QNN (Snapdragon NPU) is wired but currently set to XNNPACK-only (`detectBestProviders()`). High-performance mode falls back to plain CPU when RTF ≥ 1.0 at startup.
-- **Concurrency:** synthesis runs on `Dispatchers.Default`; playback on a pinned single-thread executor (prevents AudioTrack starvation); sentence tracking on a separate executor.
+- **Pipeline**: Decoupled synthesis (Dispatchers.Default), playback (pinned single-thread), and tracking (dedicated thread).
+- **Flow Control**: Uses a `Channel` with `trySendBlocking` for backpressure between the C++ synthesizer and the `AudioTrack` consumer.
+- **Sentence Tracking**: Synchronizes UI highlights with hardware playback by monitoring `audioTrack.playbackHeadPosition`.
+- **Text Processing**: Sophisticated `preprocessText` that handles URL/Markdown stripping and contextual expansion of ambiguous contractions (e.g., `'d` → `would`/`had`).
 
 ## Key Constraints
 
-- `MediaItem` for a chapter inside an .m4b uses a `ClippingConfiguration` with `startPositionMs` and `endPositionMs`. The `mediaId` is `"${file.path}_${file.startTimeMs}"` to make ExoPlayer treat each chapter as a distinct item.
-- `Media3PlayerService` must call `addSession()` in `onCreate()` to trigger Media3's notification machinery; without it the foreground service times out after 5 s.
-- `AudioDatabase` uses `fallbackToDestructiveMigration` — schema changes wipe the database on upgrade.
-- The app uses SAF (Storage Access Framework) for file access; no `READ_EXTERNAL_STORAGE` permission is requested. The selected tree URI and persisted permission must both exist before `LibraryBuilderSAF` is called.
-- `PlayerInstance` is initialized in `MainActivity.onCreate()` before any fragment is shown; accessing `PlayerInstance.getInstance()` before that throws.
+- **Database**: Room `AudioDatabase` (version 5). Uses `fallbackToDestructiveMigration(false)`.
+- **SAF**: No `READ_EXTERNAL_STORAGE`. Persisted URI permissions are mandatory.
+- **Player Initialization**: `PlayerInstance.initialize()` must be called in `MainActivity.onCreate()`.
+- **Media3 Service**: `addSession()` is required in `onCreate()` for the notification to appear.
+- **M4B Chapters**: Tracked via `startTimeMs` and `durationInSecs` in `AudioBookFileEntity`.

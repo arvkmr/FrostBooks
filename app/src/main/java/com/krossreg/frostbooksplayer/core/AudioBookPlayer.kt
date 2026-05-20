@@ -440,6 +440,7 @@ class AudioBookPlayer(
         audioFileDao?.let { dao ->
             ioScope.launch {
                 dao.updateProgress(file.audioBookId, file.path, file.startTimeMs, elapsedTime)
+                audiobookDao?.updateLastActivity(file.audioBookId, System.currentTimeMillis())
             }
         }
     }

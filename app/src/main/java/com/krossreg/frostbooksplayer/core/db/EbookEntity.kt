@@ -18,5 +18,6 @@ data class EbookEntity(
     val isFinished: Boolean = false,
     val isLiked: Boolean = false,
     val isExcluded: Boolean = false,
-    val ebookId: Long = (Math.random() * 9000000000L).toLong() + 1000000000L
+    val ebookId: Long = (Math.random() * 9000000000L).toLong() + 1000000000L,
+    val lastActivity: Long = addedOn
 )

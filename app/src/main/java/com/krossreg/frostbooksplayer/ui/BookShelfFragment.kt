@@ -21,7 +21,6 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import android.net.Uri
@@ -74,7 +73,8 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 database.getAudioBookDao(), 
                 database.getAudioFileDao(),
                 database.getBookmarkDao(),
-                database.getCollectionDao()
+                database.getCollectionDao(),
+                database.getEbookDao()
             )
             viewModel = ViewModelProvider(this, BookShelfViewModelFactory(repository))[BookShelfViewModel::class.java]
             
@@ -139,10 +139,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 updateBreadcrumbUI(trail)
             }
             
-            // Observe filtered books
-            viewModel.filteredBooks.observe(viewLifecycleOwner) { books ->
-                if (books != null) {
-                    adapter.setAudioBooks(books)
+            // Observe filtered items
+            viewModel.filteredItems.observe(viewLifecycleOwner) { items ->
+                if (items != null) {
+                    adapter.setAudioBooks(items)
                 }
             }
             
@@ -262,7 +262,8 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 database.getAudioBookDao(),
                 database.getAudioFileDao(),
                 database.getBookmarkDao(),
-                database.getCollectionDao()
+                database.getCollectionDao(),
+                database.getEbookDao()
             )
             val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
@@ -329,23 +330,34 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         }
     }
     
-    override fun onItemClick(book: AudioBook) {
-        val player = PlayerInstance.getInstance()
-        val currentBook = player.getCurrentBook()
-        
-        if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
-            player.play()
-            findNavController().navigate(R.id.navigation_player)
-        } else {
-            player.setBook(book)
-            // Navigate to chapters fragment with bookId
-            val bundle = Bundle().apply {
-                putLong("bookId", book.audioBookId)
+    override fun onItemClick(item: HomeItem) {
+        when (item) {
+            is HomeItem.AudioBookItem -> {
+                val book = item.book
+                val player = PlayerInstance.getInstance()
+                val currentBook = player.getCurrentBook()
+                
+                if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
+                    player.play()
+                    findNavController().navigate(R.id.navigation_player)
+                } else {
+                    player.setBook(book)
+                    // Navigate to chapters fragment with bookId
+                    val bundle = Bundle().apply {
+                        putLong("bookId", book.audioBookId)
+                    }
+                    try {
+                        findNavController().navigate(R.id.navigation_tracks, bundle)
+                    } catch (e: Exception) {
+                        // Fallback or log if needed
+                    }
+                }
             }
-            try {
-                findNavController().navigate(R.id.navigation_tracks, bundle)
-            } catch (e: Exception) {
-                // Fallback or log if needed
+            is HomeItem.EbookItem -> {
+                val bundle = Bundle().apply {
+                    putInt("ebook_id", item.ebook.id)
+                }
+                findNavController().navigate(R.id.navigation_ebook_reader, bundle)
             }
         }
     }
@@ -354,13 +366,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         viewModel.navigateToCollection(collection)
     }
 
-    override fun onDeleteClick(book: AudioBook) {
+    override fun onDeleteClick(item: HomeItem) {
         com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete Book")
-            .setMessage("Are you sure you want to delete '${book.name}'? It will be removed from your library but the files will remain on your device.")
+            .setTitle("Delete ${if (item is HomeItem.AudioBookItem) "Book" else "Ebook"}")
+            .setMessage("Are you sure you want to delete '${item.name}'? It will be removed from your library but the files will remain on your device.")
             .setPositiveButton("Delete") { _, _ ->
                 adapter.setSwipedPosition(-1)
-                viewModel.deleteBook(book)
+                viewModel.deleteItem(item)
             }
             .setNegativeButton("Cancel") { dialog, _ ->
                 dialog.dismiss()

@@ -6,7 +6,8 @@ class AudioRepository(
     private val audioBookDao: AudiobookDao, 
     private val audioFileDao: AudioFileDao,
     private val bookmarkDao: BookmarkDao,
-    private val collectionDao: CollectionDao
+    private val collectionDao: CollectionDao,
+    private val ebookDao: EbookDao
 ) {
 
 
@@ -94,6 +95,10 @@ class AudioRepository(
         audioBookDao.updateImage(audioBookId, image, imageURL)
     }
 
+    suspend fun updateAudioBookLastActivity(audioBookId: Long, timestamp: Long = System.currentTimeMillis()) {
+        audioBookDao.updateLastActivity(audioBookId, timestamp)
+    }
+
     suspend fun insertAudioFile(audioBookFileEntity: AudioBookFileEntity)
     {
         audioFileDao.insert(audioBookFileEntity)
@@ -143,6 +148,23 @@ class AudioRepository(
 
     suspend fun deleteBookmarksForBook(audioBookId: Long) {
         bookmarkDao.deleteBookmarksForBook(audioBookId)
+    }
+
+    // Ebook operations
+    fun getAllEbooks(): kotlinx.coroutines.flow.Flow<List<EbookEntity>> {
+        return ebookDao.getAllEbooks()
+    }
+
+    suspend fun getEbookById(id: Int): EbookEntity? {
+        return ebookDao.getEbookById(id)
+    }
+
+    suspend fun updateEbook(ebook: EbookEntity) {
+        ebookDao.updateEbook(ebook)
+    }
+
+    suspend fun updateEbookLastActivity(id: Int, timestamp: Long = System.currentTimeMillis()) {
+        ebookDao.updateLastActivity(id, timestamp)
     }
 
 }

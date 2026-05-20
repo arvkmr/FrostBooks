@@ -22,6 +22,18 @@
             app:layout_constraintTop_toTopOf="parent"
             app:srcCompat="@drawable/book_default" />
 
+        <ImageView
+            android:id="@+id/typeIcon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_margin="4dp"
+            android:padding="2dp"
+            android:background="@drawable/rounded_corners_tp"
+            app:tint="@color/colorNeutral100"
+            app:layout_constraintBottom_toBottomOf="@+id/audioImg"
+            app:layout_constraintEnd_toEndOf="@+id/audioImg"
+            tools:src="@drawable/ic_audiobooks" />
+
         <com.google.android.material.progressindicator.LinearProgressIndicator
             android:id="@+id/bookProgress"
             android:layout_width="0dp"

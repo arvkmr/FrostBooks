@@ -226,7 +226,8 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             val updatedBook = currentBook.copy(
                 lastReadPosition = charOffset,
-                lastReadChapter = currentChapter
+                lastReadChapter = currentChapter,
+                lastActivity = now
             )
             ebookDao.updateEbook(updatedBook)
             _ebook.postValue(updatedBook)
@@ -382,7 +383,8 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
             ebookDao.updateEbook(currentBook.copy(
                 progressPercent = bookPercent,
                 lastReadPosition = charOffset,
-                lastReadChapter = chapterIndex
+                lastReadChapter = chapterIndex,
+                lastActivity = now
             ))
             _ebook.postValue(ebookDao.getEbookById(currentBook.id))
         }

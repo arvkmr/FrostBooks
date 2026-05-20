@@ -101,7 +101,8 @@ class MainActivity : AppCompatActivity() {
             database.getAudioBookDao(),
             database.getAudioFileDao(),
             database.getBookmarkDao(),
-            database.getCollectionDao()
+            database.getCollectionDao(),
+            database.getEbookDao()
         )
 
         // Clean up duplicates and rescan on startup
@@ -119,7 +120,7 @@ class MainActivity : AppCompatActivity() {
         // Check if there was a last playing book and resume it
         val lastBookId = sharedPref.getLong("last_book_id", -1L)
         if (lastBookId != -1L) {
-            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
+            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao(), database.getEbookDao())
             kotlinx.coroutines.MainScope().launch {
                 val bookAndFiles = database.getAudioBookDao().getAudioBookSync(lastBookId)
                 if (bookAndFiles != null) {
@@ -211,7 +212,7 @@ class MainActivity : AppCompatActivity() {
 
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
-        val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao())
+        val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao(), database.getEbookDao())
         
         // First check if database already has books - if so, library is already loaded
         kotlinx.coroutines.MainScope().launch {
@@ -327,7 +328,8 @@ class MainActivity : AppCompatActivity() {
                     database.getAudioBookDao(),
                     database.getAudioFileDao(),
                     database.getBookmarkDao(),
-                    database.getCollectionDao()
+                    database.getCollectionDao(),
+                    database.getEbookDao()
                 )
 
                 val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or

@@ -1,32 +1,27 @@
 package com.krossreg.frostbooksplayer.ui
 
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
-import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
+import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.Locale
 
 class HomeFragment : Fragment() {
@@ -41,9 +36,7 @@ class HomeFragment : Fragment() {
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
 
-    // Currently playing views
-    private lateinit var currentlyListeningContainer: View
-    private lateinit var currentlyPlayingSection: View
+    private lateinit var currentlyPlayingContainer: View
     private lateinit var noContentText: View
     private lateinit var recentTitle: View
     private lateinit var startedTitle: View
@@ -58,29 +51,28 @@ class HomeFragment : Fragment() {
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
     private lateinit var currAuthor: TextView
+    private lateinit var narrLabel: TextView
     private lateinit var narrVal: TextView
+    private lateinit var lengthLabel: TextView
     private lateinit var lenVal: TextView
     private lateinit var currentProgress: LinearProgressIndicator
 
+    private var displayedItem: HomeItem? = null
 
-    private var displayedBook: AudioBook? = null
-
-    override fun onCreateView(
-        inflater: LayoutInflater, container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View? {
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         return inflater.inflate(R.layout.home_fragment, container, false)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        
+
         val database = AudioDatabase.getDatabase(requireContext())
         val repository = AudioRepository(
             database.getAudioBookDao(),
             database.getAudioFileDao(),
             database.getBookmarkDao(),
-            database.getCollectionDao()
+            database.getCollectionDao(),
+            database.getEbookDao()
         )
         viewModel = ViewModelProvider(this, HomeViewModelFactory(repository))[HomeViewModel::class.java]
 
@@ -94,15 +86,27 @@ class HomeFragment : Fragment() {
         currentProgress = view.findViewById(R.id.currentProgress)
         currTitle = view.findViewById(R.id.currTitle)
         currAuthor = view.findViewById(R.id.currAuthor)
+        narrLabel = view.findViewById(R.id.narr)
         narrVal = view.findViewById(R.id.narrVal)
+        lengthLabel = view.findViewById(R.id.length)
         lenVal = view.findViewById(R.id.lenVal)
 
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
-            override fun onItemClick(book: AudioBook) {
-                val bundle = Bundle().apply {
-                    putLong("bookId", book.audioBookId)
+            override fun onItemClick(item: HomeItem) {
+                when (item) {
+                    is HomeItem.AudioBookItem -> {
+                        val bundle = Bundle().apply {
+                            putLong("bookId", item.book.audioBookId)
+                        }
+                        findNavController().navigate(R.id.navigation_bookshelf, bundle)
+                    }
+                    is HomeItem.EbookItem -> {
+                        val bundle = Bundle().apply {
+                            putInt("ebook_id", item.ebook.id)
+                        }
+                        findNavController().navigate(R.id.navigation_ebook_reader, bundle)
+                    }
                 }
-                findNavController().navigate(R.id.navigation_bookshelf, bundle)
             }
         }
 
@@ -130,7 +134,7 @@ class HomeFragment : Fragment() {
         startedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
             adapterStarted = AudioRecyclerAdapter()
-            adapterStarted!!.setShowProgress(true)
+            adapterStarted!!.setShowProgress(show = true)
             adapterStarted!!.addOnClickListener(listener)
             adapter = adapterStarted
         }
@@ -158,16 +162,7 @@ class HomeFragment : Fragment() {
             adapter = adapterFinished
         }
 
-        currentlyListeningContainer = view.findViewById(R.id.cc)
-        currentlyPlayingSection = view.findViewById(R.id.currently_playing_container)
-        currentlyPlayingSection.setOnClickListener {
-            val player = PlayerInstance.getInstance()
-            val bookToPlay = player.getCurrentBook() ?: displayedBook
-            if (bookToPlay != null) {
-                player.play(bookToPlay)
-                findNavController().navigate(R.id.navigation_player)
-            }
-        }
+        currentlyPlayingContainer = view.findViewById(R.id.currently_playing_container)
         noContentText = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
         startedTitle = view.findViewById(R.id.started)
@@ -179,93 +174,98 @@ class HomeFragment : Fragment() {
         collectionsNothing = view.findViewById(R.id.collections_nothing)
         authorsNothing = view.findViewById(R.id.authors_nothing)
         finishedNothing = view.findViewById(R.id.finished_nothing)
-        currentImg = view.findViewById(R.id.currentImg)
 
-        viewModel.allBooks.observe(viewLifecycleOwner) {
+        viewModel.recentlyAdded.observe(viewLifecycleOwner) { items ->
+            adapterRecent?.setAudioBooks(items)
+            recentNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
             checkEmptyState()
         }
 
-        viewModel.recentlyAdded.observe(viewLifecycleOwner) { books ->
-            adapterRecent?.setAudioBooks(books)
-            recentlyAddedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            recentNothing.visibility = if (books.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
+        viewModel.started.observe(viewLifecycleOwner) { items ->
+            adapterStarted?.setAudioBooks(items)
+            startedTitle.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            startedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            startedNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+            checkEmptyState()
         }
 
-        viewModel.started.observe(viewLifecycleOwner) { books ->
-            adapterStarted?.setAudioBooks(books)
-            startedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            startedNothing.visibility = if (books.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
+        viewModel.collections.observe(viewLifecycleOwner) { colls ->
+            adapterCollections?.setCollections(colls)
+            collectionsTitle.visibility = if (colls.isEmpty()) View.GONE else View.VISIBLE
+            collectionsView.visibility = if (colls.isEmpty()) View.GONE else View.VISIBLE
+            collectionsNothing.visibility = if (colls.isEmpty()) View.VISIBLE else View.GONE
+            checkEmptyState()
         }
 
-        viewModel.collections.observe(viewLifecycleOwner) { collections ->
-            adapterCollections?.setCollections(collections)
-            collectionsView.visibility = if (collections.isEmpty()) View.GONE else View.VISIBLE
-            collectionsNothing.visibility = if (collections.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
+        viewModel.authors.observe(viewLifecycleOwner) { auths ->
+            adapterAuthors?.setCollections(auths)
+            authorsTitle.visibility = if (auths.isEmpty()) View.GONE else View.VISIBLE
+            authorsView.visibility = if (auths.isEmpty()) View.GONE else View.VISIBLE
+            authorsNothing.visibility = if (auths.isEmpty()) View.VISIBLE else View.GONE
+            checkEmptyState()
         }
 
-        viewModel.authors.observe(viewLifecycleOwner) { authors ->
-            adapterAuthors?.setCollections(authors)
-            authorsView.visibility = if (authors.isEmpty()) View.GONE else View.VISIBLE
-            authorsNothing.visibility = if (authors.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
+        viewModel.finished.observe(viewLifecycleOwner) { items ->
+            adapterFinished?.setAudioBooks(items)
+            finishedTitle.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            finishedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            finishedNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+            checkEmptyState()
         }
 
-        viewModel.finished.observe(viewLifecycleOwner) { books ->
-            adapterFinished?.setAudioBooks(books)
-            finishedView.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
-            finishedNothing.visibility = if (books.isEmpty() && (viewModel.allBooks.value?.isNotEmpty() == true)) View.VISIBLE else View.GONE
+        viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
+            updateUI(item, PlayerInstance.getInstance().state)
         }
 
-        viewModel.lastPlayed.observe(viewLifecycleOwner) { book ->
-            val player = PlayerInstance.getInstance()
-            if (player.getCurrentBook() == null && book != null) {
-                updateUI(book, State.READY_TO_PLAY)
-            }
-        }
-        
         setupListeners()
-    }
-
-    private fun checkEmptyState() {
-        val hasBooks = viewModel.allBooks.value?.isNotEmpty() ?: false
         
-        noContentText.visibility = if (hasBooks) View.GONE else View.VISIBLE
-        if (noContentText is TextView) {
-            (noContentText as TextView).text = "No Audiobooks found, add an audiobooks folder to begin"
-        }
-
-        val otherVisibility = if (hasBooks) View.VISIBLE else View.GONE
-        
-        recentTitle.visibility = otherVisibility
-        startedTitle.visibility = otherVisibility
-        collectionsTitle.visibility = otherVisibility
-        authorsTitle.visibility = otherVisibility
-        finishedTitle.visibility = otherVisibility
-        
-        // Sections that depend on specific lists will still handle their own inner 'nothing' states 
-        // if hasBooks is true, but will be hidden entirely if hasBooks is false.
-        currentlyPlayingSection.visibility = if (hasBooks && currentlyPlayingSection.isVisible) View.VISIBLE else View.GONE
-    }
-
-    override fun onResume() {
-        super.onResume()
-        viewModel.refresh()
-        val player = PlayerInstance.getInstance()
-        val currentBook = player.getCurrentBook()
-        if (currentBook != null) {
-            updateUI(currentBook, player.state)
-        } else {
-            // If player has no active book, check if ViewModel has one (e.g. from DB on startup)
-            viewModel.lastPlayed.observe(viewLifecycleOwner) { book ->
-                if (player.getCurrentBook() == null && book != null) {
-                    updateUI(book, State.READY_TO_PLAY)
+        currentlyPlayingContainer.setOnClickListener {
+            displayedItem?.let { item ->
+                when (item) {
+                    is HomeItem.AudioBookItem -> {
+                        val bundle = Bundle().apply {
+                            putLong("bookId", item.book.audioBookId)
+                        }
+                        findNavController().navigate(R.id.navigation_player, bundle)
+                    }
+                    is HomeItem.EbookItem -> {
+                        val bundle = Bundle().apply {
+                            putInt("ebook_id", item.ebook.id)
+                        }
+                        findNavController().navigate(R.id.navigation_ebook_reader, bundle)
+                    }
                 }
             }
         }
     }
 
-    private fun setupListeners() {
-        val player = PlayerInstance.getInstance()
+    private fun checkEmptyState() {
+        val hasRecent = (viewModel.recentlyAdded.value?.size ?: 0) > 0
+        val hasStarted = (viewModel.started.value?.size ?: 0) > 0
+        val hasCollections = (viewModel.collections.value?.size ?: 0) > 0
+        val hasAuthors = (viewModel.authors.value?.size ?: 0) > 0
+        val hasFinished = (viewModel.finished.value?.size ?: 0) > 0
 
+        val isEmpty = !hasRecent && !hasStarted && !hasCollections && !hasAuthors && !hasFinished
+        noContentText.visibility = if (isEmpty) View.VISIBLE else View.GONE
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refresh()
+        
+        // Refresh currently playing if needed
+        val currentAudioBook = PlayerInstance.getInstance().getCurrentBook()
+        if (currentAudioBook != null) {
+            updateUI(HomeItem.AudioBookItem(currentAudioBook), PlayerInstance.getInstance().state)
+        } else {
+            viewModel.lastPlayed.value?.let {
+                updateUI(it, State.COMPLETED)
+            }
+        }
+    }
+
+    private fun setupListeners() {
         playerListener = object : PlayListener {
             override fun onProgressUpdate(
                 file: AudioFile,
@@ -275,144 +275,116 @@ class HomeFragment : Fragment() {
                 totalElapsedTime: Float,
                 totalDuration: Float
             ) {
-                activity?.runOnUiThread {
-                    if (displayedBook?.audioBookId == book.audioBookId) {
-                        // Update Remaining Time using the new total progress parameters
-                        val totalRemaining = totalDuration - totalElapsedTime
-                        lenVal.text = formatDuration(totalRemaining)
-                        
-                        // Update Progress Bar
-                        if (totalDuration > 0) {
-                            val progress = (totalElapsedTime / totalDuration * 100).toInt()
-                            currentProgress.progress = progress
-                        } else {
-                            currentProgress.progress = 0
-                        }
-                    }
+                if (displayedItem is HomeItem.AudioBookItem && (displayedItem as HomeItem.AudioBookItem).book.audioBookId == book.audioBookId) {
+                    val progress = if (totalDuration > 0) totalElapsedTime / totalDuration else 0f
+                    currentProgress.progress = (progress * 100).toInt()
+                    updateRemainingTime(book)
                 }
             }
 
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
-                activity?.runOnUiThread {
-                    updateUI(book, player.state)
-                }
+                updateUI(HomeItem.AudioBookItem(book), State.PLAYING)
             }
         }
 
-        stateListener = StateListener { state ->
-            activity?.runOnUiThread {
-                updateUI(player.getCurrentBook(), state)
+        stateListener = object : StateListener {
+            override fun onStateChanged(state: State) {
+                // UI updates based on state if needed
             }
         }
 
-        player.addPlayListener(playerListener!!)
-        player.addStateListener(stateListener!!)
+        PlayerInstance.getInstance().addPlayListener(playerListener!!)
+        PlayerInstance.getInstance().addStateListener(stateListener!!)
     }
 
-    private fun updateUI(book: AudioBook?, state: State) {
-        displayedBook = book
-        if (book == null) {
-            currentlyPlayingSection.visibility = View.GONE
+    private fun updateUI(item: HomeItem?, state: State) {
+        if (item == null) {
+            currentlyPlayingContainer.visibility = View.GONE
             return
         }
+        currentlyPlayingContainer.visibility = View.VISIBLE
+        displayedItem = item
+        currTitle.text = item.name
+        currAuthor.text = item.author
 
-        currentlyPlayingSection.visibility = View.VISIBLE
-        // Update Currently Playing section
-        currTitle.text = book.name
-        currAuthor.text = book.author
-        narrVal.text = book.narrator
-        updateRemainingTime(book)
+        when (item) {
+            is HomeItem.AudioBookItem -> {
+                val book = item.book
+                if (book.narrator.isNotEmpty()) {
+                    narrLabel.visibility = View.VISIBLE
+                    narrVal.visibility = View.VISIBLE
+                    narrVal.text = book.narrator
+                } else {
+                    narrLabel.visibility = View.GONE
+                    narrVal.visibility = View.GONE
+                }
+                
+                lengthLabel.visibility = View.VISIBLE
+                lenVal.visibility = View.VISIBLE
+                
+                val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                if (totalDuration > 0) {
+                    currentProgress.progress = ((totalElapsed / totalDuration) * 100).toInt()
+                } else {
+                    currentProgress.progress = 0
+                }
 
-        loadCover(book.albumArtURL, currentImg)
+                updateRemainingTime(book)
+                loadCover(book.albumArtURL, currentImg)
+            }
+            is HomeItem.EbookItem -> {
+                val ebook = item.ebook
+                narrLabel.visibility = View.GONE
+                narrVal.visibility = View.GONE
+                
+                lengthLabel.visibility = View.GONE
+                lenVal.visibility = View.GONE
+                
+                currentProgress.progress = ebook.progressPercent.toInt()
+                loadCover(ebook.coverPath, currentImg)
+            }
+        }
     }
 
     private fun updateRemainingTime(book: AudioBook) {
-        val player = PlayerInstance.getInstance()
-        val activeBook = player.getCurrentBook()
+        val totalSecs = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+        val elapsedSecs = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+        val remainingSecs = totalSecs - elapsedSecs
         
-        val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-        var totalElapsed = 0f
-
-        if (activeBook?.audioBookId == book.audioBookId) {
-            val currentFile = player.getCurrentFile()
-            val currentPos = player.getCurrentPosition()
-            
-            var foundCurrent = false
-            for (file in book.audioFileList) {
-                if (!foundCurrent) {
-                    if (currentFile != null && file.path == currentFile.path && file.startTimeMs == currentFile.startTimeMs) {
-                        totalElapsed += currentPos
-                        foundCurrent = true
-                    } else {
-                        totalElapsed += file.durationinSecs
-                    }
-                }
-            }
-        } else {
-            totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-        }
-
-        val totalRemaining = (totalDuration - totalElapsed).coerceAtLeast(0f)
-        lenVal.text = formatDuration(totalRemaining)
+        val hours = TimeUnit.SECONDS.toHours(remainingSecs.toLong())
+        val minutes = TimeUnit.SECONDS.toMinutes(remainingSecs.toLong()) % 60
         
-        // Update Progress Bar
-        if (totalDuration > 0) {
-            val progress = (totalElapsed / totalDuration * 100).toInt()
-            currentProgress.progress = progress
+        lenVal.text = if (hours > 0) {
+            String.format(Locale.getDefault(), "%dh %dm left", hours, minutes)
         } else {
-            currentProgress.progress = 0
+            String.format(Locale.getDefault(), "%dm left", minutes)
         }
     }
 
-    private fun loadCover(url: String, imageView: ImageView) {
-        if (url.isEmpty()) {
+    private fun loadCover(coverPath: String, imageView: ImageView) {
+        if (coverPath.isEmpty()) {
             imageView.setImageResource(R.drawable.book_default)
             return
         }
 
-        try {
-            val bitmap = if (url.startsWith("content://")) {
-                val uri = Uri.parse(url)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(requireContext().contentResolver, uri))
+        val file = File(coverPath)
+        if (file.exists()) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    val source = android.graphics.ImageDecoder.createSource(file)
+                    val bitmap = android.graphics.ImageDecoder.decodeBitmap(source)
+                    imageView.setImageBitmap(bitmap)
                 } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
+                    val bitmap = android.graphics.BitmapFactory.decodeFile(coverPath)
+                    imageView.setImageBitmap(bitmap)
                 }
-            } else {
-                val filePath = if (url.startsWith("file://")) url.substring(7) else url
-                val file = File(filePath)
-                if (file.exists()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
-                    } else {
-                        BitmapFactory.decodeFile(filePath)
-                    }
-                } else null
-            }
-
-            if (bitmap != null) {
-                imageView.setImageBitmap(bitmap)
-            } else {
+            } catch (e: Exception) {
                 imageView.setImageResource(R.drawable.book_default)
             }
-        } catch (e: Exception) {
+        } else {
             imageView.setImageResource(R.drawable.book_default)
         }
-    }
-
-    private fun formatDuration(seconds: Float): String {
-        val totalSeconds = seconds.toInt()
-        val hours = totalSeconds / 3600
-        val minutes = (totalSeconds % 3600) / 60
-        return if (hours > 0) "${hours}hr ${minutes}min" else "${minutes}min"
-    }
-
-    private fun formatSize(bytes: Long): String {
-        if (bytes <= 0) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        val digitGroups = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt()
-        return String.format(Locale.US, "%.1f %s", bytes / Math.pow(1024.0, digitGroups.toDouble()), units[digitGroups])
     }
 
     override fun onDestroyView() {

@@ -21,7 +21,8 @@ class AudioBookEntity(
     var isLiked:Boolean,
     var addedOn:Long,
     var isFinished:Boolean,
-    var isExcluded: Boolean = false
+    var isExcluded: Boolean = false,
+    var lastActivity: Long = 0
 
     )
 

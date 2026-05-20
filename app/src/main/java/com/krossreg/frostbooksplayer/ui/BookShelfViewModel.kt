@@ -24,8 +24,8 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     private val _breadcrumbTrail = MutableLiveData<List<CollectionEntity>>(emptyList())
     val breadcrumbTrail: LiveData<List<CollectionEntity>> = _breadcrumbTrail
     
-    private val _filteredBooks = MutableLiveData<List<AudioBook>>()
-    val filteredBooks: LiveData<List<AudioBook>> = _filteredBooks
+    private val _filteredItems = MutableLiveData<List<HomeItem>>()
+    val filteredItems: LiveData<List<HomeItem>> = _filteredItems
     
     private val _filteredCollections = MutableLiveData<List<CollectionEntity>>()
     val filteredCollections: LiveData<List<CollectionEntity>> = _filteredCollections
@@ -45,7 +45,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 if (!currentTrail.isNullOrEmpty()) {
                     val currentCollection = currentTrail.last()
                     val books = repository.getBooksInCollection(currentCollection.id)
-                    _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
+                    _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) })
                     
                     // Trigger sub-collections filtering if search is active
                     if (currentSearchQuery.isNotBlank()) {
@@ -57,7 +57,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             } else {
                 // In ROOT mode
                 rootLevelBooks.value?.let {
-                    _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(it))
+                    _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(it).map { HomeItem.AudioBookItem(it) })
                 }
                 rootCollections.value?.let {
                     _filteredCollections.value = applyCollectionFilter(it)
@@ -76,8 +76,8 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         refreshData()
     }
 
-    private fun applyFilterAndSort(books: List<AudioBook>): List<AudioBook> {
-        var result = books
+    private fun applyFilterAndSort(items: List<HomeItem>): List<HomeItem> {
+        var result = items
         if (currentSearchQuery.isNotBlank()) {
             val query = currentSearchQuery.lowercase(Locale.getDefault())
             result = result.filter { 
@@ -100,9 +100,12 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         return collections.filter { it.name.lowercase(Locale.getDefault()).contains(query) }
     }
 
-    fun deleteBook(book: AudioBook) {
+    fun deleteItem(item: HomeItem) {
         viewModelScope.launch {
-            repository.excludeAudioBook(book.audioBookId)
+            when (item) {
+                is HomeItem.AudioBookItem -> repository.excludeAudioBook(item.book.audioBookId)
+                is HomeItem.EbookItem -> repository.updateEbook(item.ebook.copy(isExcluded = true))
+            }
             refreshData()
         }
     }
@@ -128,7 +131,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             _breadcrumbTrail.value = currentTrail + collection
             
             val books = repository.getBooksInCollection(collection.id)
-            _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
+            _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) })
             
             // Update collection if needed
             if (collection.coverArt == null || collection.coverArt.isEmpty()) {
@@ -193,7 +196,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 val parentCollection = newTrail.last()
                 _currentViewMode.value = ViewMode.COLLECTION
                 val books = repository.getBooksInCollection(parentCollection.id)
-                _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
+                _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) })
                 
                 subCollectionsLiveData = repository.getCollectionsInCollection(parentCollection.id)
                 subCollectionsObserver = androidx.lifecycle.Observer { collections ->
@@ -216,7 +219,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         
         _currentViewMode.value = ViewMode.ROOT
         _breadcrumbTrail.value = emptyList()
-        _filteredBooks.value = emptyList()
+        _filteredItems.value = emptyList()
         _filteredCollections.value = emptyList()
         refreshData()
     }

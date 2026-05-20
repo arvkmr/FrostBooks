@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="color_blue">#0030DC</color>
-    <!-- Dark Mode / OLED Optimized -->
+    <!-- Dark Mode / OLED Optimized --><!-- OLED Black -->
     <color name="colorBG_light">#000000</color> <!-- OLED Black -->
     <color name="colorBG_dark">#FAFAFF</color>
     <color name="colorPrimary5">#080f2a</color>

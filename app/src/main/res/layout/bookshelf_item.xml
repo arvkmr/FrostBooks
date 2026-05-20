@@ -49,6 +49,19 @@
             android:layout_marginStart="35dp"
             />
 
+<!--        <ImageView-->
+<!--            android:id="@+id/typeIcon"-->
+<!--            android:layout_width="14dp"-->
+<!--            android:layout_height="14dp"-->
+<!--            android:layout_margin="2dp"-->
+<!--            android:padding="1dp"-->
+<!--            android:background="@drawable/rounded_corners"-->
+<!--            android:backgroundTint="@color/colorNeutral100"-->
+<!--            app:tint="@android:color/white"-->
+<!--            app:layout_constraintBottom_toBottomOf="@+id/audioImg"-->
+<!--            app:layout_constraintEnd_toEndOf="@+id/audioImg"-->
+<!--            tools:src="@drawable/ic_audiobooks" />-->
+
         <TextView
             android:id="@+id/audioTitle"
             android:layout_width="0dp"

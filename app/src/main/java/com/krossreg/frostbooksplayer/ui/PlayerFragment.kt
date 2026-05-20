@@ -103,7 +103,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             database.getAudioBookDao(),
             database.getAudioFileDao(),
             database.getBookmarkDao(),
-            database.getCollectionDao()
+            database.getCollectionDao(),
+            database.getEbookDao()
         )
         viewModel = ViewModelProvider(this, BookmarksViewModelFactory(repository))[BookmarksViewModel::class.java]
         

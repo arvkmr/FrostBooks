@@ -26,6 +26,9 @@ interface EbookDao {
     @Update
     suspend fun updateEbook(ebook: EbookEntity)
 
+    @Query("UPDATE ebooks SET lastActivity = :timestamp WHERE id = :id")
+    suspend fun updateLastActivity(id: Int, timestamp: Long)
+
     @Query("UPDATE ebooks SET isExcluded = 1 WHERE id = :id")
     suspend fun excludeEbook(id: Int)
 

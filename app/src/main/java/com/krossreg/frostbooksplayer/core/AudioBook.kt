@@ -42,6 +42,7 @@ class AudioBook {
      */
     var isFinished = false
     var collectionId: Long? = null
+    var lastActivity: Long = 0
 
 
 }

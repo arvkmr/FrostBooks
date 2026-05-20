@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.ui
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.asLiveData
 import androidx.lifecycle.map
 import androidx.lifecycle.switchMap
 import com.krossreg.frostbooksplayer.core.AudioBook
@@ -10,33 +11,64 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import androidx.lifecycle.MediatorLiveData
 
 class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
 
     private val refreshTrigger = MutableLiveData(Unit)
 
-    val allBooks: LiveData<List<AudioBook>> = refreshTrigger.switchMap {
+    val allAudioBooks: LiveData<List<AudioBook>> = refreshTrigger.switchMap {
         repository.books.map { list ->
             list.map { transform(it) }
         }
+    }
+
+    val allEbooks: LiveData<List<EbookEntity>> = refreshTrigger.switchMap {
+        repository.getAllEbooks().asLiveData()
+    }
+
+    val allItems: LiveData<List<HomeItem>> = MediatorLiveData<List<HomeItem>>().apply {
+        addSource(allAudioBooks) { audioBooks ->
+            val ebooks = allEbooks.value ?: emptyList()
+            value = combine(audioBooks, ebooks).sortedByDescending { it.addedOn }
+        }
+        addSource(allEbooks) { ebooks ->
+            val audioBooks = allAudioBooks.value ?: emptyList()
+            value = combine(audioBooks, ebooks).sortedByDescending { it.addedOn }
+        }
+    }
+
+    private fun combine(audioBooks: List<AudioBook>, ebooks: List<EbookEntity>): List<HomeItem> {
+        val items = mutableListOf<HomeItem>()
+        items.addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
+        items.addAll(ebooks.map { HomeItem.EbookItem(it) })
+        return items
     }
 
     fun refresh() {
         refreshTrigger.value = Unit
     }
 
-    val started: LiveData<List<AudioBook>> = allBooks.map { list ->
-        list.filter { book ->
-            val hasProgress = book.audioFileList.any { it.elapsedSeconds > 0 }
-            hasProgress && !book.isFinished
-        }
+    val started: LiveData<List<HomeItem>> = allItems.map { list ->
+        list.filter { item ->
+            when (item) {
+                is HomeItem.AudioBookItem -> {
+                    val hasProgress = item.book.audioFileList.any { it.elapsedSeconds > 0 }
+                    hasProgress && !item.book.isFinished
+                }
+                is HomeItem.EbookItem -> {
+                    item.ebook.progressPercent > 0 && !item.ebook.isFinished
+                }
+            }
+        }.sortedByDescending { it.lastActivity }
     }
 
-    val finished: LiveData<List<AudioBook>> = allBooks.map { list ->
+    val finished: LiveData<List<HomeItem>> = allItems.map { list ->
         list.filter { it.isFinished }
     }
 
-    val recentlyAdded: LiveData<List<AudioBook>> = allBooks.map { list ->
+    val recentlyAdded: LiveData<List<HomeItem>> = allItems.map { list ->
         // Last 30 days
         val oneMonthAgo = System.currentTimeMillis() - 2592000000L
         list.filter { it.addedOn > oneMonthAgo }.sortedByDescending { it.addedOn }
@@ -46,26 +78,28 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         repository.allCollections
     }
 
-    val authors: LiveData<List<CollectionEntity>> = allBooks.map { books ->
-        books.filter { it.author.isNotBlank() }
+    val authors: LiveData<List<CollectionEntity>> = allItems.map { items ->
+        items.filter { it.author.isNotBlank() }
             .groupBy { it.author.trim().lowercase() }
-            .map { (_, authorBooks) ->
-                val authorName = authorBooks.first().author.trim()
+            .map { (_, authorItems) ->
+                val authorName = authorItems.first().author.trim()
                 CollectionEntity(
                     name = authorName,
                     path = "author://$authorName",
-                    bookCount = authorBooks.size,
-                    coverArt = authorBooks.firstOrNull { it.albumArt?.isNotEmpty() == true }?.albumArt
+                    bookCount = authorItems.size,
+                    coverArt = authorItems.firstNotNullOfOrNull { item ->
+                        when (item) {
+                            is HomeItem.AudioBookItem -> item.book.albumArt.takeIf { it?.isNotEmpty() == true }
+                            else -> null
+                        }
+                    }
                 )
             }.sortedBy { it.name }
     }
 
-    val lastPlayed: LiveData<AudioBook?> = allBooks.map { list ->
-        list.filter { !it.isFinished }
-            .flatMap { it.audioFileList }
-            .filter { it.elapsedSeconds > 0 }
-            .maxByOrNull { it.id } // This is a rough proxy, ideally we'd have a 'lastPlayed' timestamp
-            ?.let { file -> list.find { it.audioBookId == file.audioBookId } }
+    val lastPlayed: LiveData<HomeItem?> = allItems.map { list ->
+        list.filter { !it.isFinished && it.lastActivity > 0 }
+            .maxByOrNull { it.lastActivity }
     }
 
     private fun transform(entity: AudioBookAndFiles): AudioBook {
@@ -82,6 +116,7 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         book.isLiked = entity.book.isLiked
         book.addedOn = entity.book.addedOn
         book.isFinished = entity.book.isFinished
+        book.lastActivity = entity.book.lastActivity
         
         var totalSize = 0L
         for (fileEntity in entity.bookFiles) {

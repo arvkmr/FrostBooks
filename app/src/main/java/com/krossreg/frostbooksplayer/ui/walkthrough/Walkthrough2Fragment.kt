@@ -115,7 +115,8 @@ class Walkthrough2Fragment : Fragment() {
             db.getAudioBookDao(),
             db.getAudioFileDao(),
             db.getBookmarkDao(),
-            db.getCollectionDao()
+            db.getCollectionDao(),
+            db.getEbookDao()
         )
 
         LibraryBuilderSAF(uri, requireContext(), repository)

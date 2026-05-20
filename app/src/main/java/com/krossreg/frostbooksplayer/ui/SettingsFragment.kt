@@ -58,7 +58,8 @@ class SettingsFragment : Fragment() {
                 database.getAudioBookDao(),
                 database.getAudioFileDao(),
                 database.getBookmarkDao(),
-                database.getCollectionDao()
+                database.getCollectionDao(),
+                database.getEbookDao()
             )
             LibraryBuilderSAF(it, requireContext().applicationContext, repository)
         }
@@ -136,7 +137,8 @@ class SettingsFragment : Fragment() {
             database.getAudioBookDao(),
             database.getAudioFileDao(),
             database.getBookmarkDao(),
-            database.getCollectionDao()
+            database.getCollectionDao(),
+            database.getEbookDao()
         )
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         
@@ -539,7 +541,8 @@ class SettingsFragment : Fragment() {
                     database.getAudioBookDao(),
                     database.getAudioFileDao(),
                     database.getBookmarkDao(),
-                    database.getCollectionDao()
+                    database.getCollectionDao(),
+                    database.getEbookDao()
                 )
                 
                 progressSync.visibility = View.VISIBLE

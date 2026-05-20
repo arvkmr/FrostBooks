@@ -21,7 +21,8 @@ class BookTracksViewModel(application: Application) : AndroidViewModel(applicati
         database.getAudioBookDao(),
         database.getAudioFileDao(),
         database.getBookmarkDao(),
-        database.getCollectionDao()
+        database.getCollectionDao(),
+        database.getEbookDao()
     )
 
     private val _bookTracks = MutableLiveData<AudioBook?>()

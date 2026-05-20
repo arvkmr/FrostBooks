@@ -18,6 +18,9 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
 
+      @Query("UPDATE audiobooks SET lastActivity = :timestamp WHERE audioBookId = :audioBookId")
+      suspend fun updateLastActivity(audioBookId: Long, timestamp: Long)
+
       @Query("UPDATE audiobooks SET isExcluded = 1 WHERE audioBookId = :audioBookId")
       suspend fun excludeBook(audioBookId: Long)
 
