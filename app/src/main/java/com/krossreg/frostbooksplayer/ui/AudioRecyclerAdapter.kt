@@ -259,25 +259,31 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         init {
             if (deleteBackground != null) {
                 foregroundView.setOnTouchListener { v, event -> handleForegroundTouch(v, event) }
-                foregroundView.setOnClickListener {
-                    val pos = bindingAdapterPosition
-                    if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                    
-                    val book = getAudioBookAt(pos)
-                    val collection = if (this@AudioRecyclerAdapter.viewType == ViewType.MIXED && pos < collections.size) collections[pos] else null
-                    
-                    when {
-                        pos == swipedPosition -> setSwipedPosition(-1)
-                        swipedPosition != -1 -> setSwipedPosition(-1)
-                        book != null -> listener?.onItemClick(book)
-                        collection != null -> collectionListener?.onCollectionClick(collection)
-                    }
+            }
+            
+            foregroundView.setOnClickListener {
+                val pos = bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                
+                val book = getAudioBookAt(pos)
+                val collection = when (this@AudioRecyclerAdapter.viewType) {
+                    ViewType.MIXED -> if (pos < collections.size) collections[pos] else null
+                    ViewType.COLLECTIONS_ONLY -> if (pos in collections.indices) collections[pos] else null
+                    else -> null
                 }
-                deleteBackground?.setOnClickListener {
-                    val pos = bindingAdapterPosition
-                    if (pos != RecyclerView.NO_POSITION && pos == swipedPosition) {
-                        getAudioBookAt(pos)?.let { deleteClickListener?.onDeleteClick(it) }
-                    }
+                
+                when {
+                    pos == swipedPosition -> setSwipedPosition(-1)
+                    swipedPosition != -1 -> setSwipedPosition(-1)
+                    book != null -> listener?.onItemClick(book)
+                    collection != null -> collectionListener?.onCollectionClick(collection)
+                }
+            }
+            
+            deleteBackground?.setOnClickListener {
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION && pos == swipedPosition) {
+                    getAudioBookAt(pos)?.let { deleteClickListener?.onDeleteClick(it) }
                 }
             }
         }

@@ -407,6 +407,11 @@ class MainActivity : AppCompatActivity() {
         navController.addOnDestinationChangedListener { _, destination, _ ->
             updateMiniPlayerVisibility(destination.id)
             navView.visibility = if (destination.id == R.id.navigation_ebook_reader || destination.id == R.id.navigation_player) View.GONE else View.VISIBLE
+            
+            // Manually highlight Bookshelf tab when in Tracks view
+            if (destination.id == R.id.navigation_tracks) {
+                navView.menu.findItem(R.id.navigation_bookshelf)?.isChecked = true
+            }
         }
     }
 

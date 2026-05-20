@@ -42,15 +42,25 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             val viewMode = _currentViewMode.value
             if (viewMode is ViewMode.COLLECTION) {
                 val currentTrail = _breadcrumbTrail.value
-                if (currentTrail != null && currentTrail.isNotEmpty()) {
+                if (!currentTrail.isNullOrEmpty()) {
                     val currentCollection = currentTrail.last()
                     val books = repository.getBooksInCollection(currentCollection.id)
                     _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(books))
+                    
+                    // Trigger sub-collections filtering if search is active
+                    if (currentSearchQuery.isNotBlank()) {
+                        subCollectionsLiveData?.value?.let { collections ->
+                            _filteredCollections.value = applyCollectionFilter(collections)
+                        }
+                    }
                 }
             } else {
-                // In ROOT mode, we might need to manually trigger update if search/sort changes
+                // In ROOT mode
                 rootLevelBooks.value?.let {
                     _filteredBooks.value = applyFilterAndSort(getAudioBooksAsDomainModels(it))
+                }
+                rootCollections.value?.let {
+                    _filteredCollections.value = applyCollectionFilter(it)
                 }
             }
         }
@@ -82,6 +92,12 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         }
 
         return result
+    }
+
+    private fun applyCollectionFilter(collections: List<CollectionEntity>): List<CollectionEntity> {
+        if (currentSearchQuery.isBlank()) return collections
+        val query = currentSearchQuery.lowercase(Locale.getDefault())
+        return collections.filter { it.name.lowercase(Locale.getDefault()).contains(query) }
     }
 
     fun deleteBook(book: AudioBook) {
@@ -136,9 +152,18 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             
             subCollectionsLiveData = repository.getCollectionsInCollection(collection.id)
             subCollectionsObserver = androidx.lifecycle.Observer { collections ->
-                _filteredCollections.value = collections
+                _filteredCollections.value = applyCollectionFilter(collections)
             }
             subCollectionsLiveData?.observeForever(subCollectionsObserver!!)
+        }
+    }
+
+    fun navigateToCollectionById(collectionId: Long) {
+        viewModelScope.launch {
+            val collection = repository.getCollectionById(collectionId)
+            if (collection != null) {
+                navigateToCollection(collection)
+            }
         }
     }
     

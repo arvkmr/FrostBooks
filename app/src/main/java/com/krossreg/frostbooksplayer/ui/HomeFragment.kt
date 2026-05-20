@@ -99,9 +99,10 @@ class HomeFragment : Fragment() {
 
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(book: AudioBook) {
-                val player = PlayerInstance.getInstance()
-                player.play(book)
-                findNavController().navigate(R.id.navigation_player)
+                val bundle = Bundle().apply {
+                    putLong("bookId", book.audioBookId)
+                }
+                findNavController().navigate(R.id.navigation_bookshelf, bundle)
             }
         }
 
@@ -115,7 +116,7 @@ class HomeFragment : Fragment() {
                         putString("collectionName", collection.name)
                     }
                 }
-                findNavController().navigate(R.id.navigation_tracks, bundle)
+                findNavController().navigate(R.id.navigation_bookshelf, bundle)
             }
         }
 

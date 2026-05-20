@@ -115,6 +115,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             setupSort()
             setupSwipeRefresh()
             
+            backButton?.setOnClickListener {
+                onBackClicked()
+            }
+            
             // Observe view mode changes
             viewModel.currentViewMode.observe(viewLifecycleOwner) { viewMode ->
                 updateUIForViewMode(viewMode)
@@ -161,6 +165,32 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Observe books from ViewModel
             viewModel.rootLevelBooks.observe(viewLifecycleOwner) {
                 viewModel.refreshData()
+            }
+
+            // Handle incoming arguments from HomeFragment
+            if (savedInstanceState == null) {
+                arguments?.let { args ->
+                    val bookId = args.getLong("bookId", -1L)
+                    val collectionId = args.getLong("collectionId", -1L)
+                    val author = args.getString("author")
+
+                    when {
+                        bookId != -1L -> {
+                            val bundle = Bundle().apply { putLong("bookId", bookId) }
+                            findNavController().navigate(R.id.navigation_tracks, bundle)
+                            arguments?.remove("bookId")
+                        }
+                        author != null -> {
+                            val bundle = Bundle().apply { putString("author", author) }
+                            findNavController().navigate(R.id.navigation_tracks, bundle)
+                            arguments?.remove("author")
+                        }
+                        collectionId != -1L -> {
+                            viewModel.navigateToCollectionById(collectionId)
+                            arguments?.remove("collectionId")
+                        }
+                    }
+                }
             }
         }
     }
