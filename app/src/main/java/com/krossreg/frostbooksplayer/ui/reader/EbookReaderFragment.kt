@@ -24,6 +24,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.core.Chapter
 import android.graphics.BitmapFactory
@@ -91,6 +92,16 @@ class EbookReaderFragment : Fragment() {
     )
     private val loadedChapters = mutableListOf<ChapterBoundary>()
 
+    private val ttsPlayerListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                if (!isTtsPlaying) startTts()
+            } else {
+                if (isTtsPlaying) stopTts()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ebookId = arguments?.getInt("ebook_id") ?: -1
@@ -103,6 +114,7 @@ class EbookReaderFragment : Fragment() {
         return inflater.inflate(R.layout.ebook_reader_fragment, container, false)
     }
 
+    @OptIn(UnstableApi::class)
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
@@ -122,6 +134,7 @@ class EbookReaderFragment : Fragment() {
         applyReaderSettings()
         setImmersiveMode(true)
         setupInfiniteScroll()
+        PlayerInstance.getTtsPlayer().addListener(ttsPlayerListener)
     }
 
     private fun setupViews(view: View) {
@@ -636,10 +649,7 @@ class EbookReaderFragment : Fragment() {
             }
             override fun onNarrationComplete() {
                 lifecycleScope.launch(Dispatchers.Main) {
-                    isTtsPlaying = false
-                    ttsSentenceQueue.clear()
-                    playTtsButton.setImageResource(R.drawable.ic_btn_play)
-                    activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    stopTts()
                 }
             }
             override fun onPlaybackStateChanged(isPlaying: Boolean) {
@@ -889,8 +899,10 @@ class EbookReaderFragment : Fragment() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onDestroyView() {
         super.onDestroyView()
+        PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)
         ttsManager?.setListener(null)
         setImmersiveMode(false)
         activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, true) }

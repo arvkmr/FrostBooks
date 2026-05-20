@@ -1348,6 +1348,228 @@ public:
         }
     }
 
+    // Streaming counterpart to synthesize(). emit() is called with PCM samples
+    // as soon as 15 latent frames are available (and once more at the end with
+    // any remaining frames). emit() returns false to abort generation.
+    bool synthesizeStreaming(const std::string& text, float temperature,
+                             int lsdSteps,
+                             std::function<bool(const int16_t*, size_t)> emit) {
+        auto start_time = std::chrono::high_resolution_clock::now();
+        std::lock_guard<std::mutex> lock(engine_mutex_);
+        try {
+            if (!voice_loaded_) { LOGE("streaming synthesize: no voice"); return false; }
+            restoreVoiceState();
+
+            std::string processed;
+            int frames_after_eos_guess = 3;
+            if (!preprocessText(text, processed, frames_after_eos_guess)) return false;
+
+            int effective_frames_after_eos =
+                    (bundle_.model_recommended_frames_after_eos >= 0)
+                    ? bundle_.model_recommended_frames_after_eos
+                    : frames_after_eos_guess;
+
+            std::vector<int> ids;
+            sp_processor_.Encode(processed, &ids);
+            std::vector<int64_t> tokens(ids.begin(), ids.end());
+            int token_count = (int) tokens.size();
+            if (tokens.empty()) return false;
+
+            std::vector<int64_t> tokens_shape = {1, (int64_t) tokens.size()};
+            Ort::Value tokens_t = Ort::Value::CreateTensor<int64_t>(
+                    memory_info_, tokens.data(), tokens.size(),
+                    tokens_shape.data(), 2);
+
+            // Text conditioner
+            auto cond_outs = conditioner_->Run(
+                    Ort::RunOptions{nullptr},
+                    cond_in_c_.data(), &tokens_t, 1,
+                    cond_out_c_.data(), cond_out_c_.size());
+            float*   emb_ptr   = cond_outs[0].GetTensorMutableData<float>();
+            auto     emb_shape = cond_outs[0].GetTensorTypeAndShapeInfo().GetShape();
+            int64_t  emb_count = cond_outs[0].GetTensorTypeAndShapeInfo().GetElementCount();
+
+            std::vector<float>   emb_3d;
+            std::vector<int64_t> emb_3d_shape;
+            if (emb_shape.size() == 2) {
+                emb_3d_shape = {1, emb_shape[0], emb_shape[1]};
+                emb_3d.assign(emb_ptr, emb_ptr + emb_count);
+                emb_ptr   = emb_3d.data();
+                emb_shape = emb_3d_shape;
+            }
+
+            // Text prefill
+            {
+                std::vector<Ort::Value> ins = buildLmMainInputs(
+                        {1, 0, (int64_t) bundle_.latent_dim}, nullptr, 0,
+                        emb_shape, emb_ptr, emb_count);
+                auto outs = lm_main_->Run(
+                        Ort::RunOptions{nullptr},
+                        lm_in_names_c_.data(), ins.data(), ins.size(),
+                        lm_out_names_c_.data(), lm_out_names_c_.size());
+                absorbLmMainStateOutputs(outs);
+            }
+
+            // Prepare decoder for streaming. resetDecoderState() must be called
+            // exactly once per stream — the dec_state_ buffers are advanced in
+            // place by every decodeLatentChunk() call.
+            resetDecoderState();
+            const int64_t DECODE_CHUNK = 15;
+            std::vector<float> pending_latents;
+            pending_latents.reserve(DECODE_CHUNK * 4 * (size_t) bundle_.latent_dim);
+
+            std::vector<float> curr_latent(
+                    bundle_.latent_dim, std::numeric_limits<float>::quiet_NaN());
+            int eos_step = -1;
+
+            double est_seconds   = token_count / 3.0 + 2.0;
+            int est_max_frames   = (int) std::ceil(est_seconds * bundle_.frame_rate);
+            int hard_max_frames  = std::max(100, est_max_frames * 3);
+
+            std::normal_distribution<float> dist(0.0f, 1.0f);
+            std::vector<int64_t> txt_empty_shape = {
+                    1, 0, (int64_t) bundle_.conditioning_dim};
+
+            const float EOS_THRESHOLD     = -4.0f;
+            const float FALLBACK_EOS_BAND = -6.0f;
+            float peak_eos_logit  = -1e9f;
+            int   peak_eos_step   = -1;
+            int   steps_since_peak = 0;
+
+            bool aborted = false;
+            size_t total_pcm_samples = 0;
+
+            auto flush_one_chunk = [&](int64_t frames_to_decode) -> bool {
+                auto chunk_pcm =
+                        decodeLatentChunk(pending_latents.data(), frames_to_decode);
+                total_pcm_samples += chunk_pcm.size();
+                bool keep_going = emit(chunk_pcm.data(), chunk_pcm.size());
+                size_t consumed =
+                        (size_t) frames_to_decode * (size_t) bundle_.latent_dim;
+                pending_latents.erase(pending_latents.begin(),
+                                      pending_latents.begin() + consumed);
+                return keep_going;
+            };
+
+            for (int step = 0; step < hard_max_frames; ++step) {
+                std::vector<Ort::Value> ins = buildLmMainInputs(
+                        {1, 1, (int64_t) bundle_.latent_dim},
+                        curr_latent.data(), (int64_t) curr_latent.size(),
+                        txt_empty_shape, nullptr, 0);
+                auto outs = lm_main_->Run(
+                        Ort::RunOptions{nullptr},
+                        lm_in_names_c_.data(), ins.data(), ins.size(),
+                        lm_out_names_c_.data(), lm_out_names_c_.size());
+
+                auto    cond_shape  = outs[0].GetTensorTypeAndShapeInfo().GetShape();
+                int64_t cond_numel  = outs[0].GetTensorTypeAndShapeInfo().GetElementCount();
+                float*  conditioning = outs[0].GetTensorMutableData<float>();
+
+                float eos_logit_value = -999.0f;
+                int64_t eos_count =
+                        outs[1].GetTensorTypeAndShapeInfo().GetElementCount();
+                if (eos_count > 0) {
+                    float* eos_ptr = outs[1].GetTensorMutableData<float>();
+                    if (eos_ptr) eos_logit_value = eos_ptr[eos_count - 1];
+                }
+
+                absorbLmMainStateOutputs(outs);
+
+                if (eos_logit_value > EOS_THRESHOLD && eos_step == -1) {
+                    eos_step = step;
+                    LOGI("EOS detected at step %d (logit=%.4f)",
+                         step, eos_logit_value);
+                }
+                if (eos_step == -1 && eos_logit_value > peak_eos_logit) {
+                    peak_eos_logit  = eos_logit_value;
+                    peak_eos_step   = step;
+                    steps_since_peak = 0;
+                } else {
+                    ++steps_since_peak;
+                }
+                if (eos_step == -1 && step > est_max_frames &&
+                    peak_eos_logit > FALLBACK_EOS_BAND &&
+                    steps_since_peak >= 20) {
+                    eos_step = peak_eos_step;
+                }
+                if (eos_step != -1 &&
+                    step >= eos_step + effective_frames_after_eos) break;
+                if (eos_step == -1 && step > est_max_frames * 2) break;
+
+                // Flow step — identical to synthesize()
+                int lsd_steps_ = lsdSteps;
+                std::vector<float> x(bundle_.latent_dim);
+                float std_dev = std::sqrt(temperature);
+                for (int i = 0; i < bundle_.latent_dim; ++i)
+                    x[i] = dist(rng_) * std_dev;
+
+                std::array<int64_t, 2> st_shape{1, 1};
+                std::array<int64_t, 2> x_shape{1, bundle_.latent_dim};
+                float dt = 1.0f / (float) lsd_steps_;
+
+                for (int j = 0; j < lsd_steps_; ++j) {
+                    float s_val = (float) j / (float) lsd_steps_;
+                    float t_val = s_val + dt;
+                    Ort::Value inputs[] = {
+                            Ort::Value::CreateTensor<float>(memory_info_, conditioning,
+                                                            cond_numel, cond_shape.data(), cond_shape.size()),
+                            Ort::Value::CreateTensor<float>(memory_info_, &s_val, 1,
+                                                            st_shape.data(), st_shape.size()),
+                            Ort::Value::CreateTensor<float>(memory_info_, &t_val, 1,
+                                                            st_shape.data(), st_shape.size()),
+                            Ort::Value::CreateTensor<float>(memory_info_, x.data(),
+                                                            x.size(), x_shape.data(), x_shape.size())
+                    };
+                    const char* input_names[]  = {"c", "s", "t", "x"};
+                    const char* output_names[] = { flow_output_name_.c_str() };
+                    auto outputs = lm_flow_->Run(
+                            Ort::RunOptions{nullptr}, input_names, inputs, 4,
+                            output_names, 1);
+                    float* flow = outputs[0].GetTensorMutableData<float>();
+                    for (int i = 0; i < bundle_.latent_dim; ++i)
+                        x[i] += flow[i] * dt;
+                }
+
+                for (int i = 0; i < bundle_.latent_dim; ++i)
+                    curr_latent[i] = x[i];
+
+                pending_latents.insert(pending_latents.end(),
+                                       curr_latent.begin(), curr_latent.end());
+
+                // Emit a decoded chunk as soon as we have DECODE_CHUNK frames
+                int64_t pending_frames =
+                        (int64_t) (pending_latents.size() / (size_t) bundle_.latent_dim);
+                if (pending_frames >= DECODE_CHUNK) {
+                    if (!flush_one_chunk(DECODE_CHUNK)) { aborted = true; break; }
+                }
+            }
+
+            // Drain whatever's left after EOS — same trailing-chunk behavior as the
+            // non-streaming runDecoder (final chunk may be < 15 frames).
+            if (!aborted) {
+                while (!pending_latents.empty()) {
+                    int64_t frames_left = (int64_t) (
+                            pending_latents.size() / (size_t) bundle_.latent_dim);
+                    int64_t this_chunk = std::min(DECODE_CHUNK, frames_left);
+                    if (this_chunk == 0) break;
+                    if (!flush_one_chunk(this_chunk)) { aborted = true; break; }
+                }
+            }
+
+            auto end_time = std::chrono::high_resolution_clock::now();
+            std::chrono::duration<double> diff = end_time - start_time;
+            double audio_duration =
+                    (double) total_pcm_samples / (double) bundle_.sample_rate;
+            double rtf = (audio_duration > 0) ? (diff.count() / audio_duration) : 0;
+            LOGI("Streaming synth: %.2fs audio | %.2fs synth | RTF=%.4f%s",
+                 audio_duration, diff.count(), rtf, aborted ? " (aborted)" : "");
+            return !aborted;
+        } catch (const std::exception& e) {
+            LOGE("synthesizeStreaming exception: %s", e.what());
+            return false;
+        }
+    }
+
     std::vector<int16_t> synthesize(const std::string& text, float temperature, int lsdSteps) {
         auto start_time = std::chrono::high_resolution_clock::now();
         std::lock_guard<std::mutex> lock(engine_mutex_);
@@ -1954,61 +2176,58 @@ private:
         return !out.empty();
     }
 
-    std::vector<int16_t> runDecoder(const std::vector<float>& all_latents) {
-        const int64_t frames = (int64_t) (all_latents.size() / (size_t) bundle_.latent_dim);
-        LOGI("decoding %lld latent frames", (long long) frames);
+    // Decode exactly `chunk_frames` consecutive latent frames starting at
+// `latents_ptr`. Advances dec_state_ in place. Caller is responsible for
+// having called resetDecoderState() once at the start of the stream.
+    std::vector<int16_t> decodeLatentChunk(const float* latents_ptr,
+                                           int64_t chunk_frames) {
+        std::vector<int16_t> pcm;
+        pcm.reserve((size_t) chunk_frames * (size_t) bundle_.samples_per_frame);
 
-        // Reuse the pre-allocated dec_state_ buffers. Previously we did
-        //     std::vector<StateBuffer> dec_state = initState(bundle_.mimi_manifest);
-        // here, which reallocated ~16 MB of decoder state buffers (four
-        // 4 MB caches at [2,1,8,1000,64], plus 52 smaller ones) every
-        // single sentence. Resetting in place is cheap and keeps the
-        // memory pages hot for the next decode.
+        std::vector<int64_t> latent_shape = {1, chunk_frames,
+                                             (int64_t) bundle_.latent_dim};
+        std::vector<Ort::Value> ins;
+        ins.reserve(1 + dec_state_.size());
+
+        float* mutable_latent_ptr = const_cast<float*>(latents_ptr);
+        int64_t latent_numel = chunk_frames * (int64_t) bundle_.latent_dim;
+
+        ins.push_back(Ort::Value::CreateTensor<float>(
+                memory_info_, mutable_latent_ptr, (size_t) latent_numel,
+                latent_shape.data(), latent_shape.size()));
+        for (auto& buf : dec_state_)
+            ins.push_back(createTensorView(memory_info_, buf));
+
+        auto outs = decoder_->Run(
+                Ort::RunOptions{nullptr},
+                dec_in_names_c_.data(), ins.data(), ins.size(),
+                dec_out_names_c_.data(), dec_out_names_c_.size());
+
+        float*  audio  = outs[0].GetTensorMutableData<float>();
+        int64_t nsamps = outs[0].GetTensorTypeAndShapeInfo().GetElementCount();
+        for (int64_t i = 0; i < nsamps; ++i) {
+            float s = std::max(-1.0f, std::min(1.0f, audio[i]));
+            pcm.push_back((int16_t) (s * 32767.0f));
+        }
+        for (size_t i = 0; i < dec_state_.size(); ++i) {
+            absorbOutputIntoBuffer(dec_state_[i], outs[i + 1]);
+        }
+        return pcm;
+    }
+
+    std::vector<int16_t> runDecoder(const std::vector<float>& all_latents) {
+        const int64_t frames =
+                (int64_t) (all_latents.size() / (size_t) bundle_.latent_dim);
+        LOGI("decoding %lld latent frames", (long long) frames);
         resetDecoderState();
         std::vector<int16_t> pcm;
         pcm.reserve((size_t) frames * (size_t) bundle_.samples_per_frame);
-
-        // Python reference decodes in 15-frame chunks (pocket_tts_onnx.py
-        // decode_latents default chunk_size=15). Feeding the decoder one frame
-        // at a time still runs but produces subtly wrong audio because the
-        // Mimi decoder was trained on multi-frame windows — its transposed
-        // convolutions and upsamplers have internal receptive fields larger
-        // than one frame, and between-frame state transitions differ from
-        // within-chunk transitions. Using 15-frame chunks reproduces the
-        // training-time input pattern exactly.
         const int64_t CHUNK = 15;
-
         for (int64_t start = 0; start < frames; start += CHUNK) {
             int64_t chunk_frames = std::min(CHUNK, frames - start);
-            std::vector<int64_t> latent_shape = {1, chunk_frames,
-                                                 (int64_t) bundle_.latent_dim};
-            std::vector<Ort::Value> ins;
-            ins.reserve(1 + dec_state_.size());
-
-            float* latent_ptr = const_cast<float*>(
-                    all_latents.data() + start * bundle_.latent_dim);
-            int64_t latent_numel = chunk_frames * (int64_t) bundle_.latent_dim;
-
-            ins.push_back(Ort::Value::CreateTensor<float>(
-                    memory_info_, latent_ptr, (size_t) latent_numel,
-                    latent_shape.data(), latent_shape.size()));
-            for (auto& buf : dec_state_)
-                ins.push_back(createTensorView(memory_info_, buf));
-
-            auto outs = decoder_->Run(
-                    Ort::RunOptions{nullptr},
-                    dec_in_names_c_.data(), ins.data(), ins.size(),
-                    dec_out_names_c_.data(), dec_out_names_c_.size());
-
-            float*  audio   = outs[0].GetTensorMutableData<float>();
-            int64_t nsamps  = outs[0].GetTensorTypeAndShapeInfo().GetElementCount();
-            for (int64_t i = 0; i < nsamps; ++i) {
-                float s = std::max(-1.0f, std::min(1.0f, audio[i]));
-                pcm.push_back((int16_t) (s * 32767.0f));
-            }
-            for (size_t i = 0; i < dec_state_.size(); ++i) {
-                absorbOutputIntoBuffer(dec_state_[i], outs[i + 1]);
-            }
+            auto chunk_pcm = decodeLatentChunk(
+                    all_latents.data() + start * bundle_.latent_dim, chunk_frames);
+            pcm.insert(pcm.end(), chunk_pcm.begin(), chunk_pcm.end());
         }
         return pcm;
     }
@@ -2096,6 +2315,44 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
     return env->NewDirectByteBuffer(buf, (jlong) bytes);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeStreaming(
+        JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature,
+        jint lsdSteps, jobject sink) {
+    if (!g_engine || sink == nullptr) return JNI_FALSE;
+
+    const char* c_text = env->GetStringUTFChars(text, nullptr);
+    std::string in_text(c_text ? c_text : "");
+    env->ReleaseStringUTFChars(text, c_text);
+
+    jclass sinkClass = env->GetObjectClass(sink);
+    jmethodID onChunkMethod = env->GetMethodID(sinkClass, "onChunk", "([B)Z");
+    if (!onChunkMethod) {
+        env->DeleteLocalRef(sinkClass);
+        LOGE("synthesizeStreaming: onChunk([B)Z not found");
+        return JNI_FALSE;
+    }
+
+    bool ok = g_engine->synthesizeStreaming(
+            in_text, (float) temperature, (int) lsdSteps,
+            [&](const int16_t* pcm, size_t count) -> bool {
+                size_t bytes = count * sizeof(int16_t);
+                jbyteArray arr = env->NewByteArray((jsize) bytes);
+                if (!arr) return false;
+                env->SetByteArrayRegion(arr, 0, (jsize) bytes,
+                                        reinterpret_cast<const jbyte*>(pcm));
+                jboolean cont = env->CallBooleanMethod(sink, onChunkMethod, arr);
+                env->DeleteLocalRef(arr);
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                    return false;
+                }
+                return cont == JNI_TRUE;
+            });
+
+    env->DeleteLocalRef(sinkClass);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_nativeCloneVoiceBatch(
         JNIEnv* env, jobject /*thiz*/, jstring wav_path, jstring voices_dir,

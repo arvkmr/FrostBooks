@@ -13,8 +13,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -35,6 +37,11 @@ interface PocketTtsListener {
 
 interface CloneListener {
     fun onProgress(message: String)
+}
+
+interface PocketTtsStreamSink {
+    /** Return false to abort native synthesis (e.g. stop() was called). */
+    fun onChunk(pcm: ByteArray): Boolean
 }
 
 class PocketTtsManager private constructor(context: Context) {
@@ -117,14 +124,7 @@ class PocketTtsManager private constructor(context: Context) {
     private var isHighPerformanceMode = false
 
     fun isInitialized(): Boolean = isInitialized
-
-    // The channel is replaced ONLY by narrate() at the very start of a new
-    // narration session, and only after stop() has cleanly closed and
-    // released the previous one. @Volatile ensures the playback consumer
-    // sees the new reference without tearing.
-    @Volatile
-    private var synthesisChannel: Channel<Triple<String, String, ByteArray>> = Channel(QUEUE_DEPTH)
-
+    
     private val synthesisGeneration = AtomicInteger(0)
 
     private var totalBytesWritten = 0L
@@ -133,9 +133,26 @@ class PocketTtsManager private constructor(context: Context) {
     private val activeProducers = AtomicInteger(0)
     private val activeSynthesisJobs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
 
-    class SentenceMetadata(val text: String, val originalText: String, val startFrame: Long, val endFrame: Long) {
+    class SentenceMetadata(
+    val text: String,
+    val originalText: String,
+    val startFrame: Long,
+    @Volatile var endFrame: Long
+    ) {
         @Volatile var isStartedNotified: Boolean = false
     }
+
+    /**
+     * Single PCM segment in the synthesis -> playback channel. A sentence may
+     * be split across multiple segments now; only the FIRST segment of a
+     * sentence carries the (processed, original) text. Continuation segments
+     * have both nulls.
+     */
+    private data class AudioSegment(
+        val pcm: ByteArray,
+        val processed: String? = null,
+        val original: String? = null
+    )
 
     private var playbackJob: Job? = null
 
@@ -171,6 +188,16 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
+
+    // Streaming variant of synthesizeAudioChunk. PCM is delivered via the sink
+// after every 15 decoded latent frames (~1.2 s) plus a final trailing chunk.
+    external fun synthesizeStreaming(
+        text: String, temperature: Float, lsdSteps: Int, sink: PocketTtsStreamSink
+    ): Boolean
+
+
+    @Volatile
+    private var synthesisChannel: Channel<AudioSegment> = Channel(QUEUE_DEPTH)
     external fun initEngine(modelDir: String, useInt8: Boolean, providers: Array<String>): Boolean
     external fun loadVoice(voicePath: String): Boolean
     external fun loadVoiceFromWav(voicePath: String): Boolean
@@ -444,8 +471,8 @@ class PocketTtsManager private constructor(context: Context) {
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisGeneration.incrementAndGet()
-        synthesisChannel = Channel(QUEUE_DEPTH)
 
+        synthesisChannel = Channel(QUEUE_DEPTH)
         startPlaybackJobs()
         enqueue(text, temperature, lsdSteps, 0)
     }
@@ -461,10 +488,59 @@ class PocketTtsManager private constructor(context: Context) {
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisGeneration.incrementAndGet()
-        synthesisChannel = Channel(QUEUE_DEPTH)
 
+        synthesisChannel = Channel(QUEUE_DEPTH)
         startPlaybackJobs()
         enqueue(sentences, temperature, lsdSteps)
+    }
+
+    /**
+     * Synthesize one sentence with streaming output. Each emitted PCM chunk is
+     * forwarded to synthesisChannel; only the first chunk of the sentence
+     * carries the (processed, original) text — the rest are pure continuations
+     * that the playback consumer will append to the same SentenceMetadata.
+     */
+    @OptIn(DelicateCoroutinesApi::class)
+    private suspend fun synthesizeAndForward(original: String, generation: Int) {
+        if (!isNarrating || generation != synthesisGeneration.get()) return
+        val trimmed = original.trim()
+        if (trimmed.isEmpty()) return
+
+        val text1 = preprocessText(trimmed)
+        val processed = stripUnspokenCharacters(text1)
+
+        val firstChunkPosted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sink = object : PocketTtsStreamSink {
+            override fun onChunk(pcm: ByteArray): Boolean {
+                if (!isNarrating || generation != synthesisGeneration.get()) return false
+                val seg = if (firstChunkPosted.compareAndSet(false, true)) {
+                    AudioSegment(pcm, processed, original)
+                } else {
+                    AudioSegment(pcm)
+                }
+                // trySendBlocking gives us natural backpressure: when the
+                // consumer is keeping up we just send and return; when the
+                // channel is full we block this synthesis thread until a slot
+                // opens. Closing the channel (stop()) returns Closed and we
+                // bail, which tells native to abort the generation loop.
+                return try {
+                    val r = synthesisChannel.trySendBlocking(seg)
+                    r.isSuccess && isNarrating && generation == synthesisGeneration.get()
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
+
+        try {
+            synthesisMutex.withLock {
+                if (!isNarrating || !isEngineReady ||
+                    generation != synthesisGeneration.get()) return@withLock
+                synthesizeStreaming(processed, currentTemperature, currentLsdSteps, sink)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Streaming synthesis failed for: $processed", e)
+        }
     }
 
     /**
@@ -496,32 +572,7 @@ class PocketTtsManager private constructor(context: Context) {
 
                     chunks.forEach { original ->
                         if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEach
-                        val trimmed = original.trim()
-                        if (trimmed.isEmpty()) return@forEach
-
-                        val text1 = preprocessText(trimmed)
-                        val processed = stripUnspokenCharacters(text1)
-
-                        val buffer = try {
-                            synthesisMutex.withLock {
-                                if (!isNarrating || !isActive || !isEngineReady || generation != synthesisGeneration.get()) null
-                                else synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Synthesis failed for chunk: $processed", e)
-                            null
-                        } ?: return@forEach
-
-                        val bytes = ByteArray(buffer.remaining())
-                        buffer.get(bytes)
-
-                        if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEach
-                        try {
-                            synthesisChannel.send(Triple(processed, original, bytes))
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Channel send failed: ${e.message}")
-                            return@forEach
-                        }
+                        synthesizeAndForward(original, generation)
                     }
                 }
             } catch (e: Exception) {
@@ -561,37 +612,9 @@ class PocketTtsManager private constructor(context: Context) {
             activeSynthesisJobs.add(currentJob)
             try {
                 enqueueMutex.withLock {
-                    sentences.forEachIndexed { index, original ->
-                        if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEachIndexed
-                        val trimmed = original.trim()
-                        if (trimmed.isEmpty()) return@forEachIndexed
-
-                        val text1 = preprocessText(trimmed)
-                        val processed = stripUnspokenCharacters(text1)
-
-                        Log.d(TAG, "Synthesizing sentence $index/${sentences.size}: ${processed.take(30)}...")
-
-                        val buffer = try {
-                            synthesisMutex.withLock {
-                                if (!isNarrating || !isActive || !isEngineReady || generation != synthesisGeneration.get()) null
-                                else synthesizeAudioChunk(processed, currentTemperature, currentLsdSteps)
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Synthesis failed for chunk: $processed", e)
-                            null
-                        } ?: return@forEachIndexed
-
-                        val bytes = ByteArray(buffer.remaining())
-                        buffer.get(bytes)
-
-                        if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEachIndexed
-                        try {
-                            Log.d(TAG, "Sending to channel sentence $index: ${processed.take(20)}")
-                            synthesisChannel.send(Triple(processed, original, bytes))
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Channel send failed: ${e.message}")
-                            return@forEachIndexed
-                        }
+                    sentences.forEach { original ->
+                        if (!isNarrating || !isActive || generation != synthesisGeneration.get()) return@forEach
+                        synthesizeAndForward(original, generation)
                     }
                 }
             } catch (e: Exception) {
@@ -852,17 +875,31 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     private fun startPlaybackJobs() {
+        // Tracks the metadata for the sentence currently being streamed in, so
+        // continuation chunks can extend its endFrame in place.
+        var pendingMetadata: SentenceMetadata? = null
+
         // Playback consumer
         playbackJob = playbackScope.launch {
             try {
-                for ((processed, original, audioData) in synthesisChannel) {
+                for (segment in synthesisChannel) {
                     if (!isNarrating) break
 
                     val startFrame = totalBytesWritten / 2
-                    val numFrames = audioData.size / 2
+                    val numFrames = segment.pcm.size / 2L
                     val endFrame = startFrame + numFrames
 
-                    sentenceMetadataQueue.add(SentenceMetadata(processed, original, startFrame, endFrame))
+                    if (segment.processed != null && segment.original != null) {
+                        // First chunk of a new sentence.
+                        val meta = SentenceMetadata(
+                            segment.processed, segment.original, startFrame, endFrame
+                        )
+                        sentenceMetadataQueue.add(meta)
+                        pendingMetadata = meta
+                    } else {
+                        // Continuation chunk — extend the current sentence's end.
+                        pendingMetadata?.endFrame = endFrame
+                    }
 
                     try {
                         if (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -872,8 +909,8 @@ class PocketTtsManager private constructor(context: Context) {
                         Log.e(TAG, "Failed to start AudioTrack", e)
                     }
 
-                    audioTrack?.write(audioData, 0, audioData.size)
-                    totalBytesWritten += audioData.size
+                    audioTrack?.write(segment.pcm, 0, segment.pcm.size)
+                    totalBytesWritten += segment.pcm.size
                 }
                 // Channel drained naturally — wait for hardware buffer to empty then notify
                 if (isNarrating) {
@@ -1008,8 +1045,10 @@ class PocketTtsManager private constructor(context: Context) {
         try { synthesisChannel.close() } catch (_: Throwable) {}
 
         // Cancel all active synthesis jobs immediately
-        activeSynthesisJobs.forEach { it.cancel() }
-        activeSynthesisJobs.clear()
+        synchronized(activeSynthesisJobs) {
+            activeSynthesisJobs.forEach { it.cancel() }
+            activeSynthesisJobs.clear()
+        }
 
         playbackJob?.cancel()
         trackingJob?.cancel()

@@ -138,10 +138,8 @@ class TtsPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         this.playWhenReady = playWhenReady
-        if (playWhenReady) {
-            ttsManager.resume()
-        } else {
-            ttsManager.pause()
+        if (!playWhenReady) {
+            ttsManager.stop()
         }
         invalidateState()
         return Futures.immediateVoidFuture()

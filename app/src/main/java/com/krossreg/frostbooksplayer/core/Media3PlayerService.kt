@@ -35,6 +35,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     private var mediaSession: MediaSession? = null
     private var ttsMediaSession: MediaSession? = null
 
+    // Track which session was most recently playing to keep the notification sticky.
+    private var lastActiveSession: MediaSession? = null
+
     // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
     private var lastMediaId = ""
     private var lastArtworkHash = -1
@@ -192,6 +195,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         // startForeground() is never called, and Android throws a
         // RemoteServiceException after 5 seconds (the FGS timeout).
         addSession(mediaSession!!)
+        lastActiveSession = mediaSession
 
         audioBookPlayer.addPlayListener(this)
         audioBookPlayer.addStateListener(this)
@@ -278,9 +282,26 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        // Return active session if available
-        if (ttsMediaSession?.player?.playWhenReady == true) return ttsMediaSession
-        return mediaSession ?: ttsMediaSession
+        val ttsPlayer = ttsMediaSession?.player
+        val mainPlayer = mediaSession?.player
+
+        // 1. If TTS is actively playing, it owns the notification.
+        if (ttsPlayer?.isPlaying == true) {
+            lastActiveSession = ttsMediaSession
+            return ttsMediaSession
+        }
+
+        // 2. If the Audiobook player is actively playing, it owns the notification.
+        if (mainPlayer?.isPlaying == true) {
+            lastActiveSession = mediaSession
+            return mediaSession
+        }
+
+        // 3. If both are paused, return the one that was last playing.
+        // This fixes the issue where the notification would switch back to the
+        // audiobook player when TTS was paused, making the "Play" button
+        // restart the book instead of TTS.
+        return lastActiveSession ?: mediaSession ?: ttsMediaSession
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
