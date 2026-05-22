@@ -480,7 +480,6 @@ class SettingsFragment : Fragment() {
         
         lifecycleScope.launch {
             val ttsManager = PocketTtsManager.getInstance(requireContext())
-            val quality = viewModel.ttsQuality.value ?: "medium"
             val temp = viewModel.ttsTemperature.value ?: 0.7f
             
             // In main settings, we use _normal for testing if not specified
@@ -503,7 +502,7 @@ class SettingsFragment : Fragment() {
             val fullVoiceName = if (File(voicesDir, suffixedName).exists()) suffixedName else "$cleanBaseName.safetensors"
 
             withContext(Dispatchers.Default) {
-                ttsManager.restart(language, fullVoiceName, quality, null)
+                ttsManager.restart(language, fullVoiceName, null)
             }
             
             // Wait for engine to be ready

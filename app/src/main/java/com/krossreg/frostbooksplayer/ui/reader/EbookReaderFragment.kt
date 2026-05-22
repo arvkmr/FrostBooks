@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.KeyEvent
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -47,6 +48,7 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +58,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 
-class EbookReaderFragment : Fragment() {
+class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelectionListener {
 
     private var ebookId: Int = -1
     private lateinit var viewModel: EbookReaderViewModel
@@ -153,9 +155,16 @@ class EbookReaderFragment : Fragment() {
         val density = resources.displayMetrics.density
         val padding16dp = (16 * density).toInt()
 
-        ViewCompat.setOnApplyWindowInsetsListener(bottomBar) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(readerContainer) { _, insets ->
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            v.setPadding(padding16dp, padding16dp, padding16dp, padding16dp + navInsets.bottom)
+            
+            // Apply padding to bottom bar
+            bottomBar.setPadding(padding16dp, padding16dp, padding16dp, padding16dp + navInsets.bottom)
+            
+            // Adjust scrollView bottom padding so content isn't covered by system nav bar
+            // We use padding on the scrollView itself, assuming clipToPadding=true (default)
+            scrollView.setPadding(0, 0, 0, navInsets.bottom)
+            
             insets
         }
     }
@@ -395,20 +404,11 @@ class EbookReaderFragment : Fragment() {
         }
 
         view?.findViewById<View>(R.id.btn_reader_chapters)?.setOnClickListener {
-            val chapters = viewModel.chapters.value
-            if (chapters != null) {
-                ChaptersBottomSheet(chapters, viewModel.currentChapterIndex.value ?: 0) { index ->
-                    viewModel.loadChapter(index)
-                    scrollView.scrollTo(0, 0)
-                }.show(childFragmentManager, "Chapters")
-            }
+            ChaptersBottomSheet().show(childFragmentManager, "Chapters")
         }
 
         view?.findViewById<View>(R.id.btn_reader_settings)?.setOnClickListener {
-            ReaderSettingsBottomSheet(
-                onSettingsChanged = { applyReaderSettings() },
-                onVoiceChanged = { refreshTtsVoice() }
-            ).show(childFragmentManager, "ReaderSettings")
+            ReaderSettingsBottomSheet().show(childFragmentManager, "ReaderSettings")
         }
 
         scrollView.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
@@ -579,8 +579,7 @@ class EbookReaderFragment : Fragment() {
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val baseVoice = sharedPrefs.getString("tts_voice", "alba") ?: "alba"
         val voice = getSpeedAwareVoiceName(context, baseVoice)
-        val quality = sharedPrefs.getString("tts_quality", "medium") ?: "medium"
-        ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice, quality)
+        ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice)
 
         val paragraphs = viewModel.paragraphs.value ?: return
         if (paragraphs.isEmpty()) return
@@ -708,12 +707,6 @@ class EbookReaderFragment : Fragment() {
         return 0
     }
 
-    private fun isEinkDevice(): Boolean {
-        val m = Build.MANUFACTURER.lowercase()
-        val mod = Build.MODEL.lowercase()
-        return m.contains("onyx") || m.contains("boox") || m.contains("boyue") || m.contains("moaan") || m.contains("pocketbook") || mod.contains("eink") || mod.contains("epaper") || m.contains("hisense")
-    }
-
     private fun highlightAndScrollToSentence(sentence: EbookReaderViewModel.SentenceOffset) {
         val start = sentence.start
         val end = sentence.end
@@ -758,7 +751,7 @@ class EbookReaderFragment : Fragment() {
             val sy = scrollView.scrollY
             val sh = scrollView.height
             if (sentenceBottom > (sy + sh) || sentenceTop < sy) {
-                if (isEinkDevice()) scrollView.scrollTo(0, sentenceTop)
+                if (DeviceUtils.isEinkDevice()) scrollView.scrollTo(0, sentenceTop)
                 else scrollView.smoothScrollTo(0, sentenceTop)
             }
         }
@@ -900,6 +893,107 @@ class EbookReaderFragment : Fragment() {
     }
 
     @OptIn(UnstableApi::class)
+    override fun onSettingsChanged() {
+        applyReaderSettings()
+    }
+
+    fun handleVolumeKeys(keyCode: Int): Boolean {
+        val sharedPrefs = requireContext().getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+        val useVolumeKeys = sharedPrefs.getBoolean("use_volume_keys", false)
+
+        if (!useVolumeKeys || isTtsPlaying) return false
+
+        val currentY = scrollView.scrollY
+        val vh = scrollView.height - scrollView.paddingTop - scrollView.paddingBottom
+
+        val targetY = when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                val bottomY = currentY + vh
+                // Find the line that is at the very bottom edge of the viewport
+                // We use -1 to ensure we hit a line that is actually (even partially) visible
+                val lineTop = getElementTopAtY(bottomY - 1) ?: (currentY + vh - 48)
+                // Ensure we actually move forward
+                if (lineTop <= currentY) currentY + vh - 48 else lineTop
+            }
+            KeyEvent.KEYCODE_VOLUME_UP -> {
+                // Find the line that is currently at the very top edge
+                val topLineBottom = getElementBottomAtY(currentY + 1) ?: currentY
+                // Place that line's bottom at the bottom of the new screen
+                val potentialTarget = topLineBottom - vh
+                // Snap the new top to a line boundary
+                val snapped = getElementTopAtY(potentialTarget + 1) ?: potentialTarget
+                // Ensure we actually move backward
+                if (snapped >= currentY) (currentY - vh + 48).coerceAtLeast(0) else snapped
+            }
+            else -> return false
+        }
+
+        val isEink = DeviceUtils.isEinkDevice()
+        if (isEink) scrollView.scrollTo(0, targetY)
+        else scrollView.smoothScrollTo(0, targetY)
+        
+        return true
+    }
+
+    private fun getElementTopAtY(y: Int): Int? {
+        for (chapter in loadedChapters) {
+            val container = chapter.container
+            val cTop = container.top
+            if (y >= cTop && y <= container.bottom) {
+                val layoutContainer = container as? LinearLayout ?: continue
+                for (i in 0 until layoutContainer.childCount) {
+                    val child = layoutContainer.getChildAt(i)
+                    val childTop = cTop + child.top
+                    val childBottom = childTop + child.height
+                    if (y >= childTop && y < childBottom) {
+                        if (child is TextView) {
+                            val layout = child.layout ?: return childTop
+                            val relY = (y - childTop).coerceIn(0, child.height - 1)
+                            val line = layout.getLineForVertical(relY)
+                            return childTop + layout.getLineTop(line)
+                        }
+                        return childTop
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun getElementBottomAtY(y: Int): Int? {
+        for (chapter in loadedChapters) {
+            val container = chapter.container
+            val cTop = container.top
+            if (y >= cTop && y <= container.bottom) {
+                val layoutContainer = container as? LinearLayout ?: continue
+                for (i in 0 until layoutContainer.childCount) {
+                    val child = layoutContainer.getChildAt(i)
+                    val childTop = cTop + child.top
+                    val childBottom = childTop + child.height
+                    if (y >= childTop && y < childBottom) {
+                        if (child is TextView) {
+                            val layout = child.layout ?: return childBottom
+                            val relY = (y - childTop).coerceIn(0, child.height - 1)
+                            val line = layout.getLineForVertical(relY)
+                            return childTop + layout.getLineBottom(line)
+                        }
+                        return childBottom
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    override fun onVoiceChanged() {
+        refreshTtsVoice()
+    }
+
+    override fun onChapterSelected(index: Int) {
+        viewModel.loadChapter(index)
+        scrollView.scrollTo(0, 0)
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)

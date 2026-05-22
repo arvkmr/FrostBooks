@@ -26,9 +26,6 @@ class SettingsViewModel(
     private val _ttsTemperature = MutableLiveData<Float>()
     val ttsTemperature: LiveData<Float> = _ttsTemperature
 
-    private val _ttsQuality = MutableLiveData<String>()
-    val ttsQuality: LiveData<String> = _ttsQuality
-
     private val _ttsVoice = MutableLiveData<String>()
     val ttsVoice: LiveData<String> = _ttsVoice
 
@@ -41,7 +38,6 @@ class SettingsViewModel(
         _folderPath.value = sharedPreferences.getString("books_directory", "Not selected") ?: "Not selected"
         _ebooksFolderPath.value = sharedPreferences.getString("ebooks_directory", "Not selected") ?: "Not selected"
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
-        _ttsQuality.value = sharedPreferences.getString("tts_quality", "medium") ?: "medium"
         _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba") ?: "alba"
         _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }
@@ -51,11 +47,6 @@ class SettingsViewModel(
         _ttsTemperature.value = temp
     }
 
-
-    fun setTtsQuality(quality: String) {
-        sharedPreferences.edit().putString("tts_quality", quality).apply()
-        _ttsQuality.value = quality
-    }
 
     fun setTtsVoice(voice: String) {
         sharedPreferences.edit().putString("tts_voice", voice).apply()
@@ -69,7 +60,6 @@ class SettingsViewModel(
 
     fun refreshTtsSettings() {
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
-        _ttsQuality.value = sharedPreferences.getString("tts_quality", "medium") ?: "medium"
         _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba") ?: "alba"
         _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }

@@ -1,10 +1,12 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -13,11 +15,26 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.Chapter
 
-class ChaptersBottomSheet(
-    private val chapters: List<Chapter>,
-    private val currentIndex: Int,
-    private val onChapterSelected: (Int) -> Unit
-) : BottomSheetDialogFragment() {
+interface ChapterSelectionListener {
+    fun onChapterSelected(index: Int)
+}
+
+class ChaptersBottomSheet : BottomSheetDialogFragment() {
+
+    private lateinit var viewModel: EbookReaderViewModel
+    private var listener: ChapterSelectionListener? = null
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        listener = parentFragment as? ChapterSelectionListener
+            ?: context as? ChapterSelectionListener
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Access the same ViewModel instance as the parent Fragment
+        viewModel = ViewModelProvider(requireParentFragment())[EbookReaderViewModel::class.java]
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -31,8 +48,12 @@ class ChaptersBottomSheet(
         super.onViewCreated(view, savedInstanceState)
         val recyclerView = view.findViewById<RecyclerView>(R.id.chapters_recycler_view)
         recyclerView.layoutManager = LinearLayoutManager(context)
+        
+        val chapters = viewModel.chapters.value ?: emptyList()
+        val currentIndex = viewModel.currentChapterIndex.value ?: -1
+
         recyclerView.adapter = ChaptersAdapter(chapters, currentIndex) { index ->
-            onChapterSelected(index)
+            listener?.onChapterSelected(index)
             dismiss()
         }
         

@@ -33,6 +33,7 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.provider.MediaStore
 import android.view.View
+import android.view.KeyEvent
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -113,9 +114,8 @@ class MainActivity : AppCompatActivity() {
             val language = PocketTtsLanguage.fromCode(languageCode)
             val baseVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
             val voice = getSpeedAwareVoiceName(applicationContext, baseVoice)
-            val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
 
-            ttsManager.start(language, voice, quality)
+            ttsManager.start(language, voice)
         }
         val repository = AudioRepository(
             database.getAudioBookDao(),
@@ -487,6 +487,20 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             imageView.setImageResource(R.drawable.book_default)
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+            val currentFragment = navHostFragment?.childFragmentManager?.fragments?.firstOrNull { it.isVisible }
+            
+            if (currentFragment is com.krossreg.frostbooksplayer.ui.reader.EbookReaderFragment) {
+                if (currentFragment.handleVolumeKeys(keyCode)) {
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {

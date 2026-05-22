@@ -219,7 +219,6 @@ class PocketTtsManager private constructor(context: Context) {
     fun start(
         language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH,
         voiceName: String? = null,
-        quality: String = "medium",
         providersOverride: Array<String>? = null
     ) {
         if (isInitialized) {
@@ -240,21 +239,20 @@ class PocketTtsManager private constructor(context: Context) {
                 isHighPerformanceMode = true
             }
             
-            initializeEngine(language, voiceName, quality, providersOverride)
+            initializeEngine(language, voiceName, providersOverride)
         }
     }
 
     private suspend fun initializeEngine(
         language: PocketTtsLanguage,
         voiceName: String?,
-        quality: String,
         providersOverride: Array<String>?
     ) = enqueueMutex.withLock {
         synthesisMutex.withLock {
             val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
             val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
 
-            val useInt8 = (quality == "medium")
+            val useInt8 = true
             val providers = providersOverride ?: detectBestProviders()
             Log.i(TAG, "Execution providers: ${providers.joinToString(", ")}")
 
@@ -287,7 +285,7 @@ class PocketTtsManager private constructor(context: Context) {
 
             setupAudioTrack()
             isInitialized = true
-            Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice, quality: $quality")
+            Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice")
         }
     }
 
@@ -331,13 +329,12 @@ class PocketTtsManager private constructor(context: Context) {
     fun restart(
         language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH,
         voiceName: String? = null,
-        quality: String = "medium",
         providersOverride: Array<String>? = null
     ) {
         stop()
         isInitialized = false
         isEngineReady = false
-        start(language, voiceName, quality, providersOverride)
+        start(language, voiceName, providersOverride)
     }
 
     /**

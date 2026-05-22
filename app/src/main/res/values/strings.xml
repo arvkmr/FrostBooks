@@ -29,7 +29,6 @@
     <string name="pref_key_default_speed">default_speed</string>
     <string name="pref_key_app_theme">app_theme</string>
     <string name="pref_key_tts_temperature">tts_temperature</string>
-    <string name="pref_key_tts_quality">tts_quality</string>
     <string name="pref_key_tts_voice">tts_voice</string>
     <string name="pref_key_tts_language">tts_language</string>
 
@@ -129,13 +128,9 @@
     <string name="section_tts">READ ALOUD (TTS)</string>
     <string name="label_tts_temperature">Temperature</string>
     <string name="desc_tts_temperature">Controls the randomness of the voice. Higher values are more expressive but can be unstable.</string>
-    <string name="label_tts_quality">Quality</string>
-    <string name="desc_tts_quality">Medium uses quantized models for speed; High uses full precision for best clarity.</string>
     <string name="label_tts_language">Language</string>
     <string name="btn_choose_language">Choose</string>
     <string name="dialog_language_title">Select Language</string>
-    <string name="quality_medium">Medium (Q8)</string>
-    <string name="quality_high">High (Full)</string>
     <string name="label_tts_voice">Voice</string>
     <string name="desc_tts_voice">Select the AI voice personality for narration.</string>
     <string name="no_voice_selected">No voice selected</string>
@@ -152,8 +147,8 @@
     <string name="btn_reset_all_data">Reset all app data</string>
     <string name="desc_reset_all_data">Removes all books, collections, statistics, and settings. Your audio files will not be deleted.</string>
     <string name="error_loading_content">Error loading the content</string>
-    <string name="tts_quality_fast">Faster(recommended)</string>
-    <string name="tts_quality_smoother">Smoother</string>
+
+    <string name="label_volume_page_turn">Use volume buttons for page turning</string>
 
     <!-- TTS Dialogs -->
     <string name="tts_no_voices_title">No voices found</string>

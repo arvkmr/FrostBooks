@@ -50,14 +50,14 @@ class PocketTtsBenchmark(private val context: Context) {
 
     data class Config(
         val name: String,
-        val providers: Array<String>,
-        val quality: String = "medium"   // "medium" = int8, "high" = fp32
+        val providers: Array<String>
     )
 
     data class Iteration(
         val configName: String,
         val iter: Int,
         val charCount: Int,
+        val firstChunkMs: Long,
         val synthesisMs: Long,
         val audioDurationMs: Long,
         val rtf: Double
@@ -66,6 +66,7 @@ class PocketTtsBenchmark(private val context: Context) {
     data class ConfigSummary(
         val name: String,
         val n: Int,
+        val p50FirstChunkMs: Long,
         val p50Ms: Long,
         val p95Ms: Long,
         val meanMs: Double,
@@ -99,12 +100,12 @@ class PocketTtsBenchmark(private val context: Context) {
 
         for (config in configs) {
             Log.i(TAG, "")
-            Log.i(TAG, "─── Benchmarking: ${config.name} (quality=${config.quality}) ───")
+            Log.i(TAG, "─── Benchmarking: ${config.name} ───")
             Log.i(TAG, "EPs: ${config.providers.joinToString(", ").ifEmpty { "<default CPU>" }}")
 
             // Restart engine with the target EP set. This destroys all
             // sessions and recreates them with new SessionOptions.
-            tts.restart(quality = config.quality, providersOverride = config.providers)
+            tts.restart(providersOverride = config.providers)
 
             // Warmup — discarded
             Log.i(TAG, "Warmup ($warmup iterations × ${texts.size} texts)…")
@@ -125,20 +126,34 @@ class PocketTtsBenchmark(private val context: Context) {
             for (iter in 0 until iterations) {
                 for (text in texts) {
                     val tStartNs = System.nanoTime()
-                    val buffer   = tts.synthesizeAudioChunk(text, 0.7f,1)
-                    val tEndNs   = System.nanoTime()
+                    var tFirstChunkNs = -1L
+                    var totalAudioMs = 0L
+
+                    val sink = object : PocketTtsStreamSink {
+                        override fun onChunk(pcm: ByteArray): Boolean {
+                            if (tFirstChunkNs == -1L) {
+                                tFirstChunkNs = System.nanoTime()
+                            }
+                            val numFrames = pcm.size / 2
+                            totalAudioMs += numFrames * 1000L / SAMPLE_RATE
+                            return true
+                        }
+                    }
+
+                    tts.synthesizeStreaming(text, 0.7f, 1, sink)
+                    val tEndNs = System.nanoTime()
 
                     val synthesisMs    = (tEndNs - tStartNs) / 1_000_000
-                    val numFrames      = (buffer?.remaining() ?: 0) / 2   // int16
-                    val audioMs        = numFrames * 1000L / SAMPLE_RATE
-                    val rtf            = if (audioMs > 0) synthesisMs.toDouble() / audioMs else Double.NaN
+                    val firstChunkMs   = if (tFirstChunkNs != -1L) (tFirstChunkNs - tStartNs) / 1_000_000 else -1L
+                    val rtf            = if (totalAudioMs > 0) synthesisMs.toDouble() / totalAudioMs else Double.NaN
 
                     configIters += Iteration(
                         configName      = config.name,
                         iter            = iter,
                         charCount       = text.length,
+                        firstChunkMs    = firstChunkMs,
                         synthesisMs     = synthesisMs,
-                        audioDurationMs = audioMs,
+                        audioDurationMs = totalAudioMs,
                         rtf             = rtf
                     )
                 }
@@ -149,6 +164,7 @@ class PocketTtsBenchmark(private val context: Context) {
 
             // Summarize this config
             val sortedMs       = configIters.map { it.synthesisMs }.sorted()
+            val sortedFirstMs  = configIters.map { it.firstChunkMs }.filter { it != -1L }.sorted()
             val durationS      = (endSample.wallTimeNs - startSample.wallTimeNs) / 1_000_000_000.0
             val totalEnergyUj  = PowerSampler.energyUsedUj(startSample, endSample)
             val avgCurrentUa   = if (endSample.currentAvgUa != Long.MIN_VALUE)
@@ -159,6 +175,7 @@ class PocketTtsBenchmark(private val context: Context) {
             val summary = ConfigSummary(
                 name             = config.name,
                 n                = configIters.size,
+                p50FirstChunkMs  = if (sortedFirstMs.isNotEmpty()) sortedFirstMs[sortedFirstMs.size / 2] else -1L,
                 p50Ms            = sortedMs[sortedMs.size / 2],
                 p95Ms            = sortedMs[((sortedMs.size - 1) * 0.95).toInt()],
                 meanMs           = sortedMs.average(),
@@ -181,7 +198,7 @@ class PocketTtsBenchmark(private val context: Context) {
 
     private fun logConfigResult(s: ConfigSummary) {
         Log.i(TAG, "  ✓ ${s.name}: " +
-                  "p50=${s.p50Ms}ms p95=${s.p95Ms}ms RTF=${"%.3f".format(s.meanRtf)} " +
+                  "p50FB=${s.p50FirstChunkMs}ms p50=${s.p50Ms}ms RTF=${"%.3f".format(s.meanRtf)} " +
                   "energy/call=${s.energyPerCallUj?.let { "${it/1000} mJ" } ?: "n/a"} " +
                   "ΔT=${s.tempDeltaC?.let { "%+.1f°C".format(it) } ?: "n/a"}")
     }
@@ -191,12 +208,12 @@ class PocketTtsBenchmark(private val context: Context) {
         Log.i(TAG, "═══════════════════════════════════════════════════════════════════")
         Log.i(TAG, "PocketTTS benchmark summary")
         Log.i(TAG, "═══════════════════════════════════════════════════════════════════")
-        Log.i(TAG, "%-20s %5s %7s %7s %8s %12s %8s".format(
-            "config", "n", "p50ms", "p95ms", "RTF", "mJ/call", "ΔT°C"))
+        Log.i(TAG, "%-20s %5s %7s %7s %7s %8s %12s %8s".format(
+            "config", "n", "p50FB", "p50ms", "p95ms", "RTF", "mJ/call", "ΔT°C"))
         Log.i(TAG, "───────────────────────────────────────────────────────────────────")
         for (s in summaries) {
-            Log.i(TAG, "%-20s %5d %7d %7d %8.3f %12s %8s".format(
-                s.name, s.n, s.p50Ms, s.p95Ms, s.meanRtf,
+            Log.i(TAG, "%-20s %5d %7d %7d %7d %8.3f %12s %8s".format(
+                s.name, s.n, s.p50FirstChunkMs, s.p50Ms, s.p95Ms, s.meanRtf,
                 s.energyPerCallUj?.let { (it / 1000).toString() } ?: "n/a",
                 s.tempDeltaC?.let { "%+.1f".format(it) } ?: "n/a"))
         }
@@ -226,19 +243,19 @@ class PocketTtsBenchmark(private val context: Context) {
 
         val rawFile = File(outDir, "run_${ts}_raw.csv")
         PrintWriter(rawFile).use { w ->
-            w.println("config,iter,char_count,synthesis_ms,audio_ms,rtf")
+            w.println("config,iter,char_count,first_chunk_ms,synthesis_ms,audio_ms,rtf")
             for (i in iters) {
-                w.println("${i.configName},${i.iter},${i.charCount}," +
+                w.println("${i.configName},${i.iter},${i.charCount},${i.firstChunkMs}," +
                           "${i.synthesisMs},${i.audioDurationMs},${"%.4f".format(i.rtf)}")
             }
         }
 
         val sumFile = File(outDir, "run_${ts}_summary.csv")
         PrintWriter(sumFile).use { w ->
-            w.println("config,n,p50_ms,p95_ms,mean_ms,mean_rtf,total_energy_uj," +
+            w.println("config,n,p50_fb_ms,p50_ms,p95_ms,mean_ms,mean_rtf,total_energy_uj," +
                       "energy_per_call_uj,avg_current_ma,temp_delta_c,duration_s")
             for (s in summaries) {
-                w.println("${s.name},${s.n},${s.p50Ms},${s.p95Ms},${"%.2f".format(s.meanMs)}," +
+                w.println("${s.name},${s.n},${s.p50FirstChunkMs},${s.p50Ms},${s.p95Ms},${"%.2f".format(s.meanMs)}," +
                           "${"%.4f".format(s.meanRtf)},${s.totalEnergyUj ?: ""}," +
                           "${s.energyPerCallUj ?: ""},${s.avgCurrentMa?.let { "%.2f".format(it) } ?: ""}," +
                           "${s.tempDeltaC?.let { "%.2f".format(it) } ?: ""},${"%.2f".format(s.durationS)}")

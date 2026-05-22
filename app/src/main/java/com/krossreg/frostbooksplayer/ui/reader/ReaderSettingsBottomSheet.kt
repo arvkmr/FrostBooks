@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -26,10 +27,20 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.core.content.edit
 
-class ReaderSettingsBottomSheet(
-    private val onSettingsChanged: () -> Unit,
-    private val onVoiceChanged: () -> Unit = {}
-) : BottomSheetDialogFragment() {
+interface ReaderSettingsListener {
+    fun onSettingsChanged()
+    fun onVoiceChanged()
+}
+
+class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
+
+    private var listener: ReaderSettingsListener? = null
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        listener = parentFragment as? ReaderSettingsListener
+            ?: context as? ReaderSettingsListener
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -52,7 +63,7 @@ class ReaderSettingsBottomSheet(
         sliderFontSize.value = readerPrefs.getFloat("font_size", 18f)
         sliderFontSize.addOnChangeListener { _, value, _ ->
             readerPrefs.edit().putFloat("font_size", value).apply()
-            onSettingsChanged()
+            listener?.onSettingsChanged()
         }
 
         // Line Spacing
@@ -60,7 +71,7 @@ class ReaderSettingsBottomSheet(
         sliderLineSpacing.value = readerPrefs.getFloat("line_spacing", 1.2f)
         sliderLineSpacing.addOnChangeListener { _, value, _ ->
             readerPrefs.edit().putFloat("line_spacing", value).apply()
-            onSettingsChanged()
+            listener?.onSettingsChanged()
         }
 
         // Theme
@@ -79,7 +90,7 @@ class ReaderSettingsBottomSheet(
                     else -> "light"
                 }
                 readerPrefs.edit().putString("reader_theme", theme).apply()
-                onSettingsChanged()
+                listener?.onSettingsChanged()
             }
         }
 
@@ -129,6 +140,14 @@ class ReaderSettingsBottomSheet(
             // In reader we don't need to restart engine just to update temp if we pass it to speak()
             // But we can update the manager's cached value
             PocketTtsManager.getInstance(requireContext()).updateParameters(value, ttsPrefs.getInt("tts_lsd_steps", 1))
+        }
+
+        // Volume Page Turn
+        val checkVolumePageTurn = view.findViewById<MaterialCheckBox>(R.id.check_volume_page_turn)
+        checkVolumePageTurn.isChecked = readerPrefs.getBoolean("use_volume_keys", false)
+        checkVolumePageTurn.setOnCheckedChangeListener { _, isChecked ->
+            readerPrefs.edit().putBoolean("use_volume_keys", isChecked).apply()
+            listener?.onSettingsChanged()
         }
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {
@@ -185,17 +204,16 @@ class ReaderSettingsBottomSheet(
         lifecycleScope.launch {
             val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
             val language = PocketTtsLanguage.fromCode(languageCode)
-            val quality = ttsPrefs.getString("tts_quality", "medium") ?: "medium"
             
             val tts = PocketTtsManager.getInstance(requireContext())
             
             if (tts.isNarrating()) {
                 // Trigger seamless takeover managed by fragment
-                onVoiceChanged()
+                listener?.onVoiceChanged()
             } else {
                 // Full restart if not active
                 withContext(Dispatchers.Default) {
-                    tts.restart(language, fullVoiceName, quality)
+                    tts.restart(language, fullVoiceName)
                 }
                 
                 // Wait for ready state - set timeout to 10s
