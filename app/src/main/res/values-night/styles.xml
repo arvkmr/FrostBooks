@@ -32,6 +32,12 @@
         <item name="ic_menu">@drawable/ic_menu</item>
         <item name="ic_chapters">@drawable/ic_chapters</item>
         <item name="ic_bookmark">@drawable/ic_bookmark</item>
+
+        <!-- Selectors -->
+        <item name="ic_nav_home_selector">@drawable/nav_home_selector_std</item>
+        <item name="ic_nav_audiobooks_selector">@drawable/nav_audiobooks_selector_std</item>
+        <item name="ic_nav_book_selector">@drawable/nav_book_selector_std</item>
+        <item name="ic_nav_settings_selector">@drawable/nav_settings_selector_std</item>
     </style>
 
     <!-- E-ink Optimized Theme -->
@@ -54,7 +60,13 @@
         <!-- Heavier Font -->
         <item name="android:fontFamily">@font/hkgrotesk_eink</item>
 
-        <!-- Thick Icon Mappings -->
+        <!-- Selectors for E-ink -->
+        <item name="ic_nav_home_selector">@drawable/nav_home_selector_eink</item>
+        <item name="ic_nav_audiobooks_selector">@drawable/nav_audiobooks_selector_eink</item>
+        <item name="ic_nav_book_selector">@drawable/nav_book_selector_eink</item>
+        <item name="ic_nav_settings_selector">@drawable/nav_settings_selector_eink</item>
+
+        <!-- Other thick icons -->
         <item name="ic_audiobooks">@drawable/ic_audiobooks_thick</item>
         <item name="ic_book">@drawable/ic_book_thick</item>
         <item name="ic_play">@drawable/ic_play_thick</item>

@@ -8,11 +8,23 @@
     <attr name="ic_forward" format="reference" />
     <attr name="ic_back" format="reference" />
     <attr name="ic_nav_home" format="reference" />
+    <attr name="ic_nav_home_selected" format="reference" />
     <attr name="ic_nav_bookshelf" format="reference" />
+    <attr name="ic_nav_bookshelf_selected" format="reference" />
     <attr name="ic_nav_bookmarks" format="reference" />
     <attr name="ic_nav_settings" format="reference" />
+    <attr name="ic_nav_settings_selected" format="reference" />
     <attr name="ic_search" format="reference" />
     <attr name="ic_menu" format="reference" />
     <attr name="ic_chapters" format="reference" />
     <attr name="ic_bookmark" format="reference" />
+
+    <!-- Navigation specific selected states -->
+    <attr name="ic_audiobooks_selected" format="reference" />
+    <attr name="ic_book_selected" format="reference" />
+    <!-- Selectors for Bottom Navigation -->
+    <attr name="ic_nav_home_selector" format="reference" />
+    <attr name="ic_nav_audiobooks_selector" format="reference" />
+    <attr name="ic_nav_book_selector" format="reference" />
+    <attr name="ic_nav_settings_selector" format="reference" />
 </resources>
