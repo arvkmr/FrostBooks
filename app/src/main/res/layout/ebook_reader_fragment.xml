@@ -158,4 +158,12 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
+    <!-- Mask to hide partial lines at the bottom -->
+    <View
+        android:id="@+id/reader_bottom_mask"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="@color/colorNeutral10"
+        app:layout_constraintBottom_toBottomOf="parent" />
+
 </androidx.constraintlayout.widget.ConstraintLayout>

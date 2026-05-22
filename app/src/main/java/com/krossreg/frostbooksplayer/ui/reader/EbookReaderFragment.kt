@@ -82,6 +82,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private lateinit var scrollView: NestedScrollView
     private lateinit var progressBar: ProgressBar
     private lateinit var chapterProgressText: TextView
+    private lateinit var bottomMask: View
+    private var navInsetsBottom: Int = 0
 
     private var highlightColor: Int = "#ADD8E6".toColorInt()
 
@@ -149,6 +151,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         scrollView = view.findViewById(R.id.reader_scroll_view)
         progressBar = view.findViewById(R.id.reader_progress_bar)
         chapterProgressText = view.findViewById(R.id.reader_chapter_progress_text)
+        bottomMask = view.findViewById(R.id.reader_bottom_mask)
     }
 
     private fun setupWindowInsets() {
@@ -157,6 +160,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         ViewCompat.setOnApplyWindowInsetsListener(readerContainer) { _, insets ->
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            navInsetsBottom = navInsets.bottom
             
             // Apply padding to bottom bar
             bottomBar.setPadding(padding16dp, padding16dp, padding16dp, padding16dp + navInsets.bottom)
@@ -197,6 +201,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val addedHeight = container.height
                     if (addedHeight > 0) scrollView.scrollBy(0, addedHeight)
                     isLoadingPrevious = false
+                    updateBottomMask(scrollView.scrollY)
                 }
                 // Keep the in-flight TTS queue's offsets aligned with the
                 // ViewModel's paragraph offsets after the prepend shift.
@@ -290,6 +295,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     }
                     isLoadingNext = false
                     isLoadingPrevious = false
+                    updateBottomMask(scrollView.scrollY)
                 }
             }
         }
@@ -483,8 +489,24 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     isLoadingNext = false
                     isLoadingPrevious = false
                 }
+                
+                updateBottomMask(scrollY)
             }
         })
+    }
+
+    private fun updateBottomMask(scrollY: Int) {
+        val vh = scrollView.height - scrollView.paddingTop - scrollView.paddingBottom
+        val bottomY = scrollY + vh
+        val cutLineTop = getElementTopAtY(bottomY - 1)
+        
+        val extraMask = if (cutLineTop != null && cutLineTop < bottomY) {
+            bottomY - cutLineTop
+        } else 0
+        
+        val params = bottomMask.layoutParams
+        params.height = navInsetsBottom + extraMask
+        bottomMask.layoutParams = params
     }
 
     private fun setupInfiniteScroll() {
@@ -856,6 +878,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 val bgColor = "#F4ECD8".toColorInt()
                 val textColor = "#5B4636".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
+                bottomMask.setBackgroundColor(bgColor)
                 loadedChapters.forEach { it.ranges.forEach { r -> r.textView.setTextColor(textColor) } }
                 barColor = "#E6F4EBD8".toColorInt()
                 iconTint = "#5B4636".toColorInt()
@@ -866,6 +889,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 val bgColor = "#121212".toColorInt()
                 val textColor = "#E0E0E0".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
+                bottomMask.setBackgroundColor(bgColor)
                 loadedChapters.forEach { it.ranges.forEach { r -> r.textView.setTextColor(textColor) } }
                 barColor = "#E6222222".toColorInt()
                 iconTint = "#FFFFFF".toColorInt()
@@ -876,6 +900,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 val bgColor = "#FFFFFF".toColorInt()
                 val textColor = "#0F1E53".toColorInt()
                 readerContainer.setBackgroundColor(bgColor)
+                bottomMask.setBackgroundColor(bgColor)
                 loadedChapters.forEach { it.ranges.forEach { r -> r.textView.setTextColor(textColor) } }
                 barColor = "#E6FFFFFF".toColorInt()
                 iconTint = "#0F1E53".toColorInt()
