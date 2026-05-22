@@ -19,7 +19,7 @@
             android:layout_height="wrap_content"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="@drawable/ic_search"
+            app:srcCompat="?attr/ic_search"
             android:background="@android:color/transparent"
             android:layout_marginTop="28dp"
             android:layout_marginEnd="32dp"

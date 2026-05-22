@@ -189,7 +189,7 @@
         app:layout_constraintEnd_toStartOf="@+id/leftRotate"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toStartOf="parent"
-        app:srcCompat="@drawable/ic_back" />
+        app:srcCompat="?attr/ic_back" />
 
     <ImageButton
         android:id="@+id/forwardBtn"
@@ -203,7 +203,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/rightRotate"
-        app:srcCompat="@drawable/ic_forward" />
+        app:srcCompat="?attr/ic_forward" />
 
     <ImageButton
         android:id="@+id/stopBtn"
@@ -216,7 +216,7 @@
         app:layout_constraintEnd_toStartOf="@+id/rightRotate"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/leftRotate"
-        app:srcCompat="@drawable/ic_btn_play" />
+        app:srcCompat="?attr/ic_play" />
 
     <ImageButton
         android:id="@+id/leftRotate"
@@ -258,7 +258,7 @@
         app:layout_constraintEnd_toStartOf="@+id/imageButton6"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toStartOf="parent"
-        app:srcCompat="@drawable/ic_bookmark" />
+        app:srcCompat="?attr/ic_bookmark" />
 
     <ImageButton
         android:id="@+id/imageButton6"
@@ -286,7 +286,7 @@
         app:layout_constraintEnd_toStartOf="@+id/sleepTimerButton"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/imageButton6"
-        app:srcCompat="@drawable/ic_chapters" />
+        app:srcCompat="?attr/ic_chapters" />
 
     <ImageButton
         android:id="@+id/sleepTimerButton"

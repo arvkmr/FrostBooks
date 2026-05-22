@@ -647,6 +647,7 @@ class SettingsFragment : Fragment() {
             "system" -> toggleTheme.check(R.id.btn_theme_system)
             "light" -> toggleTheme.check(R.id.btn_theme_light)
             "dark" -> toggleTheme.check(R.id.btn_theme_dark)
+            "eink" -> toggleTheme.check(R.id.btn_theme_eink)
         }
 
         toggleTheme.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -655,6 +656,7 @@ class SettingsFragment : Fragment() {
                     R.id.btn_theme_system -> "system"
                     R.id.btn_theme_light -> "light"
                     R.id.btn_theme_dark -> "dark"
+                    R.id.btn_theme_eink -> "eink"
                     else -> "system"
                 }
                 sharedPrefs.edit { putString("app_theme", selectedTheme) }
@@ -662,8 +664,12 @@ class SettingsFragment : Fragment() {
                 when (selectedTheme) {
                     "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
                     "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                    "eink" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
                     "system" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
                 }
+                
+                // Theme change might require activity recreate to apply theme-based icons immediately
+                requireActivity().recreate()
             }
         }
     }

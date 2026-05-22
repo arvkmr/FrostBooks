@@ -3,22 +3,22 @@
 
     <item
         android:id="@+id/navigation_home"
-        android:icon="@drawable/ic_nav_home"
+        android:icon="?attr/ic_nav_home"
         android:title="@string/title_home" />
 
     <item
         android:id="@+id/navigation_bookshelf"
-        android:icon="@drawable/ic_audiobooks"
+        android:icon="?attr/ic_audiobooks"
         android:title="@string/title_bookmarks" />
 
     <item
         android:id="@+id/navigation_ebooks"
-        android:icon="@drawable/ic_book"
+        android:icon="?attr/ic_book"
         android:title="@string/title_ebooks" />
 
     <item
         android:id="@+id/navigation_settings"
-        android:icon="@drawable/ic_nav_settings"
+        android:icon="?attr/ic_nav_settings"
         android:title="@string/title_settings" />
 
 </menu>

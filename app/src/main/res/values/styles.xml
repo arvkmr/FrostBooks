@@ -1,11 +1,74 @@
 <resources>
-    <!-- Base application theme. -->    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-    <item name="colorPrimary">@color/colorPrimary100</item>
-    <item name="colorPrimaryDark">@color/colorNeutral100</item>
-    <item name="colorAccent">@color/colorNeutral10</item>
-    <!-- Set the default font for the whole app here -->
-    <item name="android:fontFamily">@font/hkgrotesk</item>
-</style>
+    <!-- Base application theme. -->
+    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/colorPrimary100</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryDark">@color/colorNeutral100</item>
+        <item name="colorAccent">@color/colorNeutral10</item>
+        <item name="colorSecondary">@color/colorNeutral60</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">@color/colorNeutral100</item>
+        <item name="android:colorBackground">@color/colorBG_light</item>
+        <item name="colorOnBackground">@color/colorNeutral100</item>
+        <item name="colorControlNormal">@color/colorNeutral60</item>
+
+        <!-- Set the default font for the whole app here -->
+        <item name="android:fontFamily">@font/hkgrotesk</item>
+
+        <!-- Default Icon Mappings -->
+        <item name="ic_audiobooks">@drawable/ic_audiobooks</item>
+        <item name="ic_book">@drawable/ic_book</item>
+        <item name="ic_play">@drawable/ic_btn_play_m</item>
+        <item name="ic_pause">@drawable/ic_btn_stop_m</item>
+        <item name="ic_forward">@drawable/ic_forward</item>
+        <item name="ic_back">@drawable/ic_back</item>
+        <item name="ic_nav_home">@drawable/ic_nav_home</item>
+        <item name="ic_nav_bookshelf">@drawable/ic_nav_bookshelf</item>
+        <item name="ic_nav_bookmarks">@drawable/ic_nav_bookmarks</item>
+        <item name="ic_nav_settings">@drawable/ic_nav_settings</item>
+        <item name="ic_search">@drawable/ic_search</item>
+        <item name="ic_menu">@drawable/ic_menu</item>
+        <item name="ic_chapters">@drawable/ic_chapters</item>
+        <item name="ic_bookmark">@drawable/ic_bookmark</item>
+    </style>
+
+    <!-- E-ink Optimized Theme -->
+    <style name="AppTheme.Eink" parent="AppTheme">
+        <item name="colorPrimary">@color/colorEinkBlack</item>
+        <item name="colorOnPrimary">@color/colorEinkWhite</item>
+        <item name="colorPrimaryDark">@color/colorEinkBlack</item>
+        <item name="colorAccent">@color/colorEinkBlack</item>
+        <item name="colorSecondary">@color/colorEinkBlack</item>
+        <item name="colorOnSecondary">@color/colorEinkWhite</item>
+        <item name="colorSurface">@color/colorEinkWhite</item>
+        <item name="colorOnSurface">@color/colorEinkBlack</item>
+        <item name="android:windowBackground">@color/colorEinkWhite</item>
+        <item name="android:colorBackground">@color/colorEinkWhite</item>
+        <item name="colorOnBackground">@color/colorEinkBlack</item>
+        <item name="colorControlNormal">@color/colorEinkBlack</item>
+        <item name="android:textColor">@color/colorEinkBlack</item>
+        <item name="android:textColorSecondary">@color/colorEinkBlack</item>
+
+        <!-- Heavier Font -->
+        <item name="android:fontFamily">@font/hkgrotesk_eink</item>
+
+        <!-- Thick Icon Mappings -->
+        <item name="ic_audiobooks">@drawable/ic_audiobooks_thick</item>
+        <item name="ic_book">@drawable/ic_book_thick</item>
+        <item name="ic_play">@drawable/ic_play_thick</item>
+        <item name="ic_pause">@drawable/ic_pause_thick</item>
+        <item name="ic_forward">@drawable/ic_forward_thick</item>
+        <item name="ic_back">@drawable/ic_back_thick</item>
+        <item name="ic_nav_home">@drawable/ic_nav_home_thick</item>
+        <item name="ic_nav_bookshelf">@drawable/ic_nav_bookshelf_thick</item>
+        <item name="ic_nav_bookmarks">@drawable/ic_nav_bookmarks_thick</item>
+        <item name="ic_nav_settings">@drawable/ic_nav_settings_thick</item>
+        <item name="ic_search">@drawable/ic_search_thick</item>
+        <item name="ic_menu">@drawable/ic_menu_thick</item>
+        <item name="ic_chapters">@drawable/ic_chapters_thick</item>
+        <item name="ic_bookmark">@drawable/ic_bookmark_thick</item>
+    </style>
 
     <!-- Base Style to avoid repetition -->
     <style name="BaseTextStyle" parent="@android:style/TextAppearance">

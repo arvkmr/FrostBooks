@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Icons for Dynamic Theme Mapping (E-ink Optimization) -->
+    <attr name="ic_audiobooks" format="reference" />
+    <attr name="ic_book" format="reference" />
+    <attr name="ic_play" format="reference" />
+    <attr name="ic_pause" format="reference" />
+    <attr name="ic_forward" format="reference" />
+    <attr name="ic_back" format="reference" />
+    <attr name="ic_nav_home" format="reference" />
+    <attr name="ic_nav_bookshelf" format="reference" />
+    <attr name="ic_nav_bookmarks" format="reference" />
+    <attr name="ic_nav_settings" format="reference" />
+    <attr name="ic_search" format="reference" />
+    <attr name="ic_menu" format="reference" />
+    <attr name="ic_chapters" format="reference" />
+    <attr name="ic_bookmark" format="reference" />
+</resources>

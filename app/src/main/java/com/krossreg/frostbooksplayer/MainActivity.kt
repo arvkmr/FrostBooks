@@ -41,6 +41,7 @@ import androidx.core.content.edit
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
+import com.krossreg.frostbooksplayer.utils.DeviceUtils
 
 
 class MainActivity : AppCompatActivity() {
@@ -63,11 +64,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        
+        // E-ink Auto-detection on first launch
+        if (!sharedPref.contains("app_theme") && DeviceUtils.isEinkDevice()) {
+            sharedPref.edit { putString("app_theme", "eink") }
+        }
+
         val theme = sharedPref.getString("app_theme", "system")
         when (theme) {
-            "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-            "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-            "system" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+            "light" -> {
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                setTheme(R.style.AppTheme)
+            }
+            "dark" -> {
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                setTheme(R.style.AppTheme)
+            }
+            "eink" -> {
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                setTheme(R.style.AppTheme_Eink)
+            }
+            "system" -> {
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+                setTheme(R.style.AppTheme)
+            }
         }
 
         super.onCreate(savedInstanceState)
@@ -175,19 +195,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         setupGlobalMiniPlayer()
-
-        val navView: BottomNavigationView = findViewById(R.id.nav_view)
-
-        val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
-        val navController = navHostFragment.navController
-
-        // Passing each menu ID as a set of Ids because each
-        // menu should be considered as top level destinations.
-        val appBarConfiguration = AppBarConfiguration(setOf(
-            R.id.navigation_home, R.id.navigation_bookshelf, R.id.navigation_bookmark, R.id.navigation_settings
-        ))
-      //  setupActionBarWithNavController(navController, appBarConfiguration)
-        navView.setupWithNavController(navController)
 
         // SAF (Storage Access Framework) doesn't require READ/WRITE_EXTERNAL_STORAGE permissions
         // So we can directly check and load the library
@@ -398,6 +405,7 @@ class MainActivity : AppCompatActivity() {
         player.addStateListener(stateListener!!)
 
         val navView: BottomNavigationView = findViewById(R.id.nav_view)
+
         val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
         val navController = navHostFragment.navController
         navView.setupWithNavController(navController)

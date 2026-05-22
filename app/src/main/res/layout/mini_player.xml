@@ -79,6 +79,6 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="@drawable/ic_btn_play_m" />
+            app:srcCompat="?attr/ic_play" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>

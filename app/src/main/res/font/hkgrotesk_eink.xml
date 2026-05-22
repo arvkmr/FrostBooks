@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<font-family xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <!-- Shifted weights for E-ink readability -->
+    <!-- Light (300) -> uses Medium (500) -->
+    <font
+        android:font="@font/hkgrotesk_medium"
+        android:fontWeight="300"
+        android:fontStyle="normal"
+        app:font="@font/hkgrotesk_medium"
+        app:fontWeight="300"
+        app:fontStyle="normal" />
+    <!-- Regular (400) -> uses Semibold (600) -->
+    <font
+        android:font="@font/hkgrotesk_semibold"
+        android:fontWeight="400"
+        android:fontStyle="normal"
+        app:font="@font/hkgrotesk_semibold"
+        app:fontWeight="400"
+        app:fontStyle="normal" />
+    <!-- Medium (500) -> uses Bold (700) -->
+    <font
+        android:font="@font/hkgrotesk_bold"
+        android:fontWeight="500"
+        android:fontStyle="normal"
+        app:font="@font/hkgrotesk_bold"
+        app:fontWeight="500"
+        app:fontStyle="normal" />
+    <!-- Semibold (600) -> uses Bold (700) -->
+    <font
+        android:font="@font/hkgrotesk_bold"
+        android:fontWeight="600"
+        android:fontStyle="normal"
+        app:font="@font/hkgrotesk_bold"
+        app:fontWeight="600"
+        app:fontStyle="normal" />
+    <!-- Bold (700) -> uses Bold (700) -->
+    <font
+        android:font="@font/hkgrotesk_bold"
+        android:fontWeight="700"
+        android:fontStyle="normal"
+        app:font="@font/hkgrotesk_bold"
+        app:fontWeight="700"
+        app:fontStyle="normal" />
+</font-family>

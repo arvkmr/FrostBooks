@@ -534,6 +534,14 @@
                     android:layout_weight="1"
                     android:text="@string/theme_dark"
                     android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btn_theme_eink"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="E-ink"
+                    android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
             <!-- Reset All Data Button -->
