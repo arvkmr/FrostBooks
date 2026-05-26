@@ -191,17 +191,23 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 loadedChapters.forEach { it.startCharOffset += addedChars }
 
                 // Create the new chapter container with LOCAL offsets (relative to 0)
-                val (container, ranges) = renderChapter(newContent, prependedIndex)
-                readerContentLayout.addView(container, 0)
+                lifecycleScope.launch {
+                    val (container, ranges) = renderChapter(newContent, prependedIndex)
+                    readerContentLayout.addView(container, 0)
 
-                // Add to tracking list at the start
-                loadedChapters.add(0, ChapterBoundary(prependedIndex, 0, container, ranges))
+                    // Add to tracking list at the start
+                    loadedChapters.add(0, ChapterBoundary(prependedIndex, 0, container, ranges))
 
-                container.post {
-                    val addedHeight = container.height
-                    if (addedHeight > 0) scrollView.scrollBy(0, addedHeight)
-                    isLoadingPrevious = false
-                    updateBottomMask(scrollView.scrollY)
+                    container.post {
+                        val addedHeight = container.height
+                        if (addedHeight > 0) {
+                            // On E-ink, any scroll jump is jarring. 
+                            // We try to make this as 'quiet' as possible.
+                            scrollView.scrollBy(0, addedHeight)
+                        }
+                        isLoadingPrevious = false
+                        updateBottomMask(scrollView.scrollY)
+                    }
                 }
                 // Keep the in-flight TTS queue's offsets aligned with the
                 // ViewModel's paragraph offsets after the prepend shift.
@@ -258,50 +264,55 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             isLoadingNext = true
             isLoadingPrevious = true
             // Reset the in-flight TTS queue when the rendered chapter context
-            // is rebuilt. If TTS is mid-narration during a re-attach, the
-            // text-match fallback in onSentenceStarted will rebuild it.
+            // is rebuilt.
             ttsSentenceQueue.clear()
-            loadedChapters.clear()
-            readerContentLayout.removeAllViews()
-
+            
             val currentIndex = viewModel.currentChapterIndex.value ?: 0
-            val (container, ranges) = renderChapter(content, currentIndex)
-            readerContentLayout.addView(container)
+            lifecycleScope.launch {
+                val (container, ranges) = renderChapter(content, currentIndex)
+                
+                // SWAP CONTENT: Clear old only when new is ready to be attached
+                loadedChapters.clear()
+                readerContentLayout.removeAllViews()
+                
+                readerContentLayout.addView(container)
 
-            val chapter = ChapterBoundary(currentIndex, 0, container, ranges)
-            loadedChapters.add(chapter)
+                val chapter = ChapterBoundary(currentIndex, 0, container, ranges)
+                loadedChapters.add(chapter)
+                // ... (rest of the post block)
 
-            viewModel.ebook.value?.let { ebook ->
-                container.post {
-                    val targetCharOffset = if (ebook.lastReadChapter == currentIndex) ebook.lastReadPosition else 0
+                viewModel.ebook.value?.let { ebook ->
+                    container.post {
+                        val targetCharOffset = if (ebook.lastReadChapter == currentIndex) ebook.lastReadPosition else 0
 
-                    if (targetCharOffset == 0) {
-                        scrollView.scrollTo(0, 0)
-                    } else {
-                        val tvRange = chapter.ranges.find { it.startInChapter <= targetCharOffset && it.endInChapter > targetCharOffset }
-                            ?: chapter.ranges.firstOrNull()
-
-                        if (tvRange != null) {
-                            val layout = tvRange.textView.layout
-                            if (layout != null) {
-                                val relOffset = (targetCharOffset - tvRange.startInChapter).coerceAtLeast(0)
-                                val line = layout.getLineForOffset(relOffset.coerceAtMost(tvRange.textView.text.length))
-                                val lineTop = layout.getLineTop(line)
-                                scrollView.scrollTo(0, container.top + tvRange.textView.top + lineTop)
-                            }
-                        } else {
+                        if (targetCharOffset == 0) {
                             scrollView.scrollTo(0, 0)
+                        } else {
+                            val tvRange = chapter.ranges.find { it.startInChapter <= targetCharOffset && it.endInChapter > targetCharOffset }
+                                ?: chapter.ranges.firstOrNull()
+
+                            if (tvRange != null) {
+                                val layout = tvRange.textView.layout
+                                if (layout != null) {
+                                    val relOffset = (targetCharOffset - tvRange.startInChapter).coerceAtLeast(0)
+                                    val line = layout.getLineForOffset(relOffset.coerceAtMost(tvRange.textView.text.length))
+                                    val lineTop = layout.getLineTop(line)
+                                    scrollView.scrollTo(0, container.top + tvRange.textView.top + lineTop)
+                                }
+                            } else {
+                                scrollView.scrollTo(0, 0)
+                            }
                         }
+                        isLoadingNext = false
+                        isLoadingPrevious = false
+                        updateBottomMask(scrollView.scrollY)
                     }
-                    isLoadingNext = false
-                    isLoadingPrevious = false
-                    updateBottomMask(scrollView.scrollY)
                 }
             }
         }
     }
 
-    private fun renderChapter(content: String, chapterIndex: Int): Pair<View, List<TextViewRange>> {
+    private suspend fun renderChapter(content: String, chapterIndex: Int): Pair<View, List<TextViewRange>> = withContext(Dispatchers.Main) {
         val chapterContainer = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -347,45 +358,54 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val imageData = EpubParser.getImage(requireContext(), Uri.parse(ebook.path), imageHref)
                     if (imageData != null) {
                         val bitmap = BitmapFactory.decodeByteArray(imageData, 0, imageData.size)
-                        withContext(Dispatchers.Main) { imageView.setImageBitmap(bitmap) }
+                        withContext(Dispatchers.Main) {
+                            if (isAdded) imageView.setImageBitmap(bitmap)
+                        }
                     }
                 }
                 currentOffsetInChapter += matches[i].value.length
             }
         }
-        return Pair(chapterContainer, ranges)
+        Pair(chapterContainer, ranges)
     }
 
-    private fun createReaderTextView(text: String): TextView {
-        return TextView(requireContext()).apply {
+    private suspend fun createReaderTextView(text: String): TextView = withContext(Dispatchers.Main) {
+        val textView = TextView(requireContext()).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
             setText(text, TextView.BufferType.SPANNABLE)
-            applyIndividualTextViewSettings(this)
             setOnClickListener { toggleControls() }
         }
+        applyIndividualTextViewSettings(textView)
+        textView
     }
 
-    private fun applyIndividualTextViewSettings(textView: TextView) {
+    private suspend fun applyIndividualTextViewSettings(textView: TextView) {
         val sharedPrefs = requireContext().getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
         val fontSize = sharedPrefs.getFloat("font_size", 18f)
         val lineSpacing = sharedPrefs.getFloat("line_spacing", 1.2f)
         val theme = sharedPrefs.getString("reader_theme", "light")
 
-        textView.textSize = fontSize
-        textView.setLineSpacing(0f, lineSpacing)
+        withContext(Dispatchers.Main) {
+            textView.textSize = fontSize
+            textView.setLineSpacing(0f, lineSpacing)
 
-        when (theme) {
-            "sepia" -> textView.setTextColor("#5B4636".toColorInt())
-            "dark" -> textView.setTextColor("#E0E0E0".toColorInt())
-            else -> textView.setTextColor("#0F1E53".toColorInt())
+            when (theme) {
+                "sepia" -> textView.setTextColor("#5B4636".toColorInt())
+                "dark" -> textView.setTextColor("#E0E0E0".toColorInt())
+                else -> textView.setTextColor("#0F1E53".toColorInt())
+            }
         }
 
-        val params = TextViewCompat.getTextMetricsParams(textView)
-        val precomputedText = PrecomputedTextCompat.create(textView.text, params)
-        TextViewCompat.setPrecomputedText(textView, precomputedText)
+        val params = withContext(Dispatchers.Main) { TextViewCompat.getTextMetricsParams(textView) }
+        val precomputedText = withContext(Dispatchers.Default) {
+            PrecomputedTextCompat.create(textView.text, params)
+        }
+        withContext(Dispatchers.Main) {
+            TextViewCompat.setPrecomputedText(textView, precomputedText)
+        }
     }
 
     private var isLoadingPrevious = false
@@ -521,12 +541,14 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     totalOffset += ch.ranges.lastOrNull()?.endInChapter ?: 0
                 }
 
-                val (container, ranges) = renderChapter(newContent, nextIndex)
-                readerContentLayout.addView(container)
-                loadedChapters.add(ChapterBoundary(nextIndex, totalOffset, container, ranges))
+                lifecycleScope.launch {
+                    val (container, ranges) = renderChapter(newContent, nextIndex)
+                    readerContentLayout.addView(container)
+                    loadedChapters.add(ChapterBoundary(nextIndex, totalOffset, container, ranges))
 
-                isLoadingNext = false
-                viewModel.consumeAppendContent()
+                    isLoadingNext = false
+                    viewModel.consumeAppendContent()
+                }
             }
         }
     }
@@ -1015,8 +1037,17 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     override fun onChapterSelected(index: Int) {
-        viewModel.loadChapter(index)
-        scrollView.scrollTo(0, 0)
+        val loaded = loadedChapters.find { it.index == index }
+        if (loaded != null) {
+            scrollView.scrollTo(0, loaded.container.top)
+            val chapters = viewModel.chapters.value
+            val totalChapters = chapters?.size ?: 1
+            viewModel.updateProgress(index.toFloat() / totalChapters, 0, index)
+        } else {
+            // Only scroll to 0 if we are actually loading a new chapter that isn't here yet,
+            // but do it AFTER the content is rendered to avoid flickering the old chapter's top.
+            viewModel.loadChapter(index)
+        }
     }
 
     override fun onDestroyView() {

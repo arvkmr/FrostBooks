@@ -87,15 +87,18 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         }
     }
 
-    fun setContent(text: String) {
+    fun setContent(text: String, chapterIndex: Int? = null) {
         viewModelScope.launch {
             contentMutex.withLock {
                 val chapterList = _chapters.value
-                val index = _currentChapterIndex.value ?: 0
+                val index = chapterIndex ?: _currentChapterIndex.value ?: 0
                 val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
 
                 val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
 
+                if (chapterIndex != null) {
+                    _currentChapterIndex.value = chapterIndex
+                }
                 _content.value = displayContent
                 _appendContent.value = null
                 _prependContent.value = null
@@ -255,14 +258,16 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         val chapterList = _chapters.value ?: return
         if (index in chapterList.indices) {
             // Re-anchor the loaded range to this chapter synchronously
-            _currentChapterIndex.value = index
+            // We set the boundaries immediately to prevent infinite scroll races,
+            // but we delay currentChapterIndex until content actually arrives 
+            // to avoid title/content mismatch flicker.
             highestLoadedChapter = index
             lowestLoadedChapter = index
 
             viewModelScope.launch {
                 // Load Current - this replaces the full content and clears appends/prepends
                 val content = getChapterContent(index)
-                setContent(content)
+                setContent(content, index)
 
                 // Sliding Window: Load Prev and Next in the background
                 if (index > 0) {
@@ -289,9 +294,9 @@ class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
         if (uri != null && context != null) {
             val text = EpubParser.getChapterText(context, uri, index)
             // Update the list so we don't fetch it again
-            val updatedChapters = chapterList.toMutableList()
-            updatedChapters[index] = updatedChapters[index].copy(content = text)
-            _chapters.postValue(updatedChapters)
+            val currentList = _chapters.value?.toMutableList() ?: return ""
+            currentList[index] = currentList[index].copy(content = text)
+            _chapters.postValue(currentList)
             return text
         }
         return ""

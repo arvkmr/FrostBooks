@@ -114,7 +114,7 @@
         android:id="@+id/playlistEnd"
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/colorNeutral60"
+        android:background="@color/colorNeutral40"
         android:layout_gravity="bottom"
         android:layout_marginStart="35dp"
         />
