@@ -3,17 +3,18 @@ package com.krossreg.frostbooksplayer
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.Media3PlayerService
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.TtsPlayer
+import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 
 @SuppressLint("StaticFieldLeak")
 object PlayerInstance {
 
     private var audioBookPlayer: AudioBookPlayer? = null
     private var ttsPlayer: TtsPlayer? = null
+    var mediaCastServer: MediaCastServer? = null
     private var mContext: Context? = null
 
     fun getInstance() :AudioBookPlayer  {
@@ -61,5 +62,3 @@ object PlayerInstance {
 
 
 }
-
-

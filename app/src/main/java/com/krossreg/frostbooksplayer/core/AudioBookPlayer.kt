@@ -9,6 +9,9 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.util.Log
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.core.content.edit
+import java.io.File
 
 class AudioBookPlayer(
     private val mContext: Context,
@@ -28,6 +32,7 @@ class AudioBookPlayer(
 
     private lateinit var mPlayer: MixingAudioPlayer
     private lateinit var mExoAudioPlayer: ExoAudioPlayer
+    private var mCastMixingAudioPlayer: CastMixingAudioPlayer? = null
 
     private var mLastUpdate = 0f
     private var mVolume = 1f
@@ -108,9 +113,16 @@ class AudioBookPlayer(
                 book.audioFileList.sortBy { it.index }
                 
                 try {
-                    book.albumArt?.let {
-                        artWork = BitmapFactory.decodeByteArray(it, 0, it.size)
-                    } ?: run {
+                    if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
+                        artWork = BitmapFactory.decodeByteArray(book.albumArt, 0, book.albumArt!!.size)
+                    } else if (book.albumArtURL.isNotEmpty() && !book.albumArtURL.startsWith("http")) {
+                        val file = File(book.albumArtURL)
+                        if (file.exists()) {
+                            artWork = BitmapFactory.decodeFile(file.absolutePath)
+                        } else {
+                            artWork = null
+                        }
+                    } else {
                         artWork = null
                     }
                     
@@ -212,6 +224,55 @@ class AudioBookPlayer(
     init {
         mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, mContext.mainLooper)
         mPlayer = mExoAudioPlayer
+
+        try {
+            val castContext = CastContext.getSharedInstance(mContext)
+            mCastMixingAudioPlayer = CastMixingAudioPlayer(mContext, castContext, mContext.mainLooper)
+            mCastMixingAudioPlayer?.mEventListener = mixingAudioPlayerEventListener
+            
+            castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
+                override fun onSessionStarted(session: CastSession, sessionId: String) {
+                    switchToCastPlayer()
+                }
+                override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+                    switchToCastPlayer()
+                }
+                override fun onSessionEnded(session: CastSession, error: Int) {
+                    switchToDefaultPlayer()
+                }
+                override fun onSessionStarting(session: CastSession) {}
+                override fun onSessionStartFailed(session: CastSession, error: Int) {}
+                override fun onSessionEnding(session: CastSession) {}
+                override fun onSessionResuming(session: CastSession, sessionId: String) {}
+                override fun onSessionResumeFailed(session: CastSession, error: Int) {}
+                override fun onSessionSuspended(session: CastSession, reason: Int) {}
+            }, CastSession::class.java)
+        } catch (e: Exception) {
+            // Cast might not be available
+        }
+    }
+
+    private fun switchToCastPlayer() {
+        val castMixingPlayer = mCastMixingAudioPlayer ?: return
+        
+        val currentFile = mPlayer.currentPlay
+        val currentPos = mPlayer.currentPlayTime
+        val isPlaying = mPlayer.state == State.PLAYING
+
+        Log.d("AudioBookPlayer", "Switching to Cast. Current Pos: $currentPos, Playing: $isPlaying")
+
+        activeBook?.let { book ->
+            val index = currentFile?.let { file -> book.audioFileList.indexOfFirst { it.id == file.id } } ?: 0
+            val startIndex = if (index != -1) index else 0
+            
+            castMixingPlayer.setMediaItems(book.audioFileList, startIndex, (currentPos * 1000).toLong())
+            
+            // Switch the player instance
+            mPlayer.pause()
+            mPlayer = castMixingPlayer
+            
+            if (isPlaying) mPlayer.play()
+        }
     }
 
     fun setPlayer(player: MixingAudioPlayer) {

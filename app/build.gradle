@@ -57,6 +57,8 @@ dependencies {
     implementation libs.media3.common
     implementation libs.media3.exoplayer
     implementation libs.media3.session
+    implementation libs.media3.cast
+    implementation libs.play.services.cast.framework
 
     // ADD: For .await() support on Media3 futures
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2'

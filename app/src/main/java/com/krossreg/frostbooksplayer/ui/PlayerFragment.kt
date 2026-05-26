@@ -23,6 +23,8 @@ import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.google.android.gms.cast.framework.CastButtonFactory
+import androidx.mediarouter.app.MediaRouteButton
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
@@ -98,7 +100,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val bookmarkBtn = view.findViewById<ImageButton>(R.id.bookmark)
         val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
         val sleepBtn = view.findViewById<ImageButton>(R.id.sleepTimerButton)
-        val castBtn = view.findViewById<ImageButton>(R.id.imageButton6)
+        val castBtn = view.findViewById<MediaRouteButton>(R.id.castButton)
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
@@ -230,9 +232,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             showSleepTimerDialog()
         }
 
-        castBtn.setOnClickListener {
-            Toast.makeText(context, "Chromecast support coming soon", Toast.LENGTH_SHORT).show()
-        }
+        CastButtonFactory.setUpMediaRouteButton(requireContext(), castBtn)
 
         chaptersBtn.setOnClickListener {
             val navHostFragment = requireActivity().supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? androidx.navigation.fragment.NavHostFragment

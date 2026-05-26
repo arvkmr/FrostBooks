@@ -25,6 +25,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import java.io.ByteArrayOutputStream
@@ -34,6 +35,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
 
     private var mediaSession: MediaSession? = null
     private var ttsMediaSession: MediaSession? = null
+    private var mediaCastServer: MediaCastServer? = null
 
     // Track which session was most recently playing to keep the notification sticky.
     private var lastActiveSession: MediaSession? = null
@@ -205,6 +207,10 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         updateMetadataIfChanged(audioBookPlayer)
 
         setupTtsSession()
+        
+        mediaCastServer = MediaCastServer(this)
+        PlayerInstance.mediaCastServer = mediaCastServer
+        mediaCastServer?.start()
     }
 
     private fun setupTtsSession() {
@@ -318,6 +324,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
+        mediaCastServer?.stop()
         try {
             val abp = PlayerInstance.getInstance()
             abp.removePlayListener(this)
@@ -399,6 +406,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
                 metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             }
         }
+        
+        val artUrl = PlayerInstance.mediaCastServer?.getArtUrl(book.audioBookId) ?: ""
+        metadataBuilder.setArtworkUri(android.net.Uri.parse(artUrl))
 
         val updatedItem = MediaItem.Builder()
             .setMediaId(mediaId)

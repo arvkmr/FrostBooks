@@ -37,6 +37,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
+import androidx.mediarouter.app.MediaRouteButton
+import com.google.android.gms.cast.framework.CastButtonFactory
 import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
@@ -78,6 +80,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private lateinit var topBar: View
     private lateinit var bottomBar: View
     private lateinit var playTtsButton: ImageButton
+    private lateinit var castButton: MediaRouteButton
     private lateinit var readerContainer: View
     private lateinit var scrollView: NestedScrollView
     private lateinit var progressBar: ProgressBar
@@ -102,6 +105,18 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 if (!isTtsPlaying) startTts()
             } else {
                 if (isTtsPlaying) stopTts()
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            if (PlayerInstance.getTtsPlayer().isCasting) {
+                lifecycleScope.launch(Dispatchers.Main) {
+                    val head = ttsSentenceQueue.firstOrNull()
+                    if (head != null) {
+                        ttsSentenceQueue.removeFirst()
+                        highlightAndScrollToSentence(head)
+                    }
+                }
             }
         }
     }
@@ -147,6 +162,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         topBar = view.findViewById(R.id.reader_top_bar)
         bottomBar = view.findViewById(R.id.reader_bottom_bar)
         playTtsButton = view.findViewById(R.id.btn_play_tts)
+        castButton = view.findViewById<MediaRouteButton>(R.id.btn_reader_cast)
         readerContainer = view.findViewById(R.id.reader_container)
         scrollView = view.findViewById(R.id.reader_scroll_view)
         progressBar = view.findViewById(R.id.reader_progress_bar)
@@ -421,6 +437,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         playTtsButton.setOnClickListener { toggleTts() }
 
+        CastButtonFactory.setUpMediaRouteButton(requireContext(), castButton)
+
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
             viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
         }
@@ -645,11 +663,22 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         attachTtsListener()
         isTtsPlaying = true
         playTtsButton.setImageResource(R.drawable.ic_pause)
-        ttsManager?.narrate(sentencesToNarrate.map { it.text }, temp, lsdSteps)
+        
+        val ttsPlayer = PlayerInstance.getTtsPlayer()
 
+        // setEbook must run before castSentences so currentMediaItem.mediaMetadata
+        // (used as the per-sentence cast metadata) reflects the active ebook.
         viewModel.ebook.value?.let { ebook ->
-            val ttsPlayer = PlayerInstance.getTtsPlayer()
             ttsPlayer.setEbook(ebook)
+        }
+
+        if (ttsPlayer.isCasting) {
+            ttsPlayer.castSentences(sentencesToNarrate.map { it.text })
+        } else {
+            ttsManager?.narrate(sentencesToNarrate.map { it.text }, temp, lsdSteps)
+        }
+
+        viewModel.ebook.value?.let {
             ttsPlayer.onPlayStarted()
             PlayerInstance.startService()
         }
@@ -1050,6 +1079,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onDestroyView() {
         super.onDestroyView()
         PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)

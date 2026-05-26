@@ -226,7 +226,7 @@
         android:background="@android:color/transparent"
         android:minWidth="48dp"
         android:minHeight="48dp"
-        app:layout_constraintBottom_toTopOf="@+id/imageButton6"
+        app:layout_constraintBottom_toTopOf="@+id/castButton"
         app:layout_constraintEnd_toStartOf="@+id/stopBtn"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/backBtn"
@@ -255,24 +255,23 @@
         android:minHeight="48dp"
         android:layout_marginBottom="80dp"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@+id/imageButton6"
+        app:layout_constraintEnd_toStartOf="@+id/castButton"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toStartOf="parent"
         app:srcCompat="?attr/ic_bookmark" />
 
-    <ImageButton
-        android:id="@+id/imageButton6"
+    <androidx.mediarouter.app.MediaRouteButton
+        android:id="@+id/castButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="80dp"
         android:background="@android:color/transparent"
         android:minWidth="48dp"
         android:minHeight="48dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+
+        app:layout_constraintBottom_toBottomOf="@id/bookmark"
         app:layout_constraintEnd_toStartOf="@+id/chaptersBtn"
         app:layout_constraintHorizontal_bias="0.5"
-        app:layout_constraintStart_toEndOf="@+id/bookmark"
-        app:srcCompat="@drawable/ic_cast" />
+        app:layout_constraintStart_toEndOf="@+id/bookmark" />
 
     <ImageButton
         android:id="@+id/chaptersBtn"
@@ -285,7 +284,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toStartOf="@+id/sleepTimerButton"
         app:layout_constraintHorizontal_bias="0.5"
-        app:layout_constraintStart_toEndOf="@+id/imageButton6"
+        app:layout_constraintStart_toEndOf="@+id/castButton"
         app:srcCompat="?attr/ic_chapters" />
 
     <ImageButton
