@@ -363,6 +363,7 @@ class AudioBookPlayer(
         val book = activeBook ?: return
         val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
 
+        mPlayer.pause() // Explicitly pause engine
         mPlayer.flushAndIncludeCurrent(true)
         // Push the ENTIRE book to the native playlist
         mPlayer.addAudioAssets(book.audioFileList)

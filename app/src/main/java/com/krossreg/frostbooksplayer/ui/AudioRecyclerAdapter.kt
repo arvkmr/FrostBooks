@@ -424,7 +424,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 }
                 is HomeItem.EbookItem -> {
                     typeIcon?.setImageResource(R.drawable.ic_book)
-                    bookImage.scaleType = ImageView.ScaleType.FIT_XY
+                    bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     bindEbook(item.ebook, defaultImage, showProgress)
                 }
             }

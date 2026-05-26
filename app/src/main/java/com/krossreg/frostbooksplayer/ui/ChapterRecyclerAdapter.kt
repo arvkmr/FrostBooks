@@ -66,6 +66,7 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
 
             holder.chapProgress?.max = totalDuration.toInt()
             holder.chapProgress?.progress = totalElapsed.toInt()
+            holder.chapProgress?.visibility = if (totalElapsed > 0) View.VISIBLE else View.GONE
 
             holder.itemView.setOnClickListener {
                 onBookClick?.invoke(book)
@@ -95,6 +96,7 @@ class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHo
 
             holder.chapProgress?.max = chapter.durationinSecs.toInt()
             holder.chapProgress?.progress = chapter.elapsedSeconds.toInt()
+            holder.chapProgress?.visibility = if (chapter.elapsedSeconds > 0) View.VISIBLE else View.GONE
 
             holder.itemView.setOnClickListener {
                 onItemClick?.invoke(chapter)

@@ -15,23 +15,22 @@
 
         <ImageButton
             android:id="@+id/search"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="?attr/ic_search"
-            android:background="@android:color/transparent"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
             android:layout_marginTop="28dp"
             android:layout_marginEnd="32dp"
-            app:tint="@color/icon_tint"
-            />
+            android:background="@android:color/transparent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+
+            app:tint="@color/icon_tint" />
 
         <TextView
+            app:layout_constraintTop_toTopOf="parent"
             android:id="@+id/currently_listening_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            app:layout_constraintTop_toTopOf="@+id/search"
-            app:layout_constraintBottom_toBottomOf="@+id/search"
+            android:layout_marginTop="28dp"
             app:layout_constraintStart_toStartOf="parent"
             android:text="@string/currently_listening"
             android:layout_marginStart="32dp"
@@ -126,7 +125,7 @@
                 android:textSize="13sp"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="21dp"
                 android:maxLines="1"
                 android:ellipsize="end"
                 />

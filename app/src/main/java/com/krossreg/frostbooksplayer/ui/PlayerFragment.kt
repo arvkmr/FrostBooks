@@ -457,7 +457,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                             Toast.makeText(context, "Book marked as finished", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    3 -> findNavController().navigate(R.id.navigation_bookshelf)
+                    3 -> {
+                        val navOptions = androidx.navigation.NavOptions.Builder()
+                            .setLaunchSingleTop(true)
+                            .setRestoreState(true)
+                            .setPopUpTo(findNavController().graph.startDestinationId, inclusive = false, saveState = true)
+                            .build()
+                        findNavController().navigate(R.id.navigation_bookshelf, null, navOptions)
+                    }
                 }
             }
             .show()

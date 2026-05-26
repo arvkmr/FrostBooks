@@ -127,7 +127,15 @@ class HomeFragment : Fragment() {
                         putString("collectionName", collection.name)
                     }
                 }
-                findNavController().navigate(R.id.navigation_bookshelf, bundle)
+                
+                // Use navOptions to simulate a tab switch, ensuring we don't just push onto the current stack
+                val navOptions = androidx.navigation.NavOptions.Builder()
+                    .setLaunchSingleTop(true)
+                    .setRestoreState(true)
+                    .setPopUpTo(findNavController().graph.startDestinationId, inclusive = false, saveState = true)
+                    .build()
+                    
+                findNavController().navigate(R.id.navigation_bookshelf, bundle, navOptions)
             }
         }
 
@@ -185,12 +193,13 @@ class HomeFragment : Fragment() {
         viewModel.recentlyAdded.observe(viewLifecycleOwner) { items ->
             adapterRecent?.setAudioBooks(items)
             recentNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+            recentlyAddedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
             checkEmptyState()
         }
 
         viewModel.started.observe(viewLifecycleOwner) { items ->
             adapterStarted?.setAudioBooks(items)
-            startedTitle.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            startedTitle.visibility = View.VISIBLE
             startedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
             startedNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
             checkEmptyState()
@@ -198,7 +207,7 @@ class HomeFragment : Fragment() {
 
         viewModel.collections.observe(viewLifecycleOwner) { colls ->
             adapterCollections?.setCollections(colls)
-            collectionsTitle.visibility = if (colls.isEmpty()) View.GONE else View.VISIBLE
+            collectionsTitle.visibility = View.VISIBLE
             collectionsView.visibility = if (colls.isEmpty()) View.GONE else View.VISIBLE
             collectionsNothing.visibility = if (colls.isEmpty()) View.VISIBLE else View.GONE
             checkEmptyState()
@@ -206,7 +215,7 @@ class HomeFragment : Fragment() {
 
         viewModel.authors.observe(viewLifecycleOwner) { auths ->
             adapterAuthors?.setCollections(auths)
-            authorsTitle.visibility = if (auths.isEmpty()) View.GONE else View.VISIBLE
+            authorsTitle.visibility = View.VISIBLE
             authorsView.visibility = if (auths.isEmpty()) View.GONE else View.VISIBLE
             authorsNothing.visibility = if (auths.isEmpty()) View.VISIBLE else View.GONE
             checkEmptyState()
@@ -214,7 +223,7 @@ class HomeFragment : Fragment() {
 
         viewModel.finished.observe(viewLifecycleOwner) { items ->
             adapterFinished?.setAudioBooks(items)
-            finishedTitle.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            finishedTitle.visibility = View.VISIBLE
             finishedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
             finishedNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
             checkEmptyState()

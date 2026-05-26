@@ -24,7 +24,7 @@ class ExoAudioPlayer
  */
 (context: Context, looper: Looper) : MixingAudioPlayer {
 
-    private var bPaused: Boolean = false
+    private var bPaused: Boolean = true
 
     /**
      * Return current playback volume, which is between 0 and 1
