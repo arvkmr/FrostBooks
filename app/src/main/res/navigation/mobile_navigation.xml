@@ -15,7 +15,12 @@
         android:id="@+id/navigation_player"
         android:name="com.krossreg.frostbooksplayer.ui.PlayerFragment"
         android:label="player"
-        tools:layout="@layout/player_fragment" />
+        tools:layout="@layout/player_fragment" >
+        <argument
+            android:name="bookId"
+            app:argType="long"
+            android:defaultValue="-1L" />
+    </fragment>
 
     <fragment
         android:id="@+id/navigation_ebooks"

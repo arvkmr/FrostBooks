@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.core.content.edit
 
 class AudioBookPlayer(
     private val mContext: Context,
@@ -102,11 +103,25 @@ class AudioBookPlayer(
         set(value) {
             field = value
             // Automatically update artWork when the book changes
-            value?.albumArt?.let {
+            value?.let { book ->
+                // Ensure file list is sorted by index
+                book.audioFileList.sortBy { it.index }
+                
                 try {
-                    artWork = BitmapFactory.decodeByteArray(it, 0, it.size)
+                    book.albumArt?.let {
+                        artWork = BitmapFactory.decodeByteArray(it, 0, it.size)
+                    } ?: run {
+                        artWork = null
+                    }
+                    
+                    // Persist as last played book
+                    val sharedPref = mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
+                    sharedPref.edit {
+                        putLong("last_book_id", book.audioBookId) 
+                    }
+                    android.util.Log.d("MINI", "activeBook set: ${book.name}, ID: ${book.audioBookId} saved to prefs")
                 } catch (e: Exception) {
-                    Log.e("AudioBookPlayer", "Failed to decode album art", e)
+                    android.util.Log.e("MINI", "Error in activeBook setter", e)
                     artWork = null
                 }
             } ?: run {
@@ -231,7 +246,9 @@ class AudioBookPlayer(
     }
 
     fun setBook(book: AudioBook) {
+        android.util.Log.d("MINI", "setBook: ${book.name}, index: ${book.currentIndex}")
         if (activeBook?.audioBookId == book.audioBookId) {
+            android.util.Log.d("MINI", "setBook: same book, skipping reload")
             return
         }
         activeBook = book
@@ -239,12 +256,15 @@ class AudioBookPlayer(
 
         var index = book.currentIndex.coerceIn(0, book.audioFileList.size - 1)
         var position = book.audioFileList.getOrNull(index)?.elapsedSeconds ?: 0f
+        
+        android.util.Log.d("MINI", "setBook: Target index: $index, position: $position")
 
         val currentFileDuration = book.audioFileList.getOrNull(index)?.durationinSecs ?: 0f
         if (position >= currentFileDuration - 2f && currentFileDuration > 0) {
             if (index < book.audioFileList.size - 1) {
                 index++
                 position = 0f
+                android.util.Log.d("MINI", "setBook: Advancing to next chapter")
             }
         }
 
@@ -253,10 +273,11 @@ class AudioBookPlayer(
 
         // Jump to the correct track
         mPlayer.seekToFile(index)
-        if (position > 0) {
+        if (position >= 0) {
+            android.util.Log.d("MINI", "setBook: Seeking to $position")
             mPlayer.seekTo(position)
         }
-        state = State.READY_TO_PLAY
+        // state = State.READY_TO_PLAY // Removed to avoid overriding engine state
     }
 
     fun play(book: AudioBook) {
@@ -270,11 +291,13 @@ class AudioBookPlayer(
     }
 
     fun play() {
+        android.util.Log.d("MINI", "play() called, current state: $mState")
         if (activeBook == null) return
 
         // FIX: Prevent the short-circuit. If we are already playing, ensure the
         // underlying MixingAudioPlayer starts the newly queued chapter/track.
         if (mState == State.PLAYING) {
+            android.util.Log.d("MINI", "Already in PLAYING state, enforcing engine play")
             mPlayer.play()
             return
         }
@@ -349,6 +372,8 @@ class AudioBookPlayer(
         }
         if (position > 0) {
             mPlayer.seekTo(position)
+        } else {
+            mPlayer.seekTo(0f)
         }
         state = State.PAUSED
     }

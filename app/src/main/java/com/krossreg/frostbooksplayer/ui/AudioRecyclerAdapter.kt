@@ -86,10 +86,28 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.contains(PAYLOAD_SWIPE)) {
-            holder.applySwipeState(position == swipedPosition, animate = true)
-        } else {
+        if (payloads.isEmpty()) {
             onBindViewHolder(holder, position)
+        } else {
+            var handled = false
+            if (payloads.contains(PAYLOAD_SWIPE)) {
+                holder.applySwipeState(position == swipedPosition, animate = true)
+                handled = true
+            }
+            if (payloads.contains(PAYLOAD_PROGRESS)) {
+                val bookPosition = when (viewType) {
+                    ViewType.MIXED -> position - collections.size
+                    ViewType.BOOKS_ONLY -> position
+                    else -> -1
+                }
+                if (bookPosition in audiobooks.indices) {
+                    holder.updateProgressOnly(audiobooks[bookPosition])
+                    handled = true
+                }
+            }
+            if (!handled) {
+                onBindViewHolder(holder, position)
+            }
         }
     }
 
@@ -230,7 +248,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     companion object {
         private const val VIEW_TYPE_BOOK = 0
         private const val VIEW_TYPE_COLLECTION = 1
-        private const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
+        const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
+        const val PAYLOAD_PROGRESS = "PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
         private val authorImageCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
@@ -434,6 +453,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 bookProgress?.visibility = View.GONE
             }
 
+            // Only reload the image if the book ID changed or the art URL changed.
+            // Progress updates won't trigger this.
+            val shouldLoadArt = previousBook == null || 
+                               previousBook.audioBookId != book.audioBookId ||
+                               previousBook.albumArtURL != book.albumArtURL ||
+                               (previousBook.albumArt == null && book.albumArt != null)
+
+            if (!shouldLoadArt) return
+
             // Decode bitmap on background thread
             if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
                 val artData = book.albumArt
@@ -441,7 +469,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     val bitmap = byteArrayToBitmap(artData!!)
                     if (bitmap != null) {
                         (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if (itemView.tag == book) {
+                            if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                                 bookImage.setImageBitmap(bitmap)
                             }
                         }
@@ -466,7 +494,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     
                     if (bitmap != null) {
                         (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if (itemView.tag == book) {
+                            if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                                 bookImage.setImageBitmap(bitmap)
                             }
                         }
@@ -480,10 +508,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         }
 
         private fun bindEbook(ebook: com.krossreg.frostbooksplayer.core.db.EbookEntity, defaultImage: Int, showProgress: Boolean) {
-            val previousEbookId = (itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id
+            val previousEbook = itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity
             itemView.tag = ebook
 
-            if (previousEbookId != ebook.id) {
+            if (previousEbook?.id != ebook.id) {
                 bookImage.setImageResource(defaultImage)
             }
 
@@ -492,6 +520,11 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 bookProgress?.progress = ebook.progressPercent.toInt()
             } else {
                 bookProgress?.visibility = View.GONE
+            }
+
+            // Only reload if ebook ID or cover path changed
+            if (previousEbook != null && previousEbook.id == ebook.id && previousEbook.coverPath == ebook.coverPath) {
+                return
             }
 
             if (ebook.coverPath.isNotEmpty()) {
@@ -513,7 +546,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
 
                     if (bitmap != null) {
                         (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if (itemView.tag == ebook) {
+                            if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
                                 bookImage.setImageBitmap(bitmap)
                             }
                         }
@@ -601,6 +634,33 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         // OnClickListener is now in init
         }
 
+        fun updateProgressOnly(item: HomeItem) {
+            if (item.isFinished) {
+                rightArrow?.visibility = View.VISIBLE
+                rightArrow?.setImageResource(R.drawable.ic_check)
+            } else {
+                rightArrow?.visibility = View.GONE
+            }
+
+            when (item) {
+                is HomeItem.AudioBookItem -> {
+                    val book = item.book
+                    bookProgress?.visibility = View.VISIBLE
+                    val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                    val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                    if (totalDuration > 0) {
+                        bookProgress?.progress = ((totalElapsed / totalDuration) * 100).toInt()
+                    } else {
+                        bookProgress?.progress = 0
+                    }
+                }
+                is HomeItem.EbookItem -> {
+                    bookProgress?.visibility = View.VISIBLE
+                    bookProgress?.progress = item.ebook.progressPercent.toInt()
+                }
+            }
+        }
+
         private fun byteArrayToBitmap(data: ByteArray): Bitmap? {
             return BitmapFactory.decodeByteArray(data, 0, data.size)
         }
@@ -621,9 +681,33 @@ class AudioBookDiffCallback(
     }
     
     override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+        return oldList[oldItemPosition] == newList[newItemPosition]
+    }
+
+    override fun getChangePayload(oldItemPosition: Int, newItemPosition: Int): Any? {
         val oldItem = oldList[oldItemPosition]
         val newItem = newList[newItemPosition]
-        return oldItem == newItem
+
+        if (oldItem is HomeItem.AudioBookItem && newItem is HomeItem.AudioBookItem) {
+            val oldBook = oldItem.book
+            val newBook = newItem.book
+            if (oldBook.audioBookId == newBook.audioBookId &&
+                oldBook.name == newBook.name &&
+                oldBook.author == newBook.author &&
+                oldBook.albumArtURL == newBook.albumArtURL) {
+                return AudioRecyclerAdapter.PAYLOAD_PROGRESS
+            }
+        } else if (oldItem is HomeItem.EbookItem && newItem is HomeItem.EbookItem) {
+            val oldEbook = oldItem.ebook
+            val newEbook = newItem.ebook
+            if (oldEbook.id == newEbook.id &&
+                oldEbook.name == newEbook.name &&
+                oldEbook.coverPath == newEbook.coverPath) {
+                return AudioRecyclerAdapter.PAYLOAD_PROGRESS
+            }
+        }
+
+        return super.getChangePayload(oldItemPosition, newItemPosition)
     }
 }
 

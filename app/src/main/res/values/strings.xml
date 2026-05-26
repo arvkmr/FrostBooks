@@ -147,6 +147,7 @@
     <string name="btn_reset_all_data">Reset all app data</string>
     <string name="desc_reset_all_data">Removes all books, collections, statistics, and settings. Your audio files will not be deleted.</string>
     <string name="error_loading_content">Error loading the content</string>
+    <string name="no_book_selected">No book selected</string>
 
     <string name="label_volume_page_turn">Use volume buttons for page turning</string>
 

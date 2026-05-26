@@ -22,12 +22,13 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import kotlinx.coroutines.launch
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
-import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
-
-
-import com.krossreg.frostbooksplayer.core.PlayListener
-import com.krossreg.frostbooksplayer.core.State
-import com.krossreg.frostbooksplayer.core.StateListener
+import androidx.core.content.edit
+import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.ui.toAudioBook
+import androidx.lifecycle.lifecycleScope
+import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
+import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
@@ -38,11 +39,9 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import java.io.File
-import androidx.core.content.edit
-import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
-import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
-import com.krossreg.frostbooksplayer.utils.DeviceUtils
+import com.krossreg.frostbooksplayer.core.PlayListener
+import com.krossreg.frostbooksplayer.core.State
+import com.krossreg.frostbooksplayer.core.StateListener
 
 
 class MainActivity : AppCompatActivity() {
@@ -102,10 +101,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        setContentView(R.layout.activity_main)
         database = AudioDatabase.getDatabase(this)
 
         // Initialize PocketTTS with user preferences
-        kotlinx.coroutines.MainScope().launch {
+        lifecycleScope.launch {
             val ttsManager = PocketTtsManager.getInstance(applicationContext)
 
             // Fetch saved preferences (matching SettingsViewModel defaults)
@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity() {
 
             ttsManager.start(language, voice)
         }
+        
         val repository = AudioRepository(
             database.getAudioBookDao(),
             database.getAudioFileDao(),
@@ -126,7 +127,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         // Clean up duplicates and rescan on startup
-        kotlinx.coroutines.MainScope().launch {
+        lifecycleScope.launch {
             removeDuplicateBooks(repository)
         }
 
@@ -137,64 +138,53 @@ class MainActivity : AppCompatActivity() {
             database.getAudioBookDao()
         )
 
+        setupGlobalMiniPlayer()
+
         // Check if there was a last playing book and resume it
         val lastBookId = sharedPref.getLong("last_book_id", -1L)
-        if (lastBookId != -1L) {
-            val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao(), database.getEbookDao())
-            kotlinx.coroutines.MainScope().launch {
-                val bookAndFiles = database.getAudioBookDao().getAudioBookSync(lastBookId)
-                if (bookAndFiles != null) {
-                    val book = AudioBook()
-                    book.audioBookId = bookAndFiles.book.audioBookId
-                    book.name = bookAndFiles.book.name
-                    book.author = bookAndFiles.book.author
-                    book.albumArt = bookAndFiles.book.image
-                    book.albumArtURL = bookAndFiles.book.imageURL
-                    book.narrator = bookAndFiles.book.narrator
-                    
-                    for (fileEntity in bookAndFiles.bookFiles) {
-                        book.audioFileList.add(AudioFile(
-                            id = fileEntity.id.toLong(),
-                            index = fileEntity.index ?: 0,
-                            path = fileEntity.path,
-                            name = fileEntity.name,
-                            durationinSecs = fileEntity.durationInSecs,
-                            elapsedSeconds = fileEntity.elapsedSeconds,
-                            audioBookId = fileEntity.audioBookId,
-                            startTimeMs = fileEntity.startTimeMs,
-                            size = fileEntity.size,
-                            artist = book.author,
-                            album = book.name,
-                            cover = book.albumArt
-                        ))
-                    }
-                    
-                    val player = PlayerInstance.getInstance()
-                    player.activeBook = book
-                    
-                    // Resume at last file and position
-                    val lastFileIndex = bookAndFiles.book.currentIndex
-                    if (lastFileIndex >= 0 && lastFileIndex < book.audioFileList.size) {
-                        val lastFile = book.audioFileList[lastFileIndex]
-                        player.resumeRestored(lastFile, lastFile.elapsedSeconds)
-                        
-                        // Force UI update for miniplayer
-                        runOnUiThread {
-                            updateMiniPlayerUI(book, State.PAUSED)
-                        }
-                    } else if (book.audioFileList.isNotEmpty()) {
-                        player.resumeRestored(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
-                        runOnUiThread {
-                            updateMiniPlayerUI(book, State.PAUSED)
-                        }
-                    }
+        android.util.Log.d("MINI", "Restoring last book ID: $lastBookId")
+        
+        lifecycleScope.launch {
+            val repository = AudioRepository(
+                database.getAudioBookDao(),
+                database.getAudioFileDao(),
+                database.getBookmarkDao(),
+                database.getCollectionDao(),
+                database.getEbookDao()
+            )
+
+            val allBooks = repository.getAllAudioBooksSync()
+            android.util.Log.d("MINI", "Restoration: DB has ${allBooks.size} books")
+
+            val bookAndFiles = if (lastBookId != -1L) {
+                database.getAudioBookDao().getAudioBookSync(lastBookId)
+            } else {
+                android.util.Log.d("MINI", "No last_book_id found, trying to find most recent book from DB")
+                allBooks.filter { !it.book.isFinished && it.book.lastActivity > 0 }
+                    .maxByOrNull { it.book.lastActivity }
+            }
+
+            if (bookAndFiles != null) {
+                val book = bookAndFiles.toAudioBook()
+                val player = PlayerInstance.getInstance()
+                player.activeBook = book
+                
+                // Resume at last file and position
+                val lastFileIndex = book.currentIndex
+                if (lastFileIndex in book.audioFileList.indices) {
+                    val lastFile = book.audioFileList[lastFileIndex]
+                    player.resumeRestored(lastFile, lastFile.elapsedSeconds)
+                    android.util.Log.d("MINI", "Restored book: ${book.name} at index $lastFileIndex, pos ${lastFile.elapsedSeconds}")
+                    updateMiniPlayerUI(book, State.PAUSED)
+                } else if (book.audioFileList.isNotEmpty()) {
+                    player.resumeRestored(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
+                    android.util.Log.d("MINI", "Restored book: ${book.name} at start")
+                    updateMiniPlayerUI(book, State.PAUSED)
                 }
+            } else {
+                android.util.Log.d("MINI", "No book to restore found in DB")
             }
         }
-
-        setContentView(R.layout.activity_main)
-
-        setupGlobalMiniPlayer()
 
         // SAF (Storage Access Framework) doesn't require READ/WRITE_EXTERNAL_STORAGE permissions
         // So we can directly check and load the library
@@ -222,7 +212,7 @@ class MainActivity : AppCompatActivity() {
         val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao(), database.getEbookDao())
         
         // First check if database already has books - if so, library is already loaded
-        kotlinx.coroutines.MainScope().launch {
+        lifecycleScope.launch {
             val existingBooks = repository.getAllAudioBooksSync()
             if (existingBooks.isNotEmpty()) {
                 android.util.Log.d("MainActivity", "Database already has ${existingBooks.size} books, library is loaded")
@@ -271,7 +261,7 @@ class MainActivity : AppCompatActivity() {
     private suspend fun removeDuplicateBooks(repository: AudioRepository) {
         val allBooks = repository.getAllAudioBooksSync()
         val seenSources = mutableSetOf<String>()
-        val duplicates = mutableListOf<AudioBookAndFiles>()
+        val duplicates = mutableListOf<com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles>()
 
         for (bookAndFiles in allBooks) {
             val source = bookAndFiles.book.source
@@ -411,8 +401,12 @@ class MainActivity : AppCompatActivity() {
         navView.setupWithNavController(navController)
 
         // Initial state
-        updateMiniPlayerVisibility(navController.currentDestination?.id)
-        updateMiniPlayerUI(player.getCurrentBook(), player.state)
+        val currentBook = player.getCurrentBook()
+        if (currentBook != null) {
+            updateMiniPlayerUI(currentBook, player.state)
+        } else {
+            updateMiniPlayerVisibility(navController.currentDestination?.id)
+        }
 
         navController.addOnDestinationChangedListener { _, destination, _ ->
             updateMiniPlayerVisibility(destination.id)
@@ -425,21 +419,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateMiniPlayerVisibility(destinationId: Int?) {
+    private fun updateMiniPlayerVisibility(destinationId: Int? = null) {
         val player = PlayerInstance.getInstance()
-        val isPlayerFragment = destinationId == R.id.navigation_player
-        val isReaderFragment = destinationId == R.id.navigation_ebook_reader
-        val shouldShow = !isPlayerFragment && !isReaderFragment && player.activeBook != null
+        val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+        val currentId = destinationId ?: navHostFragment?.navController?.currentDestination?.id
+        
+        val isPlayerFragment = currentId == R.id.navigation_player
+        val isReaderFragment = currentId == R.id.navigation_ebook_reader
+        val activeBook = player.activeBook
+        val shouldShow = !isPlayerFragment && !isReaderFragment && activeBook != null
+        
+        android.util.Log.d("MINI", "VisibilityCheck: shouldShow=$shouldShow, currentId=$currentId, hasBook=${activeBook != null}, bookName=${activeBook?.name}")
         
         miniPlayerContainer.visibility = if (shouldShow) View.VISIBLE else View.GONE
         miniPlayerRoot.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        
+        if (shouldShow) {
+            miniPlayerContainer.requestLayout()
+            miniPlayerRoot.requestLayout()
+            android.util.Log.d("MINI", "Visibility applied: VISIBLE")
+        } else {
+            android.util.Log.d("MINI", "Visibility applied: GONE")
+        }
     }
 
     private fun updateMiniPlayerUI(book: AudioBook?, state: State) {
-        val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
-        updateMiniPlayerVisibility(navHostFragment.navController.currentDestination?.id)
-
+        android.util.Log.d("MINI", "updateUI: book=${book?.name}, state=$state")
+        
         if (book == null) {
+            updateMiniPlayerVisibility()
             return
         }
 
@@ -450,6 +458,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         loadCover(book.albumArtURL, miniPlayerImg)
+        updateMiniPlayerVisibility()
     }
 
     private fun loadCover(url: String, imageView: ImageView) {
@@ -501,6 +510,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val player = PlayerInstance.getInstance()
+        updateMiniPlayerUI(player.getCurrentBook(), player.state)
     }
 
     override fun onDestroy() {

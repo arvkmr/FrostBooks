@@ -257,7 +257,8 @@ fun com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles.toAudioBook(): com.k
     audioBook.albumArtURL = book.imageURL
     audioBook.collectionId = book.collectionId
     
-    bookFiles.forEach { fileEntity ->
+    val sortedFiles = bookFiles.sortedBy { it.index ?: 0 }
+    sortedFiles.forEach { fileEntity ->
         val audioFile = com.krossreg.frostbooksplayer.core.AudioFile(
             id = fileEntity.id.toLong(),
             index = fileEntity.index ?: 0,

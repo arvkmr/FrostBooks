@@ -328,21 +328,23 @@ class ExoAudioPlayer
 
     override fun addAudioAssets(play: List<AudioFile>) {
         if (!enThread { addAudioAssets(play) }) {
+            android.util.Log.d("MINI", "addAudioAssets: Adding ${play.size} tracks")
             val startWindowIndex = mPlayer.player.mediaItemCount
             
             // Group consecutive chapters that share the same file path into single MediaItems
             val mediaItemsToAdd = mutableListOf<MediaItem>()
             var currentPath = ""
             
-            for (file in play) {
+            for ((idx, file) in play.withIndex()) {
                 if (!mTrackList.contains(file)) {
                     mTrackList.add(file)
                 }
+                android.util.Log.d("MINI", "Track $idx: ${file.name}, path: ${file.path}, pos: ${file.elapsedSeconds}")
                 
                 // Only create a new MediaItem when the actual physical file path changes
                 if (file.path != currentPath) {
                     currentPath = file.path
-                    
+                    // ... builder stuff ...
                     val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
                         .setTitle(file.album)
                         .setArtist(file.artist)
@@ -417,7 +419,11 @@ class ExoAudioPlayer
 
     override fun seekToFile(fileIndex: Int) {
         if (!enThread { seekToFile(fileIndex) }) {
-            if (fileIndex < 0 || fileIndex >= mTrackList.size) return
+            android.util.Log.d("MINI", "seekToFile: index $fileIndex, trackList size: ${mTrackList.size}")
+            if (fileIndex < 0 || fileIndex >= mTrackList.size) {
+                android.util.Log.e("MINI", "seekToFile: index out of bounds!")
+                return
+            }
             
             val file = mTrackList[fileIndex]
             mPlayer.play = file
@@ -426,20 +432,24 @@ class ExoAudioPlayer
             val windowIndex = mPathToWindowIndex[file.path] ?: 0
             val absolutePositionMs = file.startTimeMs
             
+            android.util.Log.d("MINI", "seekToFile: Target found: ${file.name}, path ${file.path}, window $windowIndex, absPos $absolutePositionMs")
             mPlayer.player.seekTo(windowIndex, absolutePositionMs)
         }
     }
 
     override fun seekTo(seconds: Float) {
         if (!enThread { seekTo(seconds) }) {
+            android.util.Log.d("MINI", "seekTo: $seconds seconds")
             val currentFile = mPlayer.play
             
             if (currentFile == null) {
+                android.util.Log.d("MINI", "seekTo: currentFile is NULL, seeking to ${seconds * 1000}ms in current window")
                 mPlayer.player.seekTo((seconds * 1000).toLong())
                 return
             }
 
             if (mPlayer.player.playbackState == Player.STATE_BUFFERING) {
+                android.util.Log.d("MINI", "seekTo: Player is buffering, setting pending seek to $seconds")
                 pendingSeekPosition = seconds
                 return
             }
@@ -448,6 +458,7 @@ class ExoAudioPlayer
             val windowIndex = mPathToWindowIndex[currentFile.path] ?: mPlayer.player.currentMediaItemIndex
             val absolutePositionMs = currentFile.startTimeMs + (seconds * 1000).toLong()
             
+            android.util.Log.d("MINI", "seekTo: Executing seek on file ${currentFile.name}, path ${currentFile.path}, window $windowIndex, absPos $absolutePositionMs")
             mPlayer.player.seekTo(windowIndex, absolutePositionMs)
         }
     }

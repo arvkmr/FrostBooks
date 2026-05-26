@@ -119,7 +119,8 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         book.lastActivity = entity.book.lastActivity
         
         var totalSize = 0L
-        for (fileEntity in entity.bookFiles) {
+        val sortedFiles = entity.bookFiles.sortedBy { it.index ?: 0 }
+        for (fileEntity in sortedFiles) {
             val audioFile = AudioFile(
                 id = fileEntity.id.toLong(),
                 index = fileEntity.index ?: 0,

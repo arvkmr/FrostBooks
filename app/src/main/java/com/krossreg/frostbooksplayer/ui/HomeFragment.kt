@@ -95,10 +95,17 @@ class HomeFragment : Fragment() {
             override fun onItemClick(item: HomeItem) {
                 when (item) {
                     is HomeItem.AudioBookItem -> {
+                        val player = PlayerInstance.getInstance()
+                        // Ensure the player is loaded with this book
+                        if (player.activeBook?.audioBookId != item.book.audioBookId) {
+                            player.setBook(item.book)
+                        }
+                        player.play()
+
                         val bundle = Bundle().apply {
                             putLong("bookId", item.book.audioBookId)
                         }
-                        findNavController().navigate(R.id.navigation_bookshelf, bundle)
+                        findNavController().navigate(R.id.navigation_player, bundle)
                     }
                     is HomeItem.EbookItem -> {
                         val bundle = Bundle().apply {
@@ -223,6 +230,13 @@ class HomeFragment : Fragment() {
             displayedItem?.let { item ->
                 when (item) {
                     is HomeItem.AudioBookItem -> {
+                        val player = PlayerInstance.getInstance()
+                        // Ensure the player is loaded with this book
+                        if (player.activeBook?.audioBookId != item.book.audioBookId) {
+                            player.setBook(item.book)
+                        }
+                        player.play()
+
                         val bundle = Bundle().apply {
                             putLong("bookId", item.book.audioBookId)
                         }

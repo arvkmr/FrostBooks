@@ -5,19 +5,18 @@
     <color name="colorBG_light">#000000</color> <!-- OLED Black -->
     <color name="colorBG_dark">#FAFAFF</color>
     <color name="colorPrimary5">#080f2a</color>
-    <color name="colorPrimary10">#800F1E53</color>
-    <color name="colorPrimary15">#800F1E53</color>
+    <color name="colorPrimary10">#0F1E53</color>
+    <color name="colorPrimary15">#0F1E53</color>
     <color name="colorPrimary20">#273565</color>
     <color name="colorPrimary30">#5F6E9C</color>
     <color name="colorPrimary40">#AEBBDA</color>
-    <color name="colorPrimary80">#AEBBDA</color>
+    <color name="colorPrimary80">#0030DC</color>
     <color name="colorPrimary100">#FFFFFF</color>
 
     <color name="colorNeutral5">#0030DC</color>
     <color name="colorNeutral10">#0F1E53</color>
-    <color name="colorNeutral40">#AEBBDA</color>
     <color name="colorNeutral60">#CCD5F1</color>
-<!--    <color name="colorNeutral40">#1A2442</color>-->
+    <color name="colorNeutral40">#1A2442</color>
 <!--    <color name="colorNeutral60">#5F6E9C</color>-->
     <color name="colorNeutral80">#DFE8FF</color>
     <color name="colorNeutral100">#FFFFFF</color>

@@ -33,6 +33,9 @@ import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.Bookmark
 import android.content.Context
 import androidx.core.content.edit
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.krossreg.frostbooksplayer.ui.toAudioBook
 
 /**
  * A simple [Fragment] subclass.
@@ -75,6 +78,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        // ... find views ...
         stopBtn = view.findViewById(R.id.stopBtn)
         progressBar = view.findViewById(R.id.progressBar)
         trackStart = view.findViewById(R.id.trackStart)
@@ -107,6 +111,29 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             database.getEbookDao()
         )
         viewModel = ViewModelProvider(this, BookmarksViewModelFactory(repository))[BookmarksViewModel::class.java]
+
+        // Handle bookId argument properly
+        val argBookId = arguments?.getLong("bookId", -1L) ?: -1L
+        if (argBookId != -1L) {
+            if (player.activeBook?.audioBookId != argBookId) {
+                lifecycleScope.launch {
+                    val bookAndFiles = database.getAudioBookDao().getAudioBookSync(argBookId)
+                    if (bookAndFiles != null) {
+                        val book = bookAndFiles.toAudioBook()
+                        player.activeBook = book
+                        
+                        val lastFileIndex = book.currentIndex
+                        if (lastFileIndex in book.audioFileList.indices) {
+                            val lastFile = book.audioFileList[lastFileIndex]
+                            player.resumeRestored(lastFile, lastFile.elapsedSeconds)
+                        } else if (book.audioFileList.isNotEmpty()) {
+                            player.resumeRestored(book.audioFileList[0], 0f)
+                        }
+                        updateUI(book, player.state)
+                    }
+                }
+            }
+        }
         
         adapter = BookmarksRecyclerAdapter()
         adapter.setOnItemClick { bookmark ->
@@ -233,7 +260,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
         } else {
             // Handle case where player is opened without a book
-            bookTitle.text = "No book selected"
+            bookTitle.text = getString(R.string.no_book_selected)
             author.text = ""
             coverImg.setImageResource(R.drawable.book_default)
         }
