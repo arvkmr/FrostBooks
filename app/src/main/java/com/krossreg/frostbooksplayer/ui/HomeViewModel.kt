@@ -29,14 +29,13 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
     }
 
     val allItems: LiveData<List<HomeItem>> = MediatorLiveData<List<HomeItem>>().apply {
-        addSource(allAudioBooks) { audioBooks ->
-            val ebooks = allEbooks.value ?: emptyList()
+        fun update() {
+            val audioBooks = allAudioBooks.value ?: return
+            val ebooks = allEbooks.value ?: return
             value = combine(audioBooks, ebooks).sortedByDescending { it.addedOn }
         }
-        addSource(allEbooks) { ebooks ->
-            val audioBooks = allAudioBooks.value ?: emptyList()
-            value = combine(audioBooks, ebooks).sortedByDescending { it.addedOn }
-        }
+        addSource(allAudioBooks) { update() }
+        addSource(allEbooks) { update() }
     }
 
     private fun combine(audioBooks: List<AudioBook>, ebooks: List<EbookEntity>): List<HomeItem> {

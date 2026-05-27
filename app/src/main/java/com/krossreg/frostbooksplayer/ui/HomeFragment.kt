@@ -280,16 +280,17 @@ class HomeFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         viewModel.refresh()
-        
-        // Refresh currently playing if needed
-        val currentAudioBook = PlayerInstance.getInstance().getCurrentBook()
-        if (currentAudioBook != null) {
-            updateUI(HomeItem.AudioBookItem(currentAudioBook), PlayerInstance.getInstance().state)
-        } else {
-            viewModel.lastPlayed.value?.let {
-                updateUI(it, State.COMPLETED)
+
+        val player = PlayerInstance.getInstance()
+        if (player.isPlaying()) {
+            // Actively playing — reflect real-time state immediately
+            player.getCurrentBook()?.let {
+                updateUI(HomeItem.AudioBookItem(it), player.state)
+                return
             }
         }
+        // Not playing — lastPlayed correctly handles both audiobooks and ebooks
+        viewModel.lastPlayed.value?.let { updateUI(it, State.COMPLETED) }
     }
 
     private fun setupListeners() {

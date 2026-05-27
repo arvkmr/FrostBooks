@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
     private var libraryLoaded = false
+    private var lastItemIsEbook: Boolean = false
 
     // Miniplayer views
     private lateinit var miniPlayerContainer: View
@@ -67,7 +68,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-        
+        lastItemIsEbook = sharedPref.getBoolean("last_item_is_ebook", false)
+
         // E-ink Auto-detection on first launch
         if (!sharedPref.contains("app_theme") && DeviceUtils.isEinkDevice()) {
             sharedPref.edit { putString("app_theme", "eink") }
@@ -167,11 +169,17 @@ class MainActivity : AppCompatActivity() {
                     .maxByOrNull { it.book.lastActivity }
             }
 
-            if (bookAndFiles != null) {
+            val mostRecentEbook = withContext(Dispatchers.IO) {
+                database.getEbookDao().getMostRecentlyActiveEbook()
+            }
+            val ebookLastActivity = mostRecentEbook?.lastActivity ?: 0L
+            val audiobookLastActivity = bookAndFiles?.book?.lastActivity ?: 0L
+
+            if (bookAndFiles != null && audiobookLastActivity >= ebookLastActivity) {
                 val book = bookAndFiles.toAudioBook()
                 val player = PlayerInstance.getInstance()
                 player.activeBook = book
-                
+
                 // Resume at last file and position
                 val lastFileIndex = book.currentIndex
                 if (lastFileIndex in book.audioFileList.indices) {
@@ -184,6 +192,8 @@ class MainActivity : AppCompatActivity() {
                     android.util.Log.d("MINI", "Restored book: ${book.name} at start")
                     updateMiniPlayerUI(book, State.PAUSED)
                 }
+            } else if (bookAndFiles != null) {
+                android.util.Log.d("MINI", "Skipping audiobook restore — ebook was more recently active")
             } else {
                 android.util.Log.d("MINI", "No book to restore found in DB")
             }
@@ -390,6 +400,9 @@ class MainActivity : AppCompatActivity() {
                 totalDuration: Float
             ) {}
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
+                lastItemIsEbook = false
+                getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                    .edit { putBoolean("last_item_is_ebook", false) }
                 runOnUiThread { updateMiniPlayerUI(book, player.state) }
             }
         }
@@ -416,6 +429,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         navController.addOnDestinationChangedListener { _, destination, _ ->
+            if (destination.id == R.id.navigation_ebook_reader) {
+                lastItemIsEbook = true
+                getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                    .edit { putBoolean("last_item_is_ebook", true) }
+            }
             updateMiniPlayerVisibility(destination.id)
             navView.visibility = if (destination.id == R.id.navigation_ebook_reader || destination.id == R.id.navigation_player) View.GONE else View.VISIBLE
             
@@ -434,7 +452,7 @@ class MainActivity : AppCompatActivity() {
         val isPlayerFragment = currentId == R.id.navigation_player
         val isReaderFragment = currentId == R.id.navigation_ebook_reader
         val activeBook = player.activeBook
-        val shouldShow = !isPlayerFragment && !isReaderFragment && activeBook != null
+        val shouldShow = !isPlayerFragment && !isReaderFragment && activeBook != null && !lastItemIsEbook
         
         android.util.Log.d("MINI", "VisibilityCheck: shouldShow=$shouldShow, currentId=$currentId, hasBook=${activeBook != null}, bookName=${activeBook?.name}")
         
