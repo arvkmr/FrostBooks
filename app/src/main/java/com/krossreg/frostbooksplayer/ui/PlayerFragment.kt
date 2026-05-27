@@ -36,7 +36,9 @@ import com.krossreg.frostbooksplayer.core.Bookmark
 import android.content.Context
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.krossreg.frostbooksplayer.ui.toAudioBook
 
 /**
@@ -52,17 +54,24 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private var isSeeking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val start = System.currentTimeMillis()
+        android.util.Log.d("PERF", "PlayerFragment.onCreate starting")
         super.onCreate(savedInstanceState)
         player = PlayerInstance.getInstance()
         player.addPlayListener(this)
         player.addStateListener(this)
+        android.util.Log.d("PERF", "PlayerFragment.onCreate finished in ${System.currentTimeMillis() - start}ms")
     }
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View? {
-        return inflater.inflate(R.layout.player_fragment, container, false)
+        val start = System.currentTimeMillis()
+        android.util.Log.d("PERF", "PlayerFragment.onCreateView starting")
+        val view = inflater.inflate(R.layout.player_fragment, container, false)
+        android.util.Log.d("PERF", "PlayerFragment.onCreateView finished in ${System.currentTimeMillis() - start}ms")
+        return view
     }
 
     private lateinit var stopBtn: ImageButton
@@ -78,6 +87,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var coverImg: ImageView
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val startOverall = System.currentTimeMillis()
+        android.util.Log.d("PERF", "PlayerFragment.onViewCreated starting")
         super.onViewCreated(view, savedInstanceState)
 
         // ... find views ...
@@ -104,6 +115,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
+        val startDb = System.currentTimeMillis()
         val database = AudioDatabase.getDatabase(requireContext())
         val repository = AudioRepository(
             database.getAudioBookDao(),
@@ -112,14 +124,21 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             database.getCollectionDao(),
             database.getEbookDao()
         )
+        android.util.Log.d("PERF", "Database/Repository init took ${System.currentTimeMillis() - startDb}ms")
+
         viewModel = ViewModelProvider(this, BookmarksViewModelFactory(repository))[BookmarksViewModel::class.java]
 
         // Handle bookId argument properly
         val argBookId = arguments?.getLong("bookId", -1L) ?: -1L
+        android.util.Log.d("PERF", "argBookId: $argBookId")
         if (argBookId != -1L) {
             if (player.activeBook?.audioBookId != argBookId) {
                 lifecycleScope.launch {
-                    val bookAndFiles = database.getAudioBookDao().getAudioBookSync(argBookId)
+                    val startBookLoad = System.currentTimeMillis()
+                    val bookAndFiles = withContext(Dispatchers.IO) { 
+                        database.getAudioBookDao().getAudioBookSync(argBookId) 
+                    }
+                    android.util.Log.d("PERF", "DB book sync load took ${System.currentTimeMillis() - startBookLoad}ms")
                     if (bookAndFiles != null) {
                         val book = bookAndFiles.toAudioBook()
                         player.activeBook = book
@@ -232,7 +251,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             showSleepTimerDialog()
         }
 
-        CastButtonFactory.setUpMediaRouteButton(requireContext(), castBtn)
+        lifecycleScope.launch(Dispatchers.Main) {
+            val startCast = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                try {
+                    com.google.android.gms.cast.framework.CastContext.getSharedInstance(requireContext())
+                } catch (e: Exception) { }
+            }
+            android.util.Log.d("PERF", "CastContext pre-warm took ${System.currentTimeMillis() - startCast}ms")
+            CastButtonFactory.setUpMediaRouteButton(requireContext(), castBtn)
+        }
 
         chaptersBtn.setOnClickListener {
             val navHostFragment = requireActivity().supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? androidx.navigation.fragment.NavHostFragment
@@ -242,9 +270,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         downBtn.setOnClickListener {
             requireActivity().onBackPressedDispatcher.onBackPressed()
         }
+        android.util.Log.d("PERF", "PlayerFragment.onViewCreated overall took ${System.currentTimeMillis() - startOverall}ms")
     }
 
     override fun onResume() {
+        val start = System.currentTimeMillis()
+        android.util.Log.d("PERF", "PlayerFragment.onResume starting")
         super.onResume()
         // Refresh UI state on resume
         val currentBook = player.getCurrentBook()
@@ -264,6 +295,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             author.text = ""
             coverImg.setImageResource(R.drawable.book_default)
         }
+        android.util.Log.d("PERF", "PlayerFragment.onResume finished in ${System.currentTimeMillis() - start}ms")
     }
 
     private fun updateUI(book: AudioBook?, state: State) {
@@ -303,41 +335,48 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             return
         }
 
-        try {
-            val uri = Uri.parse(albumArtURL)
-            if (albumArtURL.startsWith("content://") || albumArtURL.startsWith("file://")) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val source = ImageDecoder.createSource(requireContext().contentResolver, uri)
-                    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                        decoder.setTargetSize(800, 800) // Scale to a reasonable size
-                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        lifecycleScope.launch(Dispatchers.Main) {
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    val uri = Uri.parse(albumArtURL)
+                    if (albumArtURL.startsWith("content://") || albumArtURL.startsWith("file://")) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            val source = ImageDecoder.createSource(requireContext().contentResolver, uri)
+                            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                                decoder.setTargetSize(800, 800)
+                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            }
+                        } else {
+                            @Suppress("DEPRECATION")
+                            MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
+                        }
+                    } else {
+                        val imgFile = File(albumArtURL)
+                        if (imgFile.exists()) {
+                            val options = BitmapFactory.Options().apply {
+                                inJustDecodeBounds = true
+                            }
+                            BitmapFactory.decodeFile(albumArtURL, options)
+                            
+                            options.inSampleSize = calculateInSampleSize(options, 800, 800)
+                            options.inJustDecodeBounds = false
+                            
+                            BitmapFactory.decodeFile(albumArtURL, options)
+                        } else {
+                            null
+                        }
                     }
-                    coverImg.setImageBitmap(bitmap)
-                } else {
-                    @Suppress("DEPRECATION")
-                    val bitmap = MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
-                    coverImg.setImageBitmap(bitmap)
                 }
-            } else {
-                val imgFile = File(albumArtURL)
-                if (imgFile.exists()) {
-                    val options = BitmapFactory.Options().apply {
-                        inJustDecodeBounds = true
-                    }
-                    BitmapFactory.decodeFile(albumArtURL, options)
-                    
-                    options.inSampleSize = calculateInSampleSize(options, 800, 800)
-                    options.inJustDecodeBounds = false
-                    
-                    val bitmap = BitmapFactory.decodeFile(albumArtURL, options)
+                
+                if (bitmap != null) {
                     coverImg.setImageBitmap(bitmap)
                 } else {
                     coverImg.setImageResource(R.drawable.book_default)
                 }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                coverImg.setImageResource(R.drawable.book_default)
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            coverImg.setImageResource(R.drawable.book_default)
         }
     }
 

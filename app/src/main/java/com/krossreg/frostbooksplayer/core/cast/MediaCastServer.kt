@@ -17,6 +17,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.ui.toAudioBook
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +51,13 @@ class MediaCastServer(private val context: Context) {
     )
     private var streamJob: Job? = null
     @Volatile private var streamActive = false
+    private var streamGeneration = 0
+
+    // Cached TTS cover art, keyed by ebook ID. Populated by TtsPlayer so the
+    // /art endpoint can serve ebook covers (the default audiobook-only lookup
+    // will never find an ebook ID).
+    private var ttsCoverId: Long = -1
+    private var ttsCoverBytes: ByteArray? = null
 
     companion object {
         private const val TAG = "MediaCastServer"
@@ -234,6 +242,7 @@ class MediaCastServer(private val context: Context) {
             output.write("HTTP/1.1 200 OK\r\n".toByteArray())
             output.write("Content-Type: audio/wav\r\n".toByteArray())
             output.write("Transfer-Encoding: chunked\r\n".toByteArray())
+            output.write("Accept-Ranges: none\r\n".toByteArray())
             output.write("Access-Control-Allow-Origin: *\r\n".toByteArray())
             output.write("Connection: keep-alive\r\n".toByteArray())
             output.write("\r\n".toByteArray())
@@ -244,6 +253,7 @@ class MediaCastServer(private val context: Context) {
         output.write("HTTP/1.1 200 OK\r\n".toByteArray())
         output.write("Content-Type: audio/wav\r\n".toByteArray())
         output.write("Transfer-Encoding: chunked\r\n".toByteArray())
+        output.write("Accept-Ranges: none\r\n".toByteArray())
         output.write("Access-Control-Allow-Origin: *\r\n".toByteArray())
         output.write("Connection: keep-alive\r\n".toByteArray())
         output.write("\r\n".toByteArray())
@@ -335,9 +345,12 @@ class MediaCastServer(private val context: Context) {
         if (artworkBytes == null || artworkBytes.isEmpty()) {
             Log.d(TAG, "Art not in memory or file missing, fetching from DB for book $bookId")
             val db = AudioDatabase.getDatabase(context)
-            val bookAndFiles = runBlocking { db.getAudioBookDao().getAudioBookSync(bookId) }
+            // Use withContext instead of runBlocking if possible, but handleRequest is already in a Thread
+            val bookAndFiles = runBlocking(Dispatchers.IO) { 
+                db.getAudioBookDao().getAudioBookSync(bookId) 
+            }
             val bookEntity = bookAndFiles?.book
-            
+
             if (bookEntity != null) {
                 if (bookEntity.image.isNotEmpty()) {
                     artworkBytes = bookEntity.image
@@ -348,6 +361,14 @@ class MediaCastServer(private val context: Context) {
                         isJpeg = file.name.endsWith(".jpg", true) || file.name.endsWith(".jpeg", true)
                     }
                 }
+            }
+        }
+
+        // 3. Fallback to TTS cover cache (for ebook Cast sessions)
+        if (artworkBytes == null || artworkBytes.isEmpty()) {
+            if (bookId == ttsCoverId && ttsCoverBytes != null && ttsCoverBytes!!.isNotEmpty()) {
+                artworkBytes = ttsCoverBytes
+                isJpeg = false
             }
         }
         
@@ -462,12 +483,12 @@ class MediaCastServer(private val context: Context) {
         }
     }
 
-    private fun synthesizeToPcm(text: String): ByteArray {
-        // Non-streaming synthesis: produces the full PCM in one native call.
+    private fun synthesizeToPcm(text: String, temperature: Float, lsdSteps: Int): ByteArray {
         // lsdSteps must be >= 1 (the C++ flow loop is `for j in 0..<lsdSteps`,
         // so lsdSteps=0 leaves x as random noise — that was the original
         // "garbled audio on cast" bug).
-        val buffer = ttsManager.synthesizeAudioChunk(text, 0.7f, 1) ?: return ByteArray(0)
+        val steps = lsdSteps.coerceAtLeast(1)
+        val buffer = ttsManager.synthesizeAudioChunk(text, temperature, steps) ?: return ByteArray(0)
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
         return bytes
@@ -494,7 +515,7 @@ class MediaCastServer(private val context: Context) {
                 val deferred = synchronized(cacheLock) { pcmCache[sentence] } ?: continue
                 if (deferred.isCompleted) continue
                 val pcm = try {
-                    synthesizeToPcm(sentence)
+                    synthesizeToPcm(sentence, 0.7f, 1)
                 } catch (e: Exception) {
                     Log.e(TAG, "Pre-cache synthesis failed", e)
                     ByteArray(0)
@@ -518,26 +539,41 @@ class MediaCastServer(private val context: Context) {
      * feeding the PCM into [streamQueue]. The HTTP handler at /tts/stream
      * drains the queue and writes each chunk to the Cast receiver over a
      * single persistent connection, eliminating inter-sentence gaps.
+     *
+     * @param onSentence Called on an arbitrary thread just before each
+     *   sentence's PCM is enqueued. Receives (text, pcmByteSize). Use this
+     *   to build a byte-offset timeline for position-based UI sync.
      */
-    fun startTtsStream(sentences: List<String>) {
+    fun startTtsStream(
+        sentences: List<String>,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1,
+        onSentence: ((String, Int) -> Unit)? = null,
+        onComplete: (() -> Unit)? = null
+    ) {
         stopTtsStream()
         streamQueue.clear()
         streamActive = true
 
+        val myGeneration = ++streamGeneration
         streamJob = streamScope.launch {
             try {
                 for (sentence in sentences) {
-                    if (!isActive || !streamActive) break
-                    val pcm = synthesizeToPcm(sentence)
-                    if (pcm.isNotEmpty() && streamActive) {
+                    if (!isActive || !streamActive || myGeneration != streamGeneration) break
+                    val pcm = synthesizeToPcm(sentence, temperature, lsdSteps)
+                    if (pcm.isNotEmpty() && streamActive && myGeneration == streamGeneration) {
+                        onSentence?.invoke(sentence, pcm.size)
                         streamQueue.put(pcm)
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Stream synthesis error", e)
             } finally {
-                streamQueue.put(ByteArray(0))
-                streamActive = false
+                if (myGeneration == streamGeneration) {
+                    streamQueue.put(ByteArray(0))
+                    streamActive = false
+                    onComplete?.invoke()
+                }
             }
         }
     }
@@ -556,12 +592,17 @@ class MediaCastServer(private val context: Context) {
         return "http://$ip:$port/tts/stream"
     }
 
+    fun setTtsCoverArt(bookId: Long, imageBytes: ByteArray) {
+        ttsCoverId = bookId
+        ttsCoverBytes = imageBytes
+    }
+
     private fun awaitOrSynthesize(text: String): ByteArray {
         val deferred = synchronized(cacheLock) { pcmCache[text] }
         return if (deferred != null) {
-            runBlocking { deferred.await() }
+            runBlocking(Dispatchers.IO) { deferred.await() }
         } else {
-            synthesizeToPcm(text)
+            synthesizeToPcm(text, 0.7f, 1)
         }
     }
 

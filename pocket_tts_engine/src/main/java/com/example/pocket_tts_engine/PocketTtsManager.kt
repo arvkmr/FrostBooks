@@ -119,6 +119,14 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
+    fun fireSentenceStarted(text: String, originalText: String = text) {
+        notifySentenceStarted(text, originalText)
+    }
+
+    fun fireNarrationComplete() {
+        notifyNarrationComplete()
+    }
+
     private var isInitialized = false
     private var isEngineReady = false
     private var isHighPerformanceMode = false

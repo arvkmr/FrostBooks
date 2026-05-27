@@ -19,7 +19,9 @@ import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -29,6 +31,7 @@ import com.krossreg.frostbooksplayer.ui.toAudioBook
 import androidx.lifecycle.lifecycleScope
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
@@ -153,11 +156,11 @@ class MainActivity : AppCompatActivity() {
                 database.getEbookDao()
             )
 
-            val allBooks = repository.getAllAudioBooksSync()
+            val allBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
             android.util.Log.d("MINI", "Restoration: DB has ${allBooks.size} books")
 
             val bookAndFiles = if (lastBookId != -1L) {
-                database.getAudioBookDao().getAudioBookSync(lastBookId)
+                withContext(Dispatchers.IO) { database.getAudioBookDao().getAudioBookSync(lastBookId) }
             } else {
                 android.util.Log.d("MINI", "No last_book_id found, trying to find most recent book from DB")
                 allBooks.filter { !it.book.isFinished && it.book.lastActivity > 0 }
@@ -213,7 +216,7 @@ class MainActivity : AppCompatActivity() {
         
         // First check if database already has books - if so, library is already loaded
         lifecycleScope.launch {
-            val existingBooks = repository.getAllAudioBooksSync()
+            val existingBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
             if (existingBooks.isNotEmpty()) {
                 android.util.Log.d("MainActivity", "Database already has ${existingBooks.size} books, library is loaded")
                 libraryLoaded = true
@@ -259,7 +262,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun removeDuplicateBooks(repository: AudioRepository) {
-        val allBooks = repository.getAllAudioBooksSync()
+        val allBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
         val seenSources = mutableSetOf<String>()
         val duplicates = mutableListOf<com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles>()
 
@@ -272,11 +275,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        for (duplicate in duplicates) {
-            repository.deleteAudioBook(duplicate.book)
-            val files = repository.getAudioFilesFor(duplicate.book.audioBookId.toString())
-            for (file in files) {
-                repository.deleteAudioFile(file.path)
+        if (duplicates.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                for (duplicate in duplicates) {
+                    repository.deleteAudioBook(duplicate.book)
+                    val files = repository.getAudioFilesFor(duplicate.book.audioBookId.toString())
+                    for (file in files) {
+                        repository.deleteAudioFile(file.path)
+                    }
+                }
             }
         }
     }
@@ -467,35 +474,60 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        try {
-            val bitmap = if (url.startsWith("content://")) {
-                val uri = Uri.parse(url)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri))
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(contentResolver, uri)
-                }
-            } else {
-                val filePath = if (url.startsWith("file://")) url.substring(7) else url
-                val file = File(filePath)
-                if (file.exists()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+        lifecycleScope.launch(Dispatchers.Main) {
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    if (url.startsWith("content://")) {
+                        val uri = Uri.parse(url)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, _, _ ->
+                                decoder.setTargetSize(200, 200) // Small for mini-player
+                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            }
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val original = MediaStore.Images.Media.getBitmap(contentResolver, uri)
+                            Bitmap.createScaledBitmap(original, 200, 200, true)
+                        }
                     } else {
-                        BitmapFactory.decodeFile(filePath)
+                        val filePath = if (url.startsWith("file://")) url.substring(7) else url
+                        val file = File(filePath)
+                        if (file.exists()) {
+                            val options = BitmapFactory.Options().apply {
+                                inJustDecodeBounds = true
+                            }
+                            BitmapFactory.decodeFile(filePath, options)
+                            
+                            options.inSampleSize = calculateInSampleSize(options, 200, 200)
+                            options.inJustDecodeBounds = false
+                            
+                            BitmapFactory.decodeFile(filePath, options)
+                        } else null
                     }
-                } else null
-            }
+                }
 
-            if (bitmap != null) {
-                imageView.setImageBitmap(bitmap)
-            } else {
+                if (bitmap != null) {
+                    imageView.setImageBitmap(bitmap)
+                } else {
+                    imageView.setImageResource(R.drawable.book_default)
+                }
+            } catch (e: Exception) {
                 imageView.setImageResource(R.drawable.book_default)
             }
-        } catch (e: Exception) {
-            imageView.setImageResource(R.drawable.book_default)
         }
+    }
+
+    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+        val (height: Int, width: Int) = options.outHeight to options.outWidth
+        var inSampleSize = 1
+        if (height > reqHeight || width > reqWidth) {
+            val halfHeight: Int = height / 2
+            val halfWidth: Int = width / 2
+            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

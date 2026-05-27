@@ -33,6 +33,8 @@ class AudioBookPlayer(
     private lateinit var mPlayer: MixingAudioPlayer
     private lateinit var mExoAudioPlayer: ExoAudioPlayer
     private var mCastMixingAudioPlayer: CastMixingAudioPlayer? = null
+    
+    private val playerThread = android.os.HandlerThread("ExoPlayerThread").apply { start() }
 
     private var mLastUpdate = 0f
     private var mVolume = 1f
@@ -106,40 +108,70 @@ class AudioBookPlayer(
 
     var activeBook: AudioBook? = null
         set(value) {
+            val start = System.currentTimeMillis()
+            android.util.Log.d("PERF", "AudioBookPlayer.activeBook setter starting")
             field = value
             // Automatically update artWork when the book changes
             value?.let { book ->
-                // Ensure file list is sorted by index
-                book.audioFileList.sortBy { it.index }
-                
-                try {
-                    if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
-                        artWork = BitmapFactory.decodeByteArray(book.albumArt, 0, book.albumArt!!.size)
-                    } else if (book.albumArtURL.isNotEmpty() && !book.albumArtURL.startsWith("http")) {
-                        val file = File(book.albumArtURL)
-                        if (file.exists()) {
-                            artWork = BitmapFactory.decodeFile(file.absolutePath)
+                ioScope.launch {
+                    // Ensure file list is sorted by index in background
+                    book.audioFileList.sortBy { it.index }
+                    
+                    val decodedArt: Bitmap? = try {
+                        if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
+                            BitmapFactory.decodeByteArray(book.albumArt, 0, book.albumArt!!.size)
+                        } else if (book.albumArtURL.isNotEmpty() && !book.albumArtURL.startsWith("http")) {
+                            val file = File(book.albumArtURL)
+                            if (file.exists()) {
+                                // Load with scaling for UI performance
+                                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeFile(file.absolutePath, options)
+                                options.inSampleSize = calculateInSampleSize(options, 800, 800)
+                                options.inJustDecodeBounds = false
+                                BitmapFactory.decodeFile(file.absolutePath, options)
+                            } else {
+                                null
+                            }
                         } else {
-                            artWork = null
+                            null
                         }
-                    } else {
-                        artWork = null
+                    } catch (e: Exception) {
+                        android.util.Log.e("MINI", "Error in activeBook artwork decoding", e)
+                        null
                     }
                     
-                    // Persist as last played book
-                    val sharedPref = mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
-                    sharedPref.edit {
-                        putLong("last_book_id", book.audioBookId) 
+                    withContext(Dispatchers.Main) {
+                        artWork = decodedArt
+                        // Notification update is gated by chapter change in Service, but we might 
+                        // want to force it if artwork loaded late? 
+                        // Service listens to state changes.
                     }
-                    android.util.Log.d("MINI", "activeBook set: ${book.name}, ID: ${book.audioBookId} saved to prefs")
-                } catch (e: Exception) {
-                    android.util.Log.e("MINI", "Error in activeBook setter", e)
-                    artWork = null
                 }
+                
+                // Persist as last played book
+                val sharedPref = mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
+                sharedPref.edit {
+                    putLong("last_book_id", book.audioBookId) 
+                }
+                android.util.Log.d("MINI", "activeBook set: ${book.name}, ID: ${book.audioBookId} saved to prefs")
             } ?: run {
                 artWork = null
             }
+            android.util.Log.d("PERF", "AudioBookPlayer.activeBook setter finished in ${System.currentTimeMillis() - start}ms")
         }
+
+    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+        val (height: Int, width: Int) = options.outHeight to options.outWidth
+        var inSampleSize = 1
+        if (height > reqHeight || width > reqWidth) {
+            val halfHeight: Int = height / 2
+            val halfWidth: Int = width / 2
+            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize
+    }
 
     private var mStopAtEndOfChapter = false
 
@@ -222,33 +254,38 @@ class AudioBookPlayer(
     fun getCurrentPlayer(): MixingAudioPlayer = mPlayer
 
     init {
-        mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, mContext.mainLooper)
+        mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, playerThread.looper)
         mPlayer = mExoAudioPlayer
 
-        try {
-            val castContext = CastContext.getSharedInstance(mContext)
-            mCastMixingAudioPlayer = CastMixingAudioPlayer(mContext, castContext, mContext.mainLooper)
-            mCastMixingAudioPlayer?.mEventListener = mixingAudioPlayerEventListener
-            
-            castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
-                override fun onSessionStarted(session: CastSession, sessionId: String) {
-                    switchToCastPlayer()
+        // Initialize CastContext asynchronously to avoid main-thread blocking on startup
+        ioScope.launch {
+            try {
+                val castContext = CastContext.getSharedInstance(mContext)
+                withContext(Dispatchers.Main) {
+                    mCastMixingAudioPlayer = CastMixingAudioPlayer(mContext, castContext, playerThread.looper)
+                    mCastMixingAudioPlayer?.mEventListener = mixingAudioPlayerEventListener
+                    
+                    castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
+                        override fun onSessionStarted(session: CastSession, sessionId: String) {
+                            switchToCastPlayer()
+                        }
+                        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+                            switchToCastPlayer()
+                        }
+                        override fun onSessionEnded(session: CastSession, error: Int) {
+                            switchToDefaultPlayer()
+                        }
+                        override fun onSessionStarting(session: CastSession) {}
+                        override fun onSessionStartFailed(session: CastSession, error: Int) {}
+                        override fun onSessionEnding(session: CastSession) {}
+                        override fun onSessionResuming(session: CastSession, sessionId: String) {}
+                        override fun onSessionResumeFailed(session: CastSession, error: Int) {}
+                        override fun onSessionSuspended(session: CastSession, reason: Int) {}
+                    }, CastSession::class.java)
                 }
-                override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
-                    switchToCastPlayer()
-                }
-                override fun onSessionEnded(session: CastSession, error: Int) {
-                    switchToDefaultPlayer()
-                }
-                override fun onSessionStarting(session: CastSession) {}
-                override fun onSessionStartFailed(session: CastSession, error: Int) {}
-                override fun onSessionEnding(session: CastSession) {}
-                override fun onSessionResuming(session: CastSession, sessionId: String) {}
-                override fun onSessionResumeFailed(session: CastSession, error: Int) {}
-                override fun onSessionSuspended(session: CastSession, reason: Int) {}
-            }, CastSession::class.java)
-        } catch (e: Exception) {
-            // Cast might not be available
+            } catch (e: Exception) {
+                // Cast might not be available or Play Services missing
+            }
         }
     }
 
@@ -488,6 +525,7 @@ class AudioBookPlayer(
 
     fun destroyInstance() {
         mPlayer.destroy()
+        playerThread.quitSafely()
     }
 
     private var mSleepTimerJob: Job? = null

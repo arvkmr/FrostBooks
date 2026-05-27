@@ -18,20 +18,24 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 @OptIn(UnstableApi::class)
 class CastMixingAudioPlayer(
     private val context: Context,
-    castContext: CastContext,
-    mainLooper: Looper
+    private val castContext: CastContext,
+    private val playerLooper: Looper
 ) : MixingAudioPlayer, Player.Listener {
 
     companion object {
         private const val TAG = "CastMixingPlayer"
     }
 
-    private val castPlayer = CastPlayer(castContext)
-    private val mainHandler = Handler(mainLooper)
+    private lateinit var castPlayer: CastPlayer
+    private val mainHandler = Handler(playerLooper)
+    private val callbackHandler = Handler(Looper.getMainLooper())
+    
+    private var mCachedPositionMs: Long = 0
+    private var mCachedDurationMs: Long = 0
     
     override var volume: Float
-        get() = castPlayer.volume
-        set(value) { castPlayer.volume = value }
+        get() = if (::castPlayer.isInitialized) castPlayer.volume else 1f
+        set(value) { mainHandler.post { castPlayer.volume = value } }
 
     override var state: State = State.READY_TO_PLAY
     
@@ -40,7 +44,8 @@ class CastMixingAudioPlayer(
 
     override val currentPlayTime: Float
         get() {
-            val pos = castPlayer.currentPosition
+            if (!::castPlayer.isInitialized) return targetPosition ?: 0f
+            val pos = mCachedPositionMs
             val current = currentPlay
             
             // Mask the initial buffering/seeking state to prevent negative jumps in UI
@@ -60,14 +65,14 @@ class CastMixingAudioPlayer(
         }
         
     override val currentPlay: AudioFile?
-        get() = mTrackList.getOrNull(castPlayer.currentMediaItemIndex)
+        get() = if (::castPlayer.isInitialized) mTrackList.getOrNull(castPlayer.currentMediaItemIndex) else null
         
     override val currentPlayDuration: Float
-        get() = currentPlay?.durationinSecs ?: 0f
+        get() = currentPlay?.durationinSecs ?: (mCachedDurationMs.toFloat() / 1000f)
         
     override var playbackRate: Float
-        get() = castPlayer.playbackParameters.speed
-        set(value) { castPlayer.setPlaybackSpeed(value) }
+        get() = if (::castPlayer.isInitialized) castPlayer.playbackParameters.speed else 1f
+        set(value) { mainHandler.post { castPlayer.setPlaybackSpeed(value) } }
 
     override var mEventListener: MixingAudioPlayer.EventListener? = null
     
@@ -75,67 +80,89 @@ class CastMixingAudioPlayer(
     private var isPlayingReported = false
 
     init {
-        castPlayer.addListener(this)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            castPlayer = CastPlayer(castContext)
+            castPlayer.addListener(this)
+            latch.countDown()
+        }
+        try {
+            latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: InterruptedException) {
+            Log.e(TAG, "CastPlayer initialization timed out", e)
+        }
         startProgressUpdates()
     }
 
     override fun seekToFile(fileIndex: Int) {
-        Log.d(TAG, "Seeking to file index: $fileIndex")
-        if (fileIndex in 0 until mTrackList.size) {
-            val nextFile = mTrackList[fileIndex]
-            targetPosition = 0f
-            castPlayer.seekTo(fileIndex, nextFile.startTimeMs)
+        mainHandler.post {
+            Log.d(TAG, "Seeking to file index: $fileIndex")
+            if (fileIndex in 0 until mTrackList.size) {
+                val nextFile = mTrackList[fileIndex]
+                targetPosition = 0f
+                castPlayer.seekTo(fileIndex, nextFile.startTimeMs)
+            }
         }
     }
 
     override fun addAudioAsset(play: AudioFile) {
-        mTrackList.add(play)
-        castPlayer.addMediaItem(convertToMediaItem(play))
-        castPlayer.prepare()
+        mainHandler.post {
+            mTrackList.add(play)
+            castPlayer.addMediaItem(convertToMediaItem(play))
+            castPlayer.prepare()
+        }
     }
 
     override fun addAudioAssets(play: List<AudioFile>) {
-        mTrackList.addAll(play)
-        castPlayer.addMediaItems(play.map { convertToMediaItem(it) })
-        castPlayer.prepare()
+        mainHandler.post {
+            mTrackList.addAll(play)
+            castPlayer.addMediaItems(play.map { convertToMediaItem(it) })
+            castPlayer.prepare()
+        }
     }
 
     fun setMediaItems(play: List<AudioFile>, startIndex: Int, positionMs: Long) {
-        Log.d(TAG, "setMediaItems: size=${play.size}, startIdx=$startIndex, pos=$positionMs")
-        mTrackList.clear()
-        mTrackList.addAll(play)
-        
-        val current = play.getOrNull(startIndex)
-        val absolutePos = (current?.startTimeMs ?: 0L) + positionMs
-        targetPosition = positionMs / 1000f
-        
-        castPlayer.setMediaItems(play.map { convertToMediaItem(it) }, startIndex, absolutePos)
-        castPlayer.prepare()
+        mainHandler.post {
+            Log.d(TAG, "setMediaItems: size=${play.size}, startIdx=$startIndex, pos=$positionMs")
+            mTrackList.clear()
+            mTrackList.addAll(play)
+            
+            val current = play.getOrNull(startIndex)
+            val absolutePos = (current?.startTimeMs ?: 0L) + positionMs
+            targetPosition = positionMs / 1000f
+            
+            castPlayer.setMediaItems(play.map { convertToMediaItem(it) }, startIndex, absolutePos)
+            castPlayer.prepare()
+        }
     }
 
     override fun play() {
-        castPlayer.play()
+        mainHandler.post { castPlayer.play() }
     }
 
     override fun pause() {
-        castPlayer.pause()
+        mainHandler.post { castPlayer.pause() }
     }
 
     override fun skip() {
-        castPlayer.seekToNext()
+        mainHandler.post { castPlayer.seekToNext() }
     }
 
     override fun seekTo(seconds: Float) {
-        targetPosition = seconds
-        val current = currentPlay
-        val absoluteMs = (seconds * 1000).toLong() + (current?.startTimeMs ?: 0L)
-        castPlayer.seekTo(absoluteMs)
+        mainHandler.post {
+            targetPosition = seconds
+            val current = currentPlay
+            val absoluteMs = (seconds * 1000).toLong() + (current?.startTimeMs ?: 0L)
+            castPlayer.seekTo(absoluteMs)
+        }
     }
 
     override fun flush() {
-        mTrackList.clear()
-        castPlayer.clearMediaItems()
-        targetPosition = null
+        mainHandler.post {
+            mTrackList.clear()
+            castPlayer.clearMediaItems()
+            targetPosition = null
+        }
     }
 
     override fun flushAndIncludeCurrent(bTrue: Boolean) {
@@ -143,66 +170,40 @@ class CastMixingAudioPlayer(
     }
 
     override fun destroy() {
-        castPlayer.removeListener(this)
-        castPlayer.release()
+        mainHandler.post {
+            castPlayer.removeListener(this)
+            castPlayer.release()
+        }
     }
 
-    private fun convertToMediaItem(audioFile: AudioFile): MediaItem {
-        val castUrl = PlayerInstance.mediaCastServer?.getFileUrl(audioFile.path, audioFile.index) ?: ""
-        val artUrl = PlayerInstance.mediaCastServer?.getArtUrl(audioFile.audioBookId) ?: ""
-        val mimeType = getMimeType(audioFile.path)
-        
-        Log.d(TAG, "Converting ${audioFile.name} -> URL=$castUrl")
-
-        val metadataBuilder = MediaMetadata.Builder()
-            .setTitle(audioFile.album ?: audioFile.name) 
-            .setArtist(audioFile.artist ?: "Unknown Author") 
-            .setAlbumTitle(audioFile.album)
-            .setAlbumArtist(audioFile.artist)
-            .setSubtitle(audioFile.name) 
-            .setArtworkUri(Uri.parse(artUrl))
+    private fun convertToMediaItem(file: AudioFile): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(file.name)
+            .setArtist(file.artist)
+            .setAlbumTitle(file.album)
             .setIsPlayable(true)
-            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-
-        audioFile.cover?.let {
-            if (it.isNotEmpty()) {
-                metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            }
-        }
-            
-        return MediaItem.Builder()
-            .setMediaId(audioFile.id.toString())
-            .setUri(Uri.parse(castUrl))
-            .setMimeType(mimeType)
-            .setMediaMetadata(metadataBuilder.build())
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
             .build()
-    }
 
-    private fun getMimeType(path: String): String {
-        return when {
-            path.endsWith(".mp3", true) -> "audio/mpeg"
-            path.endsWith(".m4a", true) || path.endsWith(".m4b", true) -> "audio/mp4"
-            path.endsWith(".wav", true) -> "audio/wav"
-            else -> "audio/*"
-        }
+        return MediaItem.Builder()
+            .setUri(Uri.parse(file.path))
+            .setMediaId(file.id.toString())
+            .setMediaMetadata(metadata)
+            .build()
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         val newState = when (playbackState) {
-            Player.STATE_READY -> {
-                val current = currentPlay
-                if (current != null && castPlayer.currentPosition >= current.startTimeMs) {
-                    targetPosition = null
-                }
-                if (castPlayer.playWhenReady) State.PLAYING else State.READY_TO_PLAY
-            }
             Player.STATE_BUFFERING -> State.STALLED
+            Player.STATE_READY -> if (castPlayer.isPlaying) State.PLAYING else State.READY_TO_PLAY
             Player.STATE_ENDED -> State.COMPLETED
             else -> State.READY_TO_PLAY
         }
         if (newState != state) {
             state = newState
-            mEventListener?.onPlayerStateChanged(state)
+            callbackHandler.post {
+                mEventListener?.onPlayerStateChanged(state)
+            }
         }
     }
 
@@ -210,13 +211,19 @@ class CastMixingAudioPlayer(
         if (isPlaying) {
             state = State.PLAYING
             if (!isPlayingReported) {
-                currentPlay?.let { mEventListener?.onPlayItemBeganPlayback(it) }
+                currentPlay?.let { file ->
+                    callbackHandler.post {
+                        mEventListener?.onPlayItemBeganPlayback(file)
+                    }
+                }
                 isPlayingReported = true
             }
         } else {
             state = if (castPlayer.playbackState == Player.STATE_ENDED) State.COMPLETED else State.READY_TO_PLAY
         }
-        mEventListener?.onPlayerStateChanged(state)
+        callbackHandler.post {
+            mEventListener?.onPlayerStateChanged(state)
+        }
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -229,9 +236,13 @@ class CastMixingAudioPlayer(
                 castPlayer.seekTo(current.startTimeMs)
             }
             
-            mEventListener?.onPlayItemReadyForPlayback(current)
+            callbackHandler.post {
+                mEventListener?.onPlayItemReadyForPlayback(current)
+            }
             if (castPlayer.isPlaying) {
-                mEventListener?.onPlayItemBeganPlayback(current)
+                callbackHandler.post {
+                    mEventListener?.onPlayItemBeganPlayback(current)
+                }
                 isPlayingReported = true
             }
         }
@@ -255,9 +266,16 @@ class CastMixingAudioPlayer(
     private fun startProgressUpdates() {
         mainHandler.post(object : Runnable {
             override fun run() {
+                if (!::castPlayer.isInitialized) {
+                    mainHandler.postDelayed(this, 500)
+                    return
+                }
                 val current = currentPlay
                 if (current != null && (state == State.PLAYING || state == State.STALLED)) {
-                    val rawPos = castPlayer.currentPosition
+                    mCachedPositionMs = castPlayer.currentPosition
+                    mCachedDurationMs = castPlayer.duration
+                    
+                    val rawPos = mCachedPositionMs
                     val relativePos = (rawPos - current.startTimeMs) / 1000f
                     val duration = current.durationinSecs
                     
@@ -266,7 +284,9 @@ class CastMixingAudioPlayer(
                         Log.d(TAG, "Chapter '${current.name}' finished (overflow detected).")
                         
                         // Stop reporting progress for this item
-                        mEventListener?.onProgressUpdate(current, duration, duration)
+                        callbackHandler.post {
+                            mEventListener?.onProgressUpdate(current, duration, duration)
+                        }
                         
                         // Force transition to next chapter if available
                         if (castPlayer.hasNextMediaItem()) {
@@ -275,11 +295,15 @@ class CastMixingAudioPlayer(
                         } else {
                             Log.d(TAG, "No more chapters, marking as completed.")
                             state = State.COMPLETED
-                            mEventListener?.onPlayerStateChanged(state)
-                            mEventListener?.onPlayItemFinishedPlayback(current, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                            callbackHandler.post {
+                                mEventListener?.onPlayerStateChanged(state)
+                                mEventListener?.onPlayItemFinishedPlayback(current, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                            }
                         }
                     } else {
-                        mEventListener?.onProgressUpdate(current, currentPlayTime, duration)
+                        callbackHandler.post {
+                            mEventListener?.onProgressUpdate(current, currentPlayTime, duration)
+                        }
                     }
                 }
                 mainHandler.postDelayed(this, 500)

@@ -4,10 +4,10 @@
     <selectionStates>
       <SelectionState runConfigName="app">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2026-04-25T02:57:43.642106300Z">
+        <DropdownSelection timestamp="2026-05-27T14:24:06.014266Z">
           <Target type="DEFAULT_BOOT">
             <handle>
-              <DeviceId pluginId="LocalEmulator" identifier="path=C:\Users\Arveen\.android\avd\Pixel_3a_API_30_x86.avd" />
+              <DeviceId pluginId="PhysicalDevice" identifier="serial=RZCX1259VFT" />
             </handle>
           </Target>
         </DropdownSelection>

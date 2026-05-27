@@ -47,7 +47,7 @@
         app:layout_constraintLeft_toLeftOf="parent"
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/down"
-        app:srcCompat="@drawable/book_cover" />
+         />
 
     <TextView
         android:id="@+id/bookTitle"

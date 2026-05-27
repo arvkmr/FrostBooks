@@ -437,7 +437,16 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         playTtsButton.setOnClickListener { toggleTts() }
 
-        CastButtonFactory.setUpMediaRouteButton(requireContext(), castButton)
+        lifecycleScope.launch(Dispatchers.Main) {
+            withContext(Dispatchers.IO) {
+                try {
+                    com.google.android.gms.cast.framework.CastContext.getSharedInstance(requireContext())
+                } catch (e: Exception) {
+                    // Ignore cast context errors here
+                }
+            }
+            CastButtonFactory.setUpMediaRouteButton(requireContext(), castButton)
+        }
 
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
             viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
@@ -673,7 +682,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         if (ttsPlayer.isCasting) {
-            ttsPlayer.castSentences(sentencesToNarrate.map { it.text })
+            ttsPlayer.castSentences(sentencesToNarrate.map { it.text }, temp, lsdSteps)
         } else {
             ttsManager?.narrate(sentencesToNarrate.map { it.text }, temp, lsdSteps)
         }

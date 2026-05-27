@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -19,10 +21,15 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.example.pocket_tts_engine.PocketTtsListener
 import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -31,9 +38,29 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     private val ttsManager = PocketTtsManager.getInstance(context)
     private var currentEbook: EbookEntity? = null
-    private var playWhenReady = false
+    private var mPlayWhenReady = false
     private var artworkData: ByteArray? = null
-    
+
+    // Byte-offset timeline for Cast playback. Populated as sentences are
+    // synthesized; the progress poller uses elapsed realtime (not
+    // castPlayer.currentPosition which lags via the Cast protocol) to
+    // advance through sentences in lockstep with actual playback.
+    private data class SentenceSpan(val text: String, val startByte: Long, val endByte: Long)
+    private val timeline = mutableListOf<SentenceSpan>()
+    private val timelineLock = Any()
+    @Volatile private var timelineTotalBytes: Long = 0
+    private var currentTimelineIdx = -1
+    private var progressHandler: Handler? = null
+    private var progressRunnable: Runnable? = null
+
+    // 24000 samples/sec * 1 channel * 2 bytes/sample / 1000 ms/sec
+    private val bytesPerMs = 48L
+
+    // Elapsed-realtime tracking for pause-aware progress.
+    private var streamStartRealtimeMs: Long = 0
+    private var pausedAtRealtimeMs: Long = 0
+    private var totalPausedMs: Long = 0
+
     private var castPlayer: CastPlayer? = null
     var isCasting = false
         private set
@@ -48,12 +75,14 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         )
         .build()
 
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
     init {
         ttsManager.addListener(object : PocketTtsListener {
             override fun onSentenceStarted(text: String, originalText: String) {}
 
             override fun onNarrationComplete() {
-                playWhenReady = false
+                mPlayWhenReady = false
                 invalidateState()
             }
 
@@ -62,44 +91,60 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             }
         })
 
-        try {
-            val castContext = CastContext.getSharedInstance(context)
-            castPlayer = CastPlayer(castContext)
-            castPlayer?.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    invalidateState()
-                }
-                override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                     invalidateState()
-                }
-            })
+        // Initialize CastContext asynchronously to avoid main-thread blocking
+        ioScope.launch {
+            try {
+                val castContext = CastContext.getSharedInstance(context)
+                withContext(Dispatchers.Main) {
+                    castPlayer = CastPlayer(castContext)
+                    castPlayer?.addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            invalidateState()
+                        }
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_ENDED) {
+                                stopProgressPolling()
+                                ttsManager.fireNarrationComplete()
+                            }
+                            invalidateState()
+                        }
+                        override fun onPositionDiscontinuity(
+                            oldPosition: Player.PositionInfo,
+                            newPosition: Player.PositionInfo,
+                            reason: Int
+                        ) {
+                            invalidateState()
+                        }
+                    })
 
-            castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
-                override fun onSessionStarted(session: CastSession, sessionId: String) {
-                    isCasting = true
-                    ttsManager.stop() // Stop local playback immediately
-                    currentEbook?.let { updateMediaItem(it) }
-                    invalidateState()
+                    castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
+                        override fun onSessionStarted(session: CastSession, sessionId: String) {
+                            isCasting = true
+                            ttsManager.stop() // Stop local playback immediately
+                            currentEbook?.let { updateMediaItem(it) }
+                            invalidateState()
+                        }
+                        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+                            isCasting = true
+                            ttsManager.stop() // Stop local playback immediately
+                            currentEbook?.let { updateMediaItem(it) }
+                            invalidateState()
+                        }
+                        override fun onSessionEnded(session: CastSession, error: Int) {
+                            isCasting = false
+                            invalidateState()
+                        }
+                        override fun onSessionStarting(session: CastSession) {}
+                        override fun onSessionStartFailed(session: CastSession, error: Int) {}
+                        override fun onSessionEnding(session: CastSession) {}
+                        override fun onSessionResuming(session: CastSession, sessionId: String) {}
+                        override fun onSessionResumeFailed(session: CastSession, error: Int) {}
+                        override fun onSessionSuspended(session: CastSession, reason: Int) {}
+                    }, CastSession::class.java)
                 }
-                override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
-                    isCasting = true
-                    ttsManager.stop() // Stop local playback immediately
-                    currentEbook?.let { updateMediaItem(it) }
-                    invalidateState()
-                }
-                override fun onSessionEnded(session: CastSession, error: Int) {
-                    isCasting = false
-                    invalidateState()
-                }
-                override fun onSessionStarting(session: CastSession) {}
-                override fun onSessionStartFailed(session: CastSession, error: Int) {}
-                override fun onSessionEnding(session: CastSession) {}
-                override fun onSessionResuming(session: CastSession, sessionId: String) {}
-                override fun onSessionResumeFailed(session: CastSession, error: Int) {}
-                override fun onSessionSuspended(session: CastSession, reason: Int) {}
-            }, CastSession::class.java)
-        } catch (e: Exception) {
-            // Cast not available
+            } catch (e: Exception) {
+                // Cast not available
+            }
         }
     }
 
@@ -108,132 +153,139 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         
         currentEbook = ebook
         
-        // Load artwork if available
-        if (ebook.coverPath.isNotEmpty()) {
-            try {
-                val file = File(ebook.coverPath)
-                if (file.exists()) {
-                    val options = BitmapFactory.Options().apply {
-                        inSampleSize = 2 // Downsample for notification
-                    }
-                    val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
-                    if (bitmap != null) {
-                        val stream = ByteArrayOutputStream()
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 80, stream)
-                        artworkData = stream.toByteArray()
-                    }
+        // Resolve artwork asynchronously.
+        ioScope.launch {
+            val bitmap = ebook.coverPath.let { path ->
+                try {
+                    val file = File(path)
+                    if (file.exists()) {
+                        BitmapFactory.decodeFile(path)
+                    } else null
+                } catch (e: Exception) { null }
+            }
+            
+            val bytes = bitmap?.let {
+                val stream = ByteArrayOutputStream()
+                it.compress(Bitmap.CompressFormat.PNG, 90, stream)
+                stream.toByteArray()
+            }
+            
+            withContext(Dispatchers.Main) {
+                artworkData = bytes
+                updateMediaItem(ebook)
+                // If casting, the receiver needs the ebook art
+                bytes?.let { 
+                    PlayerInstance.mediaCastServer?.setTtsCoverArt(ebook.id.toLong(), it) 
                 }
-            } catch (e: Exception) {
-                Log.e("TtsPlayer", "Failed to load ebook cover", e)
-                artworkData = null
             }
         }
-
-        updateMediaItem(ebook)
-        invalidateState()
     }
 
     private fun updateMediaItem(ebook: EbookEntity) {
-        val mediaCastServer = PlayerInstance.mediaCastServer
-        val artUrl = mediaCastServer?.getArtUrl(ebook.ebookId) ?: ""
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(ebook.name)
+            .setArtist(ebook.author)
+            .setAlbumTitle(ebook.name)
+            .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+
+        artworkData?.let {
+            metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+        
+        // For Cast, metadata with URL art is more reliable.
+        val artUrl = PlayerInstance.mediaCastServer?.getArtUrl(ebook.id.toLong()) ?: ""
+        metadataBuilder.setArtworkUri(Uri.parse(artUrl))
 
         currentMediaItem = MediaItem.Builder()
-            .setMediaId("book_${ebook.id}_tts")
-            .apply {
-                if (isCasting) {
-                    val url = mediaCastServer?.getTtsStreamUrl() ?: ""
-                    setUri(url)
-                }
-            }
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(ebook.name)
-                    .setArtist("AI Narration")
-                    .setAlbumTitle(ebook.name)
-                    .setAlbumArtist(ebook.author)
-                    .setArtworkUri(Uri.parse(artUrl))
-                    .setDisplayTitle(ebook.name)
-                    .setIsPlayable(true)
-                    .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-                    .apply {
-                        artworkData?.let {
-                            setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                        }
-                    }
-                    .build()
-            )
+            .setMediaId("tts_ebook_${ebook.id}")
+            .setMediaMetadata(metadataBuilder.build())
             .build()
-        
+            
+        invalidateState()
     }
 
     fun onPlayStarted() {
-        playWhenReady = true
+        mPlayWhenReady = true
         invalidateState()
     }
 
     override fun getState(): State {
-        if (isCasting) {
-            val playbackState = castPlayer?.playbackState ?: Player.STATE_IDLE
-            val currentMediaItem = castPlayer?.currentMediaItem
-            val commands = castPlayer?.availableCommands?.let {
-                Player.Commands.Builder().addAll(it).add(Player.COMMAND_GET_METADATA).build()
-            } ?: Player.Commands.EMPTY
+        val cast = castPlayer
+        val currentMediaItemData = MediaItemData.Builder(currentMediaItem)
+            .build()
 
+        if (isCasting && cast != null) {
             return State.Builder()
-                .setAvailableCommands(commands)
-                .setPlayWhenReady(castPlayer?.playWhenReady ?: false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-                .setPlaybackState(playbackState)
-                .setPlaylist(
-                    currentMediaItem?.let {
-                        listOf(
-                            MediaItemData.Builder(it.mediaId)
-                                .setMediaMetadata(it.mediaMetadata)
-                                .build()
-                        )
-                    } ?: emptyList()
+                .setAvailableCommands(
+                    Player.Commands.Builder()
+                        .addAllCommands()
+                        .build()
                 )
+                .setPlayWhenReady(cast.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlaybackState(cast.playbackState)
+                .setCurrentMediaItemIndex(0)
+                .setPlaylist(listOf(currentMediaItemData))
                 .build()
         }
 
-        val playbackState = if (currentEbook != null) Player.STATE_READY else Player.STATE_IDLE
+        val playbackState = if (ttsManager.isNarrating()) Player.STATE_READY else Player.STATE_IDLE
         
-        val commands = Player.Commands.Builder()
-            .add(Player.COMMAND_PLAY_PAUSE)
-            .add(Player.COMMAND_STOP)
-            .add(Player.COMMAND_GET_METADATA)
-            .add(Player.COMMAND_GET_TIMELINE)
-            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
-            .build()
-
         return State.Builder()
-            .setAvailableCommands(commands)
-            .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            .setPlaybackState(playbackState)
-            .setPlaylist(
-                listOf(
-                    MediaItemData.Builder(currentMediaItem.mediaId)
-                        .setMediaMetadata(currentMediaItem.mediaMetadata)
-                        .setDurationUs(C.TIME_UNSET)
-                        .build()
-                )
+            .setAvailableCommands(
+                Player.Commands.Builder()
+                    .add(Player.COMMAND_PLAY_PAUSE)
+                    .add(Player.COMMAND_STOP)
+                    .add(Player.COMMAND_GET_METADATA)
+                    .add(Player.COMMAND_GET_TIMELINE)
+                    .build()
             )
+            .setPlayWhenReady(mPlayWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackState(playbackState)
+            .setCurrentMediaItemIndex(0)
+            .setPlaylist(listOf(currentMediaItemData))
             .build()
     }
 
-    fun castSentences(texts: List<String>) {
+    fun setSpeed(speed: Float) {
+        castPlayer?.setPlaybackSpeed(speed)
+    }
+
+    fun castSentences(
+        texts: List<String>,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1
+    ) {
         if (!isCasting) return
         val mediaCastServer = PlayerInstance.mediaCastServer ?: return
 
         ttsManager.stop()
+        stopProgressPolling()
 
         try { castPlayer?.stop() } catch (_: Exception) {}
 
-        // Start the continuous synthesis stream. PCM is fed into a
-        // LinkedBlockingQueue as it is produced; the HTTP handler at
-        // /tts/stream drains it over a single persistent connection so
-        // the Cast receiver gets one seamless audio stream with zero
-        // inter-sentence gaps.
-        mediaCastServer.startTtsStream(texts)
+        // Reset the byte-offset timeline and elapsed-time tracking.
+        synchronized(timelineLock) {
+            timeline.clear()
+            timelineTotalBytes = 0
+        }
+        currentTimelineIdx = -1
+        streamStartRealtimeMs = SystemClock.elapsedRealtime()
+        pausedAtRealtimeMs = 0
+        totalPausedMs = 0
+
+        mediaCastServer.startTtsStream(
+            sentences = texts,
+            temperature = temperature,
+            lsdSteps = lsdSteps,
+            onSentence = { text, pcmSize ->
+                synchronized(timelineLock) {
+                    val start = timelineTotalBytes
+                    timelineTotalBytes += pcmSize
+                    timeline.add(SentenceSpan(text, start, timelineTotalBytes))
+                }
+            }
+        )
 
         val streamUrl = mediaCastServer.getTtsStreamUrl()
         val mediaItem = MediaItem.Builder()
@@ -246,53 +298,102 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         castPlayer?.setMediaItems(listOf(mediaItem), 0, 0L)
         castPlayer?.prepare()
         castPlayer?.play()
+
+        startProgressPolling()
+    }
+
+    private fun startProgressPolling() {
+        if (progressHandler == null) {
+            progressHandler = Handler(Looper.getMainLooper())
+        }
+        progressRunnable = object : Runnable {
+            override fun run() {
+                if (!isCasting) return
+
+                val now = SystemClock.elapsedRealtime()
+
+                // Accumulate paused duration while castPlayer is paused.
+                if (castPlayer?.playWhenReady == false) {
+                    if (pausedAtRealtimeMs == 0L) {
+                        pausedAtRealtimeMs = now
+                    }
+                } else {
+                    if (pausedAtRealtimeMs > 0L) {
+                        totalPausedMs += now - pausedAtRealtimeMs
+                        pausedAtRealtimeMs = 0L
+                    }
+                }
+
+                val elapsed = now - streamStartRealtimeMs - totalPausedMs -
+                    (if (pausedAtRealtimeMs > 0L) now - pausedAtRealtimeMs else 0L)
+                
+                val speed = castPlayer?.playbackParameters?.speed ?: 1.0f
+                val byteOffset = elapsed * bytesPerMs * speed
+
+                synchronized(timelineLock) {
+                    var i = currentTimelineIdx + 1
+                    while (i < timeline.size) {
+                        val span = timeline[i]
+                        if (byteOffset >= span.startByte) {
+                            currentTimelineIdx = i
+                            ttsManager.fireSentenceStarted(span.text)
+                            i++
+                        } else {
+                            break
+                        }
+                    }
+                }
+
+                progressHandler?.postDelayed(this, 200)
+            }
+        }
+        progressHandler?.post(progressRunnable!!)
+    }
+
+    private fun stopProgressPolling() {
+        progressRunnable?.let { progressHandler?.removeCallbacks(it) }
+        progressRunnable = null
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        mPlayWhenReady = playWhenReady
         if (isCasting) {
-            castPlayer?.playWhenReady = playWhenReady
-            return Futures.immediateVoidFuture()
-        }
-        this.playWhenReady = playWhenReady
-        if (!playWhenReady) {
-            ttsManager.stop()
+            if (playWhenReady) castPlayer?.play() else castPlayer?.pause()
+        } else {
+            if (playWhenReady) ttsManager.resume() else ttsManager.pause()
         }
         invalidateState()
         return Futures.immediateVoidFuture()
     }
 
     override fun handleStop(): ListenableFuture<*> {
+        mPlayWhenReady = false
         if (isCasting) {
-            PlayerInstance.mediaCastServer?.stopTtsStream()
             castPlayer?.stop()
-            return Futures.immediateVoidFuture()
+            stopProgressPolling()
+        } else {
+            ttsManager.stop()
         }
-        ttsManager.stop()
-        playWhenReady = false
         invalidateState()
         return Futures.immediateVoidFuture()
     }
 
     override fun handleRelease(): ListenableFuture<*> {
-        PlayerInstance.mediaCastServer?.stopTtsStream()
-        ttsManager.stop()
+        handleStop()
+        castPlayer?.release()
+        castPlayer = null
         return Futures.immediateVoidFuture()
     }
-    
+
     override fun handleReplaceMediaItems(
         index: Int,
         newIndex: Int,
-        newMediaItems: MutableList<MediaItem>
+        mediaItems: MutableList<MediaItem>
     ): ListenableFuture<*> {
-        if (newMediaItems.isNotEmpty()) {
-            currentMediaItem = newMediaItems[0]
-            invalidateState()
-        }
         return Futures.immediateVoidFuture()
     }
-    
+
     override fun handlePrepare(): ListenableFuture<*> {
-        invalidateState()
         return Futures.immediateVoidFuture()
     }
 }

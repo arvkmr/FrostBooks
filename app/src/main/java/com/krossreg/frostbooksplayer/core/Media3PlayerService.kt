@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
@@ -417,6 +419,13 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             .build()
 
         val player = mediaSession?.player ?: return
+        
+        // Ensure we are on the player's application looper
+        if (player.applicationLooper != Looper.myLooper()) {
+            Handler(player.applicationLooper).post { updateMetadataIfChanged(audioBookPlayer) }
+            return
+        }
+
         val index = player.currentMediaItemIndex
         if (index >= 0 && player.mediaItemCount > 0) {
             player.replaceMediaItem(index, updatedItem)

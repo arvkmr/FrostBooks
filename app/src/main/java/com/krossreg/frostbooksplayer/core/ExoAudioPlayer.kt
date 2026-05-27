@@ -81,6 +81,10 @@ class ExoAudioPlayer
 
 
     private var mMainHandler: Handler? = null
+    private val mCallbackHandler = Handler(Looper.getMainLooper())
+
+    private var mCachedPositionMs: Long = 0
+    private var mCachedDurationMs: Long = 0
 
     // Track pending seek position when seek is called before player is ready
     private var pendingSeekPosition: Float? = null
@@ -92,15 +96,14 @@ class ExoAudioPlayer
 
     override val currentPlayTime: Float
         get() {
-            val play = mPlayer.play ?: return mPlayer.player.currentPosition.toFloat() / 1000f
-            val absoluteMs = mPlayer.player.currentPosition
-            return (absoluteMs - play.startTimeMs).toFloat() / 1000f
+            val play = mPlayer.play ?: return mCachedPositionMs.toFloat() / 1000f
+            return (mCachedPositionMs - play.startTimeMs).toFloat() / 1000f
         }
 
     override val currentPlayDuration: Float
         get() {
-            val play = mPlayer.play ?: return mPlayer.player.duration.toFloat() / 1000f
-            return play.durationinSecs.takeIf { it > 0f } ?: (mPlayer.player.duration.toFloat() / 1000f)
+            val play = mPlayer.play ?: return mCachedDurationMs.toFloat() / 1000f
+            return play.durationinSecs.takeIf { it > 0f } ?: (mCachedDurationMs.toFloat() / 1000f)
         }
 
     private val primaryEventListener = object : Player.Listener {
@@ -112,7 +115,9 @@ class ExoAudioPlayer
                 mPlayer.play?.let {
                     if (!mPlayer.bFinishHasBeenReported) {
                         mPlayer.bFinishHasBeenReported = true
-                        mEventListener?.onPlayItemFinishedPlayback(it, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                        mCallbackHandler.post {
+                            mEventListener?.onPlayItemFinishedPlayback(it, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                        }
                     }
                 }
             }
@@ -143,7 +148,9 @@ class ExoAudioPlayer
                 if (mEventListener != null && primaryPlay != null) {
                     if (!mPlayer.bStartHasBeenReported) {
                         mPlayer.bStartHasBeenReported = true
-                        mEventListener?.onPlayItemBeganPlayback(primaryPlay)
+                        mCallbackHandler.post {
+                            mEventListener?.onPlayItemBeganPlayback(primaryPlay)
+                        }
                     }
                 }
             } else if (state == Player.STATE_BUFFERING) {
@@ -152,7 +159,9 @@ class ExoAudioPlayer
                 val finishedPlay = mPlayer.play
                 if (finishedPlay != null && !mPlayer.bFinishHasBeenReported) {
                     mPlayer.bFinishHasBeenReported = true
-                    mEventListener?.onPlayItemFinishedPlayback(finishedPlay, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                    mCallbackHandler.post {
+                        mEventListener?.onPlayItemFinishedPlayback(finishedPlay, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                    }
                 }
                 // REMOVED loadNextAndPlay() call
             }
@@ -182,26 +191,28 @@ class ExoAudioPlayer
 
     init {
         mContext = context
-
-        Log.d("ExoAudioPlayer", "Exoplayer is Starting up")
-        mPlayer.player = createSimpleExoPlayer(looper)
-        mPlayer.player.addListener(primaryEventListener)
-
-
-        Log.d("ExoAudioPlayer", "Exoplayer is up")
-        state = State.READY_TO_PLAY
+        val latch = java.util.concurrent.CountDownLatch(1)
+        
         mMainHandler = object : Handler(looper) {
             override fun handleMessage(msg: Message) {
                 when (msg.what) {
                     UPDATE_MESSAGE -> {
                         val currentFile = mPlayer.play
+                        if (mPlayer.player.playbackState != Player.STATE_IDLE) {
+                            mCachedPositionMs = mPlayer.player.currentPosition
+                            mCachedDurationMs = mPlayer.player.duration
+                        }
+                        
                         if (currentFile != null && mPlayer.player.playbackState == Player.STATE_READY) {
-                            val absolutePosMs = mPlayer.player.currentPosition
+
+                            val absolutePosMs = mCachedPositionMs
 
                             // 1. Report start if not already reported
                             if (!mPlayer.bStartHasBeenReported) {
                                 mPlayer.bStartHasBeenReported = true
-                                mEventListener?.onPlayItemBeganPlayback(currentFile)
+                                mCallbackHandler.post {
+                                    mEventListener?.onPlayItemBeganPlayback(currentFile)
+                                }
                             }
                             
                             // 2. Detect natural chapter transitions (same physical file)
@@ -210,7 +221,9 @@ class ExoAudioPlayer
                                 // Report finish of current chapter
                                 if (!mPlayer.bFinishHasBeenReported) {
                                     mPlayer.bFinishHasBeenReported = true
-                                    mEventListener?.onPlayItemFinishedPlayback(currentFile, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                                    mCallbackHandler.post {
+                                        mEventListener?.onPlayItemFinishedPlayback(currentFile, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                                    }
                                 }
 
                                 // If paused by listener (e.g. sleep timer), stop here
@@ -242,7 +255,9 @@ class ExoAudioPlayer
                                 relativePosSec
                             }
 
-                            mEventListener?.onProgressUpdate(activeFile, clampedRelativePos, durationSec)
+                            mCallbackHandler.post {
+                                mEventListener?.onProgressUpdate(activeFile, clampedRelativePos, durationSec)
+                            }
                         }
                         removeMessages(UPDATE_MESSAGE)
                         sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
@@ -251,13 +266,30 @@ class ExoAudioPlayer
                 }
             }
         }
+
+        mMainHandler?.post {
+            Log.d("ExoAudioPlayer", "Exoplayer is Starting up on ${Thread.currentThread().name}")
+            mPlayer.player = createSimpleExoPlayer(looper)
+            mPlayer.player.addListener(primaryEventListener)
+            Log.d("ExoAudioPlayer", "Exoplayer is up")
+            latch.countDown()
+        }
+        
+        try {
+            // Block constructor until player is initialized on its looper thread
+            latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: InterruptedException) {
+            Log.e("ExoAudioPlayer", "Player initialization timed out", e)
+        }
+        
+        state = State.READY_TO_PLAY
     }
 
     private fun enThread(r: Runnable): Boolean {
         val handler = mMainHandler ?: return false
         if (handler.looper != Looper.myLooper()) {
             handler.post(r)
-            Log.d("ExoAudioPlayer", "Switching thread to main for this call")
+            Log.d("ExoAudioPlayer", "Switching thread to player looper for this call")
             return true
         } else {
             return false
@@ -279,7 +311,9 @@ class ExoAudioPlayer
         )
 
         state = newState
-        mEventListener?.onPlayerStateChanged(newState)
+        mCallbackHandler.post {
+            mEventListener?.onPlayerStateChanged(newState)
+        }
         return true
     }
 
@@ -438,7 +472,10 @@ class ExoAudioPlayer
     }
 
     override fun seekTo(seconds: Float) {
+        val start = System.currentTimeMillis()
+        android.util.Log.d("PERF", "ExoAudioPlayer.seekTo starting")
         if (!enThread { seekTo(seconds) }) {
+            android.util.Log.d("PERF", "ExoAudioPlayer.seekTo (inner) finished in ${System.currentTimeMillis() - start}ms")
             android.util.Log.d("MINI", "seekTo: $seconds seconds")
             val currentFile = mPlayer.play
             
