@@ -568,7 +568,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
 
             if (showProgress) {
                 bookProgress?.visibility = View.VISIBLE
-                bookProgress?.progress = ebook.progressPercent.toInt()
+                bookProgress?.progress = (ebook.progressPercent * 100).toInt()
             } else {
                 bookProgress?.visibility = View.GONE
             }
@@ -718,7 +718,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 }
                 is HomeItem.EbookItem -> {
                     bookProgress?.visibility = View.VISIBLE
-                    bookProgress?.progress = item.ebook.progressPercent.toInt()
+                    bookProgress?.progress = (item.ebook.progressPercent * 100).toInt()
                 }
             }
         }

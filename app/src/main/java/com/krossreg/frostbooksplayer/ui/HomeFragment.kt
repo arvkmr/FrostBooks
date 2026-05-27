@@ -369,7 +369,7 @@ class HomeFragment : Fragment() {
                 lengthLabel.visibility = View.GONE
                 lenVal.visibility = View.GONE
                 
-                currentProgress.progress = ebook.progressPercent.toInt()
+                currentProgress.progress = (ebook.progressPercent * 100).toInt()
                 loadCover(ebook.coverPath, currentImg)
             }
         }
