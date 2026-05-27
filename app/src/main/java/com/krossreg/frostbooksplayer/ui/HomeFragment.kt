@@ -20,9 +20,13 @@ import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import androidx.lifecycle.lifecycleScope
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HomeFragment : Fragment() {
 
@@ -390,23 +394,15 @@ class HomeFragment : Fragment() {
             imageView.setImageResource(R.drawable.book_default)
             return
         }
-
-        val file = File(coverPath)
-        if (file.exists()) {
-            try {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    val source = android.graphics.ImageDecoder.createSource(file)
-                    val bitmap = android.graphics.ImageDecoder.decodeBitmap(source)
-                    imageView.setImageBitmap(bitmap)
-                } else {
-                    val bitmap = android.graphics.BitmapFactory.decodeFile(coverPath)
-                    imageView.setImageBitmap(bitmap)
-                }
-            } catch (e: Exception) {
-                imageView.setImageResource(R.drawable.book_default)
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val bitmap = try {
+                val file = File(coverPath)
+                if (file.exists()) AudioRecyclerAdapter.decodeSampledBitmapFromFile(file, targetSize = 512) else null
+            } catch (e: Exception) { null }
+            withContext(Dispatchers.Main) {
+                if (bitmap != null) imageView.setImageBitmap(bitmap)
+                else imageView.setImageResource(R.drawable.book_default)
             }
-        } else {
-            imageView.setImageResource(R.drawable.book_default)
         }
     }
 

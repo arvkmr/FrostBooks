@@ -1,7 +1,7 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
 import android.app.Activity
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -9,12 +9,21 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.ui.AudioRecyclerAdapter
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookViewHolder>() {
 
@@ -22,7 +31,9 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     private var listener: OnItemClickListener? = null
     private var deleteClickListener: OnDeleteClickListener? = null
     private var swipedPosition: Int = -1
-    private val ioExecutor = Executors.newFixedThreadPool(4)
+
+    private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var diffJob: Job? = null
 
     interface OnItemClickListener { fun onItemClick(ebook: EbookEntity) }
     interface OnDeleteClickListener { fun onDeleteClick(ebook: EbookEntity) }
@@ -31,9 +42,17 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     fun setOnDeleteClickListener(listener: OnDeleteClickListener) { this.deleteClickListener = listener }
 
     fun setEbooks(newEbooks: List<EbookEntity>) {
-        ebooks = newEbooks
+        val oldEbooks = ebooks
         swipedPosition = -1
-        notifyDataSetChanged()
+        diffJob?.cancel()
+        diffJob = adapterScope.launch {
+            val newList = ArrayList(newEbooks)
+            val diffResult = withContext(Dispatchers.Default) {
+                DiffUtil.calculateDiff(EbookDiffCallback(oldEbooks, newList))
+            }
+            ebooks = newList
+            diffResult.dispatchUpdatesTo(this@EbookRecyclerAdapter)
+        }
     }
 
     fun getEbookAt(position: Int): EbookEntity? = ebooks.getOrNull(position)
@@ -70,11 +89,17 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         holder.cancelSwipeAnimation()
     }
 
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView)
+        adapterScope.cancel()
+    }
+
     override fun getItemCount(): Int = ebooks.size
 
     companion object {
         private const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
+        private val ioExecutor = Executors.newFixedThreadPool(2)
     }
 
     inner class EbookViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
@@ -148,7 +173,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                     startTranslation = foregroundView.translationX
                     isDragging = false
                     foregroundView.animate().cancel()
-                    return false // Let View handle click detection
+                    return false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
@@ -157,7 +182,6 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                     if (!isDragging && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
                         isDragging = true
                         v.parent?.requestDisallowInterceptTouchEvent(true)
-                        // Cancel the pending click in the View so it doesn't fire on UP
                         val cancel = MotionEvent.obtain(event).also { it.action = MotionEvent.ACTION_CANCEL }
                         v.onTouchEvent(cancel)
                         cancel.recycle()
@@ -174,10 +198,10 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                     return false
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!isDragging) return false // tap — let View fire OnClickListener
+                    if (!isDragging) return false
                     isDragging = false
                     settleDrag()
-                    return true // consume — don't fire click
+                    return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     if (isDragging) {
@@ -201,7 +225,6 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                 else -> oldSwiped
             }
             applySwipeState(shouldBeSwiped, animate = true)
-            // Close any previously-swiped row
             if (oldSwiped != -1 && oldSwiped != pos && shouldBeSwiped) {
                 notifyItemChanged(oldSwiped, PAYLOAD_SWIPE)
             }
@@ -225,21 +248,37 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                 img.setImageResource(R.drawable.book_default)
             }
 
-            if (ebook.coverPath.isNotEmpty()) {
-                ioExecutor.execute {
-                    val file = File(ebook.coverPath)
-                    if (file.exists()) {
-                        val bitmap = BitmapFactory.decodeFile(ebook.coverPath)
-                        if (bitmap != null) {
-                            (itemView.context as? Activity)?.runOnUiThread {
-                                if (itemView.tag == ebook) {
-                                    img.setImageBitmap(bitmap)
-                                }
-                            }
+            if (previousEbook != null && previousEbook.id == ebook.id && previousEbook.coverPath == ebook.coverPath) return
+            if (ebook.coverPath.isEmpty()) return
+
+            val cacheKey = "ebook_${ebook.id}"
+            AudioRecyclerAdapter.getCached(cacheKey)?.let {
+                img.setImageBitmap(it)
+                return
+            }
+
+            ioExecutor.execute {
+                val file = File(ebook.coverPath)
+                val bitmap: Bitmap? = if (file.exists()) AudioRecyclerAdapter.decodeSampledBitmapFromFile(file) else null
+                if (bitmap != null) {
+                    AudioRecyclerAdapter.putCached(cacheKey, bitmap)
+                    (itemView.context as? Activity)?.runOnUiThread {
+                        if (itemView.tag == ebook) {
+                            img.setImageBitmap(bitmap)
                         }
                     }
                 }
             }
         }
     }
+}
+
+class EbookDiffCallback(
+    private val oldList: List<EbookEntity>,
+    private val newList: List<EbookEntity>
+) : DiffUtil.Callback() {
+    override fun getOldListSize() = oldList.size
+    override fun getNewListSize() = newList.size
+    override fun areItemsTheSame(oldPos: Int, newPos: Int) = oldList[oldPos].id == newList[newPos].id
+    override fun areContentsTheSame(oldPos: Int, newPos: Int) = oldList[oldPos] == newList[newPos]
 }

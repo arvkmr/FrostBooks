@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.util.Log
+import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -19,7 +20,11 @@ import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.ArrayList
 import java.util.concurrent.Executors
@@ -51,6 +56,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     private var viewType: ViewType = ViewType.MIXED
     private var useListLayout: Boolean = false
     private var showProgress: Boolean = false
+
+    private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var diffJob: Job? = null
 
     enum class ViewType {
         MIXED, BOOKS_ONLY, COLLECTIONS_ONLY
@@ -135,30 +143,33 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     
     fun setAudioBooks(items: List<HomeItem>) {
         val oldItems = ArrayList(this.audiobooks)
-        this.audiobooks.clear()
-        this.audiobooks.addAll(items)
+        diffJob?.cancel()
+        diffJob = adapterScope.launch {
+            val newItems = ArrayList(items)
+            val diffResult = withContext(Dispatchers.Default) {
+                DiffUtil.calculateDiff(AudioBookDiffCallback(oldItems, newItems))
+            }
+            this@AudioRecyclerAdapter.audiobooks.clear()
+            this@AudioRecyclerAdapter.audiobooks.addAll(newItems)
 
-        if (viewType == ViewType.COLLECTIONS_ONLY) return
+            if (viewType == ViewType.COLLECTIONS_ONLY) return@launch
 
-        val diffCallback = AudioBookDiffCallback(oldItems, items)
-        val diffResult = DiffUtil.calculateDiff(diffCallback)
-        
-        val offset = if (viewType == ViewType.MIXED) collections.size else 0
-        
-        diffResult.dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
-            override fun onInserted(position: Int, count: Int) {
-                notifyItemRangeInserted(position + offset, count)
-            }
-            override fun onRemoved(position: Int, count: Int) {
-                notifyItemRangeRemoved(position + offset, count)
-            }
-            override fun onMoved(fromPosition: Int, toPosition: Int) {
-                notifyItemMoved(fromPosition + offset, toPosition + offset)
-            }
-            override fun onChanged(position: Int, count: Int, payload: Any?) {
-                notifyItemRangeChanged(position + offset, count, payload)
-            }
-        })
+            val offset = if (viewType == ViewType.MIXED) collections.size else 0
+            diffResult.dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
+                override fun onInserted(position: Int, count: Int) {
+                    notifyItemRangeInserted(position + offset, count)
+                }
+                override fun onRemoved(position: Int, count: Int) {
+                    notifyItemRangeRemoved(position + offset, count)
+                }
+                override fun onMoved(fromPosition: Int, toPosition: Int) {
+                    notifyItemMoved(fromPosition + offset, toPosition + offset)
+                }
+                override fun onChanged(position: Int, count: Int, payload: Any?) {
+                    notifyItemRangeChanged(position + offset, count, payload)
+                }
+            })
+        }
     }
 
     fun setCollections(newCollections: List<CollectionEntity>) {
@@ -225,8 +236,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         holder.cancelSwipeAnimation()
     }
 
-    private fun byteArrayToBitmap(data: ByteArray): Bitmap? {
-        return BitmapFactory.decodeByteArray(data, 0, data.size)
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView)
+        adapterScope.cancel()
     }
 
     fun getAudioBookAt(position: Int): HomeItem? {
@@ -252,7 +264,59 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         const val PAYLOAD_PROGRESS = "PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
-        private val authorImageCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+        private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
+            (Runtime.getRuntime().maxMemory() / 8L).coerceAtMost(64L * 1024 * 1024).toInt()
+        ) {
+            override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+        }
+
+        private fun calculateInSampleSize(width: Int, height: Int, targetSize: Int): Int {
+            var inSampleSize = 1
+            if (height > targetSize || width > targetSize) {
+                val halfH = height / 2
+                val halfW = width / 2
+                while (halfH / inSampleSize >= targetSize && halfW / inSampleSize >= targetSize) {
+                    inSampleSize *= 2
+                }
+            }
+            return inSampleSize
+        }
+
+        fun decodeSampledBitmapFromBytes(data: ByteArray, targetSize: Int = 256): Bitmap? {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+            opts.inSampleSize = calculateInSampleSize(opts.outWidth, opts.outHeight, targetSize)
+            opts.inJustDecodeBounds = false
+            return BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+        }
+
+        fun getCached(key: String): Bitmap? = bitmapCache.get(key)
+        fun putCached(key: String, bitmap: Bitmap) { bitmapCache.put(key, bitmap) }
+
+        fun decodeSampledBitmapFromFile(file: File, targetSize: Int = 256): Bitmap? {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                        val w = info.size.width
+                        val h = info.size.height
+                        val scale = targetSize.toFloat() / maxOf(w, h).coerceAtLeast(1)
+                        if (scale < 1f) {
+                            decoder.setTargetSize(
+                                (w * scale).toInt().coerceAtLeast(1),
+                                (h * scale).toInt().coerceAtLeast(1)
+                            )
+                        }
+                    }
+                } catch (e: Exception) { null }
+            } else {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                opts.inSampleSize = calculateInSampleSize(opts.outWidth, opts.outHeight, targetSize)
+                opts.inJustDecodeBounds = false
+                try { BitmapFactory.decodeFile(file.absolutePath, opts) } catch (e: Exception) { null }
+            }
+        }
     }
 
     inner class ViewHolder(itemView: View, val itemType: Int): RecyclerView.ViewHolder(itemView) {
@@ -431,43 +495,41 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         }
 
         private fun bindAudioBook(book: AudioBook, defaultImage: Int, showProgress: Boolean) {
-            // Set the book as tag for view recycling check
             val previousBook = itemView.tag as? AudioBook
             itemView.tag = book
-            
-            // Only reset if this is a different book to prevent flickering
+
             if (previousBook?.audioBookId != book.audioBookId) {
                 bookImage.setImageResource(defaultImage)
             }
-            
+
             if (showProgress) {
                 bookProgress?.visibility = View.VISIBLE
                 val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
                 val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                if (totalDuration > 0) {
-                    bookProgress?.progress = ((totalElapsed / totalDuration) * 100).toInt()
-                } else {
-                    bookProgress?.progress = 0
-                }
+                bookProgress?.progress = if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
             } else {
                 bookProgress?.visibility = View.GONE
             }
 
-            // Only reload the image if the book ID changed or the art URL changed.
-            // Progress updates won't trigger this.
-            val shouldLoadArt = previousBook == null || 
+            val shouldLoadArt = previousBook == null ||
                                previousBook.audioBookId != book.audioBookId ||
                                previousBook.albumArtURL != book.albumArtURL ||
                                (previousBook.albumArt == null && book.albumArt != null)
 
             if (!shouldLoadArt) return
 
-            // Decode bitmap on background thread
+            val cacheKey = "book_${book.audioBookId}"
+            bitmapCache.get(cacheKey)?.let {
+                bookImage.setImageBitmap(it)
+                return
+            }
+
             if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
                 val artData = book.albumArt
                 ioExecutor.execute {
-                    val bitmap = byteArrayToBitmap(artData!!)
+                    val bitmap = decodeSampledBitmapFromBytes(artData!!)
                     if (bitmap != null) {
+                        bitmapCache.put(cacheKey, bitmap)
                         (itemView.context as? android.app.Activity)?.runOnUiThread {
                             if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                                 bookImage.setImageBitmap(bitmap)
@@ -479,20 +541,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 val filePath = book.albumArtURL
                 ioExecutor.execute {
                     val file = File(filePath)
-                    var bitmap: Bitmap? = null
-                    if (file.exists()) {
-                        try {
-                            bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
-                            } else {
-                                BitmapFactory.decodeFile(filePath)
-                            }
-                        } catch (e: Exception) {
-                            Log.e("AudioRecyclerAdapter", "Failed to load local cover: $filePath", e)
-                        }
-                    }
-                    
+                    val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                     if (bitmap != null) {
+                        bitmapCache.put(cacheKey, bitmap)
                         (itemView.context as? android.app.Activity)?.runOnUiThread {
                             if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                                 bookImage.setImageBitmap(bitmap)
@@ -522,33 +573,27 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 bookProgress?.visibility = View.GONE
             }
 
-            // Only reload if ebook ID or cover path changed
             if (previousEbook != null && previousEbook.id == ebook.id && previousEbook.coverPath == ebook.coverPath) {
                 return
             }
 
-            if (ebook.coverPath.isNotEmpty()) {
-                val filePath = ebook.coverPath
-                ioExecutor.execute {
-                    val file = File(filePath)
-                    var bitmap: Bitmap? = null
-                    if (file.exists()) {
-                        try {
-                            bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
-                            } else {
-                                BitmapFactory.decodeFile(filePath)
-                            }
-                        } catch (e: Exception) {
-                            Log.e("AudioRecyclerAdapter", "Failed to load ebook cover: $filePath", e)
-                        }
-                    }
+            if (ebook.coverPath.isEmpty()) return
 
-                    if (bitmap != null) {
-                        (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
-                                bookImage.setImageBitmap(bitmap)
-                            }
+            val cacheKey = "ebook_${ebook.id}"
+            bitmapCache.get(cacheKey)?.let {
+                bookImage.setImageBitmap(it)
+                return
+            }
+
+            val filePath = ebook.coverPath
+            ioExecutor.execute {
+                val file = File(filePath)
+                val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
+                if (bitmap != null) {
+                    bitmapCache.put(cacheKey, bitmap)
+                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                        if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
+                            bookImage.setImageBitmap(bitmap)
                         }
                     }
                 }
@@ -558,18 +603,19 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         private fun fetchFromWeb(book: AudioBook) {
             val context = itemView.context.applicationContext
             val query = "${book.name} ${book.author}"
+            val cacheKey = "book_${book.audioBookId}"
             ioExecutor.execute {
                 val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
                 val artData = coverApi.getImageBytes(query, false)
                 if (artData != null) {
-                    val bitmap = BitmapFactory.decodeByteArray(artData, 0, artData.size)
+                    val bitmap = decodeSampledBitmapFromBytes(artData)
                     if (bitmap != null) {
+                        bitmapCache.put(cacheKey, bitmap)
                         (itemView.context as? android.app.Activity)?.runOnUiThread {
                             if (itemView.tag == book) {
                                 bookImage.setImageBitmap(bitmap)
                             }
                         }
-                        
                         repository?.let { repo ->
                             CoroutineScope(Dispatchers.IO).launch {
                                 try {
@@ -605,8 +651,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             if (collection.path.startsWith("author://")) {
                 val authorName = collection.name
                 val context = itemView.context.applicationContext
-                
-                authorImageCache[authorName]?.let {
+                val cacheKey = "author_${authorName}"
+
+                bitmapCache.get(cacheKey)?.let {
                     bookImage.setImageBitmap(it)
                     return
                 }
@@ -615,9 +662,9 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
                     val artData = coverApi.getImageBytes(authorName, true)
                     if (artData != null) {
-                        val bitmap = BitmapFactory.decodeByteArray(artData, 0, artData.size)
+                        val bitmap = decodeSampledBitmapFromBytes(artData)
                         if (bitmap != null) {
-                            authorImageCache[authorName] = bitmap
+                            bitmapCache.put(cacheKey, bitmap)
                             (itemView.context as? android.app.Activity)?.runOnUiThread {
                                 if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
                                     bookImage.setImageBitmap(bitmap)
@@ -627,8 +674,23 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     }
                 }
             } else if (collection.coverArt != null && collection.coverArt.isNotEmpty()) {
-                val bitmap = byteArrayToBitmap(collection.coverArt)
-                bookImage.setImageBitmap(bitmap)
+                val coverData = collection.coverArt
+                val cacheKey = "collection_${collection.path}"
+                bitmapCache.get(cacheKey)?.let {
+                    bookImage.setImageBitmap(it)
+                    return
+                }
+                ioExecutor.execute {
+                    val bitmap = decodeSampledBitmapFromBytes(coverData)
+                    if (bitmap != null) {
+                        bitmapCache.put(cacheKey, bitmap)
+                        (itemView.context as? android.app.Activity)?.runOnUiThread {
+                            if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
+                                bookImage.setImageBitmap(bitmap)
+                            }
+                        }
+                    }
+                }
             }
 
         // OnClickListener is now in init
@@ -661,9 +723,6 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             }
         }
 
-        private fun byteArrayToBitmap(data: ByteArray): Bitmap? {
-            return BitmapFactory.decodeByteArray(data, 0, data.size)
-        }
     }
 }
 
