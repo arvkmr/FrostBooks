@@ -362,7 +362,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         }
     }
     
-    override fun onCollectionClick(collection: CollectionEntity) {
+    override fun onCollectionClick(collection: CollectionEntity, position: Int) {
         viewModel.navigateToCollection(collection)
     }
 

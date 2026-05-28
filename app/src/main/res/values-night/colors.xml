@@ -22,7 +22,7 @@
     <color name="colorNeutral100">#FFFFFF</color>
 
     <color name="colorPrimary_nav_selected">#FFFFFF</color>
-    <color name="colorPrimary_nav_default">#B3C2F5</color>
+    <color name="colorPrimary_nav_default">#80B7BFD8</color>
 
     <!-- Themed Tints -->
     <color name="icon_tint">#AEBBDA</color>

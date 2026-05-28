@@ -56,18 +56,9 @@
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toBottomOf="@+id/previous"
-                    app:srcCompat="@drawable/book_cover" />
+                     />
 
-                <ImageView
-                    android:id="@+id/playOnCover"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:elevation="8dp"
-                    app:layout_constraintBottom_toBottomOf="@+id/trackCover"
-                    app:layout_constraintEnd_toEndOf="@+id/trackCover"
-                    app:layout_constraintStart_toStartOf="@+id/trackCover"
-                    app:layout_constraintTop_toTopOf="@+id/trackCover"
-                    app:srcCompat="@drawable/ic_btn_play_translucent" />
+
                 <!--Track Title -->
                 <TextView
                     android:id="@+id/trackTitle"
@@ -77,7 +68,6 @@
                     android:layout_marginEnd="32dp"
                     android:layout_marginTop="15dp"
                     android:textAlignment="center"
-                    android:text="Pride and Prejudice"
                     android:textAppearance="@style/TextStyleH2"
                     android:textSize="18sp"
                     app:layout_constraintEnd_toEndOf="parent"
@@ -89,7 +79,6 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="Jane Austen"
                     android:textAppearance="@style/TextStyleH3"
                     android:textSize="16sp"
                     app:layout_constraintEnd_toEndOf="parent"
@@ -104,7 +93,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="80dp"
                     android:layout_marginTop="10dp"
-                    android:text="8 Chapters"
                     android:textAppearance="@style/TextStyleH2"
                     android:textSize="14sp"
                     app:layout_constraintStart_toStartOf="parent"
@@ -114,7 +102,6 @@
                     android:id="@+id/totalChapTime"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="2hr 21mins"
                     android:textAppearance="@style/TextStyleH4"
                     android:textSize="11sp"
                     app:layout_constraintStart_toStartOf="@+id/totalChapters"
@@ -129,6 +116,7 @@
                     app:layout_constraintBottom_toBottomOf="@id/totalChapTime"
                     app:layout_constraintRight_toLeftOf="@+id/totalChapters"
                     app:layout_constraintTop_toTopOf="@+id/totalChapters"
+                    app:tint="@color/colorNeutral80"
                     app:srcCompat="@drawable/ic_book" />
 
                 <!--Total Completed Component-->
@@ -139,7 +127,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:layout_marginEnd="62dp"
-                    android:text="0 Completed"
                     android:textAppearance="@style/TextStyleH2"
                     android:textSize="15sp"
                     app:layout_constraintEnd_toEndOf="parent"
@@ -149,7 +136,6 @@
                     android:id="@+id/totalCompTime"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="0hr 21mins left"
                     android:textAppearance="@style/TextStyleH4"
                     android:textSize="11sp"
                     app:layout_constraintStart_toStartOf="@+id/chapCompleted"
@@ -160,6 +146,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="7dp"
+                    app:tint="@color/colorNeutral80"
                     android:background="@android:color/transparent"
                     app:layout_constraintBottom_toBottomOf="@id/totalCompTime"
                     app:layout_constraintRight_toLeftOf="@+id/chapCompleted"

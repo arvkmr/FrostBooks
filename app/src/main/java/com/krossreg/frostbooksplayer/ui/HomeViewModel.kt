@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.map
 import androidx.lifecycle.switchMap
+import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
@@ -13,6 +14,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import androidx.lifecycle.MediatorLiveData
+import kotlinx.coroutines.launch
 
 class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
 
@@ -101,6 +103,61 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
             .maxByOrNull { it.lastActivity }
     }
 
+    val expandedCollectionId = MutableLiveData<Long?>(null)
+    val expandedAuthorName = MutableLiveData<String?>(null)
+    val expandedItems = MutableLiveData<List<HomeItem>>(emptyList())
+
+    fun selectCollection(collectionId: Long) {
+        if (expandedCollectionId.value == collectionId) {
+            clearExpanded()
+            return
+        }
+        expandedCollectionId.value = collectionId
+        expandedAuthorName.value = null
+        expandedItems.value = emptyList()
+        viewModelScope.launch {
+            val subCollectionIds = repository.getAllSubCollectionIds(collectionId)
+            val allBooks = mutableListOf<AudioBook>()
+            val allEbooks = mutableListOf<EbookEntity>()
+            val seenBookIds = mutableSetOf<Long>()
+            val seenEbookIds = mutableSetOf<Int>()
+            for (subId in subCollectionIds) {
+                val books = repository.getBooksInCollection(subId).map { transform(it) }
+                for (b in books) {
+                    if (seenBookIds.add(b.audioBookId)) {
+                        allBooks.add(b)
+                    }
+                }
+                val ebooks = repository.getEbooksByCollectionSync(subId)
+                for (e in ebooks) {
+                    if (seenEbookIds.add(e.id)) {
+                        allEbooks.add(e)
+                    }
+                }
+            }
+            expandedItems.postValue(combine(allBooks, allEbooks))
+        }
+    }
+
+    fun selectAuthor(authorName: String) {
+        if (expandedAuthorName.value == authorName) {
+            clearExpanded()
+            return
+        }
+        expandedCollectionId.value = null
+        expandedAuthorName.value = authorName
+        val items = allItems.value?.filter {
+            it.author.trim().equals(authorName, ignoreCase = true)
+        } ?: emptyList()
+        expandedItems.value = items
+    }
+
+    fun clearExpanded() {
+        expandedCollectionId.value = null
+        expandedAuthorName.value = null
+        expandedItems.value = emptyList()
+    }
+
     private fun transform(entity: AudioBookAndFiles): AudioBook {
         val book = AudioBook()
         book.audioBookId = entity.book.audioBookId
@@ -112,6 +169,8 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         book.narrator = entity.book.narrator
         book.year = entity.book.year
         book.source = entity.book.source
+        book.currentIndex = entity.book.currentIndex
+        book.collectionId = entity.book.collectionId
         book.isLiked = entity.book.isLiked
         book.addedOn = entity.book.addedOn
         book.isFinished = entity.book.isFinished

@@ -1,9 +1,10 @@
 package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
+import kotlinx.coroutines.flow.first
 
 class AudioRepository(
-    private val audioBookDao: AudiobookDao, 
+    private val audioBookDao: AudiobookDao,
     private val audioFileDao: AudioFileDao,
     private val bookmarkDao: BookmarkDao,
     private val collectionDao: CollectionDao,
@@ -165,6 +166,10 @@ class AudioRepository(
 
     suspend fun updateEbookLastActivity(id: Int, timestamp: Long = System.currentTimeMillis()) {
         ebookDao.updateLastActivity(id, timestamp)
+    }
+
+    suspend fun getEbooksByCollectionSync(collectionId: Long): List<EbookEntity> {
+        return ebookDao.getEbooksByCollection(collectionId).first()
     }
 
 }

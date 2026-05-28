@@ -95,6 +95,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        database = AudioDatabase.getDatabase(this)
+        PlayerInstance.initialize(
+            applicationContext,
+            database.getBookmarkDao(),
+            database.getAudioFileDao(),
+            database.getAudioBookDao()
+        )
+
         super.onCreate(savedInstanceState)
 
         // Check if this is the first launch and walkthrough hasn't been completed
@@ -107,7 +115,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContentView(R.layout.activity_main)
-        database = AudioDatabase.getDatabase(this)
 
         // Initialize PocketTTS with user preferences
         lifecycleScope.launch {
@@ -135,13 +142,6 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             removeDuplicateBooks(repository)
         }
-
-        PlayerInstance.initialize(
-            applicationContext,
-            database.getBookmarkDao(),
-            database.getAudioFileDao(),
-            database.getAudioBookDao()
-        )
 
         setupGlobalMiniPlayer()
 

@@ -36,6 +36,8 @@ class HomeFragment : Fragment() {
     private var adapterCollections: AudioRecyclerAdapter? = null
     private var adapterAuthors: AudioRecyclerAdapter? = null
     private var adapterFinished: AudioRecyclerAdapter? = null
+    private var adapterExpandedCollections: AudioRecyclerAdapter? = null
+    private var adapterExpandedAuthors: AudioRecyclerAdapter? = null
 
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
@@ -60,6 +62,12 @@ class HomeFragment : Fragment() {
     private lateinit var lengthLabel: TextView
     private lateinit var lenVal: TextView
     private lateinit var currentProgress: LinearProgressIndicator
+    private lateinit var collectionsExpandedPanel: View
+    private lateinit var collectionsExpandedArrow: ImageView
+    private lateinit var collectionsExpandedRecycler: RecyclerView
+    private lateinit var authorsExpandedPanel: View
+    private lateinit var authorsExpandedArrow: ImageView
+    private lateinit var authorsExpandedRecycler: RecyclerView
 
     private var displayedItem: HomeItem? = null
 
@@ -122,24 +130,14 @@ class HomeFragment : Fragment() {
         }
 
         val collectionListener = object : AudioRecyclerAdapter.OnCollectionClickListener {
-            override fun onCollectionClick(collection: com.krossreg.frostbooksplayer.core.db.CollectionEntity) {
-                val bundle = Bundle().apply {
-                    if (collection.path.startsWith("author://")) {
-                        putString("author", collection.name)
-                    } else {
-                        putLong("collectionId", collection.id)
-                        putString("collectionName", collection.name)
-                    }
+            override fun onCollectionClick(collection: com.krossreg.frostbooksplayer.core.db.CollectionEntity, position: Int) {
+                if (collection.path.startsWith("author://")) {
+                    viewModel.selectAuthor(collection.name)
+                    positionArrow(authorsExpandedArrow, authorsView, position)
+                } else {
+                    viewModel.selectCollection(collection.id)
+                    positionArrow(collectionsExpandedArrow, collectionsView, position)
                 }
-                
-                // Use navOptions to simulate a tab switch, ensuring we don't just push onto the current stack
-                val navOptions = androidx.navigation.NavOptions.Builder()
-                    .setLaunchSingleTop(true)
-                    .setRestoreState(true)
-                    .setPopUpTo(findNavController().graph.startDestinationId, inclusive = false, saveState = true)
-                    .build()
-                    
-                findNavController().navigate(R.id.navigation_bookshelf, bundle, navOptions)
             }
         }
 
@@ -193,6 +191,28 @@ class HomeFragment : Fragment() {
         collectionsNothing = view.findViewById(R.id.collections_nothing)
         authorsNothing = view.findViewById(R.id.authors_nothing)
         finishedNothing = view.findViewById(R.id.finished_nothing)
+        collectionsExpandedPanel = view.findViewById(R.id.collections_expanded_panel)
+        collectionsExpandedArrow = view.findViewById(R.id.collections_expanded_arrow)
+        collectionsExpandedRecycler = view.findViewById(R.id.collections_expanded_recycler)
+        authorsExpandedPanel = view.findViewById(R.id.authors_expanded_panel)
+        authorsExpandedArrow = view.findViewById(R.id.authors_expanded_arrow)
+        authorsExpandedRecycler = view.findViewById(R.id.authors_expanded_recycler)
+
+        collectionsExpandedRecycler.apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            adapterExpandedCollections = AudioRecyclerAdapter()
+            adapterExpandedCollections!!.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
+            adapterExpandedCollections!!.addOnClickListener(listener)
+            adapter = adapterExpandedCollections
+        }
+
+        authorsExpandedRecycler.apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            adapterExpandedAuthors = AudioRecyclerAdapter()
+            adapterExpandedAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
+            adapterExpandedAuthors!!.addOnClickListener(listener)
+            adapter = adapterExpandedAuthors
+        }
 
         viewModel.recentlyAdded.observe(viewLifecycleOwner) { items ->
             adapterRecent?.setAudioBooks(items)
@@ -236,6 +256,40 @@ class HomeFragment : Fragment() {
         viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
             updateUI(item, PlayerInstance.getInstance().state)
         }
+
+        viewModel.expandedItems.observe(viewLifecycleOwner) { items ->
+            if (items.isEmpty()) {
+                collectionsExpandedPanel.visibility = View.GONE
+                authorsExpandedPanel.visibility = View.GONE
+            } else {
+                val collId = viewModel.expandedCollectionId.value
+                if (collId != null) {
+                    adapterExpandedCollections?.setAudioBooks(items)
+                    collectionsExpandedPanel.visibility = View.VISIBLE
+                    authorsExpandedPanel.visibility = View.GONE
+                } else {
+                    adapterExpandedAuthors?.setAudioBooks(items)
+                    authorsExpandedPanel.visibility = View.VISIBLE
+                    collectionsExpandedPanel.visibility = View.GONE
+                }
+            }
+        }
+
+        collectionsView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (viewModel.expandedCollectionId.value != null) {
+                    viewModel.clearExpanded()
+                }
+            }
+        })
+
+        authorsView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (viewModel.expandedAuthorName.value != null) {
+                    viewModel.clearExpanded()
+                }
+            }
+        })
 
         setupListeners()
         
@@ -404,6 +458,15 @@ class HomeFragment : Fragment() {
                 if (bitmap != null) imageView.setImageBitmap(bitmap)
                 else imageView.setImageResource(R.drawable.book_default)
             }
+        }
+    }
+
+    private fun positionArrow(arrow: ImageView, recyclerView: RecyclerView, position: Int) {
+        arrow.post {
+            val viewHolder = recyclerView.findViewHolderForAdapterPosition(position) ?: return@post
+            val itemView = viewHolder.itemView
+            val itemCenterX = recyclerView.left + itemView.left + itemView.width / 2
+            arrow.translationX = (itemCenterX - arrow.width / 2 - arrow.left).toFloat()
         }
     }
 

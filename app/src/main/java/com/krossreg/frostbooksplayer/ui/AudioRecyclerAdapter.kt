@@ -44,7 +44,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     interface OnCollectionClickListener {
-        fun onCollectionClick(collection: CollectionEntity)
+        fun onCollectionClick(collection: CollectionEntity, position: Int)
     }
 
     private var listener: OnItemClickListener? = null
@@ -360,7 +360,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     pos == swipedPosition -> setSwipedPosition(-1)
                     swipedPosition != -1 -> setSwipedPosition(-1)
                     book != null -> listener?.onItemClick(book)
-                    collection != null -> collectionListener?.onCollectionClick(collection)
+                    collection != null -> collectionListener?.onCollectionClick(collection, pos)
                 }
             }
             

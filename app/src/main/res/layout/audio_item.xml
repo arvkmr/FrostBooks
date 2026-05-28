@@ -29,7 +29,7 @@
             android:layout_margin="4dp"
             android:padding="2dp"
             android:background="@drawable/rounded_corners_tp"
-            app:tint="@color/colorNeutral100"
+            app:tint="@color/color_blue"
             app:layout_constraintBottom_toBottomOf="@+id/audioImg"
             app:layout_constraintEnd_toEndOf="@+id/audioImg"
             tools:src="@drawable/ic_audiobooks" />

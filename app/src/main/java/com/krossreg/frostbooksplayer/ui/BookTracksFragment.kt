@@ -78,7 +78,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         val totalChapTime = view.findViewById<TextView>(R.id.totalChapTime)
         val chapCompleted = view.findViewById<TextView>(R.id.chapCompleted)
         val totalCompTime = view.findViewById<TextView>(R.id.totalCompTime)
-        val playOnCover = view.findViewById<ImageView>(R.id.playOnCover)
 
         viewModel.bookTracks.observe(viewLifecycleOwner) { currentBook ->
             if (currentBook != null) {
@@ -110,8 +109,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 val elapsedTotal = fileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
                 val remainingTotal = totalDurationSecs - elapsedTotal
                 totalCompTime.text = "${formatDuration(remainingTotal)} left"
-                
-                updatePlayButtonVisibility(currentBook, playOnCover)
+
             }
         }
 
@@ -189,15 +187,12 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             }
         }
 
-        playOnCover.setOnClickListener { startPlayback() }
         trackCover.setOnClickListener { startPlayback() }
     }
 
     override fun onResume() {
         super.onResume()
-        viewModel.bookTracks.value?.let { currentBook ->
-            view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }
-        }
+
     }
 
     private fun updatePlayButtonVisibility(book: AudioBook, playButton: ImageView) {
@@ -255,8 +250,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 val completedCount = currentBook.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
                 view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"
 
-                view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }
-            }
+                            }
         }
     }
 
@@ -264,7 +258,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         activity?.runOnUiThread {
             val currentBook = viewModel.bookTracks.value
             if (currentBook != null) {
-                view?.findViewById<ImageView>(R.id.playOnCover)?.let { updatePlayButtonVisibility(currentBook, it) }
             }
         }
     }
