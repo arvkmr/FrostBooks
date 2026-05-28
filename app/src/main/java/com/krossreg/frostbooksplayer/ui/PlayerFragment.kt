@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
@@ -267,9 +268,13 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             navHostFragment?.navController?.navigate(R.id.navigation_tracks)
         }
 
-        downBtn.setOnClickListener {
-            requireActivity().onBackPressedDispatcher.onBackPressed()
-        }
+        downBtn.setOnClickListener { dismissWithAnimation() }
+
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                dismissWithAnimation()
+            }
+        })
         android.util.Log.d("PERF", "PlayerFragment.onViewCreated overall took ${System.currentTimeMillis() - startOverall}ms")
     }
 
@@ -620,6 +625,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun dismissWithAnimation() {
+        val root = view ?: return
+        if (isAdded) findNavController().popBackStack()
+//        root.animate()
+//            .translationY(root.height.toFloat())
+//            .setDuration(100)
+//            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+//            .withEndAction {
+//
+//            }
+//            .start()
+
     }
 
     companion object {

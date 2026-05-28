@@ -56,7 +56,7 @@
         android:layout_marginBottom="8dp"
         android:ellipsize="marquee"
         android:maxLines="1"
-        android:text="Prejudice and Pride"
+        android:text=""
         android:textAlignment="center"
         android:textAppearance="@style/TextStyleH2"
         android:textColor="@color/colorNeutral100"
@@ -105,7 +105,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:fontFamily="@font/hkgrotesk_semibold"
-        android:text="0:47"
+        android:text=""
         android:textSize="14sp"
         app:layout_constraintLeft_toLeftOf="@id/progressBar"
         app:layout_constraintTop_toBottomOf="@id/progressBar" />
@@ -117,7 +117,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:fontFamily="@font/hkgrotesk_semibold"
-        android:text="3:08"
+        android:text=""
         android:textSize="14sp"
         app:layout_constraintRight_toRightOf="@id/progressBar"
         app:layout_constraintTop_toBottomOf="@id/progressBar" />
@@ -131,7 +131,7 @@
         android:layout_marginBottom="16dp"
         android:ellipsize="marquee"
         android:maxLines="1"
-        android:text="Chapter 1"
+        android:text=""
         android:textAlignment="center"
         android:textAppearance="@style/TextStyleH4"
         android:textColor="@color/colorNeutral100"
@@ -160,7 +160,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:fontFamily="@font/hkgrotesk_semibold"
-        android:text="0:00"
+        android:text=""
         android:textSize="12sp"
         app:layout_constraintLeft_toLeftOf="@id/chapterProgressBar"
         app:layout_constraintTop_toBottomOf="@id/chapterProgressBar" />
@@ -172,7 +172,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:fontFamily="@font/hkgrotesk_semibold"
-        android:text="10:00"
+        android:text=""
         android:textSize="12sp"
         app:layout_constraintRight_toRightOf="@id/chapterProgressBar"
         app:layout_constraintTop_toBottomOf="@id/chapterProgressBar" />

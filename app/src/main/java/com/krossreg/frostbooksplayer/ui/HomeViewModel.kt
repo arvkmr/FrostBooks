@@ -16,9 +16,22 @@ import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import androidx.lifecycle.MediatorLiveData
 import kotlinx.coroutines.launch
 
+data class HomeSections(
+    val recentlyAdded: List<HomeItem>,
+    val started: List<HomeItem>,
+    val collections: List<CollectionEntity>,
+    val authors: List<CollectionEntity>,
+    val finished: List<HomeItem>
+)
+
 class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
 
     private val refreshTrigger = MutableLiveData(Unit)
+
+    // Staleness flags prevent the combined LiveData from emitting a mix of old and new
+    // data when the two independent DB chains (audio vs collections) resolve at different times.
+    private var audioDataStale = false
+    private var collectionsStale = false
 
     val allAudioBooks: LiveData<List<AudioBook>> = refreshTrigger.switchMap {
         repository.books.map { list ->
@@ -48,6 +61,8 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
     }
 
     fun refresh() {
+        audioDataStale = true
+        collectionsStale = true
         refreshTrigger.value = Unit
     }
 
@@ -96,6 +111,25 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
                     }
                 )
             }.sortedBy { it.name }
+    }
+
+    val homeSections: LiveData<HomeSections> = MediatorLiveData<HomeSections>().apply {
+        fun update() {
+            if (audioDataStale || collectionsStale) return
+            val recent = recentlyAdded.value ?: return
+            val start = started.value ?: return
+            val colls = collections.value ?: return
+            val auths = authors.value ?: return
+            val fin = finished.value ?: return
+            value = HomeSections(recent, start, colls, auths, fin)
+        }
+        // recentlyAdded is the first audio-chain LiveData to fire; clearing the stale flag
+        // here covers started/authors/finished which all fire in the same dispatch cycle.
+        addSource(recentlyAdded) { audioDataStale = false; update() }
+        addSource(started) { update() }
+        addSource(authors) { update() }
+        addSource(finished) { update() }
+        addSource(collections) { collectionsStale = false; update() }
     }
 
     val lastPlayed: LiveData<HomeItem?> = allItems.map { list ->

@@ -19,7 +19,7 @@
             android:id="@+id/ebookImg"
             android:layout_width="110dp"
             android:layout_height="140dp"
-            android:scaleType="fitXY"
+            android:scaleType="centerInside"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             app:srcCompat="@drawable/book_default" />

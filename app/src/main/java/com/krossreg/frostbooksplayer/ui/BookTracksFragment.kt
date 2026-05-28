@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import androidx.fragment.app.viewModels
+import androidx.navigation.NavOptions
 import androidx.navigation.fragment.findNavController
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
@@ -122,7 +123,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                     totalChapTime.visibility = View.GONE
                     chapCompleted.visibility = View.GONE
                     totalCompTime.visibility = View.GONE
-                    playOnCover.visibility = View.GONE
                     
                     books.firstOrNull { it.albumArtURL.isNotEmpty() }?.let {
                         loadCover(it.albumArtURL, trackCover)
@@ -135,7 +135,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                     totalChapTime.visibility = View.GONE
                     chapCompleted.visibility = View.GONE
                     totalCompTime.visibility = View.GONE
-                    playOnCover.visibility = View.GONE
 
                     books.firstOrNull { it.albumArtURL.isNotEmpty() }?.let {
                         loadCover(it.albumArtURL, trackCover)
@@ -145,7 +144,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 adapter?.setBooks(books)
                 adapter?.setOnBookClick { book ->
                     player.play(book)
-                    findNavController().navigate(R.id.navigation_player)
+                    navigateToPlayer()
                 }
             }
         }
@@ -170,7 +169,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 if (index != -1) {
                     player.play(book)
                     player.playTrack(index)
-                    findNavController().navigate(R.id.navigation_player)
+                    navigateToPlayer()
                 }
             }
         }
@@ -183,25 +182,43 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             val book = viewModel.bookTracks.value
             if (book != null) {
                 player.play(book)
-                findNavController().navigate(R.id.navigation_player)
+                navigateToPlayer()
             }
         }
 
         trackCover.setOnClickListener { startPlayback() }
+
+        val floatingPlayButton = view.findViewById<View>(R.id.floatingPlayButton)
+        floatingPlayButton.setOnClickListener { startPlayback() }
+
+        updateFloatingPlayButtonVisibility(view)
     }
 
-    override fun onResume() {
-        super.onResume()
-
-    }
-
-    private fun updatePlayButtonVisibility(book: AudioBook, playButton: ImageView) {
-        val activeBook = player.getCurrentBook()
-        if (activeBook != null && activeBook.audioBookId == book.audioBookId && player.state == State.PLAYING) {
-            playButton.visibility = View.GONE
-        } else {
-            playButton.visibility = View.VISIBLE
+    private fun navigateToPlayer() {
+        val navController = findNavController()
+        val playerInBackStack = try {
+            navController.getBackStackEntry(R.id.navigation_player)
+            true
+        } catch (e: IllegalArgumentException) {
+            false
         }
+        if (playerInBackStack) {
+            // Came from player → chapters: just pop back to the existing player entry
+            navController.popBackStack(R.id.navigation_tracks, true)
+        } else {
+            // Came from library → chapters: navigate to player and drop chapters from the stack
+            navController.navigate(
+                R.id.navigation_player,
+                null,
+                NavOptions.Builder().setPopUpTo(R.id.navigation_tracks, true).build()
+            )
+        }
+    }
+
+    private fun updateFloatingPlayButtonVisibility(rootView: View? = null) {
+        val v = rootView ?: view
+        val floatingPlayButton = v?.findViewById<View>(R.id.floatingPlayButton)
+        floatingPlayButton?.visibility = if (bookId != -1L) View.VISIBLE else View.GONE
     }
 
     override fun onProgressUpdate(
@@ -234,6 +251,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
         activity?.runOnUiThread {
+            updateFloatingPlayButtonVisibility()
             val currentBook = viewModel.bookTracks.value
             if (currentBook != null && currentBook.audioBookId == book.audioBookId) {
                 // Sync all chapter progress from the player's book to our display book
@@ -256,9 +274,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
     override fun onStateChanged(state: State) {
         activity?.runOnUiThread {
-            val currentBook = viewModel.bookTracks.value
-            if (currentBook != null) {
-            }
+            updateFloatingPlayButtonVisibility()
         }
     }
 

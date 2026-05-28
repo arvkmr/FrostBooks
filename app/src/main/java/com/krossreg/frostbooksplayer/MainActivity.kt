@@ -428,17 +428,25 @@ class MainActivity : AppCompatActivity() {
             updateMiniPlayerVisibility(navController.currentDestination?.id)
         }
 
-        navController.addOnDestinationChangedListener { _, destination, _ ->
+        navController.addOnDestinationChangedListener { controller, destination, _ ->
             if (destination.id == R.id.navigation_ebook_reader) {
                 lastItemIsEbook = true
                 getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                     .edit { putBoolean("last_item_is_ebook", true) }
             }
+            val playerInBackStack = destination.id != R.id.navigation_player && try {
+                controller.getBackStackEntry(R.id.navigation_player)
+                true
+            } catch (e: IllegalArgumentException) {
+                false
+            }
             updateMiniPlayerVisibility(destination.id)
-            navView.visibility = if (destination.id == R.id.navigation_ebook_reader || destination.id == R.id.navigation_player) View.GONE else View.VISIBLE
-            
-            // Manually highlight Bookshelf tab when in Tracks view
-            if (destination.id == R.id.navigation_tracks) {
+            navView.visibility = if (destination.id == R.id.navigation_ebook_reader
+                || destination.id == R.id.navigation_player
+                || playerInBackStack) View.GONE else View.VISIBLE
+
+            // Manually highlight Bookshelf tab when in Tracks view (only when not reached from player)
+            if (destination.id == R.id.navigation_tracks && !playerInBackStack) {
                 navView.menu.findItem(R.id.navigation_bookshelf)?.isChecked = true
             }
         }
@@ -447,12 +455,20 @@ class MainActivity : AppCompatActivity() {
     private fun updateMiniPlayerVisibility(destinationId: Int? = null) {
         val player = PlayerInstance.getInstance()
         val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
-        val currentId = destinationId ?: navHostFragment?.navController?.currentDestination?.id
-        
+        val navController = navHostFragment?.navController
+        val currentId = destinationId ?: navController?.currentDestination?.id
+
+        val playerInBackStack = currentId != R.id.navigation_player && navController != null && try {
+            navController.getBackStackEntry(R.id.navigation_player)
+            true
+        } catch (e: IllegalArgumentException) {
+            false
+        }
+
         val isPlayerFragment = currentId == R.id.navigation_player
         val isReaderFragment = currentId == R.id.navigation_ebook_reader
         val activeBook = player.activeBook
-        val shouldShow = !isPlayerFragment && !isReaderFragment && activeBook != null && !lastItemIsEbook
+        val shouldShow = !isPlayerFragment && !isReaderFragment && !playerInBackStack && activeBook != null && !lastItemIsEbook
         
         android.util.Log.d("MINI", "VisibilityCheck: shouldShow=$shouldShow, currentId=$currentId, hasBook=${activeBook != null}, bookName=${activeBook?.name}")
         

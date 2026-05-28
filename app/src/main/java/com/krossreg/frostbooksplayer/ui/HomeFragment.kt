@@ -107,17 +107,10 @@ class HomeFragment : Fragment() {
             override fun onItemClick(item: HomeItem) {
                 when (item) {
                     is HomeItem.AudioBookItem -> {
-                        val player = PlayerInstance.getInstance()
-                        // Ensure the player is loaded with this book
-                        if (player.activeBook?.audioBookId != item.book.audioBookId) {
-                            player.setBook(item.book)
-                        }
-                        player.play()
-
                         val bundle = Bundle().apply {
                             putLong("bookId", item.book.audioBookId)
                         }
-                        findNavController().navigate(R.id.navigation_player, bundle)
+                        findNavController().navigate(R.id.navigation_tracks, bundle)
                     }
                     is HomeItem.EbookItem -> {
                         val bundle = Bundle().apply {
@@ -214,43 +207,32 @@ class HomeFragment : Fragment() {
             adapter = adapterExpandedAuthors
         }
 
-        viewModel.recentlyAdded.observe(viewLifecycleOwner) { items ->
-            adapterRecent?.setAudioBooks(items)
-            recentNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-            recentlyAddedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-            checkEmptyState()
-        }
+        viewModel.homeSections.observe(viewLifecycleOwner) { s ->
+            adapterRecent?.setAudioBooks(s.recentlyAdded)
+            recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
+            recentlyAddedView.visibility = if (s.recentlyAdded.isEmpty()) View.GONE else View.VISIBLE
 
-        viewModel.started.observe(viewLifecycleOwner) { items ->
-            adapterStarted?.setAudioBooks(items)
+            adapterStarted?.setAudioBooks(s.started)
             startedTitle.visibility = View.VISIBLE
-            startedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-            startedNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-            checkEmptyState()
-        }
+            startedView.visibility = if (s.started.isEmpty()) View.GONE else View.VISIBLE
+            startedNothing.visibility = if (s.started.isEmpty()) View.VISIBLE else View.GONE
 
-        viewModel.collections.observe(viewLifecycleOwner) { colls ->
-            adapterCollections?.setCollections(colls)
+            adapterCollections?.setCollections(s.collections)
             collectionsTitle.visibility = View.VISIBLE
-            collectionsView.visibility = if (colls.isEmpty()) View.GONE else View.VISIBLE
-            collectionsNothing.visibility = if (colls.isEmpty()) View.VISIBLE else View.GONE
-            checkEmptyState()
-        }
+            collectionsView.visibility = if (s.collections.isEmpty()) View.GONE else View.VISIBLE
+            collectionsNothing.visibility = if (s.collections.isEmpty()) View.VISIBLE else View.GONE
 
-        viewModel.authors.observe(viewLifecycleOwner) { auths ->
-            adapterAuthors?.setCollections(auths)
+            adapterAuthors?.setCollections(s.authors)
             authorsTitle.visibility = View.VISIBLE
-            authorsView.visibility = if (auths.isEmpty()) View.GONE else View.VISIBLE
-            authorsNothing.visibility = if (auths.isEmpty()) View.VISIBLE else View.GONE
-            checkEmptyState()
-        }
+            authorsView.visibility = if (s.authors.isEmpty()) View.GONE else View.VISIBLE
+            authorsNothing.visibility = if (s.authors.isEmpty()) View.VISIBLE else View.GONE
 
-        viewModel.finished.observe(viewLifecycleOwner) { items ->
-            adapterFinished?.setAudioBooks(items)
+            adapterFinished?.setAudioBooks(s.finished)
             finishedTitle.visibility = View.VISIBLE
-            finishedView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-            finishedNothing.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-            checkEmptyState()
+            finishedView.visibility = if (s.finished.isEmpty()) View.GONE else View.VISIBLE
+            finishedNothing.visibility = if (s.finished.isEmpty()) View.VISIBLE else View.GONE
+
+            checkEmptyState(s)
         }
 
         viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
@@ -320,14 +302,9 @@ class HomeFragment : Fragment() {
         }
     }
 
-    private fun checkEmptyState() {
-        val hasRecent = (viewModel.recentlyAdded.value?.size ?: 0) > 0
-        val hasStarted = (viewModel.started.value?.size ?: 0) > 0
-        val hasCollections = (viewModel.collections.value?.size ?: 0) > 0
-        val hasAuthors = (viewModel.authors.value?.size ?: 0) > 0
-        val hasFinished = (viewModel.finished.value?.size ?: 0) > 0
-
-        val isEmpty = !hasRecent && !hasStarted && !hasCollections && !hasAuthors && !hasFinished
+    private fun checkEmptyState(s: HomeSections) {
+        val isEmpty = s.recentlyAdded.isEmpty() && s.started.isEmpty() &&
+                      s.collections.isEmpty() && s.authors.isEmpty() && s.finished.isEmpty()
         noContentText.visibility = if (isEmpty) View.VISIBLE else View.GONE
     }
 
