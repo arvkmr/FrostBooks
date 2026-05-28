@@ -167,6 +167,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 viewModel.refreshData()
             }
 
+            viewModel.collectionProgress.observe(viewLifecycleOwner) { progress ->
+                adapter.setCollectionProgress(progress)
+            }
+
             // Handle incoming arguments from HomeFragment
             if (savedInstanceState == null) {
                 arguments?.let { args ->

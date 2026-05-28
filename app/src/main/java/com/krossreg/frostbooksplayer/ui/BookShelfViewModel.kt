@@ -3,11 +3,23 @@ package com.krossreg.frostbooksplayer.ui
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.asFlow
+import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
@@ -17,7 +29,27 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
 
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
-    
+
+    /**
+     * Per-collection completion percent (0..100), averaged across every item the collection
+     * contains — recursing through nested sub-collections. Computation is expensive, so it is
+     * throttled (see [PROGRESS_REFRESH_INTERVAL_MS]): an updated value is published immediately on
+     * first load, then at most once per interval even while playback hammers the DB every second.
+     */
+    val collectionProgress: LiveData<Map<Long, Int>> =
+        combine(
+            repository.books.asFlow(),
+            repository.getAllEbooks(),
+            repository.allCollections.asFlow()
+        ) { books, ebooks, collections -> Triple(books, ebooks, collections) }
+            .throttleLatest(PROGRESS_REFRESH_INTERVAL_MS)
+            .flowMap { (books, ebooks, collections) ->
+                computeCollectionProgress(books, ebooks, collections)
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .asLiveData()
+
     private val _currentViewMode = MutableLiveData<ViewMode>(ViewMode.ROOT)
     val currentViewMode: LiveData<ViewMode> = _currentViewMode
     
@@ -229,6 +261,113 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         subCollectionsLiveData?.let { liveData ->
             subCollectionsObserver?.let { observer ->
                 liveData.removeObserver(observer)
+            }
+        }
+    }
+
+    companion object {
+        // Collection progress is averaged over every contained item and recursed through
+        // nested collections, so we recompute at most this often rather than on every DB tick.
+        private const val PROGRESS_REFRESH_INTERVAL_MS = 30_000L
+    }
+}
+
+/**
+ * Builds a map of collectionId -> completion percent (0..100). Each audiobook/ebook contributes
+ * its own fractional progress, and every collection averages all items it contains, including
+ * those nested in descendant collections. Runs off the main thread (called within [flowOn]).
+ */
+private fun computeCollectionProgress(
+    books: List<AudioBookAndFiles>,
+    ebooks: List<EbookEntity>,
+    collections: List<CollectionEntity>
+): Map<Long, Int> {
+    // Sum of progress fractions and item counts held *directly* by each collection.
+    val directSum = HashMap<Long, Double>()
+    val directCount = HashMap<Long, Int>()
+
+    fun addItem(collectionId: Long?, fraction: Double) {
+        if (collectionId == null) return
+        directSum[collectionId] = (directSum[collectionId] ?: 0.0) + fraction.coerceIn(0.0, 1.0)
+        directCount[collectionId] = (directCount[collectionId] ?: 0) + 1
+    }
+
+    for (b in books) {
+        val totalDuration = b.bookFiles.sumOf { it.durationInSecs.toDouble() }
+        val totalElapsed = b.bookFiles.sumOf { it.elapsedSeconds.toDouble() }
+        val fraction = when {
+            b.book.isFinished -> 1.0
+            totalDuration > 0 -> totalElapsed / totalDuration
+            else -> 0.0
+        }
+        addItem(b.book.collectionId, fraction)
+    }
+    for (e in ebooks) {
+        addItem(e.collectionId, if (e.isFinished) 1.0 else e.progressPercent.toDouble())
+    }
+
+    val childrenOf = HashMap<Long, MutableList<Long>>()
+    for (c in collections) {
+        val parent = c.parentCollectionId ?: continue
+        childrenOf.getOrPut(parent) { mutableListOf() }.add(c.id)
+    }
+
+    // Memoized DFS that rolls each collection's own items together with all descendants'.
+    val aggregated = HashMap<Long, Pair<Double, Int>>()
+    val visiting = HashSet<Long>()
+
+    fun aggregate(id: Long): Pair<Double, Int> {
+        aggregated[id]?.let { return it }
+        if (!visiting.add(id)) return 0.0 to 0 // guard against malformed cycles
+        var sum = directSum[id] ?: 0.0
+        var count = directCount[id] ?: 0
+        childrenOf[id]?.forEach { childId ->
+            val (childSum, childCount) = aggregate(childId)
+            sum += childSum
+            count += childCount
+        }
+        visiting.remove(id)
+        return (sum to count).also { aggregated[id] = it }
+    }
+
+    val result = HashMap<Long, Int>(collections.size)
+    for (c in collections) {
+        val (sum, count) = aggregate(c.id)
+        result[c.id] = if (count > 0) ((sum / count) * 100).toInt() else 0
+    }
+    return result
+}
+
+/**
+ * Emits the first upstream value immediately, then at most one value per [periodMillis] window,
+ * always preferring the most recent value seen within that window (leading + trailing edge).
+ */
+private fun <T> Flow<T>.throttleLatest(periodMillis: Long): Flow<T> = channelFlow {
+    var lastEmitTime = 0L
+    var latest: T? = null
+    var hasLatest = false
+    var trailingJob: Job? = null
+
+    collect { value ->
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastEmitTime
+        if (elapsed >= periodMillis) {
+            lastEmitTime = now
+            hasLatest = false
+            send(value)
+        } else {
+            latest = value
+            hasLatest = true
+            if (trailingJob?.isActive != true) {
+                trailingJob = launch {
+                    delay(periodMillis - elapsed)
+                    if (hasLatest) {
+                        hasLatest = false
+                        lastEmitTime = System.currentTimeMillis()
+                        @Suppress("UNCHECKED_CAST")
+                        send(latest as T)
+                    }
+                }
             }
         }
     }

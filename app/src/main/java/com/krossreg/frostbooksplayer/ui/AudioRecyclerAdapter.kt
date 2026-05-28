@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
@@ -56,12 +57,22 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     private var viewType: ViewType = ViewType.MIXED
     private var useListLayout: Boolean = false
     private var showProgress: Boolean = false
+    // collectionId -> completion percent (0..100), precomputed by the ViewModel.
+    private var collectionProgress: Map<Long, Int> = emptyMap()
 
     private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var diffJob: Job? = null
 
     enum class ViewType {
         MIXED, BOOKS_ONLY, COLLECTIONS_ONLY
+    }
+
+    fun setCollectionProgress(progress: Map<Long, Int>) {
+        if (collectionProgress == progress) return
+        collectionProgress = progress
+        if (viewType != ViewType.BOOKS_ONLY && collections.isNotEmpty()) {
+            notifyItemRangeChanged(0, collections.size, PAYLOAD_COLLECTION_PROGRESS)
+        }
     }
 
     fun setShowProgress(show: Boolean) {
@@ -113,6 +124,12 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     handled = true
                 }
             }
+            if (payloads.contains(PAYLOAD_COLLECTION_PROGRESS)) {
+                if (position in collections.indices) {
+                    holder.updateCollectionProgressOnly(collections[position])
+                    handled = true
+                }
+            }
             if (!handled) {
                 onBindViewHolder(holder, position)
             }
@@ -141,34 +158,33 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         }
     }
     
-    fun setAudioBooks(items: List<HomeItem>) {
+    fun setAudioBooks(items: List<HomeItem>, sync: Boolean = false) {
         val oldItems = ArrayList(this.audiobooks)
         diffJob?.cancel()
-        diffJob = adapterScope.launch {
-            val newItems = ArrayList(items)
-            val diffResult = withContext(Dispatchers.Default) {
-                DiffUtil.calculateDiff(AudioBookDiffCallback(oldItems, newItems))
-            }
-            this@AudioRecyclerAdapter.audiobooks.clear()
-            this@AudioRecyclerAdapter.audiobooks.addAll(newItems)
+        val newItems = ArrayList(items)
 
-            if (viewType == ViewType.COLLECTIONS_ONLY) return@launch
-
+        fun applyDiff(diffResult: DiffUtil.DiffResult) {
+            audiobooks.clear()
+            audiobooks.addAll(newItems)
+            if (viewType == ViewType.COLLECTIONS_ONLY) return
             val offset = if (viewType == ViewType.MIXED) collections.size else 0
             diffResult.dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
-                override fun onInserted(position: Int, count: Int) {
-                    notifyItemRangeInserted(position + offset, count)
-                }
-                override fun onRemoved(position: Int, count: Int) {
-                    notifyItemRangeRemoved(position + offset, count)
-                }
-                override fun onMoved(fromPosition: Int, toPosition: Int) {
-                    notifyItemMoved(fromPosition + offset, toPosition + offset)
-                }
-                override fun onChanged(position: Int, count: Int, payload: Any?) {
-                    notifyItemRangeChanged(position + offset, count, payload)
-                }
+                override fun onInserted(position: Int, count: Int) = notifyItemRangeInserted(position + offset, count)
+                override fun onRemoved(position: Int, count: Int) = notifyItemRangeRemoved(position + offset, count)
+                override fun onMoved(fromPosition: Int, toPosition: Int) = notifyItemMoved(fromPosition + offset, toPosition + offset)
+                override fun onChanged(position: Int, count: Int, payload: Any?) = notifyItemRangeChanged(position + offset, count, payload)
             })
+        }
+
+        if (sync) {
+            applyDiff(DiffUtil.calculateDiff(AudioBookDiffCallback(oldItems, newItems)))
+        } else {
+            diffJob = adapterScope.launch {
+                val diffResult = withContext(Dispatchers.Default) {
+                    DiffUtil.calculateDiff(AudioBookDiffCallback(oldItems, newItems))
+                }
+                applyDiff(diffResult)
+            }
         }
     }
 
@@ -262,6 +278,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         private const val VIEW_TYPE_COLLECTION = 1
         const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
         const val PAYLOAD_PROGRESS = "PROGRESS_CHANGED"
+        const val PAYLOAD_COLLECTION_PROGRESS = "COLLECTION_PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
 
@@ -328,7 +345,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         var deleteBackground: View? = itemView.findViewById(R.id.delete_background)
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
         var typeIcon: ImageView? = itemView.findViewById(R.id.typeIcon)
-        var rightArrow: ImageView? = itemView.findViewById(R.id.rightArrow)
+        var circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
 
         private val density = itemView.context.resources.displayMetrics.density
         private val swipeWidthPx = 80f * density
@@ -470,14 +487,28 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun bindBook(item: HomeItem, defaultImage: Int, showProgress: Boolean = false, isSwiped: Boolean = false) {
             bookAuthor.text = item.author
             bookTitle.text = item.name
-            
+
             applySwipeState(isSwiped, animate = false)
 
-            if (item.isFinished) {
-                rightArrow?.visibility = View.VISIBLE
-                rightArrow?.setImageResource(R.drawable.ic_check)
-            } else {
-                rightArrow?.visibility = View.GONE
+            circularProgress?.let { cp ->
+                val pv = if (item.isFinished) {
+                    100
+                } else {
+                    when (item) {
+                        is HomeItem.AudioBookItem -> {
+                            val totalDuration = item.book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                            val totalElapsed = item.book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                            if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
+                        }
+                        is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+                    }
+                }
+                if (pv > 0) {
+                    cp.setProgressCompat(pv, false)
+                    cp.visibility = View.VISIBLE
+                } else {
+                    cp.visibility = View.GONE
+                }
             }
 
             when (item) {
@@ -498,8 +529,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             val previousBook = itemView.tag as? AudioBook
             itemView.tag = book
 
+            // Clear the image when switching to a different book; do NOT show the default
+            // placeholder here — it will only be set below if the image is truly absent.
             if (previousBook?.audioBookId != book.audioBookId) {
-                bookImage.setImageResource(defaultImage)
+                bookImage.setImageDrawable(null)
             }
 
             if (showProgress) {
@@ -528,12 +561,11 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 val artData = book.albumArt
                 ioExecutor.execute {
                     val bitmap = decodeSampledBitmapFromBytes(artData!!)
-                    if (bitmap != null) {
-                        bitmapCache.put(cacheKey, bitmap)
-                        (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
-                                bookImage.setImageBitmap(bitmap)
-                            }
+                    if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
+                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                        if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
+                            if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                            else bookImage.setImageResource(defaultImage)
                         }
                     }
                 }
@@ -554,7 +586,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     }
                 }
             } else {
-                fetchFromWeb(book)
+                // No artwork data at all — image is genuinely missing
+                bookImage.setImageResource(defaultImage)
             }
         }
 
@@ -563,7 +596,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             itemView.tag = ebook
 
             if (previousEbook?.id != ebook.id) {
-                bookImage.setImageResource(defaultImage)
+                bookImage.setImageDrawable(null)
             }
 
             if (showProgress) {
@@ -577,7 +610,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 return
             }
 
-            if (ebook.coverPath.isEmpty()) return
+            if (ebook.coverPath.isEmpty()) {
+                bookImage.setImageResource(defaultImage)
+                return
+            }
 
             val cacheKey = "ebook_${ebook.id}"
             bitmapCache.get(cacheKey)?.let {
@@ -589,12 +625,11 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             ioExecutor.execute {
                 val file = File(filePath)
                 val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
-                if (bitmap != null) {
-                    bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
-                        if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
-                            bookImage.setImageBitmap(bitmap)
-                        }
+                if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
+                (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
+                        if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                        else bookImage.setImageResource(defaultImage)
                     }
                 }
             }
@@ -607,25 +642,36 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             ioExecutor.execute {
                 val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
                 val artData = coverApi.getImageBytes(query, false)
-                if (artData != null) {
-                    val bitmap = decodeSampledBitmapFromBytes(artData)
-                    if (bitmap != null) {
-                        bitmapCache.put(cacheKey, bitmap)
-                        (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if (itemView.tag == book) {
-                                bookImage.setImageBitmap(bitmap)
-                            }
-                        }
-                        repository?.let { repo ->
-                            CoroutineScope(Dispatchers.IO).launch {
-                                try {
-                                    repo.updateBookImage(book.audioBookId, artData, "")
-                                } catch (e: Exception) {
-                                    Log.e("AudioRecyclerAdapter", "Error saving cover to DB", e)
-                                }
+                val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null
+                if (bitmap != null) {
+                    bitmapCache.put(cacheKey, bitmap)
+                    repository?.let { repo ->
+                        CoroutineScope(Dispatchers.IO).launch {
+                            try {
+                                repo.updateBookImage(book.audioBookId, artData!!, "")
+                            } catch (e: Exception) {
+                                Log.e("AudioRecyclerAdapter", "Error saving cover to DB", e)
                             }
                         }
                     }
+                }
+                (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    if (itemView.tag == book) {
+                        if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                        else bookImage.setImageResource(defaultImage)
+                    }
+                }
+            }
+        }
+
+        fun updateCollectionProgressOnly(collection: CollectionEntity) {
+            circularProgress?.let { cp ->
+                val pv = collectionProgress[collection.id] ?: 0
+                if (pv > 0) {
+                    cp.setProgressCompat(pv, false)
+                    cp.visibility = View.VISIBLE
+                } else {
+                    cp.visibility = View.GONE
                 }
             }
         }
@@ -636,16 +682,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             bookProgress?.visibility = View.GONE
             typeIcon?.visibility = View.GONE
 
-            rightArrow?.visibility = View.VISIBLE
-            rightArrow?.setImageResource(R.drawable.ic_right)
-            
+            updateCollectionProgressOnly(collection)
+
             applySwipeState(false, animate = false)
             
             val previousPath = (itemView.tag as? CollectionEntity)?.path
             itemView.tag = collection
             
             if (previousPath != collection.path) {
-                bookImage.setImageResource(defaultImage)
+                bookImage.setImageDrawable(null)
             }
 
             if (collection.path.startsWith("author://")) {
@@ -661,15 +706,12 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 ioExecutor.execute {
                     val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
                     val artData = coverApi.getImageBytes(authorName, true)
-                    if (artData != null) {
-                        val bitmap = decodeSampledBitmapFromBytes(artData)
-                        if (bitmap != null) {
-                            bitmapCache.put(cacheKey, bitmap)
-                            (itemView.context as? android.app.Activity)?.runOnUiThread {
-                                if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
-                                    bookImage.setImageBitmap(bitmap)
-                                }
-                            }
+                    val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null
+                    if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
+                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                        if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
+                            if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                            else bookImage.setImageResource(defaultImage)
                         }
                     }
                 }
@@ -682,26 +724,38 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 }
                 ioExecutor.execute {
                     val bitmap = decodeSampledBitmapFromBytes(coverData)
-                    if (bitmap != null) {
-                        bitmapCache.put(cacheKey, bitmap)
-                        (itemView.context as? android.app.Activity)?.runOnUiThread {
-                            if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
-                                bookImage.setImageBitmap(bitmap)
-                            }
+                    if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
+                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                        if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
+                            if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                            else bookImage.setImageResource(defaultImage)
                         }
                     }
                 }
+            } else {
+                bookImage.setImageResource(defaultImage)
             }
 
         // OnClickListener is now in init
         }
 
         fun updateProgressOnly(item: HomeItem) {
-            if (item.isFinished) {
-                rightArrow?.visibility = View.VISIBLE
-                rightArrow?.setImageResource(R.drawable.ic_check)
-            } else {
-                rightArrow?.visibility = View.GONE
+            val progressValue = if (item.isFinished) 100 else when (item) {
+                is HomeItem.AudioBookItem -> {
+                    val book = item.book
+                    val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                    val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                    if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
+                }
+                is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+            }
+            circularProgress?.let { cp ->
+                if (progressValue > 0) {
+                    cp.setProgressCompat(progressValue, false)
+                    cp.visibility = View.VISIBLE
+                } else {
+                    cp.visibility = View.GONE
+                }
             }
 
             when (item) {
@@ -710,11 +764,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     bookProgress?.visibility = View.VISIBLE
                     val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
                     val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                    if (totalDuration > 0) {
-                        bookProgress?.progress = ((totalElapsed / totalDuration) * 100).toInt()
-                    } else {
-                        bookProgress?.progress = 0
-                    }
+                    bookProgress?.progress = if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                 }
                 is HomeItem.EbookItem -> {
                     bookProgress?.visibility = View.VISIBLE

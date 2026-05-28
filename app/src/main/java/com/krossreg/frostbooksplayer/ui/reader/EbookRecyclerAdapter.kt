@@ -11,6 +11,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.ui.AudioRecyclerAdapter
@@ -106,7 +107,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         private val img: ImageView = itemView.findViewById(R.id.audioImg)
         private val title: TextView = itemView.findViewById(R.id.audioTitle)
         private val author: TextView = itemView.findViewById(R.id.audioAuthor)
-        private val rightArrow: ImageView? = itemView.findViewById(R.id.rightArrow)
+        private val circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
         val foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         val deleteBackground: View? = itemView.findViewById(R.id.delete_background)
 
@@ -234,11 +235,14 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
             title.text = ebook.name
             author.text = ebook.author
 
-            if (ebook.isFinished) {
-                rightArrow?.visibility = View.VISIBLE
-                rightArrow?.setImageResource(R.drawable.ic_check)
-            } else {
-                rightArrow?.visibility = View.GONE
+            circularProgress?.let { cp ->
+                val pv = if (ebook.isFinished) 100 else (ebook.progressPercent * 100).toInt()
+                if (pv > 0) {
+                    cp.setProgressCompat(pv, false)
+                    cp.visibility = View.VISIBLE
+                } else {
+                    cp.visibility = View.GONE
+                }
             }
 
             val previousEbook = itemView.tag as? EbookEntity

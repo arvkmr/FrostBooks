@@ -169,7 +169,7 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
                     }
                 }
             }
-            expandedItems.postValue(combine(allBooks, allEbooks))
+            expandedItems.postValue(combine(allBooks, allEbooks).sortedForCollection())
         }
     }
 
@@ -182,7 +182,7 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         expandedAuthorName.value = authorName
         val items = allItems.value?.filter {
             it.author.trim().equals(authorName, ignoreCase = true)
-        } ?: emptyList()
+        }?.sortedForCollection() ?: emptyList()
         expandedItems.value = items
     }
 
@@ -234,3 +234,14 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
         return book
     }
 }
+
+private fun List<HomeItem>.sortedForCollection(): List<HomeItem> =
+    sortedWith(compareBy(
+        { item ->
+            when (item) {
+                is HomeItem.AudioBookItem -> item.book.year.trim().toIntOrNull() ?: Int.MAX_VALUE
+                is HomeItem.EbookItem -> Int.MAX_VALUE
+            }
+        },
+        { it.name.lowercase() }
+    ))

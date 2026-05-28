@@ -629,15 +629,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private fun dismissWithAnimation() {
         val root = view ?: return
-        if (isAdded) findNavController().popBackStack()
-//        root.animate()
-//            .translationY(root.height.toFloat())
-//            .setDuration(100)
-//            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
-//            .withEndAction {
-//
-//            }
-//            .start()
+
+        root.animate()
+            .translationY(root.height.toFloat())
+            .setDuration(100)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            .withEndAction {
+                if (isAdded) findNavController().popBackStack()
+            }
+            .start()
 
     }
 

@@ -136,6 +136,7 @@ class HomeFragment : Fragment() {
 
         recentlyAddedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            itemAnimator = null
             adapterRecent = AudioRecyclerAdapter()
             adapterRecent!!.addOnClickListener(listener)
             adapter = adapterRecent
@@ -143,6 +144,7 @@ class HomeFragment : Fragment() {
 
         startedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            itemAnimator = null
             adapterStarted = AudioRecyclerAdapter()
             adapterStarted!!.setShowProgress(show = true)
             adapterStarted!!.addOnClickListener(listener)
@@ -151,6 +153,7 @@ class HomeFragment : Fragment() {
 
         collectionsView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            itemAnimator = null
             adapterCollections = AudioRecyclerAdapter()
             adapterCollections!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
             adapterCollections!!.addOnCollectionClickListener(collectionListener)
@@ -159,6 +162,7 @@ class HomeFragment : Fragment() {
 
         authorsView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            itemAnimator = null
             adapterAuthors = AudioRecyclerAdapter()
             adapterAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
             adapterAuthors!!.addOnCollectionClickListener(collectionListener)
@@ -167,6 +171,7 @@ class HomeFragment : Fragment() {
 
         finishedView.apply {
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            itemAnimator = null
             adapterFinished = AudioRecyclerAdapter()
             adapterFinished!!.addOnClickListener(listener)
             adapter = adapterFinished
@@ -208,11 +213,11 @@ class HomeFragment : Fragment() {
         }
 
         viewModel.homeSections.observe(viewLifecycleOwner) { s ->
-            adapterRecent?.setAudioBooks(s.recentlyAdded)
+            adapterRecent?.setAudioBooks(s.recentlyAdded, sync = true)
             recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
             recentlyAddedView.visibility = if (s.recentlyAdded.isEmpty()) View.GONE else View.VISIBLE
 
-            adapterStarted?.setAudioBooks(s.started)
+            adapterStarted?.setAudioBooks(s.started, sync = true)
             startedTitle.visibility = View.VISIBLE
             startedView.visibility = if (s.started.isEmpty()) View.GONE else View.VISIBLE
             startedNothing.visibility = if (s.started.isEmpty()) View.VISIBLE else View.GONE
@@ -227,7 +232,7 @@ class HomeFragment : Fragment() {
             authorsView.visibility = if (s.authors.isEmpty()) View.GONE else View.VISIBLE
             authorsNothing.visibility = if (s.authors.isEmpty()) View.VISIBLE else View.GONE
 
-            adapterFinished?.setAudioBooks(s.finished)
+            adapterFinished?.setAudioBooks(s.finished, sync = true)
             finishedTitle.visibility = View.VISIBLE
             finishedView.visibility = if (s.finished.isEmpty()) View.GONE else View.VISIBLE
             finishedNothing.visibility = if (s.finished.isEmpty()) View.VISIBLE else View.GONE
