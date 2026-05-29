@@ -346,6 +346,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
         var typeIcon: ImageView? = itemView.findViewById(R.id.typeIcon)
         var circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
+        var checkIcon: ImageView? = itemView.findViewById(R.id.itemCheck)
 
         private val density = itemView.context.resources.displayMetrics.density
         private val swipeWidthPx = 80f * density
@@ -484,32 +485,45 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             }
         }
 
+        // Shows a check mark when essentially complete (>99%), the ring when partially done,
+        // and nothing when there is no progress at all.
+        private fun applyProgressIndicator(pv: Int) {
+            when {
+                pv > 99 -> {
+                    circularProgress?.visibility = View.GONE
+                    checkIcon?.visibility = View.VISIBLE
+                }
+                pv > 0 -> {
+                    checkIcon?.visibility = View.GONE
+                    circularProgress?.setProgressCompat(pv, false)
+                    circularProgress?.visibility = View.VISIBLE
+                }
+                else -> {
+                    checkIcon?.visibility = View.GONE
+                    circularProgress?.visibility = View.GONE
+                }
+            }
+        }
+
         fun bindBook(item: HomeItem, defaultImage: Int, showProgress: Boolean = false, isSwiped: Boolean = false) {
             bookAuthor.text = item.author
             bookTitle.text = item.name
 
             applySwipeState(isSwiped, animate = false)
 
-            circularProgress?.let { cp ->
-                val pv = if (item.isFinished) {
-                    100
-                } else {
-                    when (item) {
-                        is HomeItem.AudioBookItem -> {
-                            val totalDuration = item.book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-                            val totalElapsed = item.book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                            if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
-                        }
-                        is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+            val pv = if (item.isFinished) {
+                100
+            } else {
+                when (item) {
+                    is HomeItem.AudioBookItem -> {
+                        val totalDuration = item.book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                        val totalElapsed = item.book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                        if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                     }
-                }
-                if (pv > 0) {
-                    cp.setProgressCompat(pv, false)
-                    cp.visibility = View.VISIBLE
-                } else {
-                    cp.visibility = View.GONE
+                    is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
                 }
             }
+            applyProgressIndicator(pv)
 
             when (item) {
                 is HomeItem.AudioBookItem -> {
@@ -665,15 +679,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         }
 
         fun updateCollectionProgressOnly(collection: CollectionEntity) {
-            circularProgress?.let { cp ->
-                val pv = collectionProgress[collection.id] ?: 0
-                if (pv > 0) {
-                    cp.setProgressCompat(pv, false)
-                    cp.visibility = View.VISIBLE
-                } else {
-                    cp.visibility = View.GONE
-                }
-            }
+            applyProgressIndicator(collectionProgress[collection.id] ?: 0)
         }
 
         fun bindCollection(collection: CollectionEntity, defaultImage: Int) {
@@ -749,14 +755,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 }
                 is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
             }
-            circularProgress?.let { cp ->
-                if (progressValue > 0) {
-                    cp.setProgressCompat(progressValue, false)
-                    cp.visibility = View.VISIBLE
-                } else {
-                    cp.visibility = View.GONE
-                }
-            }
+            applyProgressIndicator(progressValue)
 
             when (item) {
                 is HomeItem.AudioBookItem -> {

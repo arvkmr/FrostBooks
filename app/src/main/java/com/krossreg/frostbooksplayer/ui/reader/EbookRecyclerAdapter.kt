@@ -108,6 +108,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         private val title: TextView = itemView.findViewById(R.id.audioTitle)
         private val author: TextView = itemView.findViewById(R.id.audioAuthor)
         private val circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
+        private val checkIcon: ImageView? = itemView.findViewById(R.id.itemCheck)
         val foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         val deleteBackground: View? = itemView.findViewById(R.id.delete_background)
 
@@ -235,13 +236,20 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
             title.text = ebook.name
             author.text = ebook.author
 
-            circularProgress?.let { cp ->
-                val pv = if (ebook.isFinished) 100 else (ebook.progressPercent * 100).toInt()
-                if (pv > 0) {
-                    cp.setProgressCompat(pv, false)
-                    cp.visibility = View.VISIBLE
-                } else {
-                    cp.visibility = View.GONE
+            val pv = if (ebook.isFinished) 100 else (ebook.progressPercent * 100).toInt()
+            when {
+                pv > 99 -> {
+                    circularProgress?.visibility = View.GONE
+                    checkIcon?.visibility = View.VISIBLE
+                }
+                pv > 0 -> {
+                    checkIcon?.visibility = View.GONE
+                    circularProgress?.setProgressCompat(pv, false)
+                    circularProgress?.visibility = View.VISIBLE
+                }
+                else -> {
+                    checkIcon?.visibility = View.GONE
+                    circularProgress?.visibility = View.GONE
                 }
             }
 

@@ -133,6 +133,10 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             for (id in allAffectedCollectionIds) {
                 val booksInColl = repository.getBooksInCollection(id)
                 totalBooks += booksInColl.size
+
+                // Also count ebooks
+                val ebooksInColl = repository.getEbooksByCollectionSync(id)
+                totalBooks += ebooksInColl.size
                 
                 // If we haven't found a cover yet, check the books in this sub-collection
                 if (firstBookWithCover == null) {
@@ -140,6 +144,12 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
                         it.book.image.isNotEmpty() || it.book.imageURL.isNotEmpty() 
                     }?.book
                 }
+            }
+
+            if (totalBooks == 0) {
+                Log.d(TAG, "  - Removing empty collection: ${collection.name} (id: ${collection.id})")
+                repository.deleteCollection(collection)
+                continue
             }
             
             var updated = collection.copy(bookCount = totalBooks)

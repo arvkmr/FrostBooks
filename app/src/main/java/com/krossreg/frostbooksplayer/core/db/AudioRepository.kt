@@ -90,6 +90,9 @@ class AudioRepository(
 
     suspend fun updateBookFinishedStatus(audioBookId: Long, isFinished: Boolean) {
         audioBookDao.updateFinishedStatus(audioBookId, isFinished)
+        if (isFinished) {
+            audioFileDao.markAllChaptersComplete(audioBookId)
+        }
     }
 
     suspend fun updateBookImage(audioBookId: Long, image: ByteArray, imageURL: String) {

@@ -241,7 +241,15 @@ class HomeFragment : Fragment() {
         }
 
         viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
-            updateUI(item, PlayerInstance.getInstance().state)
+            val player = PlayerInstance.getInstance()
+            if (player.isPlaying()) {
+                // Always skip a DB-driven update while actively playing — the player
+                // is the source of truth. Even if getCurrentBook() is transiently null
+                // (buffering), don't let a stale DB result overwrite the display.
+                player.getCurrentBook()?.let { updateUI(HomeItem.AudioBookItem(it), player.state) }
+                return@observe
+            }
+            updateUI(item, player.state)
         }
 
         viewModel.expandedItems.observe(viewLifecycleOwner) { items ->
@@ -386,12 +394,12 @@ class HomeFragment : Fragment() {
                 lengthLabel.visibility = View.VISIBLE
                 lenVal.visibility = View.VISIBLE
                 
-                val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-                val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                if (totalDuration > 0) {
-                    currentProgress.progress = ((totalElapsed / totalDuration) * 100).toInt()
+                if (book.isFinished) {
+                    currentProgress.progress = 100
                 } else {
-                    currentProgress.progress = 0
+                    val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                    val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                    currentProgress.progress = if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                 }
 
                 updateRemainingTime(book)

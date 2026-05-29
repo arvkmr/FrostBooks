@@ -350,6 +350,12 @@ class AudioBookPlayer(
             return
         }
         activeBook = book
+        // Stamp lastActivity immediately so the home screen's lastPlayed LiveData returns this
+        // book right away, before the first onProgressUpdate (which also writes lastActivity).
+        // Without this, the DB still shows the previous book as most-recent until playback begins.
+        audiobookDao?.let { dao ->
+            ioScope.launch { dao.updateLastActivity(book.audioBookId, System.currentTimeMillis()) }
+        }
         mPlayer.flushAndIncludeCurrent(true)
 
         var index = book.currentIndex.coerceIn(0, book.audioFileList.size - 1)
