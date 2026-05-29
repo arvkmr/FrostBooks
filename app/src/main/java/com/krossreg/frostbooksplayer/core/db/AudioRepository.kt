@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
 class AudioRepository(
@@ -12,9 +13,11 @@ class AudioRepository(
 ) {
 
 
-    val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
+    val books: LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
+    val booksFlow: Flow<List<AudioBookAndFiles>> = audioBookDao.getAudioBooksFlow()
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = audioBookDao.getRootLevelBooks()
     val rootCollections: LiveData<List<CollectionEntity>> = collectionDao.getRootCollections()
+    val rootCollectionsFlow: Flow<List<CollectionEntity>> = collectionDao.getRootCollectionsFlow()
     val allCollections: LiveData<List<CollectionEntity>> = collectionDao.getAllCollections()
 
     suspend fun getCollectionById(collectionId: Long): CollectionEntity? {

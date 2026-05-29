@@ -4,8 +4,6 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.asLiveData
-import androidx.lifecycle.map
-import androidx.lifecycle.switchMap
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
@@ -13,8 +11,11 @@ import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
-import androidx.lifecycle.MediatorLiveData
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -29,111 +30,62 @@ data class HomeSections(
 @HiltViewModel
 class HomeViewModel @Inject constructor(private val repository: AudioRepository) : ViewModel() {
 
-    private val refreshTrigger = MutableLiveData(Unit)
+    // ── Home sections via Flow combine — no staleness flags, no MediatorLiveData ──
 
-    val allAudioBooks: LiveData<List<AudioBook>> = refreshTrigger.switchMap {
-        repository.books.map { list ->
-            list.map { transform(it) }
-        }
-    }
+    private val combinedFlow = combine(
+        repository.booksFlow,
+        repository.getAllEbooks(),
+        repository.rootCollectionsFlow
+    ) { audioBookEntities, ebooks, collections ->
+        val audioBooks = audioBookEntities.map { transform(it) }
+        val allItems = buildList {
+            addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
+            addAll(ebooks.map { HomeItem.EbookItem(it) })
+        }.sortedByDescending { it.addedOn }
 
-    val allEbooks: LiveData<List<EbookEntity>> = refreshTrigger.switchMap {
-        repository.getAllEbooks().asLiveData()
-    }
-
-    val allItems: LiveData<List<HomeItem>> = MediatorLiveData<List<HomeItem>>().apply {
-        fun update() {
-            val audioBooks = allAudioBooks.value ?: return
-            val ebooks = allEbooks.value ?: return
-            value = combine(audioBooks, ebooks).sortedByDescending { it.addedOn }
-        }
-        addSource(allAudioBooks) { update() }
-        addSource(allEbooks) { update() }
-    }
-
-    private fun combine(audioBooks: List<AudioBook>, ebooks: List<EbookEntity>): List<HomeItem> {
-        val items = mutableListOf<HomeItem>()
-        items.addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
-        items.addAll(ebooks.map { HomeItem.EbookItem(it) })
-        return items
-    }
-
-    fun refresh() {
-        refreshTrigger.value = Unit
-    }
-
-    val started: LiveData<List<HomeItem>> = allItems.map { list ->
-        list.filter { item ->
-            when (item) {
-                is HomeItem.AudioBookItem -> {
-                    val hasProgress = item.book.audioFileList.any { it.elapsedSeconds > 0 }
-                    hasProgress && !item.book.isFinished
-                }
-                is HomeItem.EbookItem -> {
-                    item.ebook.progressPercent > 0 && !item.ebook.isFinished
-                }
-            }
-        }.sortedByDescending { it.lastActivity }
-    }
-
-    val finished: LiveData<List<HomeItem>> = allItems.map { list ->
-        list.filter { it.isFinished }
-    }
-
-    val recentlyAdded: LiveData<List<HomeItem>> = allItems.map { list ->
-        // Last 30 days
         val oneMonthAgo = System.currentTimeMillis() - 2592000000L
-        list.filter { it.addedOn > oneMonthAgo }.sortedByDescending { it.addedOn }
-    }
 
-    val collections: LiveData<List<CollectionEntity>> = refreshTrigger.switchMap {
-        repository.rootCollections
-    }
-
-    val authors: LiveData<List<CollectionEntity>> = allItems.map { items ->
-        items.filter { it.author.isNotBlank() }
-            .groupBy { it.author.trim().lowercase() }
-            .map { (_, authorItems) ->
-                val authorName = authorItems.first().author.trim()
-                CollectionEntity(
-                    name = authorName,
-                    path = "author://$authorName",
-                    bookCount = authorItems.size,
-                    coverArt = authorItems.firstNotNullOfOrNull { item ->
-                        when (item) {
-                            is HomeItem.AudioBookItem -> item.book.albumArt.takeIf { it?.isNotEmpty() == true }
-                            else -> null
+        HomeSections(
+            recentlyAdded = allItems.filter { it.addedOn > oneMonthAgo }
+                .sortedByDescending { it.addedOn },
+            started = allItems.filter { item ->
+                when (item) {
+                    is HomeItem.AudioBookItem -> !item.book.isFinished &&
+                        item.book.audioFileList.any { it.elapsedSeconds > 0 }
+                    is HomeItem.EbookItem -> !item.ebook.isFinished &&
+                        item.ebook.progressPercent > 0
+                }
+            }.sortedByDescending { it.lastActivity },
+            collections = collections,
+            authors = allItems.filter { it.author.isNotBlank() }
+                .groupBy { it.author.trim().lowercase() }
+                .map { (_, authorItems) ->
+                    CollectionEntity(
+                        name = authorItems.first().author.trim(),
+                        path = "author://${authorItems.first().author.trim()}",
+                        bookCount = authorItems.size,
+                        coverArt = authorItems.firstNotNullOfOrNull { item ->
+                            when (item) {
+                                is HomeItem.AudioBookItem -> item.book.albumArt
+                                    .takeIf { it?.isNotEmpty() == true }
+                                else -> null
+                            }
                         }
-                    }
-                )
-            }.sortedBy { it.name }
-    }
+                    )
+                }.sortedBy { it.name },
+            finished = allItems.filter { it.isFinished }
+        )
+    }.flowOn(Dispatchers.Default)
 
-    val homeSections: LiveData<HomeSections> = MediatorLiveData<HomeSections>().apply {
-        // Emit as soon as every section has a value. Each section is a live transformation
-        // of the DB, so whatever each holds is always current — there is no "stale" half to
-        // guard against. (A prior flag-based gate deadlocked on warm resume: refresh() set the
-        // flags true, but the `collections` switchMap returns the same singleton LiveData every
-        // time, so AndroidX switchMap no-ops and never re-emits to clear the collections flag.)
-        fun update() {
-            val recent = recentlyAdded.value ?: return
-            val start = started.value ?: return
-            val colls = collections.value ?: return
-            val auths = authors.value ?: return
-            val fin = finished.value ?: return
-            value = HomeSections(recent, start, colls, auths, fin)
-        }
-        addSource(recentlyAdded) { update() }
-        addSource(started) { update() }
-        addSource(authors) { update() }
-        addSource(finished) { update() }
-        addSource(collections) { update() }
-    }
+    val homeSections: LiveData<HomeSections> = combinedFlow.asLiveData()
 
-    val lastPlayed: LiveData<HomeItem?> = allItems.map { list ->
-        list.filter { !it.isFinished && it.lastActivity > 0 }
+    val lastPlayed: LiveData<HomeItem?> = combinedFlow.map { s ->
+        (s.started + s.recentlyAdded)
+            .filter { !it.isFinished && it.lastActivity > 0 }
             .maxByOrNull { it.lastActivity }
-    }
+    }.asLiveData()
+
+    // ── Expanded collections / authors ─────────────────────────────────────
 
     val expandedCollectionId = MutableLiveData<Long?>(null)
     val expandedAuthorName = MutableLiveData<String?>(null)
@@ -141,47 +93,44 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
 
     fun selectCollection(collectionId: Long) {
         if (expandedCollectionId.value == collectionId) {
-            clearExpanded()
-            return
+            clearExpanded(); return
         }
         expandedCollectionId.value = collectionId
         expandedAuthorName.value = null
         expandedItems.value = emptyList()
         viewModelScope.launch {
-            val subCollectionIds = repository.getAllSubCollectionIds(collectionId)
+            val subIds = repository.getAllSubCollectionIds(collectionId)
             val allBooks = mutableListOf<AudioBook>()
             val allEbooks = mutableListOf<EbookEntity>()
             val seenBookIds = mutableSetOf<Long>()
             val seenEbookIds = mutableSetOf<Int>()
-            for (subId in subCollectionIds) {
-                val books = repository.getBooksInCollection(subId).map { transform(it) }
-                for (b in books) {
-                    if (seenBookIds.add(b.audioBookId)) {
-                        allBooks.add(b)
-                    }
+            for (subId in subIds) {
+                for (b in repository.getBooksInCollection(subId).map { transform(it) }) {
+                    if (seenBookIds.add(b.audioBookId)) allBooks.add(b)
                 }
-                val ebooks = repository.getEbooksByCollectionSync(subId)
-                for (e in ebooks) {
-                    if (seenEbookIds.add(e.id)) {
-                        allEbooks.add(e)
-                    }
+                for (e in repository.getEbooksByCollectionSync(subId)) {
+                    if (seenEbookIds.add(e.id)) allEbooks.add(e)
                 }
             }
-            expandedItems.postValue(combine(allBooks, allEbooks).sortedForCollection())
+            expandedItems.postValue(
+                (allBooks.map { HomeItem.AudioBookItem(it) } +
+                 allEbooks.map { HomeItem.EbookItem(it) })
+                    .sortedForCollection()
+            )
         }
     }
 
     fun selectAuthor(authorName: String) {
         if (expandedAuthorName.value == authorName) {
-            clearExpanded()
-            return
+            clearExpanded(); return
         }
         expandedCollectionId.value = null
         expandedAuthorName.value = authorName
-        val items = allItems.value?.filter {
-            it.author.trim().equals(authorName, ignoreCase = true)
-        }?.sortedForCollection() ?: emptyList()
-        expandedItems.value = items
+        expandedItems.value = homeSections.value?.let { sections ->
+            sections.recentlyAdded.filter {
+                it.author.trim().equals(authorName, ignoreCase = true)
+            }.sortedForCollection()
+        } ?: emptyList()
     }
 
     fun clearExpanded() {
@@ -189,6 +138,11 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
         expandedAuthorName.value = null
         expandedItems.value = emptyList()
     }
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    /** Retained for call-site compatibility; Flow combine auto-updates from Room. */
+    fun refresh() {}
 
     private fun transform(entity: AudioBookAndFiles): AudioBook {
         val book = AudioBook()
@@ -207,7 +161,7 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
         book.addedOn = entity.book.addedOn
         book.isFinished = entity.book.isFinished
         book.lastActivity = entity.book.lastActivity
-        
+
         var totalSize = 0L
         val sortedFiles = entity.bookFiles.sortedBy { it.index ?: 0 }
         for (fileEntity in sortedFiles) {

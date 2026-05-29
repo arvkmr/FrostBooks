@@ -2,6 +2,7 @@ package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AudiobookDao {
@@ -30,7 +31,11 @@ interface AudiobookDao {
 
       @Query("select * from audiobooks where isExcluded = 0")
       @Transaction
-      fun getAudioBooks():LiveData<List<AudioBookAndFiles>>
+      fun getAudioBooks(): LiveData<List<AudioBookAndFiles>>
+
+      @Query("select * from audiobooks where isExcluded = 0")
+      @Transaction
+      fun getAudioBooksFlow(): Flow<List<AudioBookAndFiles>>
 
       @Query("select * from audiobooks where isExcluded = 0")
       @Transaction

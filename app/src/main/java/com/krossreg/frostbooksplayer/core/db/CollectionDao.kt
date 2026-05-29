@@ -2,6 +2,7 @@ package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "collections", indices = [Index("parentCollectionId")])
 data class CollectionEntity(
@@ -23,6 +24,9 @@ interface CollectionDao {
 
     @Query("SELECT * FROM collections WHERE parentCollectionId IS NULL ORDER BY name ASC")
     fun getRootCollections(): LiveData<List<CollectionEntity>>
+
+    @Query("SELECT * FROM collections WHERE parentCollectionId IS NULL ORDER BY name ASC")
+    fun getRootCollectionsFlow(): Flow<List<CollectionEntity>>
 
     @Query("SELECT * FROM collections WHERE parentCollectionId = :parentCollectionId ORDER BY name ASC")
     fun getCollectionsInCollection(parentCollectionId: Long): LiveData<List<CollectionEntity>>
