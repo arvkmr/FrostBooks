@@ -281,10 +281,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         const val PAYLOAD_PROGRESS = "PROGRESS_CHANGED"
         const val PAYLOAD_COLLECTION_PROGRESS = "COLLECTION_PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
-        private val ioExecutor = Executors.newFixedThreadPool(
-            Runtime.getRuntime().availableProcessors().coerceIn(4, 8)
-        )
-        private val webExecutor = Executors.newFixedThreadPool(2)
+        private val ioExecutor = Executors.newFixedThreadPool(4)
 
         private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
             (Runtime.getRuntime().maxMemory() / 8L).coerceAtMost(64L * 1024 * 1024).toInt()
@@ -641,7 +638,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             val context = itemView.context.applicationContext
             val query = "${book.name} ${book.author}"
             val cacheKey = "book_${book.audioBookId}"
-            webExecutor.execute {
+            ioExecutor.execute {
                 val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
                 val artData = coverApi.getImageBytes(query, false)
                 val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null

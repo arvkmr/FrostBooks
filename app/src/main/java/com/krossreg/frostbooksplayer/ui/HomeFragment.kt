@@ -278,11 +278,6 @@ class HomeFragment : Fragment() {
 
         setupListeners()
 
-        // Kick off initial data load — onResume also calls refresh, but the first
-        // emission may race with view creation; an explicit call here ensures data
-        // is requested as soon as the observer is wired.
-        viewModel.refresh()
-
         currentlyPlayingContainer.setOnClickListener {
             displayedItem?.let { item ->
                 when (item) {
