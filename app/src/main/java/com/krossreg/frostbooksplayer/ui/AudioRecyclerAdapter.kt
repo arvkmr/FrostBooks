@@ -281,15 +281,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         const val PAYLOAD_PROGRESS = "PROGRESS_CHANGED"
         const val PAYLOAD_COLLECTION_PROGRESS = "COLLECTION_PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
-        // Cached pool for image decoding — unbounded to prevent 9 adapter
-        // instances from queueing on a small fixed-pool during scroll/refresh.
-        private val ioExecutor = Executors.newCachedThreadPool { r ->
-            Thread(r, "cover-decode").apply { priority = Thread.NORM_PRIORITY - 1 }
-        }
-        // Separate executor for web fetches so slow network I/O never stalls decoding.
-        private val webExecutor = Executors.newFixedThreadPool(2) { r ->
-            Thread(r, "cover-web").apply { priority = Thread.NORM_PRIORITY - 2 }
-        }
+        private val ioExecutor = Executors.newFixedThreadPool(
+            Runtime.getRuntime().availableProcessors().coerceIn(4, 8)
+        )
+        private val webExecutor = Executors.newFixedThreadPool(2)
 
         private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
             (Runtime.getRuntime().maxMemory() / 8L).coerceAtMost(64L * 1024 * 1024).toInt()
