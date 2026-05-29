@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.LruCache
 import android.view.LayoutInflater
@@ -282,6 +284,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         const val PAYLOAD_COLLECTION_PROGRESS = "COLLECTION_PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
+        // Post UI updates here rather than relying on the view's Context being an Activity.
+        // Under Hilt @AndroidEntryPoint a Fragment's Context is a FragmentContextWrapper
+        // (not an Activity), so `context as? Activity` is null and the update would be dropped.
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
             (Runtime.getRuntime().maxMemory() / 8L).coerceAtMost(64L * 1024 * 1024).toInt()
@@ -561,7 +567,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 ioExecutor.execute {
                     val bitmap = decodeSampledBitmapFromBytes(artData!!)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    mainHandler.post {
                         if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                             if (bitmap != null) bookImage.setImageBitmap(bitmap)
                             else bookImage.setImageResource(defaultImage)
@@ -575,7 +581,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                     if (bitmap != null) {
                         bitmapCache.put(cacheKey, bitmap)
-                        (itemView.context as? android.app.Activity)?.runOnUiThread {
+                        mainHandler.post {
                             if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                                 bookImage.setImageBitmap(bitmap)
                             }
@@ -625,7 +631,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 val file = File(filePath)
                 val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                 if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                (itemView.context as? android.app.Activity)?.runOnUiThread {
+                mainHandler.post {
                     if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
                         if (bitmap != null) bookImage.setImageBitmap(bitmap)
                         else bookImage.setImageResource(defaultImage)
@@ -654,7 +660,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                         }
                     }
                 }
-                (itemView.context as? android.app.Activity)?.runOnUiThread {
+                mainHandler.post {
                     if (itemView.tag == book) {
                         if (bitmap != null) bookImage.setImageBitmap(bitmap)
                         else bookImage.setImageResource(defaultImage)
@@ -699,7 +705,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     val artData = coverApi.getImageBytes(authorName, true)
                     val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    mainHandler.post {
                         if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
                             if (bitmap != null) bookImage.setImageBitmap(bitmap)
                             else bookImage.setImageResource(defaultImage)
@@ -716,7 +722,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 ioExecutor.execute {
                     val bitmap = decodeSampledBitmapFromBytes(coverData)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    mainHandler.post {
                         if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
                             if (bitmap != null) bookImage.setImageBitmap(bitmap)
                             else bookImage.setImageResource(defaultImage)

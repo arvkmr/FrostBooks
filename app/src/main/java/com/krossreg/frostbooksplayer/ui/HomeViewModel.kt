@@ -31,11 +31,6 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
 
     private val refreshTrigger = MutableLiveData(Unit)
 
-    // Staleness flags prevent the combined LiveData from emitting a mix of old and new
-    // data when the two independent DB chains (audio vs collections) resolve at different times.
-    private var audioDataStale = false
-    private var collectionsStale = false
-
     val allAudioBooks: LiveData<List<AudioBook>> = refreshTrigger.switchMap {
         repository.books.map { list ->
             list.map { transform(it) }
@@ -64,8 +59,6 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
     }
 
     fun refresh() {
-        audioDataStale = true
-        collectionsStale = true
         refreshTrigger.value = Unit
     }
 
@@ -117,8 +110,12 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
     }
 
     val homeSections: LiveData<HomeSections> = MediatorLiveData<HomeSections>().apply {
+        // Emit as soon as every section has a value. Each section is a live transformation
+        // of the DB, so whatever each holds is always current — there is no "stale" half to
+        // guard against. (A prior flag-based gate deadlocked on warm resume: refresh() set the
+        // flags true, but the `collections` switchMap returns the same singleton LiveData every
+        // time, so AndroidX switchMap no-ops and never re-emits to clear the collections flag.)
         fun update() {
-            if (audioDataStale || collectionsStale) return
             val recent = recentlyAdded.value ?: return
             val start = started.value ?: return
             val colls = collections.value ?: return
@@ -126,13 +123,11 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
             val fin = finished.value ?: return
             value = HomeSections(recent, start, colls, auths, fin)
         }
-        // recentlyAdded is the first audio-chain LiveData to fire; clearing the stale flag
-        // here covers started/authors/finished which all fire in the same dispatch cycle.
-        addSource(recentlyAdded) { audioDataStale = false; update() }
+        addSource(recentlyAdded) { update() }
         addSource(started) { update() }
         addSource(authors) { update() }
         addSource(finished) { update() }
-        addSource(collections) { collectionsStale = false; update() }
+        addSource(collections) { update() }
     }
 
     val lastPlayed: LiveData<HomeItem?> = allItems.map { list ->
