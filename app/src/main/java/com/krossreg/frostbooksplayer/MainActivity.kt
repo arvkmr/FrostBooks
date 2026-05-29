@@ -234,7 +234,7 @@ class MainActivity : AppCompatActivity() {
                 if (hasPermission) {
                     try {
                         android.util.Log.d("MainActivity", "Loading library from persisted URI")
-                        LibraryBuilderSAF(base, applicationContext, repository)
+                        LibraryBuilderSAF(base, applicationContext, repository).scanAsync()
                         libraryLoaded = true
                     } catch (e: Exception) {
                         android.util.Log.e("MainActivity", "Failed to load library from persisted URI", e)
@@ -328,7 +328,7 @@ class MainActivity : AppCompatActivity() {
                 sharedPref.edit { putString(getString(R.string.pref_key_books_directory), uri.toString()) }
 
                 android.util.Log.d("MainActivity", "Library selected and persisted: $uri")
-                LibraryBuilderSAF(uri, applicationContext, repository)
+                LibraryBuilderSAF(uri, applicationContext, repository).scanAsync()
                 libraryLoaded = true
             }
         }

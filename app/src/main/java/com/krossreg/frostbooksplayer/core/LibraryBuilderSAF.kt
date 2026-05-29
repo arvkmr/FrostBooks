@@ -26,25 +26,37 @@ import java.io.File
 import kotlin.math.floor
 
 
-class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val repository: AudioRepository) {
-
-    private val ioScope = CoroutineScope(Dispatchers.IO)
+class LibraryBuilderSAF(
+    private val rootUri: Uri,
+    private val context: android.content.Context,
+    private val repository: AudioRepository
+) {
     private val TAG = "KROSS_SCAN"
     private var mTotalItemsScanned = 0
     private val mMediaInfoCache = mutableMapOf<String, MediaInfo>()
 
-    init {
+    /**
+     * Fire-and-forget scan on [Dispatchers.IO]. Retained for call-site compatibility
+     * where the caller does not need to await the result.
+     */
+    fun scanAsync() {
+        CoroutineScope(Dispatchers.IO).launch { scan() }
+    }
+
+    /**
+     * Run the library scan synchronously on the calling thread.
+     * Call from a background coroutine/dispatcher (e.g. Dispatchers.IO).
+     */
+    suspend fun scan() {
         mMediaInfoCache.clear()
-        ioScope.launch {
-            try {
-                Log.d(TAG, "Starting library scan for URI: $rootUri")
-                dumpDirData(rootUri, context)
-                Log.d(TAG, "Scan call finished (async operations may continue)")
-            } catch (e: SecurityException) {
-                Log.e(TAG, "Permission denied for URI: $rootUri", e)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error scanning library", e)
-            }
+        try {
+            Log.d(TAG, "Starting library scan for URI: $rootUri")
+            dumpDirData(rootUri, context)
+            Log.d(TAG, "Scan call finished")
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied for URI: $rootUri", e)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error scanning library", e)
         }
     }
 

@@ -54,7 +54,7 @@ class SettingsFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(it, takeFlags)
             
             viewModel.setFolderPath(it.toString())
-            LibraryBuilderSAF(it, requireContext().applicationContext, repository)
+            LibraryBuilderSAF(it, requireContext().applicationContext, repository).scanAsync()
         }
     }
 
@@ -512,7 +512,7 @@ class SettingsFragment : Fragment() {
                 btnSync.isEnabled = false
                 
                 lifecycleScope.launch(Dispatchers.IO) {
-                    LibraryBuilderSAF(Uri.parse(path), requireContext().applicationContext, repository)
+                    LibraryBuilderSAF(Uri.parse(path), requireContext().applicationContext, repository).scanAsync()
                     withContext(Dispatchers.Main) {
                         viewModel.updateBookCount()
                         progressSync.visibility = View.GONE

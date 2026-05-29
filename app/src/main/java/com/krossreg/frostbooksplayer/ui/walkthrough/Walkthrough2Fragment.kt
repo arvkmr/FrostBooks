@@ -119,7 +119,7 @@ class Walkthrough2Fragment : Fragment() {
             db.getEbookDao()
         )
 
-        LibraryBuilderSAF(uri, requireContext(), repository)
+        LibraryBuilderSAF(uri, requireContext(), repository).scanAsync()
         Toast.makeText(requireContext(), "Scanning audiobooks...", Toast.LENGTH_SHORT).show()
     }
 

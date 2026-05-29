@@ -269,7 +269,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
         if (!baseUri.isNullOrEmpty()) {
             syncProgress?.visibility = View.VISIBLE
-            LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository)
+            LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository).scanAsync()
 
             // Hide after 2 seconds as a simple workaround for now
             view?.postDelayed({
