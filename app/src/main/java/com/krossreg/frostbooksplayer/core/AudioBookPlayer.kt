@@ -41,6 +41,7 @@ class AudioBookPlayer(
     private var mTransientVolume = 1f
     private var mResumePlaybackOnAudioFocusGain = false
     private var mState = State.READY_TO_PLAY
+    private var mLastPersistTimeMs = 0L
 
     private val mAudioManager = mContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mPlayHistory = ArrayList<AudioFile>()
@@ -184,6 +185,7 @@ class AudioBookPlayer(
                     book.currentIndex = index
                     persistBookIndex(book.audioBookId, index)
                     markPreviousChaptersComplete(book.audioBookId, index)
+                    persistProgress(play, play.elapsedSeconds, force = true)
                 }
             }
             for (listener in mPlayListeners) {
@@ -194,7 +196,7 @@ class AudioBookPlayer(
             if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
                 // Mark this chapter as finished in-memory and DB
                 play.elapsedSeconds = play.durationinSecs
-                persistProgress(play, play.durationinSecs)
+                persistProgress(play, play.durationinSecs, force = true)
 
                 activeBook?.let { book ->
                     val allFinished = book.audioFileList.all { it.elapsedSeconds >= it.durationinSecs - 2 && it.durationinSecs > 0 }
@@ -519,17 +521,27 @@ class AudioBookPlayer(
         val currentFile = mPlayer.currentPlay
         val currentTime = mPlayer.currentPlayTime
         if (currentFile != null) {
-            persistProgress(currentFile, currentTime)
+            persistProgress(currentFile, currentTime, force = true)
         }
         mPlayer.pause()
     }
 
     fun stop() {
+        val currentFile = mPlayer.currentPlay
+        val currentTime = mPlayer.currentPlayTime
+        if (currentFile != null) {
+            persistProgress(currentFile, currentTime, force = true)
+        }
         mPlayer.pause()
         state = State.READY_TO_PLAY
     }
 
     fun destroyInstance() {
+        val currentFile = mPlayer.currentPlay
+        val currentTime = mPlayer.currentPlayTime
+        if (currentFile != null) {
+            persistProgress(currentFile, currentTime, force = true)
+        }
         mPlayer.destroy()
         playerThread.quitSafely()
     }
@@ -567,7 +579,13 @@ class AudioBookPlayer(
         }
     }
 
-    private fun persistProgress(file: AudioFile, elapsedTime: Float) {
+    private fun persistProgress(file: AudioFile, elapsedTime: Float, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - mLastPersistTimeMs < 5000) {
+            return
+        }
+        mLastPersistTimeMs = now
+
         audioFileDao?.let { dao ->
             ioScope.launch {
                 dao.updateProgress(file.audioBookId, file.path, file.startTimeMs, elapsedTime)

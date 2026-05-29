@@ -88,6 +88,7 @@ object M4bClassifier {
         fileName: String,
         siblingM4bCount: Int = 1,
         existingRetriever: MediaMetadataRetriever? = null,
+        existingMediaInfo: MediaInfo? = null,
     ): ClassificationResult {
 
         var score = 0
@@ -118,15 +119,9 @@ object M4bClassifier {
         }
 
         // ── Signals 3–6: file metadata ──────────────────────────────────────
-        val ownRetriever = existingRetriever == null
-        val mmr = existingRetriever ?: MediaMetadataRetriever()
-        try {
-            if (ownRetriever) mmr.setDataSource(context, uri)
-
+        if (existingMediaInfo != null) {
             // Signal 3: LINEAR duration score
-            val durationMs    = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
-            val durationHours = durationMs / 3_600_000.0
+            val durationHours = existingMediaInfo.durationUs / 1000.0 / 3_600_000.0
             val durationScore = ((DURATION_NEUTRAL_HOURS - durationHours) * DURATION_SLOPE_PER_HOUR)
                 .toInt()
                 .coerceIn(-DURATION_MAX_SCORE, DURATION_MAX_SCORE)
@@ -138,8 +133,8 @@ object M4bClassifier {
             }
             signals += "Duration %.1fh → score %+d (%s)".format(durationHours, durationScore, direction)
 
-            // Signal 4: disc tag  ("discNumber" or "discNumber/totalDiscs")
-            val discTag = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+            // Signal 4: disc tag
+            val discTag = existingMediaInfo.discNumber
             if (!discTag.isNullOrBlank()) {
                 val parts      = discTag.split("/")
                 val discNum    = parts.getOrNull(0)?.trim()?.toIntOrNull()
@@ -157,8 +152,8 @@ object M4bClassifier {
                 }
             }
 
-            // Signal 5: track tag  ("trackNumber/totalTracks")
-            val trackTag = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+            // Signal 5: track tag
+            val trackTag = existingMediaInfo.trackNumber
             if (!trackTag.isNullOrBlank()) {
                 val totalTracks = trackTag.split("/").getOrNull(1)?.trim()?.toIntOrNull()
                 if (totalTracks != null && totalTracks > 1) {
@@ -166,9 +161,9 @@ object M4bClassifier {
                 }
             }
 
-            // Signal 6: embedded title / album contain part or whole indicators
-            val title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.lowercase() ?: ""
-            val album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.lowercase() ?: ""
+            // Signal 6: embedded title / album
+            val title = existingMediaInfo.title?.lowercase() ?: ""
+            val album = existingMediaInfo.album?.lowercase() ?: ""
             var metaPartHit  = false
             var metaWholeHit = false
             for (pattern in partFilenamePatterns) {
@@ -185,17 +180,86 @@ object M4bClassifier {
                     score -= 20; signals += "Metadata indicates complete work"; metaWholeHit = true
                 }
             }
+        } else {
+            val ownRetriever = existingRetriever == null
+            val mmr = existingRetriever ?: MediaMetadataRetriever()
+            try {
+                if (ownRetriever) mmr.setDataSource(context, uri)
 
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to read metadata for $uri", e)
-            signals += "Metadata read failed"
-        } finally {
-            if (ownRetriever) try { mmr.release() } catch (_: Exception) {}
+                // Signal 3: LINEAR duration score
+                val durationMs    = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                val durationHours = durationMs / 3_600_000.0
+                val durationScore = ((DURATION_NEUTRAL_HOURS - durationHours) * DURATION_SLOPE_PER_HOUR)
+                    .toInt()
+                    .coerceIn(-DURATION_MAX_SCORE, DURATION_MAX_SCORE)
+                score += durationScore
+                val direction = when {
+                    durationScore > 0 -> "↑ part"
+                    durationScore < 0 -> "↓ whole"
+                    else              -> "neutral"
+                }
+                signals += "Duration %.1fh → score %+d (%s)".format(durationHours, durationScore, direction)
+
+                // Signal 4: disc tag  ("discNumber" or "discNumber/totalDiscs")
+                val discTag = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+                if (!discTag.isNullOrBlank()) {
+                    val parts      = discTag.split("/")
+                    val discNum    = parts.getOrNull(0)?.trim()?.toIntOrNull()
+                    val totalDiscs = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                    when {
+                        totalDiscs != null && totalDiscs > 1 -> {
+                            score += 45; signals += "Disc tag: $discTag (multi-disc set)"
+                        }
+                        discNum != null && discNum > 1 -> {
+                            score += 40; signals += "Disc number > 1 ($discNum)"
+                        }
+                        discNum == 1 -> {
+                            score += 15; signals += "Disc 1 (total unknown)"
+                        }
+                    }
+                }
+
+                // Signal 5: track tag  ("trackNumber/totalTracks")
+                val trackTag = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                if (!trackTag.isNullOrBlank()) {
+                    val totalTracks = trackTag.split("/").getOrNull(1)?.trim()?.toIntOrNull()
+                    if (totalTracks != null && totalTracks > 1) {
+                        score += 20; signals += "Track tag: $trackTag (multi-track)"
+                    }
+                }
+
+                // Signal 6: embedded title / album contain part or whole indicators
+                val title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.lowercase() ?: ""
+                val album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.lowercase() ?: ""
+                var metaPartHit  = false
+                var metaWholeHit = false
+                for (pattern in partFilenamePatterns) {
+                    if (!metaPartHit &&
+                        (pattern.containsMatchIn(title) || pattern.containsMatchIn(album))
+                    ) {
+                        score += 20; signals += "Metadata contains part indicator"; metaPartHit = true
+                    }
+                }
+                for (pattern in wholeFilenamePatterns) {
+                    if (!metaWholeHit &&
+                        (pattern.containsMatchIn(title) || pattern.containsMatchIn(album))
+                    ) {
+                        score -= 20; signals += "Metadata indicates complete work"; metaWholeHit = true
+                    }
+                }
+
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read metadata for $uri", e)
+                signals += "Metadata read failed"
+            } finally {
+                if (ownRetriever) try { mmr.release() } catch (_: Exception) {}
+            }
         }
 
         // ── Signal 7: embedded chapter count ───────────────────────────────
         //   Many internal chapters → almost certainly a complete standalone book.
-        val chapterCount = quickChapterCount(context, uri)
+        val chapterCount = if (existingMediaInfo != null) existingMediaInfo.chapters.size else quickChapterCount(context, uri)
         when {
             chapterCount >= 20 -> { score -= 30; signals += "Many embedded chapters ($chapterCount)" }
             chapterCount >= 8  -> { score -= 18; signals += "Several embedded chapters ($chapterCount)" }

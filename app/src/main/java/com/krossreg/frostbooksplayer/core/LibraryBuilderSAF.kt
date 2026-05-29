@@ -31,8 +31,10 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
     private val ioScope = CoroutineScope(Dispatchers.IO)
     private val TAG = "KROSS_SCAN"
     private var mTotalItemsScanned = 0
+    private val mMediaInfoCache = mutableMapOf<String, MediaInfo>()
 
     init {
+        mMediaInfoCache.clear()
         ioScope.launch {
             try {
                 Log.d(TAG, "Starting library scan for URI: $rootUri")
@@ -245,7 +247,7 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
      *
      * Non-M4B files fall back to simpler filename + duration heuristics.
      */
-    private fun classifyFolder(
+    private suspend fun classifyFolder(
         context: Context,
         files: List<String>,
         uris: List<Uri>,
@@ -261,11 +263,13 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             // Single M4B: straightforward classification
             if (m4bCount == 1) {
                 val (idx, name) = m4bIndexed.first()
+                val info = getMediaInfo(context, uris[idx], includeArtwork = false)
                 val result = M4bClassifier.classify(
                     context         = context,
                     uri             = uris[idx],
                     fileName        = name,
                     siblingM4bCount = 1,
+                    existingMediaInfo = info
                 )
                 return if (result.isPart) FolderType.COLLECTION else FolderType.BOOK
             }
@@ -279,11 +283,13 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
 
             // Not a series: majority vote on whether files are parts of one book
             val partVotes = m4bIndexed.count { (idx, name) ->
+                val info = getMediaInfo(context, uris[idx], includeArtwork = false)
                 M4bClassifier.classify(
                     context         = context,
                     uri             = uris[idx],
                     fileName        = name,
                     siblingM4bCount = m4bCount,
+                    existingMediaInfo = info
                 ).isPart
             }
             Log.d(TAG, "  - Part votes: $partVotes / $m4bCount")
@@ -338,8 +344,11 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
      *     it is statistically unlikely to be a split chapter/disc; it is its own book.
      *     We use the AVERAGE so that one short bonus/sample file doesn't mask a series.
      */
-    private fun looksLikeSeries(context: Context, uris: List<Uri>): Boolean {
-        val metadata = M4bClassifier.readAlbumsAndDurations(context, uris)
+    private suspend fun looksLikeSeries(context: Context, uris: List<Uri>): Boolean {
+        val metadata = uris.map { uri ->
+            val info = getMediaInfo(context, uri, includeArtwork = false)
+            info.album to (info.durationUs / 1000)
+        }
 
         // Heuristic A: distinct album tags
         val albums = metadata.mapNotNull { (album, _) ->
@@ -372,14 +381,11 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
     private val SERIESMINDURATION = 3.0
 
     /** Returns true if the audio file is long enough to be a standalone audiobook. */
-    private fun isLongAudio(context: Context, uri: Uri?): Boolean {
+    private suspend fun isLongAudio(context: Context, uri: Uri?): Boolean {
         if (uri == null) return false
         return try {
-            val mmr = MediaMetadataRetriever()
-            mmr.setDataSource(context, uri)
-            val ms = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            mmr.release()
-            ms > 30 * 60 * 1000L
+            val info = getMediaInfo(context, uri, includeArtwork = false)
+            (info.durationUs / 1000) > 30 * 60 * 1000L
         } catch (_: Exception) { false }
     }
 
@@ -542,7 +548,15 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
     }
 
     @OptIn(UnstableApi::class)
-    private suspend fun getMediaInfo(context: Context, uri: Uri): MediaInfo {
+    private suspend fun getMediaInfo(context: Context, uri: Uri, includeArtwork: Boolean = true): MediaInfo {
+        val uriStr = uri.toString()
+        val cached = mMediaInfoCache[uriStr]
+        if (cached != null) {
+            if (!includeArtwork || cached.artwork != null || !cached.hasAttemptedArtwork) {
+                return cached
+            }
+        }
+
         val mediaItem = MediaItem.fromUri(uri)
         var durationUs = 0L
         val chapters = mutableListOf<ChapterInfo>()
@@ -555,8 +569,10 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
         var fallbackYear: String? = null
         var fallbackComposer: String? = null
         var fallbackAuthor: String? = null
-        var fallbackDescription: String? = null
+        var discNumber: String? = null
+        var trackNumber: String? = null
         var artworkBytes: ByteArray? = null
+        var hasAttemptedArtworkResult = false
 
         try {
             val retriever = android.media.MediaMetadataRetriever()
@@ -569,12 +585,16 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             fallbackYear = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE)
             fallbackComposer = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_COMPOSER)
             fallbackAuthor = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_AUTHOR)
-            fallbackDescription = retriever.extractMetadata(5) // METADATA_KEY_COMMENT
+            discNumber = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+            trackNumber = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
             
             val fallbackAlbumArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
             if (fallbackArtist == null) fallbackArtist = fallbackAlbumArtist
             
-            artworkBytes = retriever.embeddedPicture
+            if (includeArtwork) {
+                artworkBytes = retriever.embeddedPicture
+                hasAttemptedArtworkResult = true
+            }
             retriever.release()
         } catch (e: Exception) {
             Log.e(TAG, "MediaMetadataRetriever fallback failed for $uri", e)
@@ -652,7 +672,7 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
                 chapters.addAll(extractChaptersManually(context, uri, durationUs / 1000))
             }
 
-            return MediaInfo(
+            val info = MediaInfo(
                 title = mm.title?.toString() ?: fallbackTitle,
                 album = mm.albumTitle?.toString() ?: fallbackAlbum,
                 artist = mm.artist?.toString() ?: mm.albumArtist?.toString() ?: fallbackArtist ?: fallbackAuthor,
@@ -660,14 +680,35 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
                 genre = mm.genre?.toString() ?: fallbackGenre,
                 composer = mm.composer?.toString() ?: fallbackComposer,
                 track = mm.trackNumber,
+                discNumber = discNumber,
+                trackNumber = trackNumber,
                 durationUs = durationUs,
                 artwork = mm.artworkData ?: artworkBytes,
-                chapters = chapters
+                chapters = chapters,
+                hasAttemptedArtwork = hasAttemptedArtworkResult
             )
+            mMediaInfoCache[uriStr] = info
+            return info
         } catch (e: Exception) {
             Log.e(TAG, "MetadataRetriever failed for $uri", e)
             val finalChapters = if (chapters.isEmpty()) extractChaptersManually(context, uri, durationUs / 1000) else chapters
-            return MediaInfo(fallbackTitle, fallbackAlbum, fallbackArtist ?: fallbackAuthor, fallbackYear?.take(4), fallbackGenre, fallbackComposer, null, durationUs, artworkBytes, finalChapters)
+            val info = MediaInfo(
+                title = fallbackTitle,
+                album = fallbackAlbum,
+                artist = fallbackArtist ?: fallbackAuthor,
+                year = fallbackYear?.take(4),
+                genre = fallbackGenre,
+                composer = fallbackComposer,
+                track = null,
+                discNumber = discNumber,
+                trackNumber = trackNumber,
+                durationUs = durationUs,
+                artwork = artworkBytes,
+                chapters = finalChapters,
+                hasAttemptedArtwork = hasAttemptedArtworkResult
+            )
+            mMediaInfoCache[uriStr] = info
+            return info
         }
     }
 
@@ -745,21 +786,6 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
         return chapters
     }
 
-    private data class ChapterInfo(val title: String, val startTimeMs: Long, val endTimeMs: Long)
-
-    private data class MediaInfo(
-        val title: String?,
-        val album: String?,
-        val artist: String?,
-        val year: String?,
-        val genre: String?,
-        val composer: String?,
-        val track: Int?,
-        val durationUs: Long,
-        val artwork: ByteArray?,
-        val chapters: List<ChapterInfo> = emptyList()
-    )
-
     private suspend fun addBook(
         baseUri: Uri,
         context: Context,
@@ -809,7 +835,7 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             val fileUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, fileData.docId)
             val fileName = fileData.name
             val size = fileData.size
-            val info = getMediaInfo(context, fileUri)
+            val info = getMediaInfo(context, fileUri, includeArtwork = (firstTrackInfo == null))
 
             if (firstTrackInfo == null) {
                 firstTrackInfo = info
@@ -872,6 +898,8 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
                     size = size / 1024 / 1024
                 ))
             }
+            // Evict artwork from cache after it's processed to save memory
+            info.artwork = null
         }
 
         repository.insertAudioBook(AudioBookEntity(
@@ -893,5 +921,63 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
         } catch (e: Exception) {
             // ignore
         }
+    }
+}
+
+data class ChapterInfo(val title: String, val startTimeMs: Long, val endTimeMs: Long)
+
+data class MediaInfo(
+    val title: String?,
+    val album: String?,
+    val artist: String?,
+    val year: String?,
+    val genre: String?,
+    val composer: String?,
+    val track: Int?,
+    val discNumber: String? = null,
+    val trackNumber: String? = null,
+    val durationUs: Long,
+    var artwork: ByteArray?,
+    val chapters: List<ChapterInfo> = emptyList(),
+    val hasAttemptedArtwork: Boolean = true
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+
+        other as MediaInfo
+
+        if (track != other.track) return false
+        if (durationUs != other.durationUs) return false
+        if (hasAttemptedArtwork != other.hasAttemptedArtwork) return false
+        if (title != other.title) return false
+        if (album != other.album) return false
+        if (artist != other.artist) return false
+        if (year != other.year) return false
+        if (genre != other.genre) return false
+        if (composer != other.composer) return false
+        if (discNumber != other.discNumber) return false
+        if (trackNumber != other.trackNumber) return false
+        if (!artwork.contentEquals(other.artwork)) return false
+        if (chapters != other.chapters) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = track ?: 0
+        result = 31 * result + durationUs.hashCode()
+        result = 31 * result + hasAttemptedArtwork.hashCode()
+        result = 31 * result + (title?.hashCode() ?: 0)
+        result = 31 * result + (album?.hashCode() ?: 0)
+        result = 31 * result + (artist?.hashCode() ?: 0)
+        result = 31 * result + (year?.hashCode() ?: 0)
+        result = 31 * result + (genre?.hashCode() ?: 0)
+        result = 31 * result + (composer?.hashCode() ?: 0)
+        result = 31 * result + (discNumber?.hashCode() ?: 0)
+        result = 31 * result + (trackNumber?.hashCode() ?: 0)
+        result = 31 * result + (artwork?.contentHashCode() ?: 0)
+        result = 31 * result + chapters.hashCode()
+        return result
     }
 }

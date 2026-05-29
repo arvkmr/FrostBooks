@@ -129,7 +129,6 @@ class PocketTtsManager private constructor(context: Context) {
 
     private var isInitialized = false
     private var isEngineReady = false
-    private var isHighPerformanceMode = false
 
     fun isInitialized(): Boolean = isInitialized
     
@@ -242,11 +241,6 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         synthesisScope.launch {
-            if (shouldEnterHighPerformanceMode(language)) {
-                Log.i(TAG, "RTF check failed (>0.9). Entering high performance mode: XNNPACK disabled, max threads.")
-                isHighPerformanceMode = true
-            }
-            
             initializeEngine(language, voiceName, providersOverride)
         }
     }
@@ -294,43 +288,6 @@ class PocketTtsManager private constructor(context: Context) {
             setupAudioTrack()
             isInitialized = true
             Log.i(TAG, "PocketTTS Engine started with voice: $targetVoice")
-        }
-    }
-
-    private suspend fun shouldEnterHighPerformanceMode(language: PocketTtsLanguage): Boolean = enqueueMutex.withLock {
-        synthesisMutex.withLock {
-            val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
-            // Temporary init for benchmark
-            val benchmarkProviders = arrayOf("xnnpack")
-            if (!initEngine(modelsDir.absolutePath, true, benchmarkProviders)) return@withLock false
-
-            val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
-            val targetVoice = voicesDir.listFiles()
-                ?.firstOrNull { it.name.endsWith(".safetensors", ignoreCase = true) }
-
-            if (targetVoice == null || !loadVoice(targetVoice.absolutePath)) {
-                releaseEngine()
-                return@withLock false
-            }
-
-            val testText = "Benchmark."
-            // Warmup
-            repeat(2) { synthesizeAudioChunk(testText, 0.7f, 1) }
-
-            val startTime = System.nanoTime()
-            val buffer = synthesizeAudioChunk(testText, 0.7f, 1)
-            val endTime = System.nanoTime()
-
-            releaseEngine()
-
-            if (buffer == null) return@withLock false
-
-            val synthesisMs = (endTime - startTime) / 1_000_000
-            val audioMs = (buffer.size / 2) * 1000L / SAMPLE_RATE
-            val rtf = if (audioMs > 0) synthesisMs.toDouble() / audioMs else 1.0
-
-            Log.i(TAG, "Startup RTF check: $rtf (synth: ${synthesisMs}ms, audio: ${audioMs}ms)")
-            rtf >= 1.0
         }
     }
 
