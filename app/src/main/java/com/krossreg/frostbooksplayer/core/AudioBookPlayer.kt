@@ -177,8 +177,7 @@ class AudioBookPlayer(
                 persistProgress(play, play.durationinSecs, force = true)
 
                 activeBook?.let { book ->
-                    val allFinished = book.audioFileList.all { it.elapsedSeconds >= it.durationinSecs - 2 && it.durationinSecs > 0 }
-                    if (allFinished) {
+                    if (ChapterMath.allChaptersFinished(book.audioFileList)) {
                         book.isFinished = true
                         audiobookDao?.let { dao ->
                             ioScope.launch {
@@ -302,20 +301,8 @@ class AudioBookPlayer(
 
     fun seek(totalSeconds: Float) {
         val book = activeBook ?: return
-        var remaining = totalSeconds
-        for (i in book.audioFileList.indices) {
-            val file = book.audioFileList[i]
-            if (remaining < file.durationinSecs) {
-                playTrack(i, remaining)
-                return
-            }
-            remaining -= file.durationinSecs
-        }
-        // If it's beyond the last chapter, just go to the end of the last one
-        if (book.audioFileList.isNotEmpty()) {
-            val lastIndex = book.audioFileList.size - 1
-            playTrack(lastIndex, book.audioFileList[lastIndex].durationinSecs)
-        }
+        val result = ChapterMath.seekToChapter(book.audioFileList, totalSeconds) ?: return
+        playTrack(result.first, result.second)
     }
 
     fun play(files: List<AudioFile>) {
@@ -577,21 +564,11 @@ class AudioBookPlayer(
         mPlayer.volume = mVolume * mTransientVolume
     }
 
-    fun calculateTotalDuration(book: AudioBook): Float {
-        return book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-    }
+    fun calculateTotalDuration(book: AudioBook): Float =
+        ChapterMath.calculateTotalDuration(book.audioFileList)
 
-    fun calculateTotalElapsed(book: AudioBook, currentFile: AudioFile, chapterElapsed: Float): Float {
-        val index = book.audioFileList.indexOfFirst { it.path == currentFile.path && it.startTimeMs == currentFile.startTimeMs }
-        if (index == -1) return chapterElapsed
-
-        var total = 0f
-        for (i in 0 until index) {
-            total += book.audioFileList[i].durationinSecs
-        }
-        total += chapterElapsed
-        return total
-    }
+    fun calculateTotalElapsed(book: AudioBook, currentFile: AudioFile, chapterElapsed: Float): Float =
+        ChapterMath.calculateTotalElapsed(book.audioFileList, currentFile, chapterElapsed)
 
     private fun markPreviousChaptersComplete(bookId: Long, currentIndex: Int) {
         val book = activeBook ?: return

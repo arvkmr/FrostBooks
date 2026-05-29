@@ -1,0 +1,108 @@
+package com.krossreg.frostbooksplayer.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ChapterMathTest {
+
+    private fun makeFile(
+        index: Int = 0,
+        path: String = "track_$index.m4b",
+        durationSecs: Float = 300f,
+        elapsedSecs: Float = 0f,
+        startTimeMs: Long = 0L
+    ) = AudioFile(
+        id = index.toLong(),
+        index = index,
+        path = path,
+        name = "Chapter $index",
+        durationinSecs = durationSecs,
+        elapsedSeconds = elapsedSecs,
+        audioBookId = 1L,
+        startTimeMs = startTimeMs,
+        size = 1024L,
+        artist = "Author",
+        album = "Book",
+        cover = null
+    )
+
+    @Test
+    fun `calculateTotalDuration sums all file durations`() {
+        val files = listOf(
+            makeFile(0, "a.m4b", 300f),
+            makeFile(1, "b.m4b", 200f),
+            makeFile(2, "c.m4b", 100f)
+        )
+        assertEquals(600f, ChapterMath.calculateTotalDuration(files))
+    }
+
+    @Test
+    fun `calculateTotalDuration returns zero for empty list`() {
+        assertEquals(0f, ChapterMath.calculateTotalDuration(emptyList()))
+    }
+
+    @Test
+    fun `calculateTotalElapsed sums previous chapters plus current offset`() {
+        val files = listOf(
+            makeFile(0, "a.m4b", 300f, 300f),
+            makeFile(1, "b.m4b", 200f, 50f),
+            makeFile(2, "c.m4b", 100f, 0f)
+        )
+        // Chapter 1: previous total = 300, current offset = 50
+        val total = ChapterMath.calculateTotalElapsed(files, files[1], 50f)
+        assertEquals(350f, total)
+    }
+
+    @Test
+    fun `calculateTotalElapsed returns offset for unknown file`() {
+        val files = listOf(makeFile())
+        val unknown = makeFile(99, "unknown.m4b")
+        assertEquals(10f, ChapterMath.calculateTotalElapsed(files, unknown, 10f))
+    }
+
+    @Test
+    fun `seekToChapter maps to correct chapter and offset`() {
+        val files = listOf(
+            makeFile(0, "ch1.m4b", 300f),
+            makeFile(1, "ch2.m4b", 200f),
+            makeFile(2, "ch3.m4b", 100f)
+        )
+        // Seek to 350s — should be in chapter 2 at offset 50s
+        val result = ChapterMath.seekToChapter(files, 350f)
+        assertNotNull(result)
+        assertEquals(1, result!!.first)
+        assertEquals(50f, result.second)
+    }
+
+    @Test
+    fun `seekToChapter clamps beyond last chapter`() {
+        val files = listOf(makeFile(0, "ch1.m4b", 300f))
+        val result = ChapterMath.seekToChapter(files, 500f)
+        assertNotNull(result)
+        assertEquals(0, result!!.first)
+        assertEquals(300f, result.second)
+    }
+
+    @Test
+    fun `seekToChapter returns null for empty files`() {
+        assertNull(ChapterMath.seekToChapter(emptyList(), 100f))
+    }
+
+    @Test
+    fun `allChaptersFinished true when all fully played`() {
+        val files = listOf(
+            makeFile(0, "a.m4b", 300f, 300f),
+            makeFile(1, "b.m4b", 200f, 200f)
+        )
+        assertTrue(ChapterMath.allChaptersFinished(files))
+    }
+
+    @Test
+    fun `allChaptersFinished false when any chapter has remaining time`() {
+        val files = listOf(
+            makeFile(0, "a.m4b", 300f, 300f),
+            makeFile(1, "b.m4b", 200f, 50f)
+        )
+        assertFalse(ChapterMath.allChaptersFinished(files))
+    }
+}
