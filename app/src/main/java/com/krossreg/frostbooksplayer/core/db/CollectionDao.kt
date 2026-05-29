@@ -3,7 +3,7 @@ package com.krossreg.frostbooksplayer.core.db
 import androidx.lifecycle.LiveData
 import androidx.room.*
 
-@Entity(tableName = "collections")
+@Entity(tableName = "collections", indices = [Index("parentCollectionId")])
 data class CollectionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,

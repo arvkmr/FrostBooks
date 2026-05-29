@@ -1,9 +1,10 @@
 package com.krossreg.frostbooksplayer.core.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "ebooks")
+@Entity(tableName = "ebooks", indices = [Index("collectionId")])
 data class EbookEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val name: String,

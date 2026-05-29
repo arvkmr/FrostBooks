@@ -5,7 +5,9 @@ import androidx.room.*
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 //database creation using singelton pattern
-@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, EbookEntity::class], version = 6, exportSchema = false)
+// NOTE: Real migrations are a pre-release task. For now, version bump with fallbackToDestructiveMigration(true)
+// is acceptable for rapid dev. version: 6 -> 7
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, EbookEntity::class], version = 7, exportSchema = false)
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao
@@ -33,7 +35,7 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     AudioDatabase::class.java,
                     "audio_database"
                 )
-                    .fallbackToDestructiveMigration(false)
+                    .fallbackToDestructiveMigration(true)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)

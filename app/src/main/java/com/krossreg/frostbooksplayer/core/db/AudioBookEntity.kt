@@ -2,7 +2,7 @@ package com.krossreg.frostbooksplayer.core.db
 
 import androidx.room.*
 
-@Entity(tableName="audiobooks")
+@Entity(tableName="audiobooks", indices = [Index("audioBookId"), Index("collectionId")])
 class AudioBookEntity(
 
     @PrimaryKey(autoGenerate = true) var id: Int =0,
@@ -26,7 +26,7 @@ class AudioBookEntity(
 
     )
 
-@Entity(tableName = "audiofiles")
+@Entity(tableName = "audiofiles", indices = [Index("audioBookId")])
 
 data class AudioBookFileEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,

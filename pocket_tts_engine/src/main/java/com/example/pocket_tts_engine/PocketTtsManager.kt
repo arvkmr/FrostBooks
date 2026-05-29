@@ -135,7 +135,7 @@ class PocketTtsManager private constructor(context: Context) {
     
     private val synthesisGeneration = AtomicInteger(0)
 
-    private var totalBytesWritten = 0L
+    @Volatile private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)

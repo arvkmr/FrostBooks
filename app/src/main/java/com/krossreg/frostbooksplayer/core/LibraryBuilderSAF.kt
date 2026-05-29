@@ -26,19 +26,20 @@ import java.io.File
 import kotlin.math.floor
 
 
-class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: AudioRepository) {
+class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val repository: AudioRepository) {
 
     private val ioScope = CoroutineScope(Dispatchers.IO)
     private val TAG = "KROSS_SCAN"
+    private var mTotalItemsScanned = 0
 
     init {
         ioScope.launch {
             try {
-                Log.d(TAG, "Starting library scan for URI: $uri")
-                dumpDirData(uri, context)
+                Log.d(TAG, "Starting library scan for URI: $rootUri")
+                dumpDirData(rootUri, context)
                 Log.d(TAG, "Scan call finished (async operations may continue)")
             } catch (e: SecurityException) {
-                Log.e(TAG, "Permission denied for URI: $uri", e)
+                Log.e(TAG, "Permission denied for URI: $rootUri", e)
             } catch (e: Exception) {
                 Log.e(TAG, "Error scanning library", e)
             }
@@ -73,11 +74,36 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
 
     private suspend fun removeMissingItems(context: Context) {
         Log.d(TAG, "Checking for missing books and collections...")
+
+        // Guard: If the root tree itself is unreachable or nothing was found, 
+        // DO NOT prune. This prevents accidental library wipes due to transient SAF loss.
+        val rootReachable = try {
+            val treeId = DocumentsContract.getTreeDocumentId(rootUri)
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(rootUri, treeId)
+            treeId != null && documentExists(context, rootDocUri)
+        } catch (e: Exception) {
+            false
+        }
+
+        if (!rootReachable) {
+            Log.w(TAG, "Root URI is unreachable. Skipping prune to prevent accidental data loss.")
+            return
+        }
+        if (mTotalItemsScanned == 0) {
+            Log.w(TAG, "No items were scanned (tree reachable but empty). Skipping prune.")
+            return
+        }
+
+        val rootUriStr = rootUri.toString()
         
         // 1. Remove missing books
         val allBooks = repository.getAllAudioBooksSync()
         for (bookAndFiles in allBooks) {
             val book = bookAndFiles.book
+            
+            // Only prune if the book belongs to the tree we just scanned
+            if (!book.source.startsWith(rootUriStr)) continue
+
             val sourceUri = Uri.parse(book.source)
             if (!documentExists(context, sourceUri)) {
                 Log.d(TAG, "  - Removing missing book: ${book.name} (Source: ${book.source})")
@@ -89,9 +115,9 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         // 2. Remove missing collections
         val allCollections = repository.getAllCollectionsSync()
         for (collection in allCollections) {
-            // Root collections (parentCollectionId == null) are often the base sync folder, 
-            // we should be careful about deleting them. 
-            // But if the folder is gone, the collection should go too.
+            // Only prune if the collection belongs to the tree we just scanned
+            if (!collection.path.startsWith(rootUriStr)) continue
+
             val collectionUri = Uri.parse(collection.path)
             if (!documentExists(context, collectionUri)) {
                 Log.d(TAG, "  - Removing missing collection: ${collection.name} (Path: ${collection.path})")
@@ -412,6 +438,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         if (folderType == FolderType.BOOK) {
             Log.d(TAG, "  - Treating '$dirName' as a BOOK")
             addBook(baseUri, context, docId, dirName, audioFiles, parentCollectionId)
+            mTotalItemsScanned++
             
             // Still scan subdirectories for books inside books or multi-disc folders
             for ((subDocId, subName) in subDirs) {
@@ -429,6 +456,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
         if ((hasAudioInThisFolder || hasSubDirs) && !isRoot) {
             Log.d(TAG, "  - Creating/Getting collection for folder: $dirName")
             currentCollectionId = getOrCreateCollection(context, baseUri, docId, parentCollectionId)
+            mTotalItemsScanned++
         }
 
         if (folderType == FolderType.COLLECTION && hasAudioInThisFolder) {
@@ -436,6 +464,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
                 Log.d(TAG, "    - Adding standalone book from collection: ${file.name}")
                 // For standalone books in a collection, we use the file itself as the book source
                 addBook(baseUri, context, file.docId, file.name.substringBeforeLast("."), listOf(file), currentCollectionId, isSingleFile = true)
+                mTotalItemsScanned++
             }
         }
 
@@ -748,6 +777,7 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
             DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId)
         }
         val source = sourceUri.toString()
+        val audioBookId = java.util.UUID.nameUUIDFromBytes(source.toByteArray()).mostSignificantBits and Long.MAX_VALUE
         
         val existingBook = repository.getAudioBookBySourceSync(source)
         if (existingBook != null) {
@@ -766,7 +796,6 @@ class LibraryBuilderSAF(uri: Uri, context:Context, private val repository: Audio
 
         if (filesToProcess.isEmpty()) return
 
-        val audioBookId = floor(Math.random() * 9000000000L).toLong() + 1000000000L
         var bookTitle = displayName
         var bookAuthor = ""
         var bookYear = ""

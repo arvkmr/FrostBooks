@@ -2237,6 +2237,7 @@ private:
 //  JNI bridge
 // ============================================================================
 static PocketTtsEngine* g_engine = nullptr;
+static std::mutex g_engine_mutex;
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_initEngine(
@@ -2263,6 +2264,7 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_initEngine(
         }
     }
 
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine) g_engine = new PocketTtsEngine();
     return g_engine->initialize(mPath, useInt8 == JNI_TRUE, eps) ? JNI_TRUE : JNI_FALSE;
 }
@@ -2270,6 +2272,7 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_initEngine(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_loadVoice(
         JNIEnv* env, jobject /*thiz*/, jstring voice_path) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine) return JNI_FALSE;
     const char* path = env->GetStringUTFChars(voice_path, nullptr);
     std::string vPath(path ? path : "");
@@ -2280,6 +2283,7 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_loadVoice(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_loadVoiceFromWav(
         JNIEnv* env, jobject /*thiz*/, jstring wav_path) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine) return JNI_FALSE;
     const char* path = env->GetStringUTFChars(wav_path, nullptr);
     std::string wPath(path ? path : "");
@@ -2290,6 +2294,7 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_loadVoiceFromWav(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_saveVoiceAsSafetensors(
         JNIEnv* env, jobject /*thiz*/, jstring out_path) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine) return JNI_FALSE;
     const char* path = env->GetStringUTFChars(out_path, nullptr);
     std::string oPath(path ? path : "");
@@ -2300,6 +2305,7 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_saveVoiceAsSafetensors(
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
         JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature, jint lsdSteps) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine) return nullptr;
     const char* c_text = env->GetStringUTFChars(text, nullptr);
     std::string in_text(c_text ? c_text : "");
@@ -2319,6 +2325,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeStreaming(
         JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature,
         jint lsdSteps, jobject sink) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine || sink == nullptr) return JNI_FALSE;
 
     const char* c_text = env->GetStringUTFChars(text, nullptr);
@@ -2357,6 +2364,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_nativeCloneVoiceBatch(
         JNIEnv* env, jobject /*thiz*/, jstring wav_path, jstring voices_dir,
         jstring voice_base_name, jobject listener) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (!g_engine) return JNI_FALSE;
     const char* c_wav = env->GetStringUTFChars(wav_path, nullptr);
     const char* c_dir = env->GetStringUTFChars(voices_dir, nullptr);
@@ -2376,5 +2384,6 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_nativeCloneVoiceBatch(
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_releaseEngine(
         JNIEnv* /*env*/, jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (g_engine) { delete g_engine; g_engine = nullptr; }
 }
