@@ -30,6 +30,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
@@ -404,7 +405,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
 
         artworkBytes?.let {
-            if (isValidImageData(it)) {
+            if (ImageUtils.isValidImageData(it)) {
                 metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             }
         }
@@ -448,19 +449,6 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         } catch (e: Exception) {
             Log.e(TAG, "Artwork compression failed", e)
             null
-        }
-    }
-
-    private fun isValidImageData(data: ByteArray?): Boolean {
-        if (data == null || data.isEmpty()) return false
-        return try {
-            val options = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            BitmapFactory.decodeByteArray(data, 0, data.size, options)
-            options.outWidth > 0 && options.outHeight > 0
-        } catch (e: Exception) {
-            false
         }
     }
 

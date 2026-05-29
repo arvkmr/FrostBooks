@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -163,7 +164,6 @@ class ExoAudioPlayer
                         mEventListener?.onPlayItemFinishedPlayback(finishedPlay, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
                     }
                 }
-                // REMOVED loadNextAndPlay() call
             }
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -378,7 +378,6 @@ class ExoAudioPlayer
                 // Only create a new MediaItem when the actual physical file path changes
                 if (file.path != currentPath) {
                     currentPath = file.path
-                    // ... builder stuff ...
                     val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
                         .setTitle(file.album)
                         .setArtist(file.artist)
@@ -386,7 +385,7 @@ class ExoAudioPlayer
                         .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
 
                     file.cover?.let { bytes ->
-                        if (isValidImageData(bytes)) {
+                        if (ImageUtils.isValidImageData(bytes)) {
                             metadataBuilder.setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                         }
                     }
@@ -395,7 +394,9 @@ class ExoAudioPlayer
                         .setUri(currentPath)
                         .setMediaId(currentPath)
                         .setMediaMetadata(metadataBuilder.build())
-                        // Notice: NO CLIPPING CONFIGURATION!
+                        // We intentionally avoid standard ClippingConfiguration here.
+                        // Instead, we manually calculate offsets within physical files 
+                        // to eliminate performance bottlenecks on large media files.
                         .build()
                     
                     mediaItemsToAdd.add(item)
@@ -497,20 +498,6 @@ class ExoAudioPlayer
             
             android.util.Log.d("MINI", "seekTo: Executing seek on file ${currentFile.name}, path ${currentFile.path}, window $windowIndex, absPos $absolutePositionMs")
             mPlayer.player.seekTo(windowIndex, absolutePositionMs)
-        }
-    }
-
-
-    private fun isValidImageData(data: ByteArray?): Boolean {
-        if (data == null || data.isEmpty()) return false
-        return try {
-            val options = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            BitmapFactory.decodeByteArray(data, 0, data.size, options)
-            options.outWidth > 0 && options.outHeight > 0
-        } catch (e: Exception) {
-            false
         }
     }
 

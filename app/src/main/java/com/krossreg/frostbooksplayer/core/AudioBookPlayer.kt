@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.core.content.edit
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import java.io.File
 
 class AudioBookPlayer(
@@ -122,17 +123,7 @@ class AudioBookPlayer(
                         if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
                             BitmapFactory.decodeByteArray(book.albumArt, 0, book.albumArt!!.size)
                         } else if (book.albumArtURL.isNotEmpty() && !book.albumArtURL.startsWith("http")) {
-                            val file = File(book.albumArtURL)
-                            if (file.exists()) {
-                                // Load with scaling for UI performance
-                                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                BitmapFactory.decodeFile(file.absolutePath, options)
-                                options.inSampleSize = calculateInSampleSize(options, 800, 800)
-                                options.inJustDecodeBounds = false
-                                BitmapFactory.decodeFile(file.absolutePath, options)
-                            } else {
-                                null
-                            }
+                            ImageUtils.decodeSampledBitmapFromFile(book.albumArtURL, 800, 800)
                         } else {
                             null
                         }
@@ -160,19 +151,6 @@ class AudioBookPlayer(
             }
             android.util.Log.d("PERF", "AudioBookPlayer.activeBook setter finished in ${System.currentTimeMillis() - start}ms")
         }
-
-    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
-        val (height: Int, width: Int) = options.outHeight to options.outWidth
-        var inSampleSize = 1
-        if (height > reqHeight || width > reqWidth) {
-            val halfHeight: Int = height / 2
-            val halfWidth: Int = width / 2
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize
-    }
 
     private var mStopAtEndOfChapter = false
 

@@ -19,6 +19,7 @@ import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -288,22 +289,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             override fun sizeOf(key: String, value: Bitmap) = value.byteCount
         }
 
-        private fun calculateInSampleSize(width: Int, height: Int, targetSize: Int): Int {
-            var inSampleSize = 1
-            if (height > targetSize || width > targetSize) {
-                val halfH = height / 2
-                val halfW = width / 2
-                while (halfH / inSampleSize >= targetSize && halfW / inSampleSize >= targetSize) {
-                    inSampleSize *= 2
-                }
-            }
-            return inSampleSize
-        }
-
         fun decodeSampledBitmapFromBytes(data: ByteArray, targetSize: Int = 256): Bitmap? {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, opts)
-            opts.inSampleSize = calculateInSampleSize(opts.outWidth, opts.outHeight, targetSize)
+            opts.inSampleSize = ImageUtils.calculateInSampleSize(opts, targetSize, targetSize)
             opts.inJustDecodeBounds = false
             return BitmapFactory.decodeByteArray(data, 0, data.size, opts)
         }
@@ -327,11 +316,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     }
                 } catch (e: Exception) { null }
             } else {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.absolutePath, opts)
-                opts.inSampleSize = calculateInSampleSize(opts.outWidth, opts.outHeight, targetSize)
-                opts.inJustDecodeBounds = false
-                try { BitmapFactory.decodeFile(file.absolutePath, opts) } catch (e: Exception) { null }
+                ImageUtils.decodeSampledBitmapFromFile(file.absolutePath, targetSize, targetSize)
             }
         }
     }

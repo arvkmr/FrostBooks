@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import androidx.fragment.app.viewModels
 import androidx.navigation.NavOptions
 import androidx.navigation.fragment.findNavController
@@ -306,15 +307,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                     imageView.setImageBitmap(bitmap)
                 }
             } else {
-                val imgFile = File(albumArtURL)
-                if (imgFile.exists()) {
-                    val options = BitmapFactory.Options().apply {
-                        inJustDecodeBounds = true
-                    }
-                    BitmapFactory.decodeFile(albumArtURL, options)
-                    options.inSampleSize = calculateInSampleSize(options, 800, 800)
-                    options.inJustDecodeBounds = false
-                    val bitmap = BitmapFactory.decodeFile(albumArtURL, options)
+                val filePath = if (albumArtURL.startsWith("file://")) albumArtURL.substring(7) else albumArtURL
+                val bitmap = ImageUtils.decodeSampledBitmapFromFile(filePath, 800, 800)
+                if (bitmap != null) {
                     imageView.setImageBitmap(bitmap)
                 } else {
                     imageView.setImageResource(R.drawable.book_default)
@@ -324,19 +319,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             e.printStackTrace()
             imageView.setImageResource(R.drawable.book_default)
         }
-    }
-
-    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
-        val (height: Int, width: Int) = options.outHeight to options.outWidth
-        var inSampleSize = 1
-        if (height > reqHeight || width > reqWidth) {
-            val halfHeight: Int = height / 2
-            val halfWidth: Int = width / 2
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize
     }
 
     private fun formatDuration(seconds: Float): String {

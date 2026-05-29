@@ -104,7 +104,7 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.25.0") {
         //exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
     }
-    ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.25.0")  // ← did this one get changed too?
+    ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.25.0")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

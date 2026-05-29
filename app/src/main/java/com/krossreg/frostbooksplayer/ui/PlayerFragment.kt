@@ -24,6 +24,7 @@ import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.google.android.gms.cast.framework.CastButtonFactory
 import androidx.mediarouter.app.MediaRouteButton
 import com.krossreg.frostbooksplayer.core.AudioBook
@@ -356,20 +357,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                             MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
                         }
                     } else {
-                        val imgFile = File(albumArtURL)
-                        if (imgFile.exists()) {
-                            val options = BitmapFactory.Options().apply {
-                                inJustDecodeBounds = true
-                            }
-                            BitmapFactory.decodeFile(albumArtURL, options)
-                            
-                            options.inSampleSize = calculateInSampleSize(options, 800, 800)
-                            options.inJustDecodeBounds = false
-                            
-                            BitmapFactory.decodeFile(albumArtURL, options)
-                        } else {
-                            null
-                        }
+                        val filePath = if (albumArtURL.startsWith("file://")) albumArtURL.substring(7) else albumArtURL
+                        ImageUtils.decodeSampledBitmapFromFile(filePath, 800, 800)
                     }
                 }
                 
@@ -383,20 +372,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 coverImg.setImageResource(R.drawable.book_default)
             }
         }
-    }
-
-    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
-        val (height: Int, width: Int) = options.outHeight to options.outWidth
-        var inSampleSize = 1
-
-        if (height > reqHeight || width > reqWidth) {
-            val halfHeight: Int = height / 2
-            val halfWidth: Int = width / 2
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize
     }
 
     private fun showSpeedDialog() {

@@ -215,15 +215,6 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
 
     private data class FileData(val docId: String, val name: String, val size: Long)
 
-
-    // ─────────────────────────────────────────────────────────────────────────────
-// DROP-IN REPLACEMENTS for LibraryBuilderSAF
-//
-// Delete isLikelyPartFile(), isLikelyFullAudiobook(), the old classifyFolder(),
-// and the old partPattern / numberPattern / yearPattern fields.
-// Paste everything below in their place.
-// ─────────────────────────────────────────────────────────────────────────────
-
     // Used only for non-M4B multi-file folders (M4B handling goes through M4bClassifier)
     private val partPattern = Regex("""(?i)(part|pt|cd|disc|track|chapter)[ _.\-]?\d{1,3}""")
     private val yearPattern = Regex("""\b(19|20)\d{2}\b""")
