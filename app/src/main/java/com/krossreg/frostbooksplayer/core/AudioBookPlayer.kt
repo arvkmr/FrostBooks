@@ -46,8 +46,8 @@ class AudioBookPlayer(
     private val mPlayHistory = ArrayList<AudioFile>()
     private val ioScope = CoroutineScope(Dispatchers.IO)
 
-    private val mStateListeners = ArrayList<StateListener>()
-    private val mPlayListeners = ArrayList<PlayListener>()
+    private val mStateListeners = java.util.concurrent.CopyOnWriteArrayList<StateListener>()
+    private val mPlayListeners = java.util.concurrent.CopyOnWriteArrayList<PlayListener>()
     private var mNotificationDataListener: NotificationDataListener? = null
 
     var artWork: Bitmap? = null
@@ -232,7 +232,7 @@ class AudioBookPlayer(
     }
 
     fun addStateListener(listener: StateListener) {
-        if (!mStateListeners.contains(listener)) mStateListeners.add(listener)
+        mStateListeners.addIfAbsent(listener)
     }
 
     fun removeStateListener(listener: StateListener) {
@@ -240,7 +240,7 @@ class AudioBookPlayer(
     }
 
     fun addPlayListener(listener: PlayListener) {
-        if (!mPlayListeners.contains(listener)) mPlayListeners.add(listener)
+        mPlayListeners.addIfAbsent(listener)
     }
 
     fun removePlayListener(listener: PlayListener) {

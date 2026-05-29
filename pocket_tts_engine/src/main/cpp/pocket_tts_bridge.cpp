@@ -2297,7 +2297,7 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_saveVoiceAsSafetensors(
     return g_engine->saveVoiceAsSafetensors(oPath) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jobject JNICALL
+extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
         JNIEnv* env, jobject /*thiz*/, jstring text, jfloat temperature, jint lsdSteps) {
     if (!g_engine) return nullptr;
@@ -2309,10 +2309,10 @@ Java_com_example_pocket_1tts_1engine_PocketTtsManager_synthesizeAudioChunk(
     if (audio.empty()) return nullptr;
 
     size_t bytes = audio.size() * sizeof(int16_t);
-    void* buf = malloc(bytes);
-    if (!buf) return nullptr;
-    std::memcpy(buf, audio.data(), bytes);
-    return env->NewDirectByteBuffer(buf, (jlong) bytes);
+    jbyteArray arr = env->NewByteArray((jsize) bytes);
+    if (!arr) return nullptr;
+    env->SetByteArrayRegion(arr, 0, (jsize) bytes, reinterpret_cast<const jbyte*>(audio.data()));
+    return arr;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

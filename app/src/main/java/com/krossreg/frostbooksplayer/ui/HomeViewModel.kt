@@ -91,7 +91,7 @@ class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
     }
 
     val collections: LiveData<List<CollectionEntity>> = refreshTrigger.switchMap {
-        repository.allCollections
+        repository.rootCollections
     }
 
     val authors: LiveData<List<CollectionEntity>> = allItems.map { items ->

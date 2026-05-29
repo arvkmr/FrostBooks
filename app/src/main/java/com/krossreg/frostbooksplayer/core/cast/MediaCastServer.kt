@@ -488,10 +488,7 @@ class MediaCastServer(private val context: Context) {
         // so lsdSteps=0 leaves x as random noise — that was the original
         // "garbled audio on cast" bug).
         val steps = lsdSteps.coerceAtLeast(1)
-        val buffer = ttsManager.synthesizeAudioChunk(text, temperature, steps) ?: return ByteArray(0)
-        val bytes = ByteArray(buffer.remaining())
-        buffer.get(bytes)
-        return bytes
+        return ttsManager.synthesizeAudioChunk(text, temperature, steps) ?: ByteArray(0)
     }
 
     /**

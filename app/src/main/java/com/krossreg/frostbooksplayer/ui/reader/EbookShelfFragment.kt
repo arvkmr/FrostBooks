@@ -77,6 +77,12 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
             val ebookDao = database.getEbookDao()
             viewModel = ViewModelProvider(this, EbookShelfViewModelFactory(ebookDao))[EbookShelfViewModel::class.java]
 
+            // Restore saved sort order
+            val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val savedSort = sortPref.getString("ebooks_sort_order", "date_added")
+            val initialSort = if (savedSort == "name") EbookShelfViewModel.SortOrder.NAME else EbookShelfViewModel.SortOrder.DATE_ADDED
+            viewModel.setSortOrder(initialSort)
+
             viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
                 adapter.setEbooks(ebooks)
             }
@@ -127,13 +133,24 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
             
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    1 -> viewModel.setSortOrder(EbookShelfViewModel.SortOrder.NAME)
-                    2 -> viewModel.setSortOrder(EbookShelfViewModel.SortOrder.DATE_ADDED)
+                    1 -> {
+                        viewModel.setSortOrder(EbookShelfViewModel.SortOrder.NAME)
+                        saveSortPreference("name")
+                    }
+                    2 -> {
+                        viewModel.setSortOrder(EbookShelfViewModel.SortOrder.DATE_ADDED)
+                        saveSortPreference("date_added")
+                    }
                 }
                 true
             }
             popup.show()
         }
+    }
+
+    private fun saveSortPreference(value: String) {
+        requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit().putString("ebooks_sort_order", value).apply()
     }
 
     private fun setupSwipeRefresh() {

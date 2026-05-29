@@ -84,14 +84,14 @@ class PocketTtsManager private constructor(context: Context) {
     )
 
     private var listener: PocketTtsListener? = null
-    private val listeners = mutableListOf<PocketTtsListener>()
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<PocketTtsListener>()
 
     fun setListener(listener: PocketTtsListener?) {
         this.listener = listener
     }
 
     fun addListener(listener: PocketTtsListener) {
-        if (!listeners.contains(listener)) listeners.add(listener)
+        listeners.addIfAbsent(listener)
     }
 
     fun removeListener(listener: PocketTtsListener) {
@@ -210,7 +210,7 @@ class PocketTtsManager private constructor(context: Context) {
     external fun loadVoice(voicePath: String): Boolean
     external fun loadVoiceFromWav(voicePath: String): Boolean
     external fun saveVoiceAsSafetensors(voicePath: String): Boolean
-    external fun synthesizeAudioChunk(text: String, temperature: Float, lsdSteps: Int): ByteBuffer?
+    external fun synthesizeAudioChunk(text: String, temperature: Float, lsdSteps: Int): ByteArray?
     external fun nativeCloneVoiceBatch(wavPath: String, voicesDir: String, voiceBaseName: String, listener: CloneListener): Boolean
     external fun releaseEngine()
 
@@ -326,7 +326,7 @@ class PocketTtsManager private constructor(context: Context) {
             if (buffer == null) return@withLock false
 
             val synthesisMs = (endTime - startTime) / 1_000_000
-            val audioMs = (buffer.remaining() / 2) * 1000L / SAMPLE_RATE
+            val audioMs = (buffer.size / 2) * 1000L / SAMPLE_RATE
             val rtf = if (audioMs > 0) synthesisMs.toDouble() / audioMs else 1.0
 
             Log.i(TAG, "Startup RTF check: $rtf (synth: ${synthesisMs}ms, audio: ${audioMs}ms)")
@@ -451,10 +451,8 @@ class PocketTtsManager private constructor(context: Context) {
 
         val text1  = preprocessText(text)
         val processedText = stripUnspokenCharacters(text1)
-        val buffer = synthesizeAudioChunk(processedText, temperature, lsdSteps)
-        if (buffer != null) {
-            val bytes = ByteArray(buffer.remaining())
-            buffer.get(bytes)
+        val bytes = synthesizeAudioChunk(processedText, temperature, lsdSteps)
+        if (bytes != null) {
             audioTrack?.write(bytes, 0, bytes.size)
         }
     }

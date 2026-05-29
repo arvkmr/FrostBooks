@@ -77,7 +77,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 database.getEbookDao()
             )
             viewModel = ViewModelProvider(this, BookShelfViewModelFactory(repository))[BookShelfViewModel::class.java]
-            
+
+            // Restore saved sort order
+            val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            val savedSort = sortPref.getString("audiobooks_sort_order", "date_added")
+            val initialSort = if (savedSort == "name") BookShelfViewModel.SortOrder.NAME else BookShelfViewModel.SortOrder.DATE_ADDED
+            viewModel.setSortOrder(initialSort)
+
             // Handle system back button
             requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
@@ -244,13 +250,24 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    1 -> viewModel.setSortOrder(BookShelfViewModel.SortOrder.NAME)
-                    2 -> viewModel.setSortOrder(BookShelfViewModel.SortOrder.DATE_ADDED)
+                    1 -> {
+                        viewModel.setSortOrder(BookShelfViewModel.SortOrder.NAME)
+                        saveSortPreference("name")
+                    }
+                    2 -> {
+                        viewModel.setSortOrder(BookShelfViewModel.SortOrder.DATE_ADDED)
+                        saveSortPreference("date_added")
+                    }
                 }
                 true
             }
             popup.show()
         }
+    }
+
+    private fun saveSortPreference(value: String) {
+        requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit().putString("audiobooks_sort_order", value).apply()
     }
 
     private fun setupSwipeRefresh() {
