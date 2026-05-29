@@ -27,7 +27,8 @@ import androidx.lifecycle.ViewModelProvider
 import java.io.File
 import java.util.Locale
 
-class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() {
+@HiltViewModel
+class BookShelfViewModel @Inject constructor(private val repository: AudioRepository) : ViewModel() {
 
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
