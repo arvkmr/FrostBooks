@@ -7,7 +7,7 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.RecyclerView
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -17,17 +17,19 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.PopupMenu
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import android.content.Context
 import android.view.MotionEvent
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener {
 
-    private lateinit var viewModel: EbookShelfViewModel
+    private val viewModel: EbookShelfViewModel by viewModels()
+    @javax.inject.Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
     private lateinit var adapter: EbookRecyclerAdapter
     private var recyclerView: RecyclerView? = null
     private var titleText: TextView? = null
@@ -72,21 +74,15 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         setupSwipeRefresh()
 
 
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val ebookDao = database.getEbookDao()
-            viewModel = ViewModelProvider(this, EbookShelfViewModelFactory(ebookDao))[EbookShelfViewModel::class.java]
-
-            // Restore saved sort order
-            val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val savedSort = sortPref.getString("ebooks_sort_order", "date_added")
-            val initialSort = if (savedSort == "name") EbookShelfViewModel.SortOrder.NAME else EbookShelfViewModel.SortOrder.DATE_ADDED
-            viewModel.setSortOrder(initialSort)
+        // Restore saved sort order
+        val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val savedSort = sortPref.getString("ebooks_sort_order", "date_added")
+        val initialSort = if (savedSort == "name") EbookShelfViewModel.SortOrder.NAME else EbookShelfViewModel.SortOrder.DATE_ADDED
+        viewModel.setSortOrder(initialSort)
 
             viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
                 adapter.setEbooks(ebooks)
             }
-        }
     }
 
     private fun setupSearch() {
@@ -160,21 +156,18 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     }
 
     private fun triggerEbookSync() {
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val path = sharedPref.getString("ebooks_directory", "")
-            if (!path.isNullOrEmpty()) {
-                syncProgress?.visibility = View.VISIBLE
-                EbookScanner(Uri.parse(path), requireContext().applicationContext, database.getEbookDao())
-                
-                view?.postDelayed({
-                    swipeRefresh?.isRefreshing = false
-                    syncProgress?.visibility = View.GONE
-                }, 2000)
-            } else {
+        val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val path = sharedPref.getString("ebooks_directory", "")
+        if (!path.isNullOrEmpty()) {
+            syncProgress?.visibility = View.VISIBLE
+            EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao)
+
+            view?.postDelayed({
                 swipeRefresh?.isRefreshing = false
-            }
+                syncProgress?.visibility = View.GONE
+            }, 2000)
+        } else {
+            swipeRefresh?.isRefreshing = false
         }
     }
 

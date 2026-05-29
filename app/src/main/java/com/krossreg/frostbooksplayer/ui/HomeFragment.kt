@@ -7,7 +7,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -18,9 +18,8 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.core.State
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
-import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import androidx.lifecycle.lifecycleScope
+import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.Locale
@@ -28,9 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@AndroidEntryPoint
 class HomeFragment : Fragment() {
 
-    private lateinit var viewModel: HomeViewModel
+    private val viewModel: HomeViewModel by viewModels()
     private var adapterRecent: AudioRecyclerAdapter? = null
     private var adapterStarted: AudioRecyclerAdapter? = null
     private var adapterCollections: AudioRecyclerAdapter? = null
@@ -77,16 +77,6 @@ class HomeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
-        val database = AudioDatabase.getDatabase(requireContext())
-        val repository = AudioRepository(
-            database.getAudioBookDao(),
-            database.getAudioFileDao(),
-            database.getBookmarkDao(),
-            database.getCollectionDao(),
-            database.getEbookDao()
-        )
-        viewModel = ViewModelProvider(this, HomeViewModelFactory(repository))[HomeViewModel::class.java]
 
         val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
         val startedView = view.findViewById<RecyclerView>(R.id.recycler_started)
@@ -464,16 +454,6 @@ class HomeFragment : Fragment() {
         super.onDestroyView()
         playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
         stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
-    }
-
-    class HomeViewModelFactory(private val repository: AudioRepository) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-            if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-                return HomeViewModel(repository) as T
-            }
-            throw IllegalArgumentException("Unknown ViewModel class")
-        }
     }
 
     companion object {

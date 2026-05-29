@@ -41,7 +41,7 @@ import androidx.mediarouter.app.MediaRouteButton
 import com.google.android.gms.cast.framework.CastButtonFactory
 import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsListener
 import com.example.pocket_tts_engine.PocketTtsManager
@@ -49,10 +49,10 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -60,10 +60,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 
+@AndroidEntryPoint
 class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelectionListener {
 
     private var ebookId: Int = -1
-    private lateinit var viewModel: EbookReaderViewModel
+    private val viewModel: EbookReaderViewModel by viewModels()
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
     private var highestEnqueuedChapter: Int = -1
@@ -148,7 +149,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         setupWindowInsets()
-        setupViewModel()
+        viewModel.loadEbook(ebookId)
+        setupViewModelObservers()
         setupListeners()
         applyReaderSettings()
         setImmersiveMode(true)
@@ -189,14 +191,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
     }
 
-    private fun setupViewModel() {
-
-        val database = AudioDatabase.getDatabase(requireContext())
-        val factory = EbookReaderViewModelFactory(database.getEbookDao())
-        viewModel = ViewModelProvider(this, factory)[EbookReaderViewModel::class.java]
-
-        viewModel.loadEbook(ebookId)
-
+    private fun setupViewModelObservers() {
         viewModel.prependContent.observe(viewLifecycleOwner) { event ->
             if (event != null) {
                 val newContent = event.content

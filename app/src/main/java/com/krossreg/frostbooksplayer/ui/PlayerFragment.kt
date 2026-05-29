@@ -19,7 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.krossreg.frostbooksplayer.PlayerInstance
@@ -32,9 +32,9 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.Bookmark
+import dagger.hilt.android.AndroidEntryPoint
 import android.content.Context
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
@@ -48,10 +48,12 @@ import com.krossreg.frostbooksplayer.ui.toAudioBook
  * Use the [PlayerFragment.newInstance] factory method to
  * create an instance of this fragment.
  */
+@AndroidEntryPoint
 class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private lateinit var player: com.krossreg.frostbooksplayer.core.AudioBookPlayer
-    private lateinit var viewModel: BookmarksViewModel
+    private val viewModel: BookmarksViewModel by viewModels()
+    @javax.inject.Inject lateinit var repository: AudioRepository
     private lateinit var adapter: BookmarksRecyclerAdapter
     private var isSeeking = false
 
@@ -117,18 +119,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
-        val startDb = System.currentTimeMillis()
-        val database = AudioDatabase.getDatabase(requireContext())
-        val repository = AudioRepository(
-            database.getAudioBookDao(),
-            database.getAudioFileDao(),
-            database.getBookmarkDao(),
-            database.getCollectionDao(),
-            database.getEbookDao()
-        )
-        android.util.Log.d("PERF", "Database/Repository init took ${System.currentTimeMillis() - startDb}ms")
-
-        viewModel = ViewModelProvider(this, BookmarksViewModelFactory(repository))[BookmarksViewModel::class.java]
 
         // Handle bookId argument properly
         val argBookId = arguments?.getLong("bookId", -1L) ?: -1L
@@ -137,8 +127,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             if (player.activeBook?.audioBookId != argBookId) {
                 lifecycleScope.launch {
                     val startBookLoad = System.currentTimeMillis()
-                    val bookAndFiles = withContext(Dispatchers.IO) { 
-                        database.getAudioBookDao().getAudioBookSync(argBookId) 
+                    val bookAndFiles = withContext(Dispatchers.IO) {
+                        repository.getAudioBookById(argBookId)
                     }
                     android.util.Log.d("PERF", "DB book sync load took ${System.currentTimeMillis() - startBookLoad}ms")
                     if (bookAndFiles != null) {
@@ -619,16 +609,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     companion object {
         @JvmStatic
         fun newInstance() = PlayerFragment()
-    }
-
-    class BookmarksViewModelFactory(private val repository: AudioRepository) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-            if (modelClass.isAssignableFrom(BookmarksViewModel::class.java)) {
-                return BookmarksViewModel(repository) as T
-            }
-            throw IllegalArgumentException("Unknown ViewModel class")
-        }
     }
 
     override fun onProgressUpdate(

@@ -9,13 +9,11 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.edit
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import androidx.appcompat.app.AppCompatDelegate
 import android.content.Context
@@ -29,6 +27,7 @@ import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +37,14 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 import android.widget.Toast
+import javax.inject.Inject
 
+@AndroidEntryPoint
 class SettingsFragment : Fragment() {
 
-    private lateinit var viewModel: SettingsViewModel
+    private val viewModel: SettingsViewModel by viewModels()
+    @Inject lateinit var repository: AudioRepository
+    @Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
     private lateinit var assetManager: PocketTtsAssetManager
     
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -51,16 +54,6 @@ class SettingsFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(it, takeFlags)
             
             viewModel.setFolderPath(it.toString())
-            
-            // Trigger a rescan
-            val database = AudioDatabase.getDatabase(requireContext())
-            val repository = AudioRepository(
-                database.getAudioBookDao(),
-                database.getAudioFileDao(),
-                database.getBookmarkDao(),
-                database.getCollectionDao(),
-                database.getEbookDao()
-            )
             LibraryBuilderSAF(it, requireContext().applicationContext, repository)
         }
     }
@@ -72,10 +65,7 @@ class SettingsFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(it, takeFlags)
 
             viewModel.setEbooksFolderPath(it.toString())
-
-            // Trigger a rescan
-            val database = AudioDatabase.getDatabase(requireContext())
-            EbookScanner(it, requireContext().applicationContext, database.getEbookDao())
+            EbookScanner(it, requireContext().applicationContext, ebookDao)
         }
     }
 
@@ -132,23 +122,6 @@ class SettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        val database = AudioDatabase.getDatabase(requireContext())
-        val repository = AudioRepository(
-            database.getAudioBookDao(),
-            database.getAudioFileDao(),
-            database.getBookmarkDao(),
-            database.getCollectionDao(),
-            database.getEbookDao()
-        )
-        val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-        
-        val factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return SettingsViewModel(repository, sharedPrefs) as T
-            }
-        }
-        viewModel = ViewModelProvider(this, factory)[SettingsViewModel::class.java]
         assetManager = PocketTtsAssetManager(requireContext())
 
         setupLibrarySection(view)
@@ -535,15 +508,6 @@ class SettingsFragment : Fragment() {
         btnSync.setOnClickListener {
             val path = sharedPrefs.getString(getString(R.string.pref_key_books_directory), "")
             if (!path.isNullOrEmpty()) {
-                val database = AudioDatabase.getDatabase(requireContext())
-                val repository = AudioRepository(
-                    database.getAudioBookDao(),
-                    database.getAudioFileDao(),
-                    database.getBookmarkDao(),
-                    database.getCollectionDao(),
-                    database.getEbookDao()
-                )
-                
                 progressSync.visibility = View.VISIBLE
                 btnSync.isEnabled = false
                 
@@ -579,13 +543,11 @@ class SettingsFragment : Fragment() {
         btnSyncEbooks.setOnClickListener {
             val path = sharedPrefs.getString("ebooks_directory", "")
             if (!path.isNullOrEmpty()) {
-                val database = AudioDatabase.getDatabase(requireContext())
-                
                 progressEbooks.visibility = View.VISIBLE
                 btnSyncEbooks.isEnabled = false
-                
+
                 lifecycleScope.launch(Dispatchers.IO) {
-                    EbookScanner(Uri.parse(path), requireContext().applicationContext, database.getEbookDao())
+                    EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao)
                     withContext(Dispatchers.Main) {
                         progressEbooks.visibility = View.GONE
                         btnSyncEbooks.isEnabled = true

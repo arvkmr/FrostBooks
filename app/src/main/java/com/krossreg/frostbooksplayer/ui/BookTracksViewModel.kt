@@ -1,29 +1,23 @@
 package com.krossreg.frostbooksplayer.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.LinkedList
+import javax.inject.Inject
 
-class BookTracksViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val database = AudioDatabase.getDatabase(application)
-    private val repository = AudioRepository(
-        database.getAudioBookDao(),
-        database.getAudioFileDao(),
-        database.getBookmarkDao(),
-        database.getCollectionDao(),
-        database.getEbookDao()
-    )
+@HiltViewModel
+class BookTracksViewModel @Inject constructor(
+    private val repository: AudioRepository
+) : ViewModel() {
 
     private val _bookTracks = MutableLiveData<AudioBook?>()
     val bookTracks: LiveData<AudioBook?> = _bookTracks

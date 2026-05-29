@@ -3,12 +3,15 @@ package com.krossreg.frostbooksplayer.ui.reader
 import androidx.lifecycle.*
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.Locale
+import javax.inject.Inject
 
-class EbookShelfViewModel(private val ebookDao: EbookDao) : ViewModel() {
+@HiltViewModel
+class EbookShelfViewModel @Inject constructor(private val ebookDao: EbookDao) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
     private val _sortOrder = MutableStateFlow(SortOrder.DATE_ADDED)
@@ -54,15 +57,5 @@ class EbookShelfViewModel(private val ebookDao: EbookDao) : ViewModel() {
         viewModelScope.launch {
             ebookDao.updateEbook(ebook)
         }
-    }
-}
-
-class EbookShelfViewModelFactory(private val ebookDao: EbookDao) : ViewModelProvider.Factory {
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(EbookShelfViewModel::class.java)) {
-            return EbookShelfViewModel(ebookDao) as T
-        }
-        throw IllegalArgumentException("Unknown ViewModel class")
     }
 }

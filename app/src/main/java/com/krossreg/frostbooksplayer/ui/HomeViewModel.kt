@@ -14,7 +14,9 @@ import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import androidx.lifecycle.MediatorLiveData
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 data class HomeSections(
     val recentlyAdded: List<HomeItem>,
@@ -24,7 +26,8 @@ data class HomeSections(
     val finished: List<HomeItem>
 )
 
-class HomeViewModel(private val repository: AudioRepository) : ViewModel() {
+@HiltViewModel
+class HomeViewModel @Inject constructor(private val repository: AudioRepository) : ViewModel() {
 
     private val refreshTrigger = MutableLiveData(Unit)
 

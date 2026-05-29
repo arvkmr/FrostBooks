@@ -8,12 +8,10 @@ import android.widget.ImageButton
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.navigation.fragment.findNavController
-import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import androidx.appcompat.widget.SearchView
@@ -21,20 +19,22 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import android.content.Context
 import android.view.MotionEvent
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener {
 
     companion object {
         fun newInstance() = BookShelfFragment()
     }
 
-    private lateinit var viewModel: BookShelfViewModel
+    private val viewModel: BookShelfViewModel by viewModels()
+    @javax.inject.Inject lateinit var repository: com.krossreg.frostbooksplayer.core.db.AudioRepository
     private lateinit var adapter: AudioRecyclerAdapter
     
     private var backButton: ImageButton? = null
@@ -67,18 +67,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         swipeRefresh = view.findViewById(R.id.swipe_refresh)
         syncProgress = view.findViewById(R.id.sync_progress)
         
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val repository = AudioRepository(
-                database.getAudioBookDao(), 
-                database.getAudioFileDao(),
-                database.getBookmarkDao(),
-                database.getCollectionDao(),
-                database.getEbookDao()
-            )
-            viewModel = ViewModelProvider(this, BookShelfViewModelFactory(repository))[BookShelfViewModel::class.java]
-
-            // Restore saved sort order
+        // Restore saved sort order
             val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val savedSort = sortPref.getString("audiobooks_sort_order", "date_added")
             val initialSort = if (savedSort == "name") BookShelfViewModel.SortOrder.NAME else BookShelfViewModel.SortOrder.DATE_ADDED
@@ -202,7 +191,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                     }
                 }
             }
-        }
     }
 
     private fun setupSearch() {
@@ -277,35 +265,23 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     private fun triggerLibrarySync() {
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val repository = AudioRepository(
-                database.getAudioBookDao(),
-                database.getAudioFileDao(),
-                database.getBookmarkDao(),
-                database.getCollectionDao(),
-                database.getEbookDao()
-            )
-            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
-            if (!baseUri.isNullOrEmpty()) {
-                syncProgress?.visibility = View.VISIBLE
-                // We'll need a way to know when sync finishes to hide progress and swipe refresh
-                // For now, just fire and forget, and hide after a delay or if we implement a listener
-                LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository)
-                
-                // Hide after 2 seconds as a simple workaround for now
-                view?.postDelayed({
-                    swipeRefresh?.isRefreshing = false
-                    syncProgress?.visibility = View.GONE
-                    viewModel.refreshData()
-                }, 2000)
-            } else {
+        val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
+        if (!baseUri.isNullOrEmpty()) {
+            syncProgress?.visibility = View.VISIBLE
+            LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository)
+
+            // Hide after 2 seconds as a simple workaround for now
+            view?.postDelayed({
                 swipeRefresh?.isRefreshing = false
-            }
+                syncProgress?.visibility = View.GONE
+                viewModel.refreshData()
+            }, 2000)
+        } else {
+            swipeRefresh?.isRefreshing = false
         }
     }
-    
+
     private fun updateLayoutManager(isGrid: Boolean) {
         recyclerView?.layoutManager = if (isGrid) {
             androidx.recyclerview.widget.GridLayoutManager(context, 3)
@@ -389,16 +365,5 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 adapter.setSwipedPosition(-1)
             }
             .show()
-    }
-}
-
-// ViewModel Factory for BookShelfViewModel
-class BookShelfViewModelFactory(private val repository: AudioRepository) : ViewModelProvider.Factory {
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(BookShelfViewModel::class.java)) {
-            return BookShelfViewModel(repository) as T
-        }
-        throw IllegalArgumentException("Unknown ViewModel class")
     }
 }

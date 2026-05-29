@@ -15,6 +15,7 @@ import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.PlayerInstance
+import dagger.hilt.android.AndroidEntryPoint
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import androidx.fragment.app.viewModels
@@ -29,6 +30,7 @@ import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.ui.ChapterRecyclerAdapter
 import java.io.File
 
+@AndroidEntryPoint
 class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
     private lateinit var player: AudioBookPlayer

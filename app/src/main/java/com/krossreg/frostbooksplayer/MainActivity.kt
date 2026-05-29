@@ -18,6 +18,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AudioFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,12 +47,16 @@ import java.io.File
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 
+@AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
-    lateinit var database: AudioDatabase
-        private set
+    @Inject lateinit var database: AudioDatabase
+    @Inject lateinit var repository: AudioRepository
+    @Inject lateinit var audioBookPlayer: AudioBookPlayer
 
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
@@ -96,15 +101,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        database = AudioDatabase.getDatabase(this)
-        PlayerInstance.initialize(
-            applicationContext,
-            database.getBookmarkDao(),
-            database.getAudioFileDao(),
-            database.getAudioBookDao()
-        )
-
         super.onCreate(savedInstanceState)
+
+        // Touch the injected player to trigger eager Hilt initialization (CLAUDE.md constraint).
+        // This ensures PlayerInstance is populated before any fragment or service asks for it.
+        audioBookPlayer
 
         // Check if this is the first launch and walkthrough hasn't been completed
         if (WalkthroughActivity.isFirstLaunch(this)) {
@@ -130,14 +131,6 @@ class MainActivity : AppCompatActivity() {
 
             ttsManager.start(language, voice)
         }
-        
-        val repository = AudioRepository(
-            database.getAudioBookDao(),
-            database.getAudioFileDao(),
-            database.getBookmarkDao(),
-            database.getCollectionDao(),
-            database.getEbookDao()
-        )
 
         // Clean up duplicates and rescan on startup
         lifecycleScope.launch {
@@ -149,16 +142,8 @@ class MainActivity : AppCompatActivity() {
         // Check if there was a last playing book and resume it
         val lastBookId = sharedPref.getLong("last_book_id", -1L)
         android.util.Log.d("MINI", "Restoring last book ID: $lastBookId")
-        
-        lifecycleScope.launch {
-            val repository = AudioRepository(
-                database.getAudioBookDao(),
-                database.getAudioFileDao(),
-                database.getBookmarkDao(),
-                database.getCollectionDao(),
-                database.getEbookDao()
-            )
 
+        lifecycleScope.launch {
             val allBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
             android.util.Log.d("MINI", "Restoration: DB has ${allBooks.size} books")
 
@@ -178,7 +163,7 @@ class MainActivity : AppCompatActivity() {
 
             if (bookAndFiles != null && audiobookLastActivity >= ebookLastActivity) {
                 val book = bookAndFiles.toAudioBook()
-                val player = PlayerInstance.getInstance()
+                val player = audioBookPlayer
                 player.activeBook = book
 
                 // Resume at last file and position
@@ -223,8 +208,7 @@ class MainActivity : AppCompatActivity() {
 
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
-        val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao(), database.getEbookDao())
-        
+
         // First check if database already has books - if so, library is already loaded
         lifecycleScope.launch {
             val existingBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
@@ -233,28 +217,26 @@ class MainActivity : AppCompatActivity() {
                 libraryLoaded = true
                 return@launch
             }
-            
+
             // Database is empty, try to load from stored URI
             if (!baseUri.isNullOrEmpty()) {
                 val base: Uri = Uri.parse(baseUri)
                 android.util.Log.d("MainActivity", "Checking library URI: $baseUri")
-                
+
                 // Check if we still have persisted permission to access this URI
-                // Compare URI strings for reliable matching
-                val hasPermission = contentResolver.persistedUriPermissions.any { 
-                    it.uri.toString() == base.toString() && (it.isReadPermission || it.isWritePermission) 
+                val hasPermission = contentResolver.persistedUriPermissions.any {
+                    it.uri.toString() == base.toString() && (it.isReadPermission || it.isWritePermission)
                 }
-                
+
                 android.util.Log.d("MainActivity", "Has permission: $hasPermission")
                 android.util.Log.d("MainActivity", "Persisted permissions count: ${contentResolver.persistedUriPermissions.size}")
-                
+
                 if (hasPermission) {
                     try {
                         android.util.Log.d("MainActivity", "Loading library from persisted URI")
                         LibraryBuilderSAF(base, applicationContext, repository)
                         libraryLoaded = true
                     } catch (e: Exception) {
-                        // Any exception means we can't load the library
                         android.util.Log.e("MainActivity", "Failed to load library from persisted URI", e)
                     }
                 } else {
@@ -263,7 +245,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 android.util.Log.d("MainActivity", "No library URI found in shared preferences")
             }
-            
+
             // If library still not loaded, show file picker
             if (!libraryLoaded) {
                 android.util.Log.d("MainActivity", "Showing file picker for library selection")
@@ -313,10 +295,10 @@ class MainActivity : AppCompatActivity() {
             .removeSuffix("_fast")
             .removeSuffix("_brisk")
             .removeSuffix("_normal")
-            
+
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         val suffixedName = "$cleanBaseName$suffix.safetensors"
-        
+
         return if (File(voicesDir, suffixedName).exists()) {
             suffixedName
         } else {
@@ -338,22 +320,13 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK) {
             val uri = result.data?.data
             if (uri != null) {
-                val database = AudioDatabase.getDatabase(this)
-                val repository = AudioRepository(
-                    database.getAudioBookDao(),
-                    database.getAudioFileDao(),
-                    database.getBookmarkDao(),
-                    database.getCollectionDao(),
-                    database.getEbookDao()
-                )
-
                 val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 contentResolver.takePersistableUriPermission(uri, takeFlags)
 
                 val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                 sharedPref.edit { putString(getString(R.string.pref_key_books_directory), uri.toString()) }
-                
+
                 android.util.Log.d("MainActivity", "Library selected and persisted: $uri")
                 LibraryBuilderSAF(uri, applicationContext, repository)
                 libraryLoaded = true
@@ -370,7 +343,7 @@ class MainActivity : AppCompatActivity() {
         miniPlayBtn = findViewById(R.id.miniPlayBtn)
         miniRewindBtn = findViewById(R.id.miniRewindBtn)
 
-        val player = PlayerInstance.getInstance()
+        val player = audioBookPlayer
 
         miniPlayBtn.setOnClickListener {
             if (player.isPlaying()) {
@@ -454,7 +427,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateMiniPlayerVisibility(destinationId: Int? = null) {
-        val player = PlayerInstance.getInstance()
+        val player = audioBookPlayer
         val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
         val navController = navHostFragment?.navController
         val currentId = destinationId ?: navController?.currentDestination?.id
@@ -470,12 +443,12 @@ class MainActivity : AppCompatActivity() {
         val isReaderFragment = currentId == R.id.navigation_ebook_reader
         val activeBook = player.activeBook
         val shouldShow = !isPlayerFragment && !isReaderFragment && !playerInBackStack && activeBook != null && !lastItemIsEbook
-        
+
         android.util.Log.d("MINI", "VisibilityCheck: shouldShow=$shouldShow, currentId=$currentId, hasBook=${activeBook != null}, bookName=${activeBook?.name}")
-        
+
         miniPlayerContainer.visibility = if (shouldShow) View.VISIBLE else View.GONE
         miniPlayerRoot.visibility = if (shouldShow) View.VISIBLE else View.GONE
-        
+
         if (shouldShow) {
             miniPlayerContainer.requestLayout()
             miniPlayerRoot.requestLayout()
@@ -487,7 +460,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateMiniPlayerUI(book: AudioBook?, state: State) {
         android.util.Log.d("MINI", "updateUI: book=${book?.name}, state=$state")
-        
+
         if (book == null) {
             updateMiniPlayerVisibility()
             return
@@ -545,7 +518,7 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
             val currentFragment = navHostFragment?.childFragmentManager?.fragments?.firstOrNull { it.isVisible }
-            
+
             if (currentFragment is com.krossreg.frostbooksplayer.ui.reader.EbookReaderFragment) {
                 if (currentFragment.handleVolumeKeys(keyCode)) {
                     return true
@@ -557,14 +530,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        val player = PlayerInstance.getInstance()
+        val player = audioBookPlayer
         updateMiniPlayerUI(player.getCurrentBook(), player.state)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
-        stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
+        playerListener?.let { audioBookPlayer.removePlayListener(it) }
+        stateListener?.let { audioBookPlayer.removeStateListener(it) }
     }
 
     private fun selectFolderForResult() {

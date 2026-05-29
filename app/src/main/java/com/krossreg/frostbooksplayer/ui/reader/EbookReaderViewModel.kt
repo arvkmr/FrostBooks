@@ -10,13 +10,16 @@ import com.krossreg.frostbooksplayer.core.Chapter
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
-class EbookReaderViewModel(private val ebookDao: EbookDao) : ViewModel() {
+@HiltViewModel
+class EbookReaderViewModel @Inject constructor(private val ebookDao: EbookDao) : ViewModel() {
 
     /**
      * Wrapper used by [appendContent] / [prependContent] so observers always know

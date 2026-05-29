@@ -12,25 +12,26 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.Bookmark
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import java.io.File
 
+@AndroidEntryPoint
 class BookmarksFragment : Fragment() {
 
     companion object {
         fun newInstance() = BookmarksFragment()
     }
 
-    private lateinit var viewModel: BookmarksViewModel
+    private val viewModel: BookmarksViewModel by viewModels()
+    @javax.inject.Inject lateinit var repository: com.krossreg.frostbooksplayer.core.db.AudioRepository
     private lateinit var adapter: BookmarksRecyclerAdapter
 
     private lateinit var bookTitle: TextView
@@ -55,44 +56,32 @@ class BookmarksFragment : Fragment() {
             findNavController().popBackStack()
         }
 
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val repository = AudioRepository(
-                database.getAudioBookDao(),
-                database.getAudioFileDao(),
-                database.getBookmarkDao(),
-                database.getCollectionDao(),
-                database.getEbookDao()
-            )
-            viewModel = ViewModelProvider(this, BookmarksViewModelFactory(repository))[BookmarksViewModel::class.java]
-            
-            val recyclerView: RecyclerView = view.findViewById(R.id.bookmarkrecyclerview)
-            recyclerView.layoutManager = LinearLayoutManager(context)
-            adapter = BookmarksRecyclerAdapter()
-            recyclerView.adapter = adapter
-            
-            val audioBookId = arguments?.getLong("audioBookId", -1L) ?: -1L
-            if (audioBookId != -1L) {
-                // Load specific book details
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val bookWithFiles = repository.getAudioBookById(audioBookId)
-                    bookWithFiles?.let {
-                        bookTitle.text = it.book.name
-                        author.text = it.book.author
-                        loadCover(it.book.imageURL)
-                    }
-                }
+        val recyclerView: RecyclerView = view.findViewById(R.id.bookmarkrecyclerview)
+        recyclerView.layoutManager = LinearLayoutManager(context)
+        adapter = BookmarksRecyclerAdapter()
+        recyclerView.adapter = adapter
 
-                viewModel.getBookmarksForBook(audioBookId).observe(viewLifecycleOwner) { bookmarkEntities ->
-                    adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
+        val audioBookId = arguments?.getLong("audioBookId", -1L) ?: -1L
+        if (audioBookId != -1L) {
+            // Load specific book details
+            viewLifecycleOwner.lifecycleScope.launch {
+                val bookWithFiles = repository.getAudioBookById(audioBookId)
+                bookWithFiles?.let {
+                    bookTitle.text = it.book.name
+                    author.text = it.book.author
+                    loadCover(it.book.imageURL)
                 }
-            } else {
-                // Load all bookmarks if no book ID is provided
-                bookTitle.text = "All Bookmarks"
-                author.text = ""
-                viewModel.bookmarks.observe(viewLifecycleOwner) { bookmarkEntities ->
-                    adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
-                }
+            }
+
+            viewModel.getBookmarksForBook(audioBookId).observe(viewLifecycleOwner) { bookmarkEntities ->
+                adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
+            }
+        } else {
+            // Load all bookmarks if no book ID is provided
+            bookTitle.text = "All Bookmarks"
+            author.text = ""
+            viewModel.bookmarks.observe(viewLifecycleOwner) { bookmarkEntities ->
+                adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
             }
         }
     }
@@ -120,15 +109,5 @@ class BookmarksFragment : Fragment() {
             e.printStackTrace()
             coverImg.setImageResource(R.drawable.book_default)
         }
-    }
-}
-
-class BookmarksViewModelFactory(private val repository: AudioRepository) : ViewModelProvider.Factory {
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(BookmarksViewModel::class.java)) {
-            return BookmarksViewModel(repository) as T
-        }
-        throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
