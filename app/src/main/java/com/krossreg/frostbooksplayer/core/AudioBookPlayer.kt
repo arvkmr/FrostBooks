@@ -211,9 +211,15 @@ class AudioBookPlayer(
     }
 
     fun play() {
-        if (activeBook == null) return
+        val book = activeBook ?: return
         if (mState == State.PLAYING) { mPlayer.play(); return }
         if (focusManager.disableAudioFocus || focusManager.requestFocus()) {
+            // Bump last-activity the moment playback actually starts so this book
+            // immediately becomes the "currently listening" item on Home — otherwise
+            // a recently-read ebook can keep winning the lastActivity comparison.
+            audiobookDao?.let { dao ->
+                ioScope.launch { dao.updateLastActivity(book.audioBookId, System.currentTimeMillis()) }
+            }
             mPlayer.play()
         }
     }
@@ -245,6 +251,10 @@ class AudioBookPlayer(
     fun setBook(book: AudioBook) {
         if (activeBook?.audioBookId == book.audioBookId) return
         activeBook = book
+        // Starting a finished book again means a fresh listen: clear the finished
+        // flag and rewind progress to the start (in memory + DB) so it shows up in
+        // "currently listening" and doesn't resume parked at the very end.
+        if (book.isFinished) progressStore.resetBookProgress(book)
         audiobookDao?.let { dao ->
             ioScope.launch { dao.updateLastActivity(book.audioBookId, System.currentTimeMillis()) }
         }
@@ -261,7 +271,31 @@ class AudioBookPlayer(
         if (position >= 0) mPlayer.seekTo(position)
     }
 
-    fun seekCurrentBookBy(seconds: Float) { mPlayer.seekTo(mPlayer.currentPlayTime + seconds) }
+    fun seekCurrentBookBy(seconds: Float) {
+        val book = activeBook
+        val current = mPlayer.currentPlay
+        val newRelative = mPlayer.currentPlayTime + seconds
+
+        // Rewinding past the start of the current chapter should roll back into the
+        // previous chapter (important for M4B, where every chapter shares one physical
+        // file — a raw negative seek would play prior-chapter audio while the chapter
+        // pointer stayed stuck on the current one).
+        if (book != null && current != null && newRelative < 0f) {
+            val index = book.audioFileList.indexOfFirst {
+                it.path == current.path && it.startTimeMs == current.startTimeMs
+            }
+            if (index > 0) {
+                val prev = book.audioFileList[index - 1]
+                val target = (prev.durationinSecs + newRelative).coerceAtLeast(0f)
+                mPlayer.seekToFile(index - 1)
+                mPlayer.seekTo(target)
+            } else {
+                mPlayer.seekTo(0f)
+            }
+            return
+        }
+        mPlayer.seekTo(newRelative)
+    }
     fun skip() { mPlayer.skip() }
     fun previous() {
         val book = activeBook ?: return

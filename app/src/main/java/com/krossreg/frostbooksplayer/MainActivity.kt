@@ -33,6 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.utils.ImageUtils
+import com.krossreg.frostbooksplayer.widget.PlayerGlanceWidget
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -144,44 +145,32 @@ class MainActivity : AppCompatActivity() {
         android.util.Log.d("MINI", "Restoring last book ID: $lastBookId")
 
         lifecycleScope.launch {
-            val allBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
-            android.util.Log.d("MINI", "Restoration: DB has ${allBooks.size} books")
-
-            val bookAndFiles = if (lastBookId != -1L) {
+            // Restore exactly one audiobook into the player/mini-player: the saved
+            // last book — but never a finished one (a finished book isn't "continue
+            // listening") — else the most-recently-active unfinished book.
+            // (No ebook comparison here: the mini-player is audiobook-only and is
+            // already hidden when the last item opened was an ebook via lastItemIsEbook.)
+            val lastBook = if (lastBookId != -1L) {
                 withContext(Dispatchers.IO) { database.getAudioBookDao().getAudioBookSync(lastBookId) }
-            } else {
-                android.util.Log.d("MINI", "No last_book_id found, trying to find most recent book from DB")
-                allBooks.filter { !it.book.isFinished && it.book.lastActivity > 0 }
+            } else null
+
+            val bookAndFiles = lastBook?.takeIf { !it.book.isFinished } ?: withContext(Dispatchers.IO) {
+                repository.getAllAudioBooksSync()
+                    .filter { !it.book.isFinished && it.book.lastActivity > 0 }
                     .maxByOrNull { it.book.lastActivity }
             }
 
-            val mostRecentEbook = withContext(Dispatchers.IO) {
-                database.getEbookDao().getMostRecentlyActiveEbook()
-            }
-            val ebookLastActivity = mostRecentEbook?.lastActivity ?: 0L
-            val audiobookLastActivity = bookAndFiles?.book?.lastActivity ?: 0L
-
-            if (bookAndFiles != null && audiobookLastActivity >= ebookLastActivity) {
+            if (bookAndFiles != null) {
                 val book = bookAndFiles.toAudioBook()
-                val player = audioBookPlayer
-                player.activeBook = book
-
-                // Resume at last file and position
-                val lastFileIndex = book.currentIndex
-                if (lastFileIndex in book.audioFileList.indices) {
-                    val lastFile = book.audioFileList[lastFileIndex]
-                    player.resumeRestored(lastFile, lastFile.elapsedSeconds)
-                    android.util.Log.d("MINI", "Restored book: ${book.name} at index $lastFileIndex, pos ${lastFile.elapsedSeconds}")
-                    updateMiniPlayerUI(book, State.PAUSED)
-                } else if (book.audioFileList.isNotEmpty()) {
-                    player.resumeRestored(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
-                    android.util.Log.d("MINI", "Restored book: ${book.name} at start")
+                audioBookPlayer.activeBook = book
+                val index = book.currentIndex.takeIf { it in book.audioFileList.indices } ?: 0
+                book.audioFileList.getOrNull(index)?.let { file ->
+                    audioBookPlayer.resumeRestored(file, file.elapsedSeconds)
+                    android.util.Log.d("MINI", "Restored book: ${book.name} at index $index, pos ${file.elapsedSeconds}")
                     updateMiniPlayerUI(book, State.PAUSED)
                 }
-            } else if (bookAndFiles != null) {
-                android.util.Log.d("MINI", "Skipping audiobook restore — ebook was more recently active")
             } else {
-                android.util.Log.d("MINI", "No book to restore found in DB")
+                android.util.Log.d("MINI", "No unfinished book to restore")
             }
         }
 
@@ -192,6 +181,37 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+
+        handleWidgetOpenIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetOpenIntent(intent)
+    }
+
+    /**
+     * Handles the player widget's "open to resume" tap (the cold case, when the
+     * player isn't loaded in-process). Audiobooks open the full player screen;
+     * ebooks just bring the app to the foreground (the TTS reader is opened from
+     * Home, since it needs the specific ebook to resume narration).
+     */
+    private fun handleWidgetOpenIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER, false) != true) return
+        // Consume the flag so a config-change recreate doesn't re-navigate.
+        intent.removeExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER)
+        if (intent.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER_EBOOK, false)) return
+
+        window.decorView.post {
+            try {
+                val navHostFragment =
+                    supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+                navHostFragment?.navController?.navigate(R.id.navigation_player)
+            } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Widget open-player navigation failed", e)
             }
         }
     }

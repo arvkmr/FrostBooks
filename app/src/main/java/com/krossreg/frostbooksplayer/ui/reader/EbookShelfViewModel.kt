@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
 import androidx.lifecycle.*
+import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -34,7 +35,7 @@ class EbookShelfViewModel @Inject constructor(private val ebookDao: EbookDao) : 
             }
         }
         when (sort) {
-            SortOrder.NAME -> filtered.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            SortOrder.NAME -> filtered.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
             SortOrder.DATE_ADDED -> filtered.sortedByDescending { it.addedOn }
         }
     }.asLiveData()

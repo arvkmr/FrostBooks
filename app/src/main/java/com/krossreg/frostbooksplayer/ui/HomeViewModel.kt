@@ -7,6 +7,7 @@ import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
@@ -24,7 +25,13 @@ data class HomeSections(
     val started: List<HomeItem>,
     val collections: List<CollectionEntity>,
     val authors: List<CollectionEntity>,
-    val finished: List<HomeItem>
+    val finished: List<HomeItem>,
+    /** Most-recently-engaged non-finished item (audiobook or ebook) — drives the
+     *  Home "currently listening" card. "Engaged" = lastActivity moved past addedOn,
+     *  which is true once a book is played or an ebook is read, but false for items
+     *  that were only scanned in (so it can't be gated on progress%, which stays 0
+     *  while reading the first chapter of an ebook). */
+    val mostRecent: HomeItem? = null
 )
 
 @HiltViewModel
@@ -72,18 +79,17 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
                             }
                         }
                     )
-                }.sortedBy { it.name },
-            finished = allItems.filter { it.isFinished }
+                }.sortedWith(compareBy(NaturalOrder.comparator) { it.name }),
+            finished = allItems.filter { it.isFinished },
+            mostRecent = allItems
+                .filter { !it.isFinished && it.lastActivity > it.addedOn }
+                .maxByOrNull { it.lastActivity }
         )
     }.flowOn(Dispatchers.Default)
 
     val homeSections: LiveData<HomeSections> = combinedFlow.asLiveData()
 
-    val lastPlayed: LiveData<HomeItem?> = combinedFlow.map { s ->
-        (s.started + s.recentlyAdded)
-            .filter { !it.isFinished && it.lastActivity > 0 }
-            .maxByOrNull { it.lastActivity }
-    }.asLiveData()
+    val lastPlayed: LiveData<HomeItem?> = combinedFlow.map { it.mostRecent }.asLiveData()
 
     // ── Expanded collections / authors ─────────────────────────────────────
 

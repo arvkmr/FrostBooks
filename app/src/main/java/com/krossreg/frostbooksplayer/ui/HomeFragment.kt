@@ -230,16 +230,12 @@ class HomeFragment : Fragment() {
             checkEmptyState(s)
         }
 
+        // The card reflects the most-recently-engaged item (audiobook OR ebook). We do
+        // NOT force the actively-playing audiobook here: an audiobook can keep playing
+        // in the background while you read an ebook, and in that case the ebook (engaged
+        // more recently) should remain shown.
         viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
-            val player = PlayerInstance.getInstance()
-            if (player.isPlaying()) {
-                // Always skip a DB-driven update while actively playing — the player
-                // is the source of truth. Even if getCurrentBook() is transiently null
-                // (buffering), don't let a stale DB result overwrite the display.
-                player.getCurrentBook()?.let { updateUI(HomeItem.AudioBookItem(it), player.state) }
-                return@observe
-            }
-            updateUI(item, player.state)
+            updateUI(item, PlayerInstance.getInstance().state)
         }
 
         viewModel.expandedItems.observe(viewLifecycleOwner) { items ->
@@ -315,16 +311,9 @@ class HomeFragment : Fragment() {
         super.onResume()
         viewModel.refresh()
 
-        val player = PlayerInstance.getInstance()
-        if (player.isPlaying()) {
-            // Actively playing — reflect real-time state immediately
-            player.getCurrentBook()?.let {
-                updateUI(HomeItem.AudioBookItem(it), player.state)
-                return
-            }
-        }
-        // Not playing — lastPlayed correctly handles both audiobooks and ebooks
-        viewModel.lastPlayed.value?.let { updateUI(it, State.COMPLETED) }
+        // lastPlayed (most-recently-engaged item) is the single source of truth for
+        // the card; it handles both audiobooks and ebooks.
+        viewModel.lastPlayed.value?.let { updateUI(it, PlayerInstance.getInstance().state) }
     }
 
     private fun setupListeners() {
@@ -345,7 +334,14 @@ class HomeFragment : Fragment() {
             }
 
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
-                updateUI(HomeItem.AudioBookItem(book), State.PLAYING)
+                // Only refresh the card if this audiobook is already the displayed item
+                // (e.g. a chapter transition) — don't hijack it from a more-recently
+                // engaged ebook. Switching to a freshly-started book is driven by
+                // lastPlayed (play() bumps its lastActivity).
+                val displayed = displayedItem
+                if (displayed is HomeItem.AudioBookItem && displayed.book.audioBookId == book.audioBookId) {
+                    activity?.runOnUiThread { updateUI(HomeItem.AudioBookItem(book), State.PLAYING) }
+                }
             }
         }
 

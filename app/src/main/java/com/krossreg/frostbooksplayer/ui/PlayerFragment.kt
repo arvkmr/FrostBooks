@@ -62,8 +62,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         android.util.Log.d("PERF", "PlayerFragment.onCreate starting")
         super.onCreate(savedInstanceState)
         player = PlayerInstance.getInstance()
-        player.addPlayListener(this)
-        player.addStateListener(this)
         android.util.Log.d("PERF", "PlayerFragment.onCreate finished in ${System.currentTimeMillis() - start}ms")
     }
 
@@ -273,6 +271,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val start = System.currentTimeMillis()
         android.util.Log.d("PERF", "PlayerFragment.onResume starting")
         super.onResume()
+        // Re-register here (not in onCreate): when navigating away and back the
+        // fragment's view is recreated but onCreate doesn't re-run, so listeners
+        // added in onCreate would be left removed and the page would stop updating.
+        // addIfAbsent keeps these idempotent.
+        player.addPlayListener(this)
+        player.addStateListener(this)
         // Refresh UI state on resume
         val currentBook = player.getCurrentBook()
         if (currentBook != null) {
@@ -479,8 +483,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .show()
     }
 
-    override fun onDestroyView() {
-        super.onDestroyView()
+    override fun onPause() {
+        super.onPause()
         player.removePlayListener(this)
         player.removeStateListener(this)
     }

@@ -33,6 +33,11 @@ object PlayerInstance {
         return ttsPlayer!!
     }
 
+    /** Returns the TTS player only if it has already been created — never
+     *  constructs one (which would spin up Cast). Used by the widget to read
+     *  narration state without side effects. */
+    fun peekTtsPlayer(): TtsPlayer? = ttsPlayer
+
     fun initialize(
         context: Context,
         bookmarkDao: com.krossreg.frostbooksplayer.core.db.BookmarkDao? = null,

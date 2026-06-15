@@ -4,6 +4,8 @@ apply plugin: 'kotlin-android'
 apply plugin: "kotlin-kapt"
 apply plugin: 'kotlinx-serialization'
 apply plugin: 'dagger.hilt.android.plugin'
+// Enables the Compose compiler for Jetpack Glance (home-screen player widget).
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 android {
     namespace 'com.krossreg.frostbooksplayer'
@@ -68,6 +70,9 @@ dependencies {
     implementation libs.media3.session
     implementation libs.media3.cast
     implementation libs.play.services.cast.framework
+
+    // Jetpack Glance — home-screen player widget.
+    implementation libs.glance.appwidget
 
     // ADD: For .await() support on Media3 futures
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2'

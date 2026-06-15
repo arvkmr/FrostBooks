@@ -13,6 +13,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -31,6 +32,14 @@ import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.utils.ImageUtils
+import com.krossreg.frostbooksplayer.widget.WidgetUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
@@ -46,6 +55,17 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
     private var lastMediaId = ""
     private var lastArtworkHash = -1
+
+    // ── Home-screen widget refresh ───────────────────────────────────────────
+    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var widgetUpdateJob: Job? = null
+
+    /** Mirrors TTS playback state into the widget (the audiobook side is covered
+     *  by the StateListener / PlayListener this service already implements). */
+    private val ttsWidgetListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = refreshWidget()
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = refreshWidget()
+    }
 
     companion object {
         private const val TAG = "Media3PlayerService"
@@ -186,7 +206,14 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             )
         }
 
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        // Route the session's transport controls (notification / lock-screen / BT)
+        // through AudioBookPlayer instead of letting them hit the raw ExoPlayer.
+        // AudioBookPlayer.pause()/play() force-persist progress + last-activity and
+        // manage audio focus; bypassing them (the previous behaviour) meant a pause
+        // from the notification never saved progress — losing position on app death.
+        val sessionPlayer = AudioBookSessionPlayer(exoPlayer, audioBookPlayer)
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setCallback(SessionCallback())
             .setMediaButtonPreferences(
                 ImmutableList.of( seekBackButton, seekForwardButton  )
@@ -214,6 +241,8 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         mediaCastServer = MediaCastServer(this)
         PlayerInstance.mediaCastServer = mediaCastServer
         mediaCastServer?.start()
+
+        refreshWidget()
     }
 
     private fun setupTtsSession() {
@@ -247,6 +276,10 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             .build()
 
         addSession(ttsMediaSession!!)
+
+        // TtsPlayer's application looper is the main looper, so attaching here
+        // (onCreate / onStartCommand both run on main) is safe.
+        ttsMediaSession?.player?.addListener(ttsWidgetListener)
     }
 
     /**
@@ -333,6 +366,8 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             abp.removePlayListener(this)
             abp.removeStateListener(this)
         } catch (_: Exception) {}
+        try { ttsMediaSession?.player?.removeListener(ttsWidgetListener) } catch (_: Exception) {}
+        widgetScope.cancel()
         mediaSession?.run { release(); mediaSession = null }
         ttsMediaSession?.run { release(); ttsMediaSession = null }
         super.onDestroy()
@@ -346,6 +381,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         Log.d(TAG, "onBookStarted: ${book.name} – ${file.name}")
         lastMediaId = ""; lastArtworkHash = -1   // force a metadata refresh
         updateMetadataIfChanged(PlayerInstance.getInstance())
+        refreshWidget()
     }
 
     override fun onProgressUpdate(
@@ -364,8 +400,27 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     override fun onStateChanged(state: State) {
-        // Media3 reacts to ExoPlayer playback state changes automatically.
-        // Nothing to do here.
+        // Media3 reacts to ExoPlayer playback state changes automatically; we
+        // additionally refresh the home-screen widget's play/pause state.
+        refreshWidget()
+    }
+
+    /**
+     * Debounced widget refresh — coalesces the burst of state callbacks that
+     * fire around a single play/pause into one [WidgetUpdater.pushPlayingState]
+     * (re-syncs the widget's stored play state to the live player and re-renders).
+     * A no-op when no widget is placed on the home screen.
+     */
+    private fun refreshWidget() {
+        widgetUpdateJob?.cancel()
+        widgetUpdateJob = widgetScope.launch {
+            delay(250)
+            try {
+                WidgetUpdater.pushPlayingState(applicationContext)
+            } catch (e: Exception) {
+                Log.w(TAG, "Widget refresh failed", e)
+            }
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -489,6 +544,38 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         }
     }
 
+
+    /**
+     * Wraps the ExoPlayer exposed to the [MediaSession] so transport commands
+     * (play / pause / seek-back / seek-forward) coming from the notification,
+     * lock screen, or Bluetooth headset are funnelled through [AudioBookPlayer]
+     * rather than hitting ExoPlayer directly.
+     *
+     * - play/pause go through [AudioBookPlayer] which force-persists progress and
+     *   last-activity and manages audio focus.
+     * - seek-back/forward reuse the chapter-aware [AudioBookPlayer.seekCurrentBookBy]
+     *   so a rewind at a chapter boundary rolls into the previous chapter (M4B).
+     *
+     * All read-only queries (position, duration, state, looper, etc.) pass straight
+     * through to the wrapped player, so Media3's notification stays in sync.
+     */
+    private class AudioBookSessionPlayer(
+        wrapped: Player,
+        private val audioBookPlayer: AudioBookPlayer
+    ) : ForwardingPlayer(wrapped) {
+
+        override fun play() { audioBookPlayer.play() }
+
+        override fun pause() { audioBookPlayer.pause() }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) audioBookPlayer.play() else audioBookPlayer.pause()
+        }
+
+        override fun seekBack() { audioBookPlayer.seekCurrentBookBy(-30f) }
+
+        override fun seekForward() { audioBookPlayer.seekCurrentBookBy(30f) }
+    }
 
     @OptIn(UnstableApi::class)
     private inner class AudiobookNotificationProvider : DefaultMediaNotificationProvider(

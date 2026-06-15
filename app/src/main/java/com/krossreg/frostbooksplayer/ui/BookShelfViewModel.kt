@@ -7,6 +7,7 @@ import androidx.lifecycle.asFlow
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
@@ -122,7 +123,7 @@ class BookShelfViewModel @Inject constructor(private val repository: AudioReposi
         }
 
         result = when (currentSortOrder) {
-            SortOrder.NAME -> result.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            SortOrder.NAME -> result.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
             SortOrder.DATE_ADDED -> result.sortedByDescending { it.addedOn }
         }
 

@@ -33,7 +33,11 @@ class ProgressStore(
         audioFileDao?.let { dao ->
             scope.launch {
                 dao.updateProgress(file.audioBookId, file.path, file.startTimeMs, elapsedTime)
-                audiobookDao?.updateLastActivity(file.audioBookId, System.currentTimeMillis())
+                // Only treat explicit start/pause/stop (force) as "activity". Bumping
+                // last-activity on every tick would let an audiobook playing in the
+                // background keep overtaking a more-recently-read ebook on the Home
+                // "currently listening" card.
+                if (force) audiobookDao?.updateLastActivity(file.audioBookId, System.currentTimeMillis())
             }
         }
     }
@@ -54,6 +58,32 @@ class ProgressStore(
                     idx < currentIndex && it.elapsedSeconds < it.durationInSecs
                 }.onEach { it.elapsedSeconds = it.durationInSecs }
                 if (updated.isNotEmpty()) dao.updateAll(updated)
+            }
+        }
+    }
+
+    /**
+     * Restart a previously-finished book: clear the finished flag and rewind all
+     * progress to the start, in memory and in the DB. Called when the user starts
+     * a finished book again so it stops being filtered out of "currently listening"
+     * and doesn't resume parked at the end.
+     */
+    fun resetBookProgress(book: AudioBook) {
+        // In-memory so the current playback session starts clean immediately.
+        book.isFinished = false
+        book.currentIndex = 0
+        book.audioFileList.forEach { it.elapsedSeconds = 0f }
+
+        audioFileDao?.let { dao ->
+            scope.launch { dao.resetAllChapters(book.audioBookId) }
+        }
+        audiobookDao?.let { dao ->
+            scope.launch {
+                dao.updateFinishedStatus(book.audioBookId, false)
+                dao.getAudioBookSync(book.audioBookId)?.book?.let {
+                    it.currentIndex = 0
+                    dao.update(it)
+                }
             }
         }
     }

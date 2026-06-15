@@ -435,8 +435,8 @@ class LibraryBuilderSAF(
             closeQuietly(c)
         }
 
-        // Sort audio files alphabetically by name
-        audioFiles.sortBy { it.name.lowercase() }
+        // Sort audio files in natural (human) order by name
+        audioFiles.sortWith(compareBy(NaturalOrder.comparator) { it.name })
 
         val audioNames = audioFiles.map { it.name }
         val audioUris = audioFiles.map { DocumentsContract.buildDocumentUriUsingTree(baseUri, it.docId) }

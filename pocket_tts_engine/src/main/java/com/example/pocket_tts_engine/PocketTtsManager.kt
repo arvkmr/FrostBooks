@@ -3,6 +3,7 @@ package com.example.pocket_tts_engine
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Build
 import android.util.Log
@@ -136,6 +137,36 @@ class PocketTtsManager private constructor(context: Context) {
 
     @Volatile private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
+
+    // Reused across polls to avoid per-tick allocation.
+    private val audioTimestamp = AudioTimestamp()
+
+    /**
+     * The frame actually being rendered at the speaker right now.
+     *
+     * [AudioTrack.getPlaybackHeadPosition] counts frames the mixer has consumed
+     * from the track buffer, which runs AHEAD of acoustic output by the
+     * device's output-pipeline latency (DSP buffering, and especially large on
+     * Bluetooth/cast). Driving the highlight off it makes the highlight lead
+     * the audio by several short sentences. [AudioTrack.getTimestamp] reports
+     * the frame presented at the output at a known time; we interpolate from
+     * there to "now" for an accurate, latency-compensated position. Both use
+     * the same per-track frame clock (zeroed on flush), so callers can subtract
+     * the narration baseline either way. Falls back to the head position when a
+     * timestamp isn't available yet (e.g. just after start, or unsupported).
+     */
+    private fun presentedFrame(track: AudioTrack): Long {
+        return try {
+            if (track.getTimestamp(audioTimestamp)) {
+                val elapsedNs = (System.nanoTime() - audioTimestamp.nanoTime).coerceAtLeast(0L)
+                audioTimestamp.framePosition + elapsedNs * SAMPLE_RATE / 1_000_000_000L
+            } else {
+                track.playbackHeadPosition.toLong()
+            }
+        } catch (e: Exception) {
+            track.playbackHeadPosition.toLong()
+        }
+    }
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)
     private val activeSynthesisJobs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
@@ -433,6 +464,18 @@ class PocketTtsManager private constructor(context: Context) {
         synthesisGeneration.incrementAndGet()
 
         synthesisChannel = Channel(QUEUE_DEPTH)
+        // Rebuild the AudioTrack for each fresh narration so its frame counter
+        // starts cleanly at zero. startPlaybackJobs() captures a per-narration
+        // baseline frame and the tracking loop reads playback position relative
+        // to it; on a REUSED track, flush()/stop() zeroing that counter is
+        // device-/timing-dependent, and getTimestamp() can momentarily report
+        // the PREVIOUS narration's leftover frame while the baseline read ~0 (or
+        // the reverse). The two then land on different clocks, the head is
+        // mis-estimated, and the first sentences fire in a burst — the highlight
+        // leads the audio by a few sentences (intermittently). A brand-new track
+        // removes the ambiguity: baseline and every read share one zero-based
+        // clock, so the highlight tracks the audio from the very first sentence.
+        setupAudioTrack()
         startPlaybackJobs()
         enqueue(text, temperature, lsdSteps, 0)
     }
@@ -450,6 +493,11 @@ class PocketTtsManager private constructor(context: Context) {
         synthesisGeneration.incrementAndGet()
 
         synthesisChannel = Channel(QUEUE_DEPTH)
+        // Fresh track per narration — see the rationale in narrate(text): a
+        // brand-new AudioTrack guarantees a zero-based frame counter so the
+        // baseline and the getTimestamp()/playbackHeadPosition reads share one
+        // clock, preventing the intermittent start-time highlight burst.
+        setupAudioTrack()
         startPlaybackJobs()
         enqueue(sentences, temperature, lsdSteps)
     }
@@ -605,6 +653,19 @@ class PocketTtsManager private constructor(context: Context) {
         // continuation chunks can extend its endFrame in place.
         var pendingMetadata: SentenceMetadata? = null
 
+        // Per-sentence startFrame/endFrame are relative to THIS narration
+        // (totalBytesWritten was reset to 0 by stop()). The AudioTrack's
+        // playbackHeadPosition, however, is an absolute counter on the shared,
+        // long-lived track that is NOT reliably reset to zero between
+        // narrations — flush()/stop() resetting it is device- and
+        // timing-dependent. When it isn't reset, the head starts at a large
+        // leftover value while the new sentences start near 0, so the tracking
+        // loop classifies the first sentences as "already played", fires their
+        // onSentenceStarted in a burst, and the UI highlight jumps far ahead
+        // and desyncs (intermittently). Capture the head once here, before any
+        // new audio is written, and make all tracking math relative to it.
+        val frameBaseline = audioTrack?.let { presentedFrame(it) } ?: 0L
+
         // Playback consumer
         playbackJob = playbackScope.launch {
             try {
@@ -646,7 +707,7 @@ class PocketTtsManager private constructor(context: Context) {
                             delay(100)
                             continue
                         }
-                        val head = audioTrack?.playbackHeadPosition?.toLong() ?: 0L
+                        val head = (audioTrack?.let { presentedFrame(it) } ?: 0L) - frameBaseline
                         if (head * 2 >= bytesQueued) break
                         delay(100)
                     }
@@ -671,9 +732,7 @@ class PocketTtsManager private constructor(context: Context) {
                     delay(100)
                     continue
                 }
-                val head = try {
-                    audioTrack?.playbackHeadPosition?.toLong() ?: 0L
-                } catch (e: Exception) { 0L }
+                val head = (audioTrack?.let { presentedFrame(it) } ?: 0L) - frameBaseline
 
                 // 1. Notify start for any sentence that has reached its startFrame
                 //    but hasn't been notified yet.
