@@ -24,8 +24,8 @@ interface AudiobookDao {
 
       /** Most-recently-played unfinished audiobook (entity only, no file join) —
        *  used by the home-screen widget to render the last active book. Mirrors
-       *  EbookDao.getMostRecentlyActiveEbook(). */
-      @Query("SELECT * FROM audiobooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > 0 ORDER BY lastActivity DESC LIMIT 1")
+       *  EbookDao.getMostRecentlyActiveEbook(): "engaged" = lastActivity past addedOn. */
+      @Query("SELECT * FROM audiobooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > addedOn ORDER BY lastActivity DESC LIMIT 1")
       suspend fun getMostRecentlyActiveBook(): AudioBookEntity?
 
       @Query("UPDATE audiobooks SET isExcluded = 1 WHERE audioBookId = :audioBookId")

@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.widget
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
@@ -67,7 +68,11 @@ class PlayerGlanceWidget : GlanceAppWidget() {
         val live = WidgetStateResolver.resolve(context)
         provideContent {
             val prefs = currentState<Preferences>()
-            WidgetContent(live.copy(isPlaying = prefs[WidgetKeys.IS_PLAYING] ?: live.isPlaying))
+            // Prefer the stored (optimistic) play state only while the player is
+            // warm; when cold, trust the live read so a stale stored value can't
+            // show "playing" on a fresh launch.
+            val isPlaying = if (live.isWarm) prefs[WidgetKeys.IS_PLAYING] ?: live.isPlaying else live.isPlaying
+            WidgetContent(live.copy(isPlaying = isPlaying))
         }
     }
 
@@ -76,10 +81,10 @@ class PlayerGlanceWidget : GlanceAppWidget() {
         val context = LocalContext.current
 
         // Play button fills most of the height (slack under the 16dp vertical
-        // padding). Rewind is full height but a quarter of the play width.
+        // padding). Rewind shares the play height; its width is two-thirds of it.
         val h = LocalSize.current.height
         val playSize = (h - 18.dp).coerceIn(48.dp, 72.dp)
-        val rewindWidth = playSize / 4f
+        val rewindWidth = playSize * 2f / 3f
         val coverSize = (h - 18.dp).coerceIn(40.dp, 76.dp)
         val showAuthor = s.hasContent && s.author.isNotBlank() && h >= 56.dp
 
@@ -131,7 +136,7 @@ class PlayerGlanceWidget : GlanceAppWidget() {
                     boxHeight = playSize,
                     background = WidgetColors.controlBg,
                     tint = WidgetColors.onSurface,
-                    iconRatio = 0.78f
+                    iconRatio = 0.55f
                 )
                 Spacer(GlanceModifier.width(8.dp))
             }
@@ -197,28 +202,22 @@ class PlayerGlanceWidget : GlanceAppWidget() {
     }
 }
 
-/**
- * A [ColorProvider] that resolves day/night from the rendering context. Custom
- * impl of the public interface — avoids the `@RestrictTo` `ColorProvider(...)`
- * factory functions (which trip the "should not be used outside of the Glance
- * Libraries" lint).
- */
-private class DayNightColor(
-    private val dayColor: Color,
-    private val nightColor: Color = dayColor
-) : ColorProvider {
-    override fun getColor(context: Context): Color {
-        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (isNight) nightColor else dayColor
-    }
+/** Single-theme widget palette — dark blue (colorPrimary10) surface. */
+private object WidgetColors {
+    val background = fixedColor(0xff1c1b22)       // dark blue (colorPrimary10)
+    val onSurface = fixedColor(0xFFFFFFFF)        // title / control icons
+    val onSurfaceVariant = fixedColor(0xFFAEBBDA) // author
+    val controlBg = fixedColor(0xFF273565)        // rewind button surface
+    val accent = fixedColor(0xFF0030DC)           // play button (brand blue)
+    val onAccent = fixedColor(0xFFFFFFFF)         // play icon
 }
 
-private object WidgetColors {
-    val background = DayNightColor(Color(0xFFF7F7FB), Color(0xFF1C1B22))
-    val onSurface = DayNightColor(Color(0xFF0F1C48), Color(0xFFFFFFFF))
-    val onSurfaceVariant = DayNightColor(Color(0xFF5B6070), Color(0xFFB9BDC7))
-    val controlBg = DayNightColor(Color(0xFFE6EBFC), Color(0xFF2A3358))
-    val accent = DayNightColor(Color(0xFF0030DC))
-    val onAccent = DayNightColor(Color(0xFFFFFFFF))
-}
+/**
+ * Wraps the public `ColorProvider(Color)` factory — the only ColorProvider that
+ * both renders (Glance recognizes FixedColorProvider) and isn't `@RestrictTo`.
+ * RestrictedApi is suppressed here because Kotlin value-class name mangling makes
+ * the lint resolve to the `@ColorRes` sibling; the Color overload itself carries
+ * no `@RestrictTo` (verified in the bytecode).
+ */
+@SuppressLint("RestrictedApi")
+private fun fixedColor(argb: Long): ColorProvider = ColorProvider(Color(argb))

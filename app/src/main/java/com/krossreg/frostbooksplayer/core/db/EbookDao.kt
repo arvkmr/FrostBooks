@@ -8,7 +8,10 @@ interface EbookDao {
     @Query("SELECT * FROM ebooks WHERE isExcluded = 0 ORDER BY addedOn DESC")
     fun getAllEbooks(): Flow<List<EbookEntity>>
 
-    @Query("SELECT * FROM ebooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > 0 ORDER BY lastActivity DESC LIMIT 1")
+    // "Engaged" = lastActivity moved past addedOn (an ebook defaults lastActivity to
+    // addedOn, so `> 0` would wrongly count a never-opened ebook). Matches the audiobook
+    // query and HomeViewModel.mostRecent so the widget and Home agree on the last item.
+    @Query("SELECT * FROM ebooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > addedOn ORDER BY lastActivity DESC LIMIT 1")
     suspend fun getMostRecentlyActiveEbook(): EbookEntity?
 
     @Query("SELECT * FROM ebooks WHERE collectionId = :collectionId AND isExcluded = 0")

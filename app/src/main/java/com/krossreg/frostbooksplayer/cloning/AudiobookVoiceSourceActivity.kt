@@ -42,6 +42,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         SEGMENT_PICKER(2), 
         CLONING_PROGRESS(3)
     }
+    private var ClipDuration = 15f
     private var currentStep = Step.BOOK_LIST
 
     private var books: List<AudioBookAndFiles> = emptyList()
@@ -194,7 +195,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         val slider: Slider = findViewById(R.id.slider_segment)
         slider.stepSize = 0f
         slider.valueFrom = 0f
-        slider.valueTo = (chapter.durationinSecs - 18f).coerceAtLeast(0.1f)
+        slider.valueTo = (chapter.durationinSecs - ClipDuration).coerceAtLeast(0.1f)
         slider.value = 0f
 
         updatePositionText(slider.value, findViewById(R.id.tv_position))
@@ -242,7 +243,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
     }
 
     private fun updatePositionText(value: Float, textView: TextView) {
-        textView.text = "Start: ${formatTime(value)} → End: ${formatTime(value + 18f)}"
+        textView.text = "Start: ${formatTime(value)} → End: ${formatTime(value + ClipDuration)}"
     }
 
     private var previewStopHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -267,7 +268,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                     previewStopHandler.removeCallbacks(stopPreviewRunnable)
                 }
             }
-            previewStopHandler.postDelayed(stopPreviewRunnable, 18000)
+            previewStopHandler.postDelayed(stopPreviewRunnable, (ClipDuration*1000).toLong())
         } catch (e: Exception) {
             Log.e("AudiobookVoiceSource", "Preview failed", e)
             Toast.makeText(this, "Could not start preview", Toast.LENGTH_SHORT).show()
@@ -311,7 +312,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                 context = applicationContext,
                 uri = Uri.parse(chapter.path),
                 startSeconds = startSeconds,
-                durationSeconds = 18f,
+                durationSeconds = ClipDuration,
                 outputDir = voicesDir,
                 outputFileName = fileName,
                 listener = object : AudioSegmentExtractor.ProgressListener {

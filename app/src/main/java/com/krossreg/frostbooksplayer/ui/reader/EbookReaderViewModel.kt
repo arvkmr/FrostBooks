@@ -85,6 +85,11 @@ class EbookReaderViewModel @Inject constructor(private val ebookDao: EbookDao) :
 
     fun loadEbook(id: Int) {
         viewModelScope.launch(Dispatchers.IO) {
+            // Opening an ebook counts as activity immediately — mirroring how playing
+            // an audiobook bumps its lastActivity — so it becomes the most-recently-
+            // opened item right away. This is the single signal the widget, Home
+            // "currently listening" card, and mini-player all read.
+            ebookDao.updateLastActivity(id, System.currentTimeMillis())
             val book = ebookDao.getEbookById(id)
             _ebook.postValue(book)
         }

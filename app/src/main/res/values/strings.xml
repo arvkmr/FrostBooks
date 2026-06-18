@@ -145,7 +145,7 @@
     <string name="no_voice_selected">No voice selected</string>
     <string name="btn_choose_voice">Choose</string>
     <string name="btn_clone_voice">Clone Voice from WAV</string>
-    <string name="desc_clone_voice">Create a custom AI voice by providing a short audio sample.</string>
+    <string name="desc_clone_voice">Create a custom AI voice by providing a short audio sample (15s Max).</string>
 
     <string name="section_appearance">APPEARANCE</string>
     <string name="label_theme">Theme</string>

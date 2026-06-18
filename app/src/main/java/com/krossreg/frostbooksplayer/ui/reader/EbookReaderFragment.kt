@@ -175,14 +175,21 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private fun setupWindowInsets() {
         val density = resources.displayMetrics.density
         val padding16dp = (16 * density).toInt()
+        val padding12dp = (12 * density).toInt()
 
         ViewCompat.setOnApplyWindowInsetsListener(readerContainer) { _, insets ->
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val statusInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
             navInsetsBottom = navInsets.bottom
-            
+
+            // The reader draws edge-to-edge, so keep the top controls clear of the
+            // status bar. Collapses to the base 12dp in immersive mode, where the
+            // status bar is hidden and its inset is 0.
+            topBar.setPadding(padding12dp, padding12dp + statusInsets.top, padding12dp, padding12dp)
+
             // Apply padding to bottom bar
             bottomBar.setPadding(padding16dp, padding16dp, padding16dp, padding16dp + navInsets.bottom)
-            
+
             // Adjust scrollView bottom padding so content isn't covered by system nav bar
             // We use padding on the scrollView itself, assuming clipToPadding=true (default)
             scrollView.setPadding(0, 0, 0, navInsets.bottom)

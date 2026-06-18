@@ -33,14 +33,17 @@ class ProgressStore(
         audioFileDao?.let { dao ->
             scope.launch {
                 dao.updateProgress(file.audioBookId, file.path, file.startTimeMs, elapsedTime)
-                // Only treat explicit start/pause/stop (force) as "activity". Bumping
-                // last-activity on every tick would let an audiobook playing in the
-                // background keep overtaking a more-recently-read ebook on the Home
-                // "currently listening" card.
-                if (force) audiobookDao?.updateLastActivity(file.audioBookId, System.currentTimeMillis())
             }
         }
     }
+
+    // NOTE: lastActivity is deliberately NOT touched here. "Last opened" is the
+    // single signal the widget, Home "currently listening" card, and mini-player
+    // all read, and it must move only on a genuine open — AudioBookPlayer.play()/
+    // setBook() for audiobooks, EbookReaderViewModel.loadEbook() for ebooks. Bumping
+    // it on progress persistence let the *paused* audiobook restored at app startup
+    // (which fires onPlayItemBeganPlayback → persistProgress) silently overtake a
+    // more-recently-read ebook.
 
     fun markPreviousChaptersComplete(book: AudioBook, currentIndex: Int) {
         // In-memory update for UI consistency

@@ -3,6 +3,8 @@ package com.krossreg.frostbooksplayer
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.util.Log
+import androidx.core.content.ContextCompat
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.Media3PlayerService
 import com.krossreg.frostbooksplayer.core.State
@@ -50,15 +52,43 @@ object PlayerInstance {
         audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao)
         audioBookPlayer!!.addStateListener { state ->
             if (state === State.PLAYING) {
-                startService()
+                // Audiobook playback just started — promote the media service to the
+                // foreground. startForegroundService() (unlike startService()) is
+                // permitted from the background, so this also works when playback is
+                // triggered by a home-screen widget tap while the app has been
+                // backgrounded. Plain startService() threw IllegalStateException there,
+                // crashing the process the instant audio began (the widget would play
+                // for a moment, then die).
+                startForegroundPlaybackService()
             }
         }
     }
 
-    fun startService() {
-        if (mContext != null) {
-            val intent = Intent(mContext, Media3PlayerService::class.java)
-            mContext!!.startService(intent)
+    /**
+     * Starts [Media3PlayerService] as a foreground service. Safe to call from the
+     * background (e.g. a widget tap, which grants a temporary FGS-start exemption);
+     * any failure is swallowed rather than crashing the player thread. Only called
+     * once audiobook playback is already PLAYING, so the service can satisfy
+     * Android's 5 s startForeground() deadline immediately.
+     */
+    private fun startForegroundPlaybackService() {
+        val context = mContext ?: return
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, Media3PlayerService::class.java))
+        } catch (e: Exception) {
+            // No background-start exemption available — don't crash. In-process audio
+            // keeps playing; we simply don't promote the service to the foreground.
+            Log.w("PlayerInstance", "Could not start playback service", e)
         }
+    }
+
+    /**
+     * Plain service start for the TTS / ebook-reader path. Always invoked from the
+     * foreground (the reader is visible), and narration may take longer than the
+     * startForegroundService() 5 s deadline to begin, so a plain start is used here.
+     */
+    fun startService() {
+        val context = mContext ?: return
+        context.startService(Intent(context, Media3PlayerService::class.java))
     }
 }

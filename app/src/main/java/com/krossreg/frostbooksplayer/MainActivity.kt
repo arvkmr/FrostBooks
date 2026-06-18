@@ -26,6 +26,9 @@ import kotlinx.coroutines.withContext
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.ui.toAudioBook
@@ -119,6 +122,8 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
+        setupWindowInsets()
+
         // Initialize PocketTTS with user preferences
         lifecycleScope.launch {
             val ttsManager = PocketTtsManager.getInstance(applicationContext)
@@ -172,6 +177,22 @@ class MainActivity : AppCompatActivity() {
             } else {
                 android.util.Log.d("MINI", "No unfinished book to restore")
             }
+        }
+
+        // Align the mini-player's "last item is an ebook" flag with the same
+        // lastActivity-based decision the widget and Home card use, so all three agree
+        // on the last-opened item (the SharedPref value read in onCreate is just a
+        // flash-free starting guess). The paused audiobook restore above never moves
+        // lastActivity, so it can't flip this.
+        lifecycleScope.launch {
+            val recentBook = withContext(Dispatchers.IO) { database.getAudioBookDao().getMostRecentlyActiveBook() }
+            val recentEbook = withContext(Dispatchers.IO) { database.getEbookDao().getMostRecentlyActiveEbook() }
+            setLastItemIsEbook(
+                when {
+                    recentBook != null && recentEbook != null -> recentEbook.lastActivity > recentBook.lastActivity
+                    else -> recentEbook != null
+                }
+            )
         }
 
         // SAF (Storage Access Framework) doesn't require READ/WRITE_EXTERNAL_STORAGE permissions
@@ -354,6 +375,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * True while the full-bleed ebook reader is the current destination. The reader
+     * hides the status bar and draws its themed background edge-to-edge, so it must
+     * not receive the status-bar top inset other destinations get — otherwise a blank
+     * strip shows where the status bar was. Toggled from the destination listener.
+     */
+    private var readerIsActive = false
+
+    /**
+     * Applies system-bar insets so content isn't drawn under the status bar or the
+     * navigation (back/home) bar (the app targets SDK 36, where edge-to-edge is
+     * enforced). This replaces the old fixed 32dp top margin on the nav host.
+     *
+     * Insets are returned unconsumed so child fragments (e.g. the reader) still
+     * receive them for their own handling.
+     */
+    private fun setupWindowInsets() {
+        val container = findViewById<View>(R.id.container)
+        val navHost = findViewById<View>(R.id.nav_host_fragment)
+        val navView = findViewById<View>(R.id.nav_view)
+
+        // Capture the layout-defined paddings as the base so the listener is idempotent.
+        val containerBaseLeft = container.paddingLeft
+        val containerBaseRight = container.paddingRight
+        val navHostBaseTop = navHost.paddingTop
+        val navViewBaseBottom = navView.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            // Side insets (landscape gesture/nav bars, cutouts) for the whole screen.
+            container.updatePadding(
+                left = containerBaseLeft + bars.left,
+                right = containerBaseRight + bars.right
+            )
+            // Status bar: push fragment content below it — except the reader, which
+            // draws edge-to-edge behind the (hidden) status bar.
+            navHost.updatePadding(top = if (readerIsActive) 0 else navHostBaseTop + bars.top)
+            // Navigation bar: lift the bottom-nav icons above the back/home buttons
+            // while the bar's background keeps drawing edge-to-edge behind them.
+            navView.updatePadding(bottom = navViewBaseBottom + bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(container)
+    }
+
     private fun setupGlobalMiniPlayer() {
         miniPlayerContainer = findViewById(R.id.mini_player_container)
         miniPlayerRoot = findViewById(R.id.mini_player_root)
@@ -394,14 +462,19 @@ class MainActivity : AppCompatActivity() {
                 totalDuration: Float
             ) {}
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
-                lastItemIsEbook = false
-                getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                    .edit { putBoolean("last_item_is_ebook", false) }
+                // Don't mark the audiobook as the "last opened" item here: this also
+                // fires for the *paused* restore at startup (ExoPlayer reports a book
+                // as "began playback" on STATE_READY even while paused). The marking is
+                // done from the PLAYING state below, which the restore never reaches.
                 runOnUiThread { updateMiniPlayerUI(book, player.state) }
             }
         }
 
         stateListener = StateListener { state ->
+            // Playback genuinely starting makes the audiobook the most-recently-opened
+            // item, so the mini-player should win over an ebook. The startup restore
+            // stays PAUSED and never triggers this.
+            if (state == State.PLAYING) setLastItemIsEbook(false)
             runOnUiThread { updateMiniPlayerUI(player.getCurrentBook(), state) }
         }
 
@@ -424,9 +497,7 @@ class MainActivity : AppCompatActivity() {
 
         navController.addOnDestinationChangedListener { controller, destination, _ ->
             if (destination.id == R.id.navigation_ebook_reader) {
-                lastItemIsEbook = true
-                getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                    .edit { putBoolean("last_item_is_ebook", true) }
+                setLastItemIsEbook(true)
             }
             val playerInBackStack = destination.id != R.id.navigation_player && try {
                 controller.getBackStackEntry(R.id.navigation_player)
@@ -439,11 +510,34 @@ class MainActivity : AppCompatActivity() {
                 || destination.id == R.id.navigation_player
                 || playerInBackStack) View.GONE else View.VISIBLE
 
+            // Let the reader draw edge-to-edge behind the status bar; re-apply insets
+            // so the nav host's top padding updates for the new destination.
+            val readerActiveNow = destination.id == R.id.navigation_ebook_reader
+            if (readerActiveNow != readerIsActive) {
+                readerIsActive = readerActiveNow
+                findViewById<View>(R.id.container)?.let { ViewCompat.requestApplyInsets(it) }
+            }
+
             // Manually highlight Bookshelf tab when in Tracks view (only when not reached from player)
             if (destination.id == R.id.navigation_tracks && !playerInBackStack) {
                 navView.menu.findItem(R.id.navigation_bookshelf)?.isChecked = true
             }
         }
+    }
+
+    /**
+     * Records whether the most-recently-opened item is an ebook (vs an audiobook) —
+     * the single signal that hides/shows the audiobook-only mini-player, kept in sync
+     * with the lastActivity-based choice the widget and Home card make. Updated only on
+     * genuine opens (entering the reader, or playback actually starting), never by the
+     * paused audiobook restore at startup.
+     */
+    private fun setLastItemIsEbook(value: Boolean) {
+        if (lastItemIsEbook == value) return
+        lastItemIsEbook = value
+        getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit { putBoolean("last_item_is_ebook", value) }
+        runOnUiThread { updateMiniPlayerVisibility() }
     }
 
     private fun updateMiniPlayerVisibility(destinationId: Int? = null) {
