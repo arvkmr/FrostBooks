@@ -5,8 +5,12 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.asFlow
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.AuthorGrouping
+import com.krossreg.frostbooksplayer.core.CollectionCovers
+import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
@@ -15,6 +19,7 @@ import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -64,22 +69,7 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
                 }
             }.sortedByDescending { it.lastActivity },
             collections = collections,
-            authors = allItems.filter { it.author.isNotBlank() }
-                .groupBy { it.author.trim().lowercase() }
-                .map { (_, authorItems) ->
-                    CollectionEntity(
-                        name = authorItems.first().author.trim(),
-                        path = "author://${authorItems.first().author.trim()}",
-                        bookCount = authorItems.size,
-                        coverArt = authorItems.firstNotNullOfOrNull { item ->
-                            when (item) {
-                                is HomeItem.AudioBookItem -> item.book.albumArt
-                                    .takeIf { it?.isNotEmpty() == true }
-                                else -> null
-                            }
-                        }
-                    )
-                }.sortedWith(compareBy(NaturalOrder.comparator) { it.name }),
+            authors = buildAuthors(allItems),
             finished = allItems.filter { it.isFinished },
             mostRecent = allItems
                 .filter { !it.isFinished && it.lastActivity > it.addedOn }
@@ -90,6 +80,70 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
     val homeSections: LiveData<HomeSections> = combinedFlow.asLiveData()
 
     val lastPlayed: LiveData<HomeItem?> = combinedFlow.map { it.mostRecent }.asLiveData()
+
+    /**
+     * collectionId -> up to 4 book covers, for rendering collection tiles as a grid.
+     * Recomputed only when the set of books/covers/collections actually changes (not on
+     * every playback progress tick), via a cheap structural signature. */
+    val collectionCovers: LiveData<Map<Long, List<CoverRef>>> =
+        combine(repository.booksFlow, repository.allCollections.asFlow()) { books, collections ->
+            Triple(coverSignature(books, collections), books, collections)
+        }
+            .distinctUntilChanged { a, b -> a.first == b.first }
+            .map { (_, books, collections) ->
+                CollectionCovers.gather(
+                    books.map { it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL) },
+                    collections.map { it.id to it.parentCollectionId }
+                )
+            }
+            .flowOn(Dispatchers.Default)
+            .asLiveData()
+
+    private fun coverSignature(
+        books: List<AudioBookAndFiles>,
+        collections: List<CollectionEntity>
+    ): Int {
+        var h = 1
+        for (b in books) {
+            h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
+            h = 31 * h + b.book.image.size
+            h = 31 * h + b.book.imageURL.hashCode()
+        }
+        for (c in collections) {
+            h = 31 * h + c.id.hashCode()
+            h = 31 * h + (c.parentCollectionId?.hashCode() ?: 0)
+        }
+        return h
+    }
+
+    /**
+     * Last author clusters computed by [buildAuthors], keyed by the same display name
+     * exposed on the author tiles. Cached so [selectAuthor] can expand to the cluster's
+     * full book set (variant spellings included) without re-grouping. */
+    @Volatile
+    private var authorClusters: List<AuthorGrouping.Cluster<HomeItem>> = emptyList()
+
+    /** Build the author tiles: merge similar author names, then attach up to 4 distinct
+     *  book covers per author for the grid rendered by AudioRecyclerAdapter. */
+    private fun buildAuthors(allItems: List<HomeItem>): List<CollectionEntity> {
+        val clusters = AuthorGrouping.group(allItems.filter { it.author.isNotBlank() }) { it.author }
+        authorClusters = clusters
+        return clusters.map { cluster ->
+            val covers = cluster.items
+                .mapNotNull { item ->
+                    (item as? HomeItem.AudioBookItem)?.book
+                        ?.let { CoverRef.of(it.albumArt, it.albumArtURL) }
+                }
+                .distinctBy { it.key }
+                .take(4)
+            CollectionEntity(
+                name = cluster.displayName,
+                path = "author://${cluster.displayName}",
+                bookCount = cluster.items.size,
+                coverArt = (covers.firstOrNull() as? CoverRef.Bytes)?.data
+            ).apply { gridCovers = covers }
+        }.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
+    }
 
     // ── Expanded collections / authors ─────────────────────────────────────
 
@@ -132,11 +186,9 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
         }
         expandedCollectionId.value = null
         expandedAuthorName.value = authorName
-        expandedItems.value = homeSections.value?.let { sections ->
-            sections.recentlyAdded.filter {
-                it.author.trim().equals(authorName, ignoreCase = true)
-            }.sortedForCollection()
-        } ?: emptyList()
+        val cluster = authorClusters.firstOrNull { it.displayName == authorName }
+            ?: authorClusters.firstOrNull { it.items.any { item -> AuthorGrouping.areSimilar(item.author, authorName) } }
+        expandedItems.value = (cluster?.items ?: emptyList()).sortedForCollection()
     }
 
     fun clearExpanded() {

@@ -97,6 +97,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 app:indicatorSize="28dp"
+                app:indicatorInset="1dp"
                 app:trackThickness="2dp"
                 app:indicatorColor="@color/colorPrimary100"
                 app:trackColor="@color/colorPrimary20"
@@ -107,12 +108,12 @@
 
             <ImageView
                 android:id="@+id/itemCheck"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
                 android:layout_gravity="center"
                 android:src="@drawable/ic_check"
                 app:tint="@color/color_blue"
-                android:visibility="gone"
+                android:visibility="visible"
                 /></FrameLayout>
 
     </androidx.constraintlayout.widget.ConstraintLayout>

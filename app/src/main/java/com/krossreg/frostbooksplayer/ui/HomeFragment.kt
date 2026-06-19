@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -202,6 +203,12 @@ class HomeFragment : Fragment() {
             adapter = adapterExpandedAuthors
         }
 
+        applyCoverStyle()
+
+        viewModel.collectionCovers.observe(viewLifecycleOwner) { covers ->
+            adapterCollections?.setCollectionGridCovers(covers)
+        }
+
         viewModel.homeSections.observe(viewLifecycleOwner) { s ->
             adapterRecent?.setAudioBooks(s.recentlyAdded, sync = true)
             recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
@@ -310,10 +317,21 @@ class HomeFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         viewModel.refresh()
+        // Re-read in case it was changed in Settings while we were away.
+        applyCoverStyle()
 
         // lastPlayed (most-recently-engaged item) is the single source of truth for
         // the card; it handles both audiobooks and ebooks.
         viewModel.lastPlayed.value?.let { updateUI(it, PlayerInstance.getInstance().state) }
+    }
+
+    /** Apply the user's "single vs grid" cover preference to the collection & author tiles. */
+    private fun applyCoverStyle() {
+        val prefs = requireContext()
+            .getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val grid = prefs.getString("cover_style", "grid") != "single"
+        adapterCollections?.setCoverStyle(grid)
+        adapterAuthors?.setCoverStyle(grid)
     }
 
     private fun setupListeners() {

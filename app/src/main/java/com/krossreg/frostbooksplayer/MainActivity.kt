@@ -5,6 +5,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +28,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.example.pocket_tts_engine.PocketTtsLanguage
@@ -123,6 +125,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         setupWindowInsets()
+        applySystemBarIconColors()
 
         // Initialize PocketTTS with user preferences
         lifecycleScope.launch {
@@ -150,6 +153,19 @@ class MainActivity : AppCompatActivity() {
         android.util.Log.d("MINI", "Restoring last book ID: $lastBookId")
 
         lifecycleScope.launch {
+            // Only restore on a genuine cold start. PlayerInstance is a process-wide
+            // singleton that outlives the Activity, so on a recreate — changing the
+            // theme (SettingsFragment calls recreate()) or reopening from the widget
+            // while the process is still alive — the player is already loaded, possibly
+            // mid-playback. Re-running resumeRestored() would pause it and reseek to the
+            // stale saved position, which is the bug where playback stops when opening
+            // from the widget or switching themes. If a book is already active, just
+            // sync the mini-player to the live state and bail.
+            if (audioBookPlayer.activeBook != null) {
+                updateMiniPlayerUI(audioBookPlayer.getCurrentBook(), audioBookPlayer.state)
+                return@launch
+            }
+
             // Restore exactly one audiobook into the player/mini-player: the saved
             // last book — but never a finished one (a finished book isn't "continue
             // listening") — else the most-recently-active unfinished book.
@@ -420,6 +436,21 @@ class MainActivity : AppCompatActivity() {
             insets
         }
         ViewCompat.requestApplyInsets(container)
+    }
+
+    /**
+     * Matches the system-bar icon/text color to the active theme. The bars are
+     * transparent (edge-to-edge), so the default light (white) icons disappear
+     * against the light theme's pale background. Request dark icons in light/E-ink
+     * mode and light icons in dark mode.
+     */
+    private fun applySystemBarIconColors() {
+        val isNight = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isNight
+            isAppearanceLightNavigationBars = !isNight
+        }
     }
 
     private fun setupGlobalMiniPlayer() {

@@ -92,6 +92,10 @@ class SettingsViewModel @Inject constructor(
                 if (coverCache.exists()) {
                     coverCache.deleteRecursively()
                 }
+                val gridCache = java.io.File(context.cacheDir, "grid_covers")
+                if (gridCache.exists()) {
+                    gridCache.deleteRecursively()
+                }
             } catch (e: Exception) {
                 android.util.Log.e("SettingsViewModel", "Failed to clear image caches", e)
             }

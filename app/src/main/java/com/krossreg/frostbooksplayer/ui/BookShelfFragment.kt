@@ -166,6 +166,11 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 adapter.setCollectionProgress(progress)
             }
 
+            applyCoverStyle()
+            viewModel.collectionCovers.observe(viewLifecycleOwner) { covers ->
+                adapter.setCollectionGridCovers(covers)
+            }
+
             // Handle incoming arguments from HomeFragment
             if (savedInstanceState == null) {
                 arguments?.let { args ->
@@ -191,6 +196,20 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                     }
                 }
             }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Re-read in case it was changed in Settings while we were away.
+        applyCoverStyle()
+    }
+
+    /** Apply the user's "single vs grid" cover preference to collection tiles. */
+    private fun applyCoverStyle() {
+        if (!::adapter.isInitialized) return
+        val prefs = requireContext()
+            .getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        adapter.setCoverStyle(prefs.getString("cover_style", "grid") != "single")
     }
 
     private fun setupSearch() {

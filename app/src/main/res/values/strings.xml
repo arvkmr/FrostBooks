@@ -152,6 +152,9 @@
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="label_cover_style">Collection &amp; author covers</string>
+    <string name="cover_style_single">Single</string>
+    <string name="cover_style_grid">Grid</string>
 
     <string name="btn_reset_all_data">Reset all app data</string>
     <string name="desc_reset_all_data">Removes all books, collections, statistics, and settings. Your audio files will not be deleted.</string>

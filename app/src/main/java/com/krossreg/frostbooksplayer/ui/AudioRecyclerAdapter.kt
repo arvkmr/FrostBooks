@@ -1,8 +1,13 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +36,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.ArrayList
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -62,6 +69,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     private var showProgress: Boolean = false
     // collectionId -> completion percent (0..100), precomputed by the ViewModel.
     private var collectionProgress: Map<Long, Int> = emptyMap()
+    // collectionId -> up to 4 book covers, precomputed by the ViewModel (for the grid style).
+    private var collectionGridCovers: Map<Long, List<CoverRef>> = emptyMap()
+    // When true, collection/author tiles render a cover grid; when false, a single cover.
+    private var useGridCovers: Boolean = true
 
     private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var diffJob: Job? = null
@@ -75,6 +86,28 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         collectionProgress = progress
         if (viewType != ViewType.BOOKS_ONLY && collections.isNotEmpty()) {
             notifyItemRangeChanged(0, collections.size, PAYLOAD_COLLECTION_PROGRESS)
+        }
+    }
+
+    /** Precomputed covers per collection id, used to render the grid style. */
+    fun setCollectionGridCovers(covers: Map<Long, List<CoverRef>>) {
+        // CoverRef equality is content-stable, so identical covers re-fetched from Room
+        // compare equal and don't trigger needless rebinds.
+        if (collectionGridCovers == covers) return
+        collectionGridCovers = covers
+        rebindCollections()
+    }
+
+    /** Choose between a single cover (false) and a cover grid (true) for collection/author tiles. */
+    fun setCoverStyle(grid: Boolean) {
+        if (useGridCovers == grid) return
+        useGridCovers = grid
+        rebindCollections()
+    }
+
+    private fun rebindCollections() {
+        if (viewType != ViewType.BOOKS_ONLY && collections.isNotEmpty()) {
+            notifyItemRangeChanged(0, collections.size)
         }
     }
 
@@ -306,10 +339,75 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun getCached(key: String): Bitmap? = bitmapCache.get(key)
         fun putCached(key: String, bitmap: Bitmap) { bitmapCache.put(key, bitmap) }
 
-        fun decodeSampledBitmapFromFile(file: File, targetSize: Int = 256): Bitmap? {
+        /**
+         * Decode a cover from inline bytes or its on-disk file. Pass [softwareOnly] = true
+         * when the result will be drawn onto a software Canvas (the grid): ImageDecoder
+         * otherwise returns a HARDWARE bitmap, which can't be drawn in software mode.
+         */
+        fun decodeCover(ref: CoverRef, softwareOnly: Boolean = false): Bitmap? = when (ref) {
+            is CoverRef.Bytes -> decodeSampledBitmapFromBytes(ref.data) // BitmapFactory -> software bitmap
+            is CoverRef.Path -> File(ref.path).takeIf { it.exists() }
+                ?.let { decodeSampledBitmapFromFile(it, softwareOnly = softwareOnly) }
+        }
+
+        /**
+         * Compose a collection/author tile from its book covers:
+         *  - 1 cover      -> the cover itself
+         *  - 2 or 3 covers -> 2-up (side by side)
+         *  - 4+ covers    -> 2x2 grid
+         * Each cell is center-cropped so portrait covers fill it without distortion.
+         */
+        fun composeCoverGrid(covers: List<Bitmap>, size: Int = 256): Bitmap? {
+            if (covers.isEmpty()) return null
+            if (covers.size == 1) return covers[0]
+
+            val (cols, rows, use) = when {
+                covers.size >= 4 -> Triple(2, 2, covers.take(4))
+                else -> Triple(2, 1, covers.take(2))
+            }
+
+            val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            canvas.drawColor(Color.BLACK)
+            val cellW = size / cols
+            val cellH = size / rows
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            use.forEachIndexed { i, bmp ->
+                val col = i % cols
+                val row = i / cols
+                val dst = Rect(col * cellW, row * cellH, (col + 1) * cellW, (row + 1) * cellH)
+                drawCenterCrop(canvas, bmp, dst, paint)
+            }
+            return result
+        }
+
+        private fun drawCenterCrop(canvas: Canvas, bmp: Bitmap, dst: Rect, paint: Paint) {
+            val srcW = bmp.width
+            val srcH = bmp.height
+            if (srcW <= 0 || srcH <= 0) return
+            val dstRatio = dst.width().toFloat() / dst.height()
+            val srcRatio = srcW.toFloat() / srcH
+            val src = if (srcRatio > dstRatio) {
+                // Source is wider than the cell: crop the sides.
+                val newW = (srcH * dstRatio).toInt().coerceIn(1, srcW)
+                val x = (srcW - newW) / 2
+                Rect(x, 0, x + newW, srcH)
+            } else {
+                // Source is taller than the cell: crop top/bottom.
+                val newH = (srcW / dstRatio).toInt().coerceIn(1, srcH)
+                val y = (srcH - newH) / 2
+                Rect(0, y, srcW, y + newH)
+            }
+            canvas.drawBitmap(bmp, src, dst, paint)
+        }
+
+        fun decodeSampledBitmapFromFile(file: File, targetSize: Int = 256, softwareOnly: Boolean = false): Bitmap? {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                        // Software allocation is required when the bitmap will be composited
+                        // onto a software Canvas (e.g. the cover grid).
+                        if (softwareOnly) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                         val w = info.size.width
                         val h = info.size.height
                         val scale = targetSize.toFloat() / maxOf(w, h).coerceAtLeast(1)
@@ -323,6 +421,46 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 } catch (e: Exception) { null }
             } else {
                 ImageUtils.decodeSampledBitmapFromFile(file.absolutePath, targetSize, targetSize)
+            }
+        }
+
+        // ── Persistent disk cache for composed grid tiles ────────────────────────
+        // Composing a grid (decode N covers + canvas draw) is wasteful to repeat across
+        // app restarts or after the in-memory LruCache evicts. We persist each composed
+        // grid as a PNG keyed by collection path + a content signature, so a tile is
+        // created exactly once until its underlying covers change.
+        const val GRID_CACHE_DIR = "grid_covers"
+
+        private fun gridCacheDir(context: Context): File =
+            File(context.cacheDir, GRID_CACHE_DIR).apply { if (!exists()) mkdirs() }
+
+        // Path-stable prefix (one logical file per collection); the content signature is
+        // appended so a covers change writes a new file and old ones are pruned on write.
+        private fun gridFilePrefix(pathKey: String): String {
+            val safe = pathKey.replace(Regex("[^A-Za-z0-9]"), "_").take(60)
+            return safe + "_" + Integer.toHexString(pathKey.hashCode()) + "__"
+        }
+
+        fun readGridFromDisk(context: Context, pathKey: String, contentSig: String): Bitmap? {
+            return try {
+                val file = File(gridCacheDir(context), gridFilePrefix(pathKey) + contentSig + ".png")
+                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        fun writeGridToDisk(context: Context, pathKey: String, contentSig: String, bitmap: Bitmap) {
+            try {
+                val dir = gridCacheDir(context)
+                val prefix = gridFilePrefix(pathKey)
+                // Drop any stale versions for this collection before writing the current one.
+                dir.listFiles { _, name -> name.startsWith(prefix) }?.forEach { it.delete() }
+                FileOutputStream(File(dir, prefix + contentSig + ".png")).use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            } catch (e: Exception) {
+                Log.e("AudioRecyclerAdapter", "Failed to cache grid cover", e)
             }
         }
     }
@@ -690,37 +828,57 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 bookImage.setImageDrawable(null)
             }
 
-            if (collection.path.startsWith("author://")) {
-                val authorName = collection.name
-                val context = itemView.context.applicationContext
-                val cacheKey = "author_${authorName}"
+            // Covers for the grid come from the in-memory entity (authors) or the
+            // precomputed per-collection map (real collections). Built from the books'
+            // own covers — no web lookup.
+            val isAuthor = collection.path.startsWith("author://")
+            val gridCovers = if (isAuthor) collection.gridCovers
+                             else collectionGridCovers[collection.id] ?: emptyList()
 
+            if (useGridCovers && gridCovers.size >= 2) {
+                // GRID style: 2-up / 2x2 tile composed from the covers.
+                val contentSig = Integer.toHexString(gridCovers.joinToString("|") { it.key }.hashCode())
+                val cacheKey = "grid_${collection.path}_$contentSig"
                 bitmapCache.get(cacheKey)?.let {
                     bookImage.setImageBitmap(it)
                     return
                 }
-
+                val context = itemView.context.applicationContext
+                val path = collection.path
+                val coversForGrid = gridCovers.take(4)
                 ioExecutor.execute {
-                    val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
-                    val artData = coverApi.getImageBytes(authorName, true)
-                    val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null
-                    if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
+                    // Build (and persist) the grid only once: re-check the in-memory cache in
+                    // case a concurrent bind just finished, then the on-disk cache, and only
+                    // compose as a last resort.
+                    var grid = bitmapCache.get(cacheKey) ?: readGridFromDisk(context, path, contentSig)
+                    if (grid == null) {
+                        val bitmaps = coversForGrid.mapNotNull { decodeCover(it, softwareOnly = true) }
+                        grid = composeCoverGrid(bitmaps)
+                        if (grid != null) writeGridToDisk(context, path, contentSig, grid)
+                    }
+                    if (grid != null) bitmapCache.put(cacheKey, grid)
                     mainHandler.post {
                         if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
-                            if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                            if (grid != null) bookImage.setImageBitmap(grid)
                             else bookImage.setImageResource(defaultImage)
                         }
                     }
                 }
-            } else if (collection.coverArt != null && collection.coverArt.isNotEmpty()) {
-                val coverData = collection.coverArt
-                val cacheKey = "collection_${collection.path}"
+                return
+            }
+
+            // SINGLE style (or too few covers for a grid): one cover. Prefer the entity's
+            // own coverArt; fall back to the first available grid cover.
+            val single = collection.coverArt?.takeIf { it.isNotEmpty() }?.let { CoverRef.Bytes(it) }
+                ?: gridCovers.firstOrNull()
+            if (single != null) {
+                val cacheKey = "single_${collection.path}_${single.key.hashCode()}"
                 bitmapCache.get(cacheKey)?.let {
                     bookImage.setImageBitmap(it)
                     return
                 }
                 ioExecutor.execute {
-                    val bitmap = decodeSampledBitmapFromBytes(coverData)
+                    val bitmap = decodeCover(single)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
                     mainHandler.post {
                         if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
@@ -828,6 +986,7 @@ class CollectionDiffCallback(
         val newCol = newList[newItemPosition]
         return oldCol.name == newCol.name &&
                 oldCol.bookCount == newCol.bookCount &&
-                (oldCol.coverArt?.size ?: 0) == (newCol.coverArt?.size ?: 0)
+                (oldCol.coverArt?.size ?: 0) == (newCol.coverArt?.size ?: 0) &&
+                oldCol.gridCovers == newCol.gridCovers
     }
 }

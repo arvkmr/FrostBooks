@@ -7,6 +7,8 @@ import androidx.lifecycle.asFlow
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.CollectionCovers
+import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
@@ -51,6 +53,25 @@ class BookShelfViewModel @Inject constructor(private val repository: AudioReposi
                 computeCollectionProgress(books, ebooks, collections)
             }
             .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .asLiveData()
+
+    /**
+     * collectionId -> up to 4 book covers, for rendering collection tiles as a grid.
+     * Recomputed only when the set of books/covers/collections changes (cheap structural
+     * signature), not on every playback progress tick.
+     */
+    val collectionCovers: LiveData<Map<Long, List<CoverRef>>> =
+        combine(repository.books.asFlow(), repository.allCollections.asFlow()) { books, collections ->
+            Triple(coverSignature(books, collections), books, collections)
+        }
+            .distinctUntilChanged { a, b -> a.first == b.first }
+            .flowMap { (_, books, collections) ->
+                CollectionCovers.gather(
+                    books.map { it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL) },
+                    collections.map { it.id to it.parentCollectionId }
+                )
+            }
             .flowOn(Dispatchers.Default)
             .asLiveData()
 
@@ -274,6 +295,28 @@ class BookShelfViewModel @Inject constructor(private val repository: AudioReposi
         // nested collections, so we recompute at most this often rather than on every DB tick.
         private const val PROGRESS_REFRESH_INTERVAL_MS = 30_000L
     }
+}
+
+/**
+ * Cheap structural fingerprint of (book -> collection, cover size) and the collection tree.
+ * Unchanged across playback progress ticks (which don't touch covers or membership), so it lets
+ * the covers flow skip recomputation until something cover-relevant actually changes.
+ */
+private fun coverSignature(
+    books: List<AudioBookAndFiles>,
+    collections: List<CollectionEntity>
+): Int {
+    var h = 1
+    for (b in books) {
+        h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
+        h = 31 * h + b.book.image.size
+        h = 31 * h + b.book.imageURL.hashCode()
+    }
+    for (c in collections) {
+        h = 31 * h + c.id.hashCode()
+        h = 31 * h + (c.parentCollectionId?.hashCode() ?: 0)
+    }
+    return h
 }
 
 /**

@@ -603,6 +603,19 @@ class SettingsFragment : Fragment() {
         val toggleTheme: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_theme)
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
+        // Cover style: single cover vs. multi-cover grid for collection & author tiles.
+        val toggleCoverStyle: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_cover_style)
+        when (sharedPrefs.getString("cover_style", "grid")) {
+            "single" -> toggleCoverStyle.check(R.id.btn_cover_single)
+            else -> toggleCoverStyle.check(R.id.btn_cover_grid)
+        }
+        toggleCoverStyle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                val style = if (checkedId == R.id.btn_cover_single) "single" else "grid"
+                sharedPrefs.edit { putString("cover_style", style) }
+            }
+        }
+
         val theme = sharedPrefs.getString("app_theme", "system")
         when (theme) {
             "system" -> toggleTheme.check(R.id.btn_theme_system)
