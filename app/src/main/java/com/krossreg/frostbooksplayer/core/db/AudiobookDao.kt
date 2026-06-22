@@ -19,6 +19,12 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
 
+      @Query("UPDATE audiobooks SET isLiked = :isLiked WHERE audioBookId = :audioBookId")
+      suspend fun updateLikedStatus(audioBookId: Long, isLiked: Boolean)
+
+      @Query("UPDATE audiobooks SET currentIndex = :currentIndex WHERE audioBookId = :audioBookId")
+      suspend fun updateCurrentIndex(audioBookId: Long, currentIndex: Int)
+
       @Query("UPDATE audiobooks SET lastActivity = :timestamp WHERE audioBookId = :audioBookId")
       suspend fun updateLastActivity(audioBookId: Long, timestamp: Long)
 

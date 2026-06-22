@@ -59,4 +59,25 @@ class EbookShelfViewModel @Inject constructor(private val ebookDao: EbookDao) : 
             ebookDao.updateEbook(ebook)
         }
     }
+
+    /** Toggle the favorite (isLiked) flag for the given ebook. */
+    fun toggleFavorite(ebook: EbookEntity) {
+        viewModelScope.launch {
+            ebookDao.updateLikedStatus(ebook.id, !ebook.isLiked)
+        }
+    }
+
+    /** Toggle the completed (isFinished) flag for the given ebook. */
+    fun toggleCompleted(ebook: EbookEntity) {
+        viewModelScope.launch {
+            ebookDao.updateFinishedStatus(ebook.id, !ebook.isFinished)
+        }
+    }
+
+    /** Reset all reading progress (percent, position, chapter, finished status). */
+    fun clearProgress(ebook: EbookEntity) {
+        viewModelScope.launch {
+            ebookDao.clearProgress(ebook.id)
+        }
+    }
 }

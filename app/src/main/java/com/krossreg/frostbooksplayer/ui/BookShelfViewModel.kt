@@ -167,6 +167,30 @@ class BookShelfViewModel @Inject constructor(private val repository: AudioReposi
         }
     }
 
+    /** Toggle the favorite (isLiked) flag for the given audiobook. */
+    fun toggleFavorite(item: HomeItem.AudioBookItem) {
+        viewModelScope.launch {
+            repository.updateAudioBookLikedStatus(item.book.audioBookId, !item.book.isLiked)
+            refreshData()
+        }
+    }
+
+    /** Toggle the completed (isFinished) flag for the given audiobook. */
+    fun toggleCompleted(item: HomeItem.AudioBookItem) {
+        viewModelScope.launch {
+            repository.updateBookFinishedStatus(item.book.audioBookId, !item.book.isFinished)
+            refreshData()
+        }
+    }
+
+    /** Reset all listening progress (elapsed time, resume index, finished status). */
+    fun clearProgress(item: HomeItem.AudioBookItem) {
+        viewModelScope.launch {
+            repository.clearAudiobookProgress(item.book.audioBookId)
+            refreshData()
+        }
+    }
+
     fun getAudioBooksAsDomainModels(audioBookAndFiles: List<AudioBookAndFiles>): List<AudioBook> {
         return audioBookAndFiles.map { it.toAudioBook() }
     }

@@ -26,7 +26,7 @@ import android.view.MotionEvent
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener {
+class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener, EbookRecyclerAdapter.OnItemLongClickListener {
 
     private val viewModel: EbookShelfViewModel by viewModels()
     @javax.inject.Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
@@ -67,6 +67,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         adapter = EbookRecyclerAdapter()
         adapter.setOnItemClickListener(this)
         adapter.setOnDeleteClickListener(this)
+        adapter.setOnLongClickListener(this)
         recyclerView?.adapter = adapter
 
         setupSearch()
@@ -176,6 +177,25 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
             putInt("ebook_id", ebook.id)
         }
         findNavController().navigate(R.id.action_ebooks_to_reader, bundle)
+    }
+
+    override fun onItemLongClick(ebook: EbookEntity, anchor: View) {
+        val popup = PopupMenu(requireContext(), anchor)
+        popup.menu.add(0, 1, 0, if (ebook.isLiked) "Remove from favorites" else "Mark as favorite")
+        popup.menu.add(0, 2, 1, if (ebook.isFinished) "Mark as not completed" else "Mark completed")
+        val hasProgress = ebook.isFinished || ebook.progressPercent > 0f ||
+            ebook.lastReadPosition > 0 || ebook.lastReadChapter > 0
+        if (hasProgress) popup.menu.add(0, 3, 2, "Clear progress")
+
+        popup.setOnMenuItemClickListener { menuItem ->
+            when (menuItem.itemId) {
+                1 -> viewModel.toggleFavorite(ebook)
+                2 -> viewModel.toggleCompleted(ebook)
+                3 -> viewModel.clearProgress(ebook)
+            }
+            true
+        }
+        popup.show()
     }
 
     override fun onDeleteClick(ebook: EbookEntity) {

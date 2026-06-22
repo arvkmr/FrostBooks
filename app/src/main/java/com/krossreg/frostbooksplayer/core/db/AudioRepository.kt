@@ -98,6 +98,17 @@ class AudioRepository(
         }
     }
 
+    suspend fun updateAudioBookLikedStatus(audioBookId: Long, isLiked: Boolean) {
+        audioBookDao.updateLikedStatus(audioBookId, isLiked)
+    }
+
+    /** Wipe all per-chapter elapsed time, reset the resume index, and clear finished status. */
+    suspend fun clearAudiobookProgress(audioBookId: Long) {
+        audioFileDao.resetAllChapters(audioBookId)
+        audioBookDao.updateCurrentIndex(audioBookId, 0)
+        audioBookDao.updateFinishedStatus(audioBookId, false)
+    }
+
     suspend fun updateBookImage(audioBookId: Long, image: ByteArray, imageURL: String) {
         audioBookDao.updateImage(audioBookId, image, imageURL)
     }

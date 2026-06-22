@@ -27,7 +27,7 @@ import android.view.MotionEvent
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener {
+class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener, AudioRecyclerAdapter.OnItemLongClickListener {
 
     companion object {
         fun newInstance() = BookShelfFragment()
@@ -95,6 +95,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             adapter.addOnClickListener(this)
             adapter.addOnDeleteClickListener(this)
             adapter.addOnCollectionClickListener(this)
+            adapter.addOnLongClickListener(this)
             
             // Stop fling on first touch to allow immediate click
             recyclerView?.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
@@ -369,6 +370,26 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     
     override fun onCollectionClick(collection: CollectionEntity, position: Int) {
         viewModel.navigateToCollection(collection)
+    }
+
+    override fun onItemLongClick(item: HomeItem, anchor: View) {
+        val book = (item as? HomeItem.AudioBookItem)?.book ?: return
+        val popup = PopupMenu(requireContext(), anchor)
+        popup.menu.add(0, 1, 0, if (book.isLiked) "Remove from favorites" else "Mark as favorite")
+        popup.menu.add(0, 2, 1, if (book.isFinished) "Mark as not completed" else "Mark completed")
+        val hasProgress = book.isFinished || book.currentIndex > 0 ||
+            book.audioFileList.any { it.elapsedSeconds > 0f }
+        if (hasProgress) popup.menu.add(0, 3, 2, "Clear progress")
+
+        popup.setOnMenuItemClickListener { menuItem ->
+            when (menuItem.itemId) {
+                1 -> viewModel.toggleFavorite(item)
+                2 -> viewModel.toggleCompleted(item)
+                3 -> viewModel.clearProgress(item)
+            }
+            true
+        }
+        popup.show()
     }
 
     override fun onDeleteClick(item: HomeItem) {

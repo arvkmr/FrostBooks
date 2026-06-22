@@ -35,6 +35,15 @@ interface EbookDao {
     @Query("UPDATE ebooks SET lastActivity = :timestamp WHERE id = :id")
     suspend fun updateLastActivity(id: Int, timestamp: Long)
 
+    @Query("UPDATE ebooks SET isLiked = :isLiked WHERE id = :id")
+    suspend fun updateLikedStatus(id: Int, isLiked: Boolean)
+
+    @Query("UPDATE ebooks SET isFinished = :isFinished WHERE id = :id")
+    suspend fun updateFinishedStatus(id: Int, isFinished: Boolean)
+
+    @Query("UPDATE ebooks SET progressPercent = 0, lastReadPosition = 0, lastReadChapter = 0, isFinished = 0 WHERE id = :id")
+    suspend fun clearProgress(id: Int)
+
     @Query("UPDATE ebooks SET isExcluded = 1 WHERE id = :id")
     suspend fun excludeEbook(id: Int)
 

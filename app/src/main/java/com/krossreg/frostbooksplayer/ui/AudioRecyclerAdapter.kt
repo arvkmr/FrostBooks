@@ -58,9 +58,14 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun onCollectionClick(collection: CollectionEntity, position: Int)
     }
 
+    interface OnItemLongClickListener {
+        fun onItemLongClick(item: HomeItem, anchor: View)
+    }
+
     private var listener: OnItemClickListener? = null
     private var deleteClickListener: OnDeleteClickListener? = null
     private var collectionListener: OnCollectionClickListener? = null
+    private var longClickListener: OnItemLongClickListener? = null
     private var swipedPosition: Int = -1
     private var audiobooks: MutableList<HomeItem> = ArrayList()
     private var collections: MutableList<CollectionEntity> = ArrayList()
@@ -184,6 +189,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
 
     fun addOnCollectionClickListener(listener: OnCollectionClickListener?) {
         this.collectionListener = listener
+    }
+
+    fun addOnLongClickListener(listener: OnItemLongClickListener?) {
+        this.longClickListener = listener
     }
 
     fun addAudioBook(item: HomeItem) {
@@ -511,6 +520,16 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 }
             }
             
+            foregroundView.setOnLongClickListener {
+                val pos = bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
+                // Books only — collection tiles return null here and get no context menu.
+                val book = getAudioBookAt(pos) ?: return@setOnLongClickListener false
+                if (swipedPosition != -1) setSwipedPosition(-1)
+                longClickListener?.onItemLongClick(book, foregroundView)
+                true
+            }
+
             deleteBackground?.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION && pos == swipedPosition) {
