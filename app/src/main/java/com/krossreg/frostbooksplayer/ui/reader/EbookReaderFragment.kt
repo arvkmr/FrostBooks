@@ -751,7 +751,20 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val scrollY = scrollView.scrollY
         val viewportBottom = scrollY + scrollView.height
 
-        // 1. Check if there's a visible highlight
+        // Anchor the start sentence by TEXT CONTENT rather than global char
+        // offsets. Both `paragraphs` (owned by the ViewModel) and `loadedChapters`
+        // (the rendered views) carry global char offsets, but on a fresh open the
+        // two offset spaces are briefly out of sync: the ViewModel prepends the
+        // previous chapter into `paragraphs` — shifting every offset — before the
+        // fragment has rendered that chapter into `loadedChapters` and shifted its
+        // offsets. Indexing `paragraphs` by a loadedChapters-space offset during
+        // that window lands in the PREVIOUS chapter, so narration reads from the
+        // wrong place while the highlight (mapped back through the still-lagged
+        // loadedChapters) still looks correct. Matching on the rendered text is
+        // immune to the skew because it never crosses offset spaces. Sentences are
+        // >= 60 chars (minChunkLength), so a short signature is unambiguous.
+
+        // 1. Prefer the visible highlight.
         for (chapter in loadedChapters) {
             for (range in chapter.ranges) {
                 val absTvTop = range.textView.top + chapter.container.top
@@ -762,9 +775,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val layout = range.textView.layout
                     if (layout != null) {
                         val absHighlightTop = absTvTop + layout.getLineTop(layout.getLineForOffset(startInTv))
-                        if (absHighlightTop >= scrollY && absHighlightTop <= viewportBottom) {
-                            val globalStart = chapter.startCharOffset + range.startInChapter + startInTv
-                            val index = paragraphs.indexOfFirst { it.start == globalStart }
+                        if (absHighlightTop in scrollY..viewportBottom) {
+                            val index = matchParagraphFrom(paragraphs, spannable.toString(), startInTv)
                             if (index != -1) return index
                         }
                     }
@@ -772,7 +784,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             }
         }
 
-        // 2. Fallback: Start from viewport top
+        // 2. Fallback: the first sentence at or below the viewport top.
         for (chapter in loadedChapters) {
             if (chapter.container.bottom > scrollY) {
                 for (range in chapter.ranges) {
@@ -781,14 +793,33 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                         val layout = range.textView.layout ?: continue
                         val relY = (scrollY - absTvTop).coerceAtLeast(0)
                         val charOffsetInTv = layout.getLineStart(layout.getLineForVertical(relY))
-                        val globalStart = chapter.startCharOffset + range.startInChapter + charOffsetInTv
-                        val index = paragraphs.indexOfFirst { it.start >= globalStart }
+                        val index = matchParagraphFrom(paragraphs, range.textView.text.toString(), charOffsetInTv)
                         if (index != -1) return index
                     }
                 }
             }
         }
         return 0
+    }
+
+    /**
+     * Index of the first paragraph in [paragraphs] whose text begins at or after
+     * [offsetInText] within [text] — the rendered text of a single chapter's
+     * TextView. Pure content matching, so it is unaffected by any transient skew
+     * between the ViewModel's paragraph offsets and the rendered chapter offsets
+     * (see [getTtsStartIndex]).
+     */
+    private fun matchParagraphFrom(
+        paragraphs: List<EbookReaderViewModel.SentenceOffset>,
+        text: String,
+        offsetInText: Int
+    ): Int {
+        if (text.isEmpty()) return -1
+        val tail = text.substring(offsetInText.coerceIn(0, text.length))
+        return paragraphs.indexOfFirst { p ->
+            val signature = p.text.trim().take(40)
+            signature.length >= 12 && tail.contains(signature)
+        }
     }
 
     private fun highlightAndScrollToSentence(sentence: EbookReaderViewModel.SentenceOffset) {

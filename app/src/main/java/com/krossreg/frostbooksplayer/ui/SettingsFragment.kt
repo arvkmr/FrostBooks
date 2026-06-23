@@ -579,6 +579,7 @@ class SettingsFragment : Fragment() {
         val textBackward: TextView = view.findViewById(R.id.skip_backward_val)
         val sliderSpeed: Slider = view.findViewById(R.id.slider_default_speed)
         val textSpeed: TextView = view.findViewById(R.id.default_speed_val)
+        val switchFadeOut: SwitchMaterial = view.findViewById(R.id.switch_fade_out)
 
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
@@ -612,6 +613,11 @@ class SettingsFragment : Fragment() {
         sliderSpeed.addOnChangeListener { _, value, _ ->
             textSpeed.text = "%.1fx".format(value)
             sharedPrefs.edit { putFloat("default_speed", value) }
+        }
+
+        switchFadeOut.isChecked = sharedPrefs.getBoolean("sleep_timer_fade", true)
+        switchFadeOut.setOnCheckedChangeListener { _, isChecked ->
+            sharedPrefs.edit { putBoolean("sleep_timer_fade", isChecked) }
         }
     }
 

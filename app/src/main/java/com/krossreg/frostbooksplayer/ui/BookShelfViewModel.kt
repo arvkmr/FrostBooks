@@ -6,15 +6,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.asFlow
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
+import android.content.Context
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.CollectionCovers
 import com.krossreg.frostbooksplayer.core.CoverRef
+import com.krossreg.frostbooksplayer.core.FileDeleter
 import com.krossreg.frostbooksplayer.core.NaturalOrder
+import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import javax.inject.Inject
@@ -26,12 +31,18 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
 import java.util.Locale
 
 @HiltViewModel
-class BookShelfViewModel @Inject constructor(private val repository: AudioRepository) : ViewModel() {
+class BookShelfViewModel @Inject constructor(
+    private val repository: AudioRepository,
+    private val audioBookPlayer: AudioBookPlayer,
+    private val ttsPlayer: TtsPlayer,
+    @ApplicationContext private val appContext: Context
+) : ViewModel() {
 
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
@@ -162,6 +173,34 @@ class BookShelfViewModel @Inject constructor(private val repository: AudioReposi
             when (item) {
                 is HomeItem.AudioBookItem -> repository.excludeAudioBook(item.book.audioBookId)
                 is HomeItem.EbookItem -> repository.updateEbook(item.ebook.copy(isExcluded = true))
+            }
+            refreshData()
+        }
+    }
+
+    /**
+     * Permanently delete the item's underlying files from the device (via SAF), then remove it
+     * from the library. [fileUris] are the distinct document-URI strings to delete — passed in by
+     * the fragment, which already gathered them from the item to show in the confirmation dialog.
+     */
+    fun deleteItemWithFiles(item: HomeItem, fileUris: List<String>) {
+        viewModelScope.launch {
+            // Detach from the player first so it stops reading files that are about to be deleted.
+            when (item) {
+                is HomeItem.AudioBookItem -> audioBookPlayer.ejectIfCurrent(item.book.audioBookId)
+                is HomeItem.EbookItem -> ttsPlayer.stopIfCurrent(item.ebook.id)
+            }
+            if (fileUris.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    FileDeleter.deleteDocuments(appContext, fileUris)
+                }
+            }
+            when (item) {
+                is HomeItem.AudioBookItem -> repository.excludeAudioBook(item.book.audioBookId)
+                is HomeItem.EbookItem -> {
+                    FileDeleter.deleteLocalFile(item.ebook.coverPath)
+                    repository.updateEbook(item.ebook.copy(isExcluded = true))
+                }
             }
             refreshData()
         }

@@ -137,6 +137,7 @@ class AudioRepository(
         audioFileDao.deleteAllFiles()
         bookmarkDao.deleteAllBookmarks()
         collectionDao.deleteAllCollections()
+        ebookDao.deleteAllEbooks()
     }
 
     // Bookmark operations

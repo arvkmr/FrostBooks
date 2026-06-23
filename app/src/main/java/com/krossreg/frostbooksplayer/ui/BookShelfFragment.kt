@@ -374,36 +374,51 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
     override fun onItemLongClick(item: HomeItem, anchor: View) {
         val book = (item as? HomeItem.AudioBookItem)?.book ?: return
-        val popup = PopupMenu(requireContext(), anchor)
-        popup.menu.add(0, 1, 0, if (book.isLiked) "Remove from favorites" else "Mark as favorite")
-        popup.menu.add(0, 2, 1, if (book.isFinished) "Mark as not completed" else "Mark completed")
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+
+        labels.add(if (book.isLiked) "Remove from favorites" else "Mark as favorite")
+        actions.add { viewModel.toggleFavorite(item) }
+
+        labels.add(if (book.isFinished) "Mark as not completed" else "Mark completed")
+        actions.add { viewModel.toggleCompleted(item) }
+
         val hasProgress = book.isFinished || book.currentIndex > 0 ||
             book.audioFileList.any { it.elapsedSeconds > 0f }
-        if (hasProgress) popup.menu.add(0, 3, 2, "Clear progress")
-
-        popup.setOnMenuItemClickListener { menuItem ->
-            when (menuItem.itemId) {
-                1 -> viewModel.toggleFavorite(item)
-                2 -> viewModel.toggleCompleted(item)
-                3 -> viewModel.clearProgress(item)
-            }
-            true
+        if (hasProgress) {
+            labels.add("Clear progress")
+            actions.add { viewModel.clearProgress(item) }
         }
-        popup.show()
+
+        labels.add("Delete")
+        actions.add { onDeleteClick(item) }
+
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+            .setTitle(item.name)
+            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
+            .show()
     }
 
     override fun onDeleteClick(item: HomeItem) {
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete ${if (item is HomeItem.AudioBookItem) "Book" else "Ebook"}")
-            .setMessage("Are you sure you want to delete '${item.name}'? It will be removed from your library but the files will remain on your device.")
-            .setPositiveButton("Delete") { _, _ ->
+        val typeLabel = if (item is HomeItem.AudioBookItem) "Book" else "Ebook"
+        val fileUris = when (item) {
+            is HomeItem.AudioBookItem -> item.book.audioFileList.map { it.path }
+            is HomeItem.EbookItem -> listOf(item.ebook.path)
+        }
+        showDeleteWithFilesDialog(
+            context = requireContext(),
+            itemName = item.name,
+            typeLabel = typeLabel,
+            fileUris = fileUris,
+            onDeleteLibraryOnly = {
                 adapter.setSwipedPosition(-1)
                 viewModel.deleteItem(item)
-            }
-            .setNegativeButton("Cancel") { dialog, _ ->
-                dialog.dismiss()
+            },
+            onDeleteWithFiles = {
                 adapter.setSwipedPosition(-1)
-            }
-            .show()
+                viewModel.deleteItemWithFiles(item, fileUris)
+            },
+            onDismissNoAction = { adapter.setSwipedPosition(-1) }
+        )
     }
 }

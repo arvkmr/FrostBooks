@@ -163,6 +163,8 @@
                 </LinearLayout>
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/switch_remove_missing"
+                    app:thumbTint="@color/color_blue"
+                    app:trackTint="@color/colorNeutral60"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
@@ -322,6 +324,39 @@
                 android:valueFrom="0.5"
                 android:valueTo="3.0"
                 android:stepSize="0.05" />
+
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp">
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_toStartOf="@+id/switch_fade_out"
+                    android:layout_alignParentStart="true">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_fade_out"
+                        android:textAppearance="@style/TextStyleH3"
+                        android:textColor="@color/colorNeutral100" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/desc_fade_out"
+                        android:textAppearance="@style/TextStyleLight"
+                        android:textColor="@color/colorNeutral60" />
+                </LinearLayout>
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switch_fade_out"
+                    app:thumbTint="@color/color_blue"
+                    app:trackTint="@color/colorNeutral60"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:layout_centerVertical="true" />
+            </RelativeLayout>
 
             <!-- READ ALOUD SECTION -->
             <TextView

@@ -1,0 +1,507 @@
+package com.krossreg.frostbooksplayer.core
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.core.sonos.SonosTime
+import com.vmichalak.sonoscontroller.SonosDevice
+import com.vmichalak.sonoscontroller.model.PlayState
+import com.vmichalak.sonoscontroller.model.TrackMetadata
+
+/**
+ * A [MixingAudioPlayer] that streams the current audiobook to a Sonos speaker
+ * and turns the local Player UI into a remote control.
+ *
+ * Structurally modelled on [CastMixingAudioPlayer], but where Cast exposes a
+ * Media3 [androidx.media3.cast.CastPlayer] with a real playlist, Sonos only
+ * accepts a single HTTP URI per [SonosDevice.playUri] call and has **no notion
+ * of a chapter boundary** — the embedded [com.krossreg.frostbooksplayer.core.cast.MediaCastServer]
+ * serves the *whole* physical file. So this class:
+ *  - serves each chapter's physical file over HTTP (Sonos can't read local files),
+ *  - seeks to the chapter's [AudioFile.startTimeMs] offset, and
+ *  - polls the device to detect a chapter's virtual end and advance manually
+ *    (a cheap in-file `seek` when the next chapter shares the M4B, a fresh
+ *    `playUri` when it's a different physical file).
+ *
+ * Every [SonosDevice] call is blocking OkHttp SOAP I/O, so all commands run on
+ * [playerLooper] (the shared player [Handler] thread) and listener callbacks are
+ * posted to the main thread, mirroring [CastMixingAudioPlayer].
+ */
+class SonosMixingAudioPlayer(
+    private val context: Context,
+    private val device: SonosDevice,
+    playerLooper: Looper
+) : MixingAudioPlayer {
+
+    companion object {
+        private const val TAG = "SonosMixingPlayer"
+        private const val POLL_INTERVAL_MS = 1000L
+        // How close (in seconds) to a chapter's end counts as "finished".
+        private const val CHAPTER_END_EPSILON = 0.5f
+        // Consecutive SOAP failures before we declare the connection lost.
+        private const val MAX_CONSECUTIVE_ERRORS = 3
+        private const val URL_RETRY_ATTEMPTS = 12
+        private const val URL_RETRY_DELAY_MS = 150L
+        // Polls to wait for a resume/load to actually start before reloading.
+        private const val RESUME_GRACE_POLLS = 3
+        // If the device STOPs within this many seconds of a chapter's end, treat
+        // it as a natural chapter end rather than a dropped stream.
+        private const val STOPPED_END_TOLERANCE = 3f
+        // Reload attempts before giving up and falling back to local playback.
+        private const val MAX_RELOAD_ATTEMPTS = 2
+    }
+
+    private val cmdHandler = Handler(playerLooper)
+    private val callbackHandler = Handler(Looper.getMainLooper())
+
+    private val mTrackList = mutableListOf<AudioFile>()
+    private var currentIndex = 0
+
+    // What we want the device to be doing, decoupled from what it has loaded —
+    // AudioBookPlayer issues seekToFile()/seekTo() before play(), and playUri()
+    // would otherwise auto-start playback prematurely.
+    private var pendingPositionSec = 0f
+
+    // What the device currently has loaded (so play() can resume vs reload).
+    private var loadedIndex = -1
+    private var loadedPath: String? = null
+
+    // Relative chapter seconds we expect to be at; masks seek/buffer jitter in
+    // currentPlayTime, like CastMixingAudioPlayer.targetPosition.
+    private var targetPosition: Float? = 0f
+
+    private var mCachedPositionMs: Long = 0
+    private var isPlayingReported = false
+    private var consecutiveErrors = 0
+    private var poller: Runnable? = null
+
+    // Resume/load verification: after issuing play()/playUri we expect the device
+    // to actually be PLAYING within a few polls. If not, the stream URI was likely
+    // dropped (long pause) or our LAN server was torn down — reconnect & reload.
+    private var awaitingResume = false
+    private var resumeTargetSec = 0f
+    private var resumeGracePolls = 0
+    private var reloadAttempts = 0
+    // Last position observed while genuinely PLAYING — distinguishes a chapter
+    // that ended (STOP near the end) from a stream that died mid-chapter.
+    private var lastProgressRelative = 0f
+
+    private var cachedVolume = 1f
+
+    /** Invoked (on the main thread) when the speaker becomes unreachable so the
+     *  owner can fall back to local playback. Set by [AudioBookPlayer]. */
+    var onConnectionLost: (() -> Unit)? = null
+
+    override var state: State = State.READY_TO_PLAY
+
+    override var mEventListener: MixingAudioPlayer.EventListener? = null
+
+    override var volume: Float
+        get() = cachedVolume
+        set(value) {
+            val target = (value.coerceIn(0f, 1f) * 100).toInt()
+            // Avoid spamming the speaker on tiny ducking deltas.
+            if (kotlin.math.abs(target - (cachedVolume * 100).toInt()) < 2) return
+            cachedVolume = value.coerceIn(0f, 1f)
+            cmdHandler.post { safeCall { device.volume = target } }
+        }
+
+    // Sonos cannot vary playback speed for a streamed URI — report 1x and ignore.
+    override var playbackRate: Float
+        get() = 1f
+        set(_) { /* unsupported on Sonos */ }
+
+    override val currentPlay: AudioFile?
+        get() = mTrackList.getOrNull(currentIndex)
+
+    override val currentPlayDuration: Float
+        get() = currentPlay?.durationinSecs ?: 0f
+
+    override val currentPlayTime: Float
+        get() {
+            val current = currentPlay ?: return targetPosition ?: 0f
+            val relative = (mCachedPositionMs - current.startTimeMs) / 1000f
+            // Until the device's reported position catches up to where we just
+            // seeked, show the target to avoid backwards jumps in the UI.
+            targetPosition?.let { if (relative < it - 1.5f) return it }
+            return relative.coerceIn(0f, current.durationinSecs)
+        }
+
+    // ── MixingAudioPlayer: track list ────────────────────────────────────────
+
+    override fun addAudioAsset(play: AudioFile) {
+        cmdHandler.post { mTrackList.add(play) }
+    }
+
+    override fun addAudioAssets(play: List<AudioFile>) {
+        cmdHandler.post { mTrackList.addAll(play) }
+    }
+
+    /** Entry point used by [AudioBookPlayer.switchToSonosPlayer]. */
+    fun setMediaItems(play: List<AudioFile>, startIndex: Int, positionMs: Long) {
+        cmdHandler.post {
+            mTrackList.clear()
+            mTrackList.addAll(play)
+            currentIndex = startIndex.coerceIn(0, (play.size - 1).coerceAtLeast(0))
+            pendingPositionSec = positionMs / 1000f
+            targetPosition = pendingPositionSec
+            loadedIndex = -1
+            loadedPath = null
+        }
+    }
+
+    // ── MixingAudioPlayer: transport ─────────────────────────────────────────
+
+    override fun seekToFile(fileIndex: Int) {
+        cmdHandler.post {
+            if (fileIndex !in mTrackList.indices) return@post
+            currentIndex = fileIndex
+            pendingPositionSec = 0f
+            targetPosition = 0f
+            if (state == State.PLAYING) loadChapter(fileIndex, 0f, autoPlay = true)
+        }
+    }
+
+    override fun seekTo(seconds: Float) {
+        cmdHandler.post {
+            pendingPositionSec = seconds
+            targetPosition = seconds
+            val current = currentPlay ?: return@post
+            if (state == State.PLAYING && loadedIndex == currentIndex) {
+                val absolute = current.startTimeMs / 1000f + seconds
+                safeCall { device.seek(SonosTime.format(absolute)) }
+            }
+        }
+    }
+
+    override fun play() {
+        cmdHandler.post {
+            val file = currentPlay ?: return@post
+            if (loadedIndex == currentIndex && loadedPath == file.path) {
+                // Resume an already-loaded chapter. A quick pause/resume works with a
+                // plain play(), but after a long pause Sonos may have dropped the
+                // stream URI (or our LAN media server was torn down with the paused
+                // service), so play() silently no-ops. Optimistically resume, then
+                // have the poller verify it actually started — reloading if not.
+                val resumePos = currentPlayTime
+                if (safeCall { device.play() }) updateState(State.PLAYING)
+                awaitingResume = true
+                resumeTargetSec = resumePos
+                resumeGracePolls = 0
+            } else {
+                loadChapter(currentIndex, pendingPositionSec, autoPlay = true)
+            }
+            startPoller()
+        }
+    }
+
+    override fun pause() {
+        cmdHandler.post {
+            awaitingResume = false
+            reloadAttempts = 0
+            if (safeCall { device.pause() }) updateState(State.PAUSED)
+            stopPoller()
+        }
+    }
+
+    override fun skip() {
+        cmdHandler.post {
+            val next = currentIndex + 1
+            if (next in mTrackList.indices) {
+                pendingPositionSec = 0f
+                loadChapter(next, 0f, autoPlay = state == State.PLAYING)
+            }
+        }
+    }
+
+    override fun flush() {
+        cmdHandler.post {
+            mTrackList.clear()
+            currentIndex = 0
+            loadedIndex = -1
+            loadedPath = null
+            targetPosition = 0f
+            stopPoller()
+        }
+    }
+
+    override fun flushAndIncludeCurrent(bTrue: Boolean) = flush()
+
+    override fun destroy() {
+        cmdHandler.post {
+            stopPoller()
+            safeCall { device.stop() }
+        }
+    }
+
+    // ── Loading & polling ────────────────────────────────────────────────────
+
+    /**
+     * Make [index] the active chapter on the device. Reuses the current stream
+     * with an in-file `seek` when the next chapter shares the same physical file
+     * (M4B), otherwise issues a fresh `playUri`.
+     */
+    private fun loadChapter(index: Int, relativeSec: Float, autoPlay: Boolean) {
+        val file = mTrackList.getOrNull(index) ?: return
+        val absolute = file.startTimeMs / 1000f + relativeSec
+        currentIndex = index
+        targetPosition = relativeSec
+        isPlayingReported = false
+        awaitingResume = false
+        lastProgressRelative = relativeSec
+
+        val sameFile = loadedPath == file.path && loadedIndex >= 0
+        val ok = if (sameFile) {
+            // Same physical M4B already streaming — just jump within it.
+            val seeked = safeCall { device.seek(SonosTime.format(absolute)) }
+            if (autoPlay) safeCall { device.play() }
+            seeked
+        } else {
+            val url = resolveFileUrl(file)
+            if (url == null) {
+                // Couldn't even build a URL (server unrecoverable) — give up casting
+                // and hand playback back to the phone.
+                Log.e(TAG, "No cast-server URL available for ${file.name} — falling back to local")
+                stopPoller()
+                callbackHandler.post {
+                    mEventListener?.onPlayFailedToPrepare(file, IllegalStateException("Cast server unavailable"))
+                    onConnectionLost?.invoke()
+                }
+                return
+            }
+            val played = safeCall { device.playUri(url, buildMetadata(file)) } // auto-plays
+            if (played && absolute > 0f) safeCall { device.seek(SonosTime.format(absolute)) }
+            if (played && !autoPlay) safeCall { device.pause() }
+            played
+        }
+
+        if (ok) {
+            loadedIndex = index
+            loadedPath = file.path
+            updateState(if (autoPlay) State.PLAYING else State.READY_TO_PLAY)
+            callbackHandler.post { mEventListener?.onPlayItemReadyForPlayback(file) }
+            if (autoPlay) {
+                // Verify on the next polls that the stream really started.
+                awaitingResume = true
+                resumeTargetSec = relativeSec
+                resumeGracePolls = 0
+            }
+        }
+    }
+
+    private fun startPoller() {
+        if (poller != null) return
+        val r = object : Runnable {
+            override fun run() {
+                pollOnce()
+                if (poller != null) cmdHandler.postDelayed(this, POLL_INTERVAL_MS)
+            }
+        }
+        poller = r
+        cmdHandler.postDelayed(r, POLL_INTERVAL_MS)
+    }
+
+    private fun stopPoller() {
+        poller?.let { cmdHandler.removeCallbacks(it) }
+        poller = null
+    }
+
+    private fun pollOnce() {
+        val current = currentPlay ?: return
+        val playState: PlayState
+        val positionSec: Float
+        try {
+            playState = device.playState
+            positionSec = SonosTime.parseToSeconds(device.currentTrackInfo.position)
+            consecutiveErrors = 0
+        } catch (e: Exception) {
+            onPollError(e)
+            return
+        }
+
+        mCachedPositionMs = (positionSec * 1000).toLong()
+        val relative = positionSec - current.startTimeMs / 1000f
+        val chapterDuration = current.durationinSecs
+
+        // ── Resume / load verification ───────────────────────────────────────
+        // After issuing play()/playUri we expect the device to be PLAYING shortly.
+        // If it isn't within a short grace window, the stream URI was dropped (long
+        // pause) or our LAN server was gone — reconnect and reload at the saved
+        // position instead of leaving the UI "playing" over silence.
+        if (awaitingResume) {
+            if (playState == PlayState.PLAYING) {
+                awaitingResume = false
+                reloadAttempts = 0
+            } else {
+                resumeGracePolls++
+                // A clear failure (STOPPED/PAUSED/ERROR) is acted on quickly; genuine
+                // buffering (TRANSITIONING) is given a longer leash before reloading.
+                val failedFast = playState != PlayState.TRANSITIONING &&
+                    resumeGracePolls >= RESUME_GRACE_POLLS
+                val stuck = resumeGracePolls >= RESUME_GRACE_POLLS * 3
+                if (failedFast || stuck) {
+                    awaitingResume = false
+                    Log.d(TAG, "Playback did not start (state=$playState) — reloading at $resumeTargetSec")
+                    reloadCurrent(resumeTargetSec)
+                } else {
+                    callbackHandler.post {
+                        mEventListener?.onProgressUpdate(
+                            current, resumeTargetSec.coerceIn(0f, chapterDuration), chapterDuration
+                        )
+                    }
+                }
+                return
+            }
+        }
+
+        // Reflect device transport state.
+        when (playState) {
+            PlayState.PLAYING -> {
+                updateState(State.PLAYING)
+                if (!isPlayingReported) {
+                    isPlayingReported = true
+                    callbackHandler.post { mEventListener?.onPlayItemBeganPlayback(current) }
+                }
+            }
+            PlayState.TRANSITIONING -> updateState(State.STALLED)
+            PlayState.PAUSED_PLAYBACK -> updateState(State.PAUSED)
+            else -> { /* STOPPED / ERROR handled below */ }
+        }
+
+        // Don't run end-of-chapter logic until the device has caught up to the
+        // position we last seeked to (prevents a stale reading double-advancing).
+        val caughtUp = targetPosition?.let { relative >= it - 1.5f } ?: true
+        if (caughtUp) targetPosition = null
+        if (playState == PlayState.PLAYING) lastProgressRelative = relative
+
+        if (caughtUp && isPlayingReported) {
+            if (relative >= chapterDuration - CHAPTER_END_EPSILON) {
+                callbackHandler.post { mEventListener?.onProgressUpdate(current, chapterDuration, chapterDuration) }
+                advanceChapter(current)
+                return
+            }
+            if (playState == PlayState.STOPPED) {
+                if (lastProgressRelative >= chapterDuration - STOPPED_END_TOLERANCE) {
+                    // STOP near the end ⇒ a single-file (multi-file book) chapter
+                    // finished naturally.
+                    callbackHandler.post { mEventListener?.onProgressUpdate(current, chapterDuration, chapterDuration) }
+                    advanceChapter(current)
+                } else {
+                    // STOP far from the end ⇒ the stream died mid-chapter (URI
+                    // dropped / server gone) — reconnect and reload here.
+                    Log.d(TAG, "Stream stopped mid-chapter at $lastProgressRelative/$chapterDuration — reloading")
+                    reloadCurrent(lastProgressRelative)
+                }
+                return
+            }
+        }
+
+        callbackHandler.post {
+            mEventListener?.onProgressUpdate(current, currentPlayTime, chapterDuration)
+        }
+    }
+
+    /**
+     * Reconnect to the speaker by re-streaming the current chapter from
+     * [relativeSec]. Used when a resume or in-progress stream silently failed
+     * (Sonos dropped the URI, or the LAN media server was torn down). After
+     * [MAX_RELOAD_ATTEMPTS] unsuccessful tries, falls back to local playback.
+     */
+    private fun reloadCurrent(relativeSec: Float) {
+        if (reloadAttempts >= MAX_RELOAD_ATTEMPTS) {
+            Log.w(TAG, "Reload attempts exhausted — falling back to local playback")
+            reloadAttempts = 0
+            stopPoller()
+            callbackHandler.post { onConnectionLost?.invoke() }
+            return
+        }
+        reloadAttempts++
+        ensureServerRunning()
+        // Force a fresh playUri (not a cheap in-file seek).
+        loadedIndex = -1
+        loadedPath = null
+        pendingPositionSec = relativeSec
+        loadChapter(currentIndex, relativeSec, autoPlay = true)
+    }
+
+    /** Make sure the embedded LAN media server is up (it may have been torn down
+     *  with the foreground service during a long pause) before re-streaming. */
+    private fun ensureServerRunning() {
+        if (PlayerInstance.mediaCastServer == null) {
+            PlayerInstance.startService()
+        }
+    }
+
+    private fun advanceChapter(finished: AudioFile) {
+        val next = currentIndex + 1
+        if (next in mTrackList.indices) {
+            Log.d(TAG, "Chapter '${finished.name}' ended — advancing to index $next")
+            pendingPositionSec = 0f
+            loadChapter(next, 0f, autoPlay = true)
+        } else {
+            Log.d(TAG, "Last chapter '${finished.name}' ended — completed")
+            updateState(State.COMPLETED)
+            stopPoller()
+            callbackHandler.post {
+                mEventListener?.onPlayItemFinishedPlayback(
+                    finished, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null
+                )
+            }
+        }
+    }
+
+    private fun onPollError(e: Exception) {
+        consecutiveErrors++
+        Log.w(TAG, "Sonos poll failed ($consecutiveErrors/$MAX_CONSECUTIVE_ERRORS)", e)
+        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+            stopPoller()
+            callbackHandler.post { onConnectionLost?.invoke() }
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private fun updateState(newState: State) {
+        if (newState == state) return
+        state = newState
+        callbackHandler.post { mEventListener?.onPlayerStateChanged(newState) }
+    }
+
+    private fun buildMetadata(file: AudioFile): TrackMetadata {
+        val artUrl = PlayerInstance.mediaCastServer?.getArtUrl(file.audioBookId) ?: ""
+        return TrackMetadata(
+            file.name,
+            file.artist ?: "",
+            file.artist ?: "",
+            file.album ?: "",
+            artUrl
+        )
+    }
+
+    /** The cast server may still be binding its socket; retry briefly. Runs on
+     *  the player looper thread, so a short blocking wait here is acceptable. */
+    private fun resolveFileUrl(file: AudioFile): String? {
+        repeat(URL_RETRY_ATTEMPTS) { attempt ->
+            val url = PlayerInstance.mediaCastServer?.getFileUrl(file.path, file.index)
+            if (!url.isNullOrEmpty()) return url
+            // Server missing or not yet bound (e.g. torn down during a long pause) —
+            // (re)start the playback service, which recreates and starts it.
+            if (attempt == 0) PlayerInstance.startService()
+            try { Thread.sleep(URL_RETRY_DELAY_MS) } catch (_: InterruptedException) { return null }
+        }
+        return null
+    }
+
+    /** Run a blocking Sonos SOAP call, swallowing errors. Returns true on success. */
+    private inline fun safeCall(block: () -> Unit): Boolean {
+        return try {
+            block()
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Sonos command failed", e)
+            false
+        }
+    }
+}

@@ -260,18 +260,19 @@
         app:layout_constraintStart_toStartOf="parent"
         app:srcCompat="?attr/ic_bookmark" />
 
-    <androidx.mediarouter.app.MediaRouteButton
+    <ImageButton
         android:id="@+id/castButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:background="@android:color/transparent"
+        android:contentDescription="@string/cast_to_device"
         android:minWidth="48dp"
         android:minHeight="48dp"
-
         app:layout_constraintBottom_toBottomOf="@id/bookmark"
         app:layout_constraintEnd_toStartOf="@+id/chaptersBtn"
         app:layout_constraintHorizontal_bias="0.5"
-        app:layout_constraintStart_toEndOf="@+id/bookmark" />
+        app:layout_constraintStart_toEndOf="@+id/bookmark"
+        app:srcCompat="@drawable/ic_cast" />
 
     <ImageButton
         android:id="@+id/chaptersBtn"
@@ -300,6 +301,21 @@
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/chaptersBtn"
         app:srcCompat="@drawable/ic_sleeptimer" />
+
+    <!-- Minutes remaining, overlaid on the sleep-timer button while a timer is running. -->
+    <TextView
+        android:id="@+id/sleepTimerCountdown"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textColor="@color/colorPrimary100"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@+id/sleepTimerButton"
+        app:layout_constraintEnd_toEndOf="@+id/sleepTimerButton"
+        app:layout_constraintStart_toStartOf="@+id/sleepTimerButton"
+        app:layout_constraintTop_toTopOf="@+id/sleepTimerButton"
+        tools:text="30" />
 
     <ImageButton
         android:id="@+id/speedButton"

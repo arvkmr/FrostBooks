@@ -12,6 +12,7 @@
             <option value="$PROJECT_DIR$" />
             <option value="$PROJECT_DIR$/app" />
             <option value="$PROJECT_DIR$/pocket_tts_engine" />
+            <option value="$PROJECT_DIR$/sonos-controller" />
           </set>
         </option>
         <option name="resolveExternalAnnotations" value="true" />

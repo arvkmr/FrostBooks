@@ -25,8 +25,13 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.utils.ImageUtils
-import com.google.android.gms.cast.framework.CastButtonFactory
-import androidx.mediarouter.app.MediaRouteButton
+import android.widget.Button
+import android.widget.ProgressBar
+import androidx.mediarouter.media.MediaRouteSelector
+import androidx.mediarouter.media.MediaRouter
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.gms.cast.CastMediaControlIntent
+import com.krossreg.frostbooksplayer.core.sonos.SonosDiscoveryManager
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
@@ -53,6 +58,22 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private lateinit var player: com.krossreg.frostbooksplayer.core.AudioBookPlayer
     private val viewModel: BookmarksViewModel by viewModels()
+
+    // Keep Google Cast discovery active while the player is visible. The Cast
+    // framework only converts a route selection into a SessionManager session
+    // while discovery is running; without a persistent callback (we previously
+    // only scanned while the device dialog was open, and tore it down on tap)
+    // selectRoute() succeeds but onSessionStarted never fires.
+    private val castDiscoverySelector: MediaRouteSelector by lazy {
+        MediaRouteSelector.Builder()
+            .addControlCategory(
+                CastMediaControlIntent.categoryForCast(
+                    CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID
+                )
+            )
+            .build()
+    }
+    private val castDiscoveryCallback = object : MediaRouter.Callback() {}
     @javax.inject.Inject lateinit var repository: AudioRepository
     private lateinit var adapter: BookmarksRecyclerAdapter
     private var isSeeking = false
@@ -87,6 +108,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var bookTitle: TextView
     private lateinit var author: TextView
     private lateinit var coverImg: ImageView
+    private lateinit var sleepBtn: ImageButton
+    private lateinit var sleepCountdown: TextView
+
+    private val sleepUpdateHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val sleepUpdateRunnable = object : Runnable {
+        override fun run() {
+            updateSleepTimerButton()
+            sleepUpdateHandler.postDelayed(this, 1000L)
+        }
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val startOverall = System.currentTimeMillis()
@@ -112,8 +143,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val rightRotate = view.findViewById<ImageButton>(R.id.rightRotate)
         val bookmarkBtn = view.findViewById<ImageButton>(R.id.bookmark)
         val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
-        val sleepBtn = view.findViewById<ImageButton>(R.id.sleepTimerButton)
-        val castBtn = view.findViewById<MediaRouteButton>(R.id.castButton)
+        sleepBtn = view.findViewById(R.id.sleepTimerButton)
+        sleepCountdown = view.findViewById(R.id.sleepTimerCountdown)
+        val castBtn = view.findViewById<ImageButton>(R.id.castButton)
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
@@ -241,16 +273,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             showSleepTimerDialog()
         }
 
-        lifecycleScope.launch(Dispatchers.Main) {
-            val startCast = System.currentTimeMillis()
-            withContext(Dispatchers.IO) {
-                try {
-                    com.google.android.gms.cast.framework.CastContext.getSharedInstance(requireContext())
-                } catch (e: Exception) { }
-            }
-            android.util.Log.d("PERF", "CastContext pre-warm took ${System.currentTimeMillis() - startCast}ms")
-            CastButtonFactory.setUpMediaRouteButton(requireContext(), castBtn)
-        }
+        // Initialize the Cast framework + session listener up front (on the main
+        // thread — getSharedInstance() throws off-main) so a session can actually
+        // be caught when the user picks a device.
+        player.ensureCastInitialized()
+
+        castBtn.setOnClickListener { showCastDeviceDialog() }
 
         chaptersBtn.setOnClickListener {
             val navHostFragment = requireActivity().supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? androidx.navigation.fragment.NavHostFragment
@@ -277,6 +305,17 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         // addIfAbsent keeps these idempotent.
         player.addPlayListener(this)
         player.addStateListener(this)
+        // Keep Cast discovery alive while visible so selecting a route actually
+        // starts a Cast session (see castDiscoveryCallback).
+        try {
+            MediaRouter.getInstance(requireContext().applicationContext).addCallback(
+                castDiscoverySelector,
+                castDiscoveryCallback,
+                MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY
+            )
+        } catch (e: Exception) {
+            android.util.Log.w("CASTDBG", "Failed to start cast discovery", e)
+        }
         // Refresh UI state on resume
         val currentBook = player.getCurrentBook()
         if (currentBook != null) {
@@ -295,6 +334,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             author.text = ""
             coverImg.setImageResource(R.drawable.book_default)
         }
+        // Keep the sleep-timer button's active state and countdown in sync.
+        sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
+        sleepUpdateHandler.post(sleepUpdateRunnable)
         android.util.Log.d("PERF", "PlayerFragment.onResume finished in ${System.currentTimeMillis() - start}ms")
     }
 
@@ -368,7 +410,147 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
     }
 
+    /**
+     * Unified "Cast to a device" dialog: lists discovered Sonos speakers and
+     * Google Cast / Chromecast devices together. Selecting Sonos routes playback
+     * through [com.krossreg.frostbooksplayer.core.SonosMixingAudioPlayer]; selecting a
+     * Cast device hands off to the existing Cast session flow.
+     */
+    private fun showCastDeviceDialog() {
+        val ctx = context ?: return
+        // Make sure CastContext + the session listener are ready before the user can
+        // pick a device, so the resulting session is actually caught.
+        player.ensureCastInitialized()
+        val dialogView = layoutInflater.inflate(R.layout.dialog_cast_devices, null)
+        val recycler = dialogView.findViewById<RecyclerView>(R.id.deviceList)
+        val progress = dialogView.findViewById<ProgressBar>(R.id.scanProgress)
+        val emptyText = dialogView.findViewById<TextView>(R.id.emptyText)
+        val scanButton = dialogView.findViewById<Button>(R.id.scanButton)
+
+        recycler.layoutManager = LinearLayoutManager(ctx)
+
+        val router = MediaRouter.getInstance(ctx.applicationContext)
+        val selector = MediaRouteSelector.Builder()
+            .addControlCategory(
+                CastMediaControlIntent.categoryForCast(
+                    CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID
+                )
+            )
+            .build()
+
+        val sonosTargets = mutableListOf<CastTarget>()
+        var dialog: AlertDialog? = null
+
+        val adapter = CastDeviceAdapter { target ->
+            when (target) {
+                is CastTarget.Sonos -> {
+                    player.switchToSonosPlayer(target.device)
+                    Toast.makeText(ctx, "Casting to ${target.title}", Toast.LENGTH_SHORT).show()
+                }
+                is CastTarget.Cast -> {
+                    val sameAsSelected = router.selectedRoute.id == target.route.id
+                    android.util.Log.d(
+                        "CASTDBG",
+                        "Cast tapped: target=${target.route.id} selected=${router.selectedRoute.id} " +
+                            "same=$sameAsSelected connState=${target.route.connectionState}"
+                    )
+                    if (sameAsSelected) {
+                        // Route is already selected, so selectRoute() is ignored
+                        // ("Ignoring attempt to select selected route") and no fresh
+                        // session/onSessionStarted fires. Attach to the live session
+                        // directly; if there isn't a usable one, drop the stale
+                        // selection so the framework can start a clean session.
+                        if (!player.attachToCurrentCastSession()) {
+                            android.util.Log.d("CASTDBG", "No session; unselect + reselect")
+                            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+                            router.selectRoute(target.route)
+                        }
+                    } else {
+                        android.util.Log.d("CASTDBG", "selectRoute(target)")
+                        router.selectRoute(target.route) // onSessionStarted hands off
+                    }
+                }
+                CastTarget.Disconnect -> player.switchBackFromSonos()
+            }
+            dialog?.dismiss()
+        }
+        recycler.adapter = adapter
+
+        fun castRoutes(): List<CastTarget> = router.routes
+            .filter { it.matchesSelector(selector) && !it.isDefault && it.isEnabled }
+            .map { CastTarget.Cast(it) }
+
+        fun refreshList() {
+            val merged = mutableListOf<CastTarget>()
+            if (player.isCastingToSonos()) merged.add(CastTarget.Disconnect)
+            merged.addAll(sonosTargets)
+            merged.addAll(castRoutes())
+            adapter.submit(merged)
+            emptyText.visibility =
+                if (merged.isEmpty() && progress.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        }
+
+        val callback = object : MediaRouter.Callback() {
+            override fun onRouteAdded(r: MediaRouter, route: MediaRouter.RouteInfo) = refreshList()
+            override fun onRouteRemoved(r: MediaRouter, route: MediaRouter.RouteInfo) = refreshList()
+            override fun onRouteChanged(r: MediaRouter, route: MediaRouter.RouteInfo) = refreshList()
+        }
+        router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+
+        fun scanSonos() {
+            progress.visibility = View.VISIBLE
+            emptyText.visibility = View.GONE
+            lifecycleScope.launch {
+                val found = SonosDiscoveryManager.discover(ctx)
+                sonosTargets.clear()
+                sonosTargets.addAll(found.map { CastTarget.Sonos(it.device, it.name) })
+                progress.visibility = View.GONE
+                refreshList()
+            }
+        }
+
+        scanButton.setOnClickListener { scanSonos() }
+
+        dialog = AlertDialog.Builder(ctx)
+            .setTitle(R.string.cast_to_device)
+            .setView(dialogView)
+            .setNeutralButton(R.string.enter_ip_manually) { _, _ -> showManualIpDialog() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { router.removeCallback(callback) }
+            .create()
+
+        refreshList()   // show Cast routes immediately
+        scanSonos()     // discover Sonos in the background
+        dialog.show()
+    }
+
+    /** Manual fallback: connect to a Sonos speaker by IP when SSDP discovery
+     *  finds nothing (some OEM Wi-Fi stacks silently drop multicast). */
+    private fun showManualIpDialog() {
+        val ctx = context ?: return
+        val input = EditText(ctx).apply {
+            hint = "192.168.1.50"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle(R.string.enter_ip_manually)
+            .setView(input)
+            .setPositiveButton("Connect") { _, _ ->
+                val ip = input.text.toString().trim()
+                if (ip.isNotEmpty()) {
+                    player.switchToSonosPlayer(SonosDiscoveryManager.fromIp(ip))
+                    Toast.makeText(ctx, "Casting to $ip", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun showSpeedDialog() {
+        if (player.isCastingToSonos()) {
+            Toast.makeText(context, "Playback speed isn't supported on Sonos", Toast.LENGTH_SHORT).show()
+            return
+        }
         val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
         val slider = dialogView.findViewById<com.google.android.material.slider.Slider>(R.id.slider)
         val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
@@ -413,29 +595,36 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         slider.valueFrom = 0f
         slider.valueTo = 120f
         slider.stepSize = 1f
-        
-        val defaultSleepValue = 30f
+
+        // Pre-fill the slider with the running timer's state, otherwise default to 30 min.
+        val timerActive = player.isSleepTimerActive
+        val remainingMillis = player.sleepTimerRemainingMillis
+        val initialValue = when {
+            player.isSleepTimerEndOfChapter -> 120f
+            remainingMillis != null -> Math.ceil(remainingMillis / 60000.0).toInt().coerceIn(1, 119).toFloat()
+            else -> 30f
+        }
         val sleepStepSize = slider.stepSize
         if (sleepStepSize > 0) {
-            val steps = Math.round((defaultSleepValue - slider.valueFrom) / sleepStepSize)
+            val steps = Math.round((initialValue - slider.valueFrom) / sleepStepSize)
             slider.value = (slider.valueFrom + steps * sleepStepSize).coerceIn(slider.valueFrom, slider.valueTo)
         } else {
-            slider.value = defaultSleepValue
+            slider.value = initialValue
         }
 
-        valueText.text = "30 min"
+        fun labelFor(value: Float): String = when (value) {
+            0f -> "Off"
+            120f -> "End of Chapter"
+            else -> "${value.toInt()} min"
+        }
+
+        valueText.text = labelFor(slider.value)
 
         slider.addOnChangeListener { _, value, _ ->
-            if (value == 0f) {
-                valueText.text = "Off"
-            } else if (value == 120f) {
-                valueText.text = "End of Chapter"
-            } else {
-                valueText.text = "${value.toInt()} min"
-            }
+            valueText.text = labelFor(value)
         }
 
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Sleep Timer")
             .setView(dialogView)
             .setPositiveButton("Set") { _, _ ->
@@ -454,9 +643,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                         Toast.makeText(context, "Sleep timer set for ${value.toInt()} minutes", Toast.LENGTH_SHORT).show()
                     }
                 }
+                updateSleepTimerButton()
             }
             .setNegativeButton("Cancel", null)
-            .show()
+
+        // Offer an explicit cancel action only when a timer is currently running.
+        if (timerActive) {
+            builder.setNeutralButton("Cancel Timer") { _, _ ->
+                player.cancelSleepTimer()
+                Toast.makeText(context, "Sleep timer cancelled", Toast.LENGTH_SHORT).show()
+                updateSleepTimerButton()
+            }
+        }
+
+        builder.show()
     }
 
     private fun showExtraOptions() {
@@ -504,6 +704,38 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         super.onPause()
         player.removePlayListener(this)
         player.removeStateListener(this)
+        sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
+        try {
+            MediaRouter.getInstance(requireContext().applicationContext)
+                .removeCallback(castDiscoveryCallback)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Reflects the sleep timer in the toolbar button: tints it as "active" while a
+     * timer is armed and overlays the whole-minutes remaining (fixed-duration timers
+     * only; end-of-chapter shows the active tint without a countdown).
+     */
+    private fun updateSleepTimerButton() {
+        if (!::sleepBtn.isInitialized || !::sleepCountdown.isInitialized) return
+        if (player.isSleepTimerActive) {
+            sleepBtn.setColorFilter(requireContext().getColor(R.color.colorPrimary100))
+            val remaining = player.sleepTimerRemainingMillis
+            if (remaining != null) {
+                val minutes = Math.ceil(remaining / 60000.0).toInt().coerceAtLeast(1)
+                sleepCountdown.text = minutes.toString()
+                sleepCountdown.visibility = View.VISIBLE
+                // Use the Z-less icon so the number isn't drawn over the "Z" glyph.
+                sleepBtn.setImageResource(R.drawable.ic_sleeptimer_ring)
+            } else {
+                sleepCountdown.visibility = View.GONE
+                sleepBtn.setImageResource(R.drawable.ic_sleeptimer)
+            }
+        } else {
+            sleepBtn.clearColorFilter()
+            sleepCountdown.visibility = View.GONE
+            sleepBtn.setImageResource(R.drawable.ic_sleeptimer)
+        }
     }
 
     private fun showBookmarkOptions() {

@@ -19,6 +19,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import android.content.Context
@@ -180,37 +181,47 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     }
 
     override fun onItemLongClick(ebook: EbookEntity, anchor: View) {
-        val popup = PopupMenu(requireContext(), anchor)
-        popup.menu.add(0, 1, 0, if (ebook.isLiked) "Remove from favorites" else "Mark as favorite")
-        popup.menu.add(0, 2, 1, if (ebook.isFinished) "Mark as not completed" else "Mark completed")
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+
+        labels.add(if (ebook.isLiked) "Remove from favorites" else "Mark as favorite")
+        actions.add { viewModel.toggleFavorite(ebook) }
+
+        labels.add(if (ebook.isFinished) "Mark as not completed" else "Mark completed")
+        actions.add { viewModel.toggleCompleted(ebook) }
+
         val hasProgress = ebook.isFinished || ebook.progressPercent > 0f ||
             ebook.lastReadPosition > 0 || ebook.lastReadChapter > 0
-        if (hasProgress) popup.menu.add(0, 3, 2, "Clear progress")
-
-        popup.setOnMenuItemClickListener { menuItem ->
-            when (menuItem.itemId) {
-                1 -> viewModel.toggleFavorite(ebook)
-                2 -> viewModel.toggleCompleted(ebook)
-                3 -> viewModel.clearProgress(ebook)
-            }
-            true
+        if (hasProgress) {
+            labels.add("Clear progress")
+            actions.add { viewModel.clearProgress(ebook) }
         }
-        popup.show()
+
+        labels.add("Delete")
+        actions.add { onDeleteClick(ebook) }
+
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+            .setTitle(ebook.name)
+            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
+            .show()
     }
 
     override fun onDeleteClick(ebook: EbookEntity) {
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete Ebook")
-            .setMessage("Are you sure you want to delete '${ebook.name}'? It will be removed from your library but the file will remain on your device.")
-            .setPositiveButton("Delete") { _, _ ->
+        showDeleteWithFilesDialog(
+            context = requireContext(),
+            itemName = ebook.name,
+            typeLabel = "Ebook",
+            fileUris = listOf(ebook.path),
+            onDeleteLibraryOnly = {
                 adapter.setSwipedPosition(-1)
                 viewModel.deleteEbook(ebook)
-            }
-            .setNegativeButton("Cancel") { dialog, _ ->
-                dialog.dismiss()
+            },
+            onDeleteWithFiles = {
                 adapter.setSwipedPosition(-1)
-            }
-            .show()
+                viewModel.deleteEbookWithFiles(ebook)
+            },
+            onDismissNoAction = { adapter.setSwipedPosition(-1) }
+        )
     }
 
 

@@ -1,14 +1,18 @@
 package com.krossreg.frostbooksplayer.ui
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.widget.WidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
@@ -76,30 +80,64 @@ class SettingsViewModel @Inject constructor(
 
     fun resetAllData(context: Context, onComplete: () -> Unit) {
         viewModelScope.launch {
-            // Clear Database
-            repository.deleteAllData()
-            
-            // Clear SharedPreferences
-            sharedPreferences.edit().clear().apply()
-
-            // Clear Image Caches
+            // Stop any in-progress playback first. The player/service singletons
+            // outlive the activity restart below, so without this a now-deleted
+            // book keeps playing (and its notification lingers) after the reset.
             try {
-                val authorCache = java.io.File(context.cacheDir, "author_portraits")
-                if (authorCache.exists()) {
-                    authorCache.deleteRecursively()
+                if (PlayerInstance.isInitialized()) {
+                    PlayerInstance.getInstance().stop()
                 }
-                val coverCache = java.io.File(context.cacheDir, "web_covers")
-                if (coverCache.exists()) {
-                    coverCache.deleteRecursively()
+                PlayerInstance.peekTtsPlayer()?.stop()
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsViewModel", "Failed to stop playback during reset", e)
+            }
+
+            // Clear Database (books, files, bookmarks, collections, ebooks)
+            repository.deleteAllData()
+
+            // Clear every SharedPreferences file, not just the injected one. Reader
+            // settings ("reader_prefs") and the walkthrough-completed flag
+            // ("walkthrough_prefs") live in their own files and were surviving resets.
+            sharedPreferences.edit().clear().apply()
+            try {
+                val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
+                prefsDir.listFiles { _, name -> name.endsWith(".xml") }?.forEach { file ->
+                    val prefName = file.name.removeSuffix(".xml")
+                    context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+                        .edit().clear().apply()
                 }
-                val gridCache = java.io.File(context.cacheDir, "grid_covers")
-                if (gridCache.exists()) {
-                    gridCache.deleteRecursively()
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsViewModel", "Failed to clear preference files", e)
+            }
+
+            // Release persisted SAF folder grants so the library starts empty.
+            // This does not delete the underlying audio files.
+            try {
+                context.contentResolver.persistedUriPermissions.forEach { perm ->
+                    val flags = (if (perm.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                            (if (perm.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+                    if (flags != 0) {
+                        context.contentResolver.releasePersistableUriPermission(perm.uri, flags)
+                    }
                 }
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsViewModel", "Failed to release SAF permissions", e)
+            }
+
+            // Clear all cached images (author portraits, web covers, grid covers, ...).
+            try {
+                context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
             } catch (e: Exception) {
                 android.util.Log.e("SettingsViewModel", "Failed to clear image caches", e)
             }
-            
+
+            // Re-render any placed home-screen widgets to the now-empty state.
+            try {
+                WidgetUpdater.pushPlayingState(context)
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsViewModel", "Failed to refresh widget after reset", e)
+            }
+
             onComplete()
         }
     }

@@ -1,18 +1,28 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
+import android.content.Context
 import androidx.lifecycle.*
+import com.krossreg.frostbooksplayer.core.FileDeleter
 import com.krossreg.frostbooksplayer.core.NaturalOrder
+import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
-class EbookShelfViewModel @Inject constructor(private val ebookDao: EbookDao) : ViewModel() {
+class EbookShelfViewModel @Inject constructor(
+    private val ebookDao: EbookDao,
+    private val ttsPlayer: TtsPlayer,
+    @ApplicationContext private val appContext: Context
+) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
     private val _sortOrder = MutableStateFlow(SortOrder.DATE_ADDED)
@@ -50,6 +60,22 @@ class EbookShelfViewModel @Inject constructor(private val ebookDao: EbookDao) : 
 
     fun deleteEbook(ebook: EbookEntity) {
         viewModelScope.launch {
+            ebookDao.excludeEbook(ebook.id)
+        }
+    }
+
+    /**
+     * Permanently delete the ebook's file from the device (via SAF) plus its extracted cover, then
+     * remove it from the library.
+     */
+    fun deleteEbookWithFiles(ebook: EbookEntity) {
+        viewModelScope.launch {
+            // Stop narration first so TTS isn't left reading a file that's about to be deleted.
+            ttsPlayer.stopIfCurrent(ebook.id)
+            withContext(Dispatchers.IO) {
+                FileDeleter.deleteDocuments(appContext, listOf(ebook.path))
+                FileDeleter.deleteLocalFile(ebook.coverPath)
+            }
             ebookDao.excludeEbook(ebook.id)
         }
     }

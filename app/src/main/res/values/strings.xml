@@ -1,5 +1,11 @@
 <resources>
     <string name="app_name">FrostBooks</string>
+
+    <!-- Casting (Sonos + Chromecast) -->
+    <string name="cast_to_device">Cast to a device</string>
+    <string name="scan_for_devices">Scan for devices</string>
+    <string name="no_cast_devices">No devices found</string>
+    <string name="enter_ip_manually">Enter IP address</string>
     <string name="title_home">Home</string>
     <string name="title_player">Player</string>
     <string name="title_dashboard">Library</string>
