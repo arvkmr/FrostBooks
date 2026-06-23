@@ -377,7 +377,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         slider.valueFrom = 0.5f
         slider.valueTo = 3.0f
         slider.stepSize = 0.05f
-        slider.value = currentSpeed.coerceIn(0.5f, 3.0f)
+        
+        val speedStepSize = slider.stepSize
+        if (speedStepSize > 0) {
+            val steps = Math.round((currentSpeed - slider.valueFrom) / speedStepSize)
+            slider.value = (slider.valueFrom + steps * speedStepSize).coerceIn(slider.valueFrom, slider.valueTo)
+        } else {
+            slider.value = currentSpeed.coerceIn(0.5f, 3.0f)
+        }
+        
         valueText.text = String.format("%.2fx", slider.value)
 
         slider.addOnChangeListener { _, value, _ ->
@@ -405,7 +413,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         slider.valueFrom = 0f
         slider.valueTo = 120f
         slider.stepSize = 1f
-        slider.value = 30f
+        
+        val defaultSleepValue = 30f
+        val sleepStepSize = slider.stepSize
+        if (sleepStepSize > 0) {
+            val steps = Math.round((defaultSleepValue - slider.valueFrom) / sleepStepSize)
+            slider.value = (slider.valueFrom + steps * sleepStepSize).coerceIn(slider.valueFrom, slider.valueTo)
+        } else {
+            slider.value = defaultSleepValue
+        }
+
         valueText.text = "30 min"
 
         slider.addOnChangeListener { _, value, _ ->

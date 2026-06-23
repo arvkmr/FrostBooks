@@ -131,9 +131,17 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         // TTS Temperature
         val tempVal = view.findViewById<TextView>(R.id.reader_tts_temp_val)
         val sliderTemp = view.findViewById<Slider>(R.id.reader_slider_tts_temp)
-        val savedTemp = ttsPrefs.getFloat("tts_temperature", 0.7f).coerceIn(0.1f, 1.5f)
-        sliderTemp.value = savedTemp
-        tempVal.text = "%.1f".format(savedTemp)
+        val savedTemp = ttsPrefs.getFloat("tts_temperature", 0.7f)
+        
+        val stepSize = sliderTemp.stepSize
+        if (stepSize > 0) {
+            val steps = Math.round((savedTemp - sliderTemp.valueFrom) / stepSize)
+            sliderTemp.value = (sliderTemp.valueFrom + steps * stepSize).coerceIn(sliderTemp.valueFrom, sliderTemp.valueTo)
+        } else {
+            sliderTemp.value = savedTemp.coerceIn(sliderTemp.valueFrom, sliderTemp.valueTo)
+        }
+        
+        tempVal.text = "%.1f".format(sliderTemp.value)
         sliderTemp.addOnChangeListener { _, value, _ ->
             tempVal.text = "%.1f".format(value)
             ttsPrefs.edit { putFloat("tts_temperature", value) }

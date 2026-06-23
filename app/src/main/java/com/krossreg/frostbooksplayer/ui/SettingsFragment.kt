@@ -167,6 +167,16 @@ class SettingsFragment : Fragment() {
         val ttsTempVal: TextView = view.findViewById(R.id.tts_temp_val)
         viewModel.ttsTemperature.observe(viewLifecycleOwner) { temp ->
             ttsTempVal.text = "%.1f".format(temp)
+            val sliderTemp: Slider? = view.findViewById(R.id.slider_tts_temp)
+            sliderTemp?.let {
+                val stepSize = it.stepSize
+                if (stepSize > 0) {
+                    val steps = Math.round((temp - it.valueFrom) / stepSize)
+                    it.value = (it.valueFrom + steps * stepSize).coerceIn(it.valueFrom, it.valueTo)
+                } else {
+                    it.value = temp.coerceIn(it.valueFrom, it.valueTo)
+                }
+            }
         }
 
 
@@ -573,7 +583,7 @@ class SettingsFragment : Fragment() {
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
         val forwardVal = sharedPrefs.getInt("skip_forward", 30)
-        sliderForward.value = forwardVal.toFloat()
+        sliderForward.value = forwardVal.toFloat().coerceIn(sliderForward.valueFrom, sliderForward.valueTo)
         textForward.text = "${forwardVal}s"
         sliderForward.addOnChangeListener { _, value, _ ->
             val v = value.toInt()
@@ -582,7 +592,7 @@ class SettingsFragment : Fragment() {
         }
 
         val backwardVal = sharedPrefs.getInt("skip_backward", 15)
-        sliderBackward.value = backwardVal.toFloat()
+        sliderBackward.value = backwardVal.toFloat().coerceIn(sliderBackward.valueFrom, sliderBackward.valueTo)
         textBackward.text = "${backwardVal}s"
         sliderBackward.addOnChangeListener { _, value, _ ->
             val v = value.toInt()
@@ -591,7 +601,13 @@ class SettingsFragment : Fragment() {
         }
 
         val speedVal = sharedPrefs.getFloat("default_speed", 1.0f)
-        sliderSpeed.value = speedVal
+        val stepSize = sliderSpeed.stepSize
+        if (stepSize > 0) {
+            val steps = Math.round((speedVal - sliderSpeed.valueFrom) / stepSize)
+            sliderSpeed.value = (sliderSpeed.valueFrom + steps * stepSize).coerceIn(sliderSpeed.valueFrom, sliderSpeed.valueTo)
+        } else {
+            sliderSpeed.value = speedVal.coerceIn(sliderSpeed.valueFrom, sliderSpeed.valueTo)
+        }
         textSpeed.text = "%.1fx".format(speedVal)
         sliderSpeed.addOnChangeListener { _, value, _ ->
             textSpeed.text = "%.1fx".format(value)
