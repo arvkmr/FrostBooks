@@ -77,6 +77,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     @javax.inject.Inject lateinit var repository: AudioRepository
     private lateinit var adapter: BookmarksRecyclerAdapter
     private var isSeeking = false
+    private var displayProgress: Float = -1f
+    private var lastProgressFileIndex: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val start = System.currentTimeMillis()
@@ -211,6 +213,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 isSeeking = false
+                displayProgress = -1f
+                lastProgressFileIndex = -1
                 seekBar?.let {
                     player.seek(it.progress.toFloat())
                 }
@@ -230,6 +234,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 isSeeking = false
+                displayProgress = -1f
+                lastProgressFileIndex = -1
                 seekBar?.let {
                     player.getCurrentPlayer().seekTo(it.progress.toFloat())
                 }
@@ -873,17 +879,36 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         totalDuration: Float
     ) {
         if (!isAdded) return
-        
+
         activity?.runOnUiThread {
             if (isSeeking) return@runOnUiThread
-            
-            // Global Progress
-            progressBar.max = totalDuration.toInt()
-            progressBar.progress = totalElapsedTime.toInt()
-            trackStart.text = formatTime(totalElapsedTime)
-            trackEnd.text = "-" + formatTime(totalDuration - totalElapsedTime)
 
-            // Chapter Progress
+            val currentIndex = book.audioFileList.indexOfFirst {
+                it.path == file.path && it.startTimeMs == file.startTimeMs
+            }
+
+            // Smooth displayed global progress to prevent the bar from flickering
+            // when a stale chapter reference (from an onMediaItemTransition race)
+            // produces a wildly incorrect totalElapsedTime.
+            if (displayProgress < 0f || currentIndex != lastProgressFileIndex) {
+                // Initial load or chapter change — accept the value directly.
+                displayProgress = totalElapsedTime
+            } else if (totalElapsedTime > displayProgress + 2f) {
+                // Same chapter, unreasonably large forward jump — cap at one tick.
+                displayProgress += 0.5f
+            } else {
+                // Normal forward progress or backward correction — accept as-is.
+                displayProgress = totalElapsedTime
+            }
+            lastProgressFileIndex = currentIndex
+
+            // Global Progress (smoothed)
+            progressBar.max = totalDuration.toInt()
+            progressBar.progress = displayProgress.toInt()
+            trackStart.text = formatTime(displayProgress)
+            trackEnd.text = "-" + formatTime(totalDuration - displayProgress)
+
+            // Chapter Progress (real values)
             chapterTitle.text = file.name
             chapterProgressBar.max = duration.toInt()
             chapterProgressBar.progress = elapsedTime.toInt()

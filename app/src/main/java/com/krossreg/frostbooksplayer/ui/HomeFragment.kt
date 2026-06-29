@@ -345,7 +345,18 @@ class HomeFragment : Fragment() {
                 totalDuration: Float
             ) {
                 if (displayedItem is HomeItem.AudioBookItem && (displayedItem as HomeItem.AudioBookItem).book.audioBookId == book.audioBookId) {
-                    val progress = if (totalDuration > 0) totalElapsedTime / totalDuration else 0f
+                    // Compute progress from the book's per-chapter elapsedSeconds
+                    // rather than the totalElapsedTime parameter.  The parameter
+                    // is derived from calculateTotalElapsed() which sums the FULL
+                    // duration of every chapter before the current one — so when a
+                    // user jumps back to an earlier chapter (e.g. chapter 51) in a
+                    // book whose later chapters (52-78) were previously marked
+                    // complete, the parameter briefly reports a position near the
+                    // end of the book, causing the progress bar to flicker.
+                    // Summing actual elapsedSeconds gives the true, stable position.
+                    val actualTotalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                    val actualTotalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                    val progress = if (actualTotalDuration > 0) actualTotalElapsed / actualTotalDuration else 0f
                     currentProgress.progress = (progress * 100).toInt()
                     updateRemainingTime(book)
                 }

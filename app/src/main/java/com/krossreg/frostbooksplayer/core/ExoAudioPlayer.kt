@@ -124,10 +124,22 @@ class ExoAudioPlayer
             }
 
             mediaItem?.mediaId?.let { path ->
-                // When moving to a NEW physical file (e.g. next MP3), load its first chapter
-                val newPlay = mTrackList.firstOrNull { it.path == path }
-                if (newPlay != null) {
-                    mPlayer.play = newPlay
+                // Only resolve when no chapter is set (e.g. initial play) or on natural
+                // auto-advance. When seekToFile has already set mPlayer.play (the common
+                // case for seeks and skips), trust that explicit assignment — resolving
+                // by currentPosition while the seek is still in-flight can pick the wrong
+                // chapter for multi-chapter M4B files.
+                if (mPlayer.play == null || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    val candidates = mTrackList.filter { it.path == path }
+                    val newPlay = if (candidates.size > 1) {
+                        val currentPos = mPlayer.player.currentPosition
+                        candidates.lastOrNull { currentPos >= it.startTimeMs } ?: candidates.first()
+                    } else {
+                        candidates.firstOrNull()
+                    }
+                    if (newPlay != null) {
+                        mPlayer.play = newPlay
+                    }
                 }
             }
         }

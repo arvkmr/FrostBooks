@@ -243,7 +243,11 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 adapter?.notifyDataSetChanged()
                 
                 // Also update top overview labels
-                val remainingTotal = totalDuration - totalElapsedTime
+                // Use per-chapter elapsedSeconds sum rather than totalElapsedTime,
+                // which can briefly spike when calculateTotalElapsed references a
+                // stale chapter due to an onMediaItemTransition race condition.
+                val actualTotalElapsed = currentBook.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                val remainingTotal = totalDuration - actualTotalElapsed
                 view?.findViewById<TextView>(R.id.totalCompTime)?.text = "${formatDuration(remainingTotal)} left"
                 
                 val completedCount = currentBook.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
