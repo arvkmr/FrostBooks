@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private var stateListener: StateListener? = null
     private var libraryLoaded = false
     private var lastItemIsEbook: Boolean = false
+    private var shouldAutoPlay = false
 
     // Miniplayer views
     private lateinit var miniPlayerContainer: View
@@ -169,6 +170,7 @@ class MainActivity : AppCompatActivity() {
             // sync the mini-player to the live state and bail.
             if (audioBookPlayer.activeBook != null) {
                 updateMiniPlayerUI(audioBookPlayer.getCurrentBook(), audioBookPlayer.state)
+                if (shouldAutoPlay) audioBookPlayer.play()
                 return@launch
             }
 
@@ -195,6 +197,7 @@ class MainActivity : AppCompatActivity() {
                     audioBookPlayer.resumeRestored(file, file.elapsedSeconds)
                     android.util.Log.d("MINI", "Restored book: ${book.name} at index $index, pos ${file.elapsedSeconds}")
                     updateMiniPlayerUI(book, State.PAUSED)
+                    if (shouldAutoPlay) audioBookPlayer.play()
                 }
             } else {
                 android.util.Log.d("MINI", "No unfinished book to restore")
@@ -244,11 +247,18 @@ class MainActivity : AppCompatActivity() {
      */
     private fun handleWidgetOpenIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER, false) != true) return
-        // Consume the flag so a config-change recreate doesn't re-navigate.
+        // Consume the flags so a config-change recreate doesn't re-navigate.
         intent.removeExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER)
+        if (intent.getBooleanExtra(PlayerGlanceWidget.EXTRA_START_PLAYBACK, false)) {
+            intent.removeExtra(PlayerGlanceWidget.EXTRA_START_PLAYBACK)
+            shouldAutoPlay = true
+        }
         if (intent.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER_EBOOK, false)) return
 
         window.decorView.post {
+            if (shouldAutoPlay && audioBookPlayer.activeBook != null) {
+                audioBookPlayer.play()
+            }
             try {
                 val navHostFragment =
                     supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment

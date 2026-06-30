@@ -520,7 +520,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         dialog = AlertDialog.Builder(ctx)
             .setTitle(R.string.cast_to_device)
             .setView(dialogView)
-            .setNeutralButton(R.string.enter_ip_manually) { _, _ -> showManualIpDialog() }
+            //.setNeutralButton(R.string.enter_ip_manually) { _, _ -> showManualIpDialog() }
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener { router.removeCallback(callback) }
             .create()

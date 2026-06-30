@@ -23,15 +23,25 @@ object WidgetLauncher {
         openIntent(context, isEbook)?.let { context.startActivity(it) }
     }
 
+    /** Like [openApp] but also signals that playback should start on arrival. */
+    fun openAppForPlayback(context: Context, isEbook: Boolean) {
+        openIntent(context, isEbook, startPlayback = true)?.let { context.startActivity(it) }
+    }
+
     /** Glance [Action] for tapping the widget body — opens the app to the player. */
     fun openAppAction(context: Context, isEbook: Boolean): Action =
         actionStartActivity(openIntent(context, isEbook) ?: Intent())
 
-    private fun openIntent(context: Context, isEbook: Boolean): Intent? =
+    /** Glance [Action] for the play button when cold — opens the app and starts playback. */
+    fun openAppForPlaybackAction(context: Context, isEbook: Boolean): Action =
+        actionStartActivity(openIntent(context, isEbook, startPlayback = true) ?: Intent())
+
+    private fun openIntent(context: Context, isEbook: Boolean, startPlayback: Boolean = false): Intent? =
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER, true)
             putExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER_EBOOK, isEbook)
+            if (startPlayback) putExtra(PlayerGlanceWidget.EXTRA_START_PLAYBACK, true)
         }
 }
 
@@ -46,7 +56,7 @@ class PlayPauseAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val snap = WidgetStateResolver.resolve(context)
         if (!snap.hasContent || !snap.isWarm) {
-            WidgetLauncher.openApp(context, isEbook = !snap.isAudiobook)
+            WidgetLauncher.openAppForPlayback(context, isEbook = !snap.isAudiobook)
             return
         }
 
