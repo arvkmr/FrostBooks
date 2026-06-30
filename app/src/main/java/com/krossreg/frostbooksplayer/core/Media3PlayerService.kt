@@ -52,6 +52,11 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     // Track which session was most recently playing to keep the notification sticky.
     private var lastActiveSession: MediaSession? = null
 
+    // Cached player state — avoids calling ExoPlayer getters from main thread
+    // (e.g. in onTaskRemoved). Updated from listener callbacks on the correct threads.
+    private var isAudiobookPlaying: Boolean = false
+    private var isTtsPlaying: Boolean = false
+
     // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
     private var lastMediaId = ""
     private var lastArtworkHash = -1
@@ -63,7 +68,10 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     /** Mirrors TTS playback state into the widget (the audiobook side is covered
      *  by the StateListener / PlayListener this service already implements). */
     private val ttsWidgetListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) = refreshWidget()
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            isTtsPlaying = isPlaying
+            refreshWidget()
+        }
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = refreshWidget()
     }
 
@@ -347,13 +355,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        val ttsPlayer = ttsMediaSession?.player
-        
-        val audiobookActive = player != null && player.playWhenReady && player.playbackState != Player.STATE_ENDED
-        val ttsActive = ttsPlayer != null && ttsPlayer.playWhenReady && ttsPlayer.playbackState != Player.STATE_ENDED
-
-        if (!audiobookActive && !ttsActive) {
+        // Use cached flags to avoid calling ExoPlayer getters from main thread.
+        // ExoPlayer.verifyApplicationThread() throws if accessed outside ExoPlayerThread.
+        if (!isAudiobookPlaying && !isTtsPlaying) {
             stopSelf()
         }
     }
@@ -402,6 +406,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     override fun onStateChanged(state: State) {
         // Media3 reacts to ExoPlayer playback state changes automatically; we
         // additionally refresh the home-screen widget's play/pause state.
+        isAudiobookPlaying = state == State.PLAYING
         refreshWidget()
     }
 

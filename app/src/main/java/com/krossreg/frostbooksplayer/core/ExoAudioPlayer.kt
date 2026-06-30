@@ -155,6 +155,11 @@ class ExoAudioPlayer
 
                 if (this@ExoAudioPlayer.state != State.PLAYING && !bPaused) {
                     updateToState(State.PLAYING)
+                } else if (bPaused && this@ExoAudioPlayer.state != State.PAUSED) {
+                    // After a paused prepare (e.g. resumeRestored) the state lands at
+                    // STALLED from the BUFFERING transition. Move to PAUSED so the UI
+                    // does not show indeterminate seek bars.
+                    updateToState(State.PAUSED)
                 }
 
                 val primaryPlay = mPlayer.play

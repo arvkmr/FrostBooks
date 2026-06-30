@@ -37,6 +37,9 @@ interface CollectionDao {
     @Query("SELECT * FROM collections WHERE parentCollectionId IS NULL ORDER BY name ASC")
     fun getRootCollectionsFlow(): Flow<List<CollectionEntity>>
 
+    @Query("SELECT * FROM collections WHERE parentCollectionId IS NULL ORDER BY name ASC")
+    suspend fun getRootCollectionsSync(): List<CollectionEntity>
+
     @Query("SELECT * FROM collections WHERE parentCollectionId = :parentCollectionId ORDER BY name ASC")
     fun getCollectionsInCollection(parentCollectionId: Long): LiveData<List<CollectionEntity>>
 

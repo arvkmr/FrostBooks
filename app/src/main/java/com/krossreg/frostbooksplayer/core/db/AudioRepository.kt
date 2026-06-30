@@ -20,6 +20,9 @@ class AudioRepository(
     val rootCollectionsFlow: Flow<List<CollectionEntity>> = collectionDao.getRootCollectionsFlow()
     val allCollections: LiveData<List<CollectionEntity>> = collectionDao.getAllCollections()
 
+    suspend fun getRootCollectionsSync(): List<CollectionEntity> = collectionDao.getRootCollectionsSync()
+    suspend fun getAllCollectionsSync(): List<CollectionEntity> = collectionDao.getAllCollectionsSync()
+
     suspend fun getCollectionById(collectionId: Long): CollectionEntity? {
         return collectionDao.getCollectionById(collectionId)
     }
@@ -38,10 +41,6 @@ class AudioRepository(
 
     suspend fun updateCollection(collection: CollectionEntity) {
         collectionDao.update(collection)
-    }
-
-    suspend fun getAllCollectionsSync(): List<CollectionEntity> {
-        return collectionDao.getAllCollectionsSync()
     }
 
     suspend fun deleteCollection(collection: CollectionEntity) {

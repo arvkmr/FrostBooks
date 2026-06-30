@@ -125,11 +125,10 @@ class BookShelfViewModel @Inject constructor(
                     emitMergedItems()
                 }
             } else {
-                // ROOT mode
-                currentBooks = (rootLevelBooks.value ?: emptyList()).let {
-                    getAudioBooksAsDomainModels(it).map { HomeItem.AudioBookItem(it) }
-                }
-                currentSubCollections = rootCollections.value ?: emptyList()
+                // ROOT mode — use sync reads to avoid stale LiveData values.
+                val books = repository.getRootLevelBooksSync()
+                currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
+                currentSubCollections = repository.getRootCollectionsSync()
                 emitMergedItems()
             }
         }
@@ -177,7 +176,7 @@ class BookShelfViewModel @Inject constructor(
 
     private suspend fun emitMergedItems() {
         val directMaxAddedOn = repository.getMaxAddedOnPerCollection()
-        val collections = repository.allCollections.value ?: emptyList()
+        val collections = repository.getAllCollectionsSync()
         val lastAddedOnMap = computeCollectionLastAddedOn(directMaxAddedOn, collections)
         val collectionItems = currentSubCollections.map { col ->
             HomeItem.CollectionItem(col, lastAddedOnMap[col.id] ?: 0L)
