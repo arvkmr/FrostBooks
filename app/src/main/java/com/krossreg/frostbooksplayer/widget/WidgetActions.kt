@@ -10,6 +10,8 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.state.updateAppWidgetState
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.State
+import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.ui.toAudioBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -23,40 +25,37 @@ object WidgetLauncher {
         openIntent(context, isEbook)?.let { context.startActivity(it) }
     }
 
-    /** Like [openApp] but also signals that playback should start on arrival. */
-    fun openAppForPlayback(context: Context, isEbook: Boolean) {
-        openIntent(context, isEbook, startPlayback = true)?.let { context.startActivity(it) }
-    }
-
     /** Glance [Action] for tapping the widget body — opens the app to the player. */
     fun openAppAction(context: Context, isEbook: Boolean): Action =
         actionStartActivity(openIntent(context, isEbook) ?: Intent())
 
-    /** Glance [Action] for the play button when cold — opens the app and starts playback. */
-    fun openAppForPlaybackAction(context: Context, isEbook: Boolean): Action =
-        actionStartActivity(openIntent(context, isEbook, startPlayback = true) ?: Intent())
-
-    private fun openIntent(context: Context, isEbook: Boolean, startPlayback: Boolean = false): Intent? =
+    private fun openIntent(context: Context, isEbook: Boolean): Intent? =
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER, true)
             putExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER_EBOOK, isEbook)
-            if (startPlayback) putExtra(PlayerGlanceWidget.EXTRA_START_PLAYBACK, true)
         }
 }
 
 /**
- * Toggle play/pause on whichever player owns the last-active item. When warm we
- * drive it directly (same calls the notification path uses); when cold we open
- * the app to resume. The new state is written to the widget's DataStore so the
- * icon flips immediately (writing state + update is what reliably triggers a
- * Glance recomposition).
+ * Toggle play/pause on whichever player owns the last-active item.
+ *
+ * When warm we drive the player in-process (same calls the notification path uses).
+ * When cold and it's an audiobook we start playback directly in the background
+ * (no activity launch) — the foreground service is auto-started by PlayerInstance
+ * once the state reaches PLAYING. For ebooks we still open the app since TTS
+ * narration needs the reader UI.
  */
 class PlayPauseAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val snap = WidgetStateResolver.resolve(context)
+
         if (!snap.hasContent || !snap.isWarm) {
-            WidgetLauncher.openAppForPlayback(context, isEbook = !snap.isAudiobook)
+            if (snap.hasContent && snap.isAudiobook) {
+                startAudiobookPlayback(context, glanceId)
+            } else {
+                WidgetLauncher.openApp(context, isEbook = !snap.isAudiobook)
+            }
             return
         }
 
@@ -75,6 +74,56 @@ class PlayPauseAction : ActionCallback {
         }
 
         updateAppWidgetState(context, glanceId) { prefs -> prefs[WidgetKeys.IS_PLAYING] = target }
+        PlayerGlanceWidget().update(context, glanceId)
+    }
+
+    /**
+     * Cold-start an audiobook directly from the widget without opening the app.
+     * Initializes [PlayerInstance] with the DAOs it needs, loads the most-recently-
+     * active unfinished book, and starts playback. The foreground service is
+     * auto-started by PlayerInstance's StateListener when the player reaches PLAYING.
+     */
+    private suspend fun startAudiobookPlayback(context: Context, glanceId: GlanceId) {
+        val db = AudioDatabase.getDatabase(context)
+        val prefs = context.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
+        val lastBookId = prefs.getLong("last_book_id", -1L)
+
+        val bookAndFiles = if (lastBookId != -1L) {
+            withContext(Dispatchers.IO) { db.getAudioBookDao().getAudioBookSync(lastBookId) }
+        } else null
+
+        val toPlay = bookAndFiles?.takeIf { !it.book.isFinished }
+            ?: withContext(Dispatchers.IO) {
+                db.getAudioBookDao().getAllAudioBooksSync()
+                    .filter { !it.book.isFinished && it.book.lastActivity > 0 }
+                    .maxByOrNull { it.book.lastActivity }
+            }
+
+        if (toPlay == null) {
+            WidgetLauncher.openApp(context, isEbook = false)
+            return
+        }
+
+        withContext(Dispatchers.Main) {
+            if (!PlayerInstance.isInitialized()) {
+                PlayerInstance.initialize(
+                    context = context,
+                    bookmarkDao = db.getBookmarkDao(),
+                    audioFileDao = db.getAudioFileDao(),
+                    audiobookDao = db.getAudioBookDao()
+                )
+            }
+
+            val player = PlayerInstance.getInstance()
+            val book = toPlay.toAudioBook()
+            player.activeBook = book
+            val index = book.currentIndex.takeIf { it in book.audioFileList.indices } ?: 0
+            val file = book.audioFileList.getOrNull(index) ?: return@withContext
+            player.resumeRestored(file, file.elapsedSeconds)
+            player.play()
+        }
+
+        updateAppWidgetState(context, glanceId) { prefs -> prefs[WidgetKeys.IS_PLAYING] = true }
         PlayerGlanceWidget().update(context, glanceId)
     }
 }

@@ -60,6 +60,9 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET image = :image, imageURL = :imageURL WHERE audioBookId = :audioBookId")
       suspend fun updateImage(audioBookId: Long, image: ByteArray, imageURL: String)
 
+      @Query("SELECT COUNT(*) FROM audiobooks WHERE isExcluded = 0")
+      suspend fun getBookCount(): Int
+
       @Query("DELETE FROM audiobooks")
       suspend fun deleteAllBooks()
 

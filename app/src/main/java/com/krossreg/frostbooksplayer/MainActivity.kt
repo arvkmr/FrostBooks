@@ -70,7 +70,6 @@ class MainActivity : AppCompatActivity() {
     private var stateListener: StateListener? = null
     private var libraryLoaded = false
     private var lastItemIsEbook: Boolean = false
-    private var shouldAutoPlay = false
 
     // Miniplayer views
     private lateinit var miniPlayerContainer: View
@@ -148,11 +147,6 @@ class MainActivity : AppCompatActivity() {
             ttsManager.start(language, voice)
         }
 
-        // Clean up duplicates and rescan on startup
-        lifecycleScope.launch {
-            removeDuplicateBooks(repository)
-        }
-
         setupGlobalMiniPlayer()
 
         // Check if there was a last playing book and resume it
@@ -170,7 +164,6 @@ class MainActivity : AppCompatActivity() {
             // sync the mini-player to the live state and bail.
             if (audioBookPlayer.activeBook != null) {
                 updateMiniPlayerUI(audioBookPlayer.getCurrentBook(), audioBookPlayer.state)
-                if (shouldAutoPlay) audioBookPlayer.play()
                 return@launch
             }
 
@@ -197,7 +190,6 @@ class MainActivity : AppCompatActivity() {
                     audioBookPlayer.resumeRestored(file, file.elapsedSeconds)
                     android.util.Log.d("MINI", "Restored book: ${book.name} at index $index, pos ${file.elapsedSeconds}")
                     updateMiniPlayerUI(book, State.PAUSED)
-                    if (shouldAutoPlay) audioBookPlayer.play()
                 }
             } else {
                 android.util.Log.d("MINI", "No unfinished book to restore")
@@ -247,18 +239,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun handleWidgetOpenIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER, false) != true) return
-        // Consume the flags so a config-change recreate doesn't re-navigate.
+        // Consume the flag so a config-change recreate doesn't re-navigate.
         intent.removeExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER)
-        if (intent.getBooleanExtra(PlayerGlanceWidget.EXTRA_START_PLAYBACK, false)) {
-            intent.removeExtra(PlayerGlanceWidget.EXTRA_START_PLAYBACK)
-            shouldAutoPlay = true
-        }
         if (intent.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER_EBOOK, false)) return
 
         window.decorView.post {
-            if (shouldAutoPlay && audioBookPlayer.activeBook != null) {
-                audioBookPlayer.play()
-            }
             try {
                 val navHostFragment =
                     supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
@@ -284,9 +269,9 @@ class MainActivity : AppCompatActivity() {
 
         // First check if database already has books - if so, library is already loaded
         lifecycleScope.launch {
-            val existingBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
-            if (existingBooks.isNotEmpty()) {
-                android.util.Log.d("MainActivity", "Database already has ${existingBooks.size} books, library is loaded")
+            val bookCount = withContext(Dispatchers.IO) { repository.getBookCount() }
+            if (bookCount > 0) {
+                android.util.Log.d("MainActivity", "Database already has $bookCount books, library is loaded")
                 libraryLoaded = true
                 return@launch
             }
@@ -490,6 +475,7 @@ class MainActivity : AppCompatActivity() {
                 com.google.android.material.snackbar.Snackbar
                     .make(findViewById(R.id.container), msg, com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
                     .show()
+                lifecycleScope.launch { removeDuplicateBooks(repository) }
             } else {
                 android.widget.Toast.makeText(this, "Scan complete", android.widget.Toast.LENGTH_SHORT).show()
             }

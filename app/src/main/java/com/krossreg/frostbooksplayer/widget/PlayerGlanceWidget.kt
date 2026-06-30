@@ -91,8 +91,7 @@ class PlayerGlanceWidget : GlanceAppWidget() {
         // Warm: drive the player in-process via callbacks. Cold: bind straight to
         // Glance's sanctioned activity-start (avoids background-start limits).
         val openApp = WidgetLauncher.openAppAction(context, isEbook = !s.isAudiobook)
-        val openAndPlay = WidgetLauncher.openAppForPlaybackAction(context, isEbook = !s.isAudiobook)
-        val playAction = if (s.isWarm) actionRunCallback<PlayPauseAction>() else openAndPlay
+        val playAction = actionRunCallback<PlayPauseAction>()
         val seekBackAction = if (s.isWarm) actionRunCallback<SeekBackAction>() else openApp
 
         Row(
@@ -200,7 +199,6 @@ class PlayerGlanceWidget : GlanceAppWidget() {
     companion object {
         const val EXTRA_OPEN_PLAYER = "com.krossreg.frostbooksplayer.widget.OPEN_PLAYER"
         const val EXTRA_OPEN_PLAYER_EBOOK = "com.krossreg.frostbooksplayer.widget.OPEN_PLAYER_EBOOK"
-        const val EXTRA_START_PLAYBACK = "com.krossreg.frostbooksplayer.widget.START_PLAYBACK"
     }
 }
 

@@ -1,28 +1,38 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.content.Context
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.asFlow
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.asFlow
+import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.AuthorGrouping
 import com.krossreg.frostbooksplayer.core.CollectionCovers
 import com.krossreg.frostbooksplayer.core.CoverRef
+import com.krossreg.frostbooksplayer.core.HomeSectionsCache
 import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.CachedHomeState
+import com.krossreg.frostbooksplayer.core.toCache
+import com.krossreg.frostbooksplayer.core.toHomeState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 data class HomeSections(
@@ -39,8 +49,12 @@ data class HomeSections(
     val mostRecent: HomeItem? = null
 )
 
+@OptIn(FlowPreview::class)
 @HiltViewModel
-class HomeViewModel @Inject constructor(private val repository: AudioRepository) : ViewModel() {
+class HomeViewModel @Inject constructor(
+    private val repository: AudioRepository,
+    @ApplicationContext private val context: Context
+) : ViewModel() {
 
     // ── Home sections via Flow combine — no staleness flags, no MediatorLiveData ──
 
@@ -49,47 +63,50 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
         repository.getAllEbooks(),
         repository.rootCollectionsFlow
     ) { audioBookEntities, ebooks, collections ->
-        val audioBooks = audioBookEntities.map { transform(it) }
-        val allItems = buildList {
-            addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
-            addAll(ebooks.map { HomeItem.EbookItem(it) })
-        }.sortedByDescending { it.addedOn }
+        val hash = homeStructuralHash(audioBookEntities, ebooks, collections)
+        Pair(hash, Triple(audioBookEntities, ebooks, collections))
+    }.debounce(150)
+        .distinctUntilChanged { old, new -> old.first == new.first }
+        .map { (_, data) ->
+            val (audioBookEntities, ebooks, collections) = data
+            val audioBooks = audioBookEntities.map { transform(it) }
+            val allItems = buildList {
+                addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
+                addAll(ebooks.map { HomeItem.EbookItem(it) })
+            }.sortedByDescending { it.addedOn }
 
-        val oneMonthAgo = System.currentTimeMillis() - 2592000000L
+            val oneMonthAgo = System.currentTimeMillis() - 2592000000L
 
-        HomeSections(
-            recentlyAdded = allItems.filter { it.addedOn > oneMonthAgo }
-                .sortedByDescending { it.addedOn },
-            started = allItems.filter { item ->
-                when (item) {
-                    is HomeItem.AudioBookItem -> !item.book.isFinished &&
-                        item.book.audioFileList.any { it.elapsedSeconds > 0 }
-                    is HomeItem.EbookItem -> !item.ebook.isFinished &&
-                        item.ebook.progressPercent > 0
-                    is HomeItem.CollectionItem -> false
-                }
-            }.sortedByDescending { it.lastActivity },
-            collections = collections,
-            authors = buildAuthors(allItems),
-            finished = allItems.filter { it.isFinished },
-            mostRecent = allItems
-                .filter { !it.isFinished && it.lastActivity > it.addedOn }
-                .maxByOrNull { it.lastActivity }
-        )
-    }.flowOn(Dispatchers.Default)
-
-    val homeSections: LiveData<HomeSections> = combinedFlow.asLiveData()
-
-    val lastPlayed: LiveData<HomeItem?> = combinedFlow.map { it.mostRecent }.asLiveData()
+            HomeSections(
+                recentlyAdded = allItems.filter { it.addedOn > oneMonthAgo }
+                    .sortedByDescending { it.addedOn },
+                started = allItems.filter { item ->
+                    when (item) {
+                        is HomeItem.AudioBookItem -> !item.book.isFinished &&
+                            item.book.audioFileList.any { it.elapsedSeconds > 0 }
+                        is HomeItem.EbookItem -> !item.ebook.isFinished &&
+                            item.ebook.progressPercent > 0
+                        is HomeItem.CollectionItem -> false
+                    }
+                }.sortedByDescending { it.lastActivity },
+                collections = collections,
+                authors = buildAuthors(allItems),
+                finished = allItems.filter { it.isFinished },
+                mostRecent = allItems
+                    .filter { !it.isFinished && it.lastActivity > it.addedOn }
+                    .maxByOrNull { it.lastActivity }
+            )
+        }.flowOn(Dispatchers.Default)
 
     /**
      * collectionId -> up to 4 book covers, for rendering collection tiles as a grid.
      * Recomputed only when the set of books/covers/collections actually changes (not on
      * every playback progress tick), via a cheap structural signature. */
-    val collectionCovers: LiveData<Map<Long, List<CoverRef>>> =
+    private val collectionCoversFlow =
         combine(repository.booksFlow, repository.allCollections.asFlow()) { books, collections ->
             Triple(coverSignature(books, collections), books, collections)
         }
+            .debounce(150)
             .distinctUntilChanged { a, b -> a.first == b.first }
             .map { (_, books, collections) ->
                 CollectionCovers.gather(
@@ -98,7 +115,75 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
                 )
             }
             .flowOn(Dispatchers.Default)
-            .asLiveData()
+
+    private val _homeSections = MutableLiveData<HomeSections>()
+    val homeSections: LiveData<HomeSections> = _homeSections
+
+    private val _collectionCovers = MutableLiveData<Map<Long, List<CoverRef>>>()
+    val collectionCovers: LiveData<Map<Long, List<CoverRef>>> = _collectionCovers
+
+    private val _lastPlayed = MutableLiveData<HomeItem?>()
+    val lastPlayed: LiveData<HomeItem?> = _lastPlayed
+
+    // ── Cache file for instant cold-start display ─────────────────────────
+
+    private val cacheFile = File(context.cacheDir, "home_sections_cache.json")
+    private val gson = Gson()
+
+    /** Latest collection covers computed by the Flow — stored so cache writes
+     * can include them alongside [HomeSections]. */
+    @Volatile
+    private var currentCollectionCovers: Map<Long, List<CoverRef>> = emptyMap()
+
+    init {
+        // 1. Read cache on IO and post immediately for instant display.
+        viewModelScope.launch(Dispatchers.IO) {
+            val cached = loadFromCache()
+            if (cached != null) {
+                _homeSections.postValue(cached.sections)
+                _collectionCovers.postValue(cached.collectionCovers)
+                _lastPlayed.postValue(cached.sections.mostRecent)
+            }
+        }
+
+        // 2. Collect the real Flow for live updates; also persist to cache.
+        viewModelScope.launch {
+            combinedFlow.collect { sections ->
+                _homeSections.value = sections
+                _lastPlayed.value = sections.mostRecent
+                launch(Dispatchers.IO) {
+                    saveToCache(sections, currentCollectionCovers)
+                }
+            }
+        }
+
+        // 3. Collect collection covers separately (its own Flow pipeline).
+        viewModelScope.launch {
+            collectionCoversFlow.collect { covers ->
+                currentCollectionCovers = covers
+                _collectionCovers.value = covers
+            }
+        }
+    }
+
+    private fun loadFromCache(): CachedHomeState? {
+        if (!cacheFile.exists()) return null
+        return try {
+            val cached = gson.fromJson(cacheFile.readText(), HomeSectionsCache::class.java)
+            cached.toHomeState()
+        } catch (_: Exception) {
+            cacheFile.delete()
+            null
+        }
+    }
+
+    private fun saveToCache(sections: HomeSections, covers: Map<Long, List<CoverRef>>) {
+        try {
+            cacheFile.writeText(gson.toJson(sections.toCache(covers)))
+        } catch (_: Exception) {
+            // Best-effort: cache failure is non-fatal
+        }
+    }
 
     private fun coverSignature(
         books: List<AudioBookAndFiles>,
@@ -124,12 +209,27 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
     @Volatile
     private var authorClusters: List<AuthorGrouping.Cluster<HomeItem>> = emptyList()
 
+    /** Cached result of [buildAuthors] — kept to avoid re-clustering and re-allocating
+     * CollectionEntity list on emissions where nothing author-relevant changed. */
+    @Volatile
+    private var cachedAuthorTiles: List<CollectionEntity> = emptyList()
+
+    /** Structural hash of the last author-relevant inputs, so we skip the expensive
+     * Levenshtein-distance clustering when nothing affecting author tiles changed. */
+    private var lastAuthorHash: Int = 0
+
     /** Build the author tiles: merge similar author names, then attach up to 4 distinct
      *  book covers per author for the grid rendered by AudioRecyclerAdapter. */
     private fun buildAuthors(allItems: List<HomeItem>): List<CollectionEntity> {
-        val clusters = AuthorGrouping.group(allItems.filter { it.author.isNotBlank() }) { it.author }
+        val itemsWithAuthors = allItems.filter { it.author.isNotBlank() }
+        val authorHash = authorStructuralHash(itemsWithAuthors)
+        if (authorHash == lastAuthorHash && cachedAuthorTiles.isNotEmpty()) {
+            return cachedAuthorTiles
+        }
+        lastAuthorHash = authorHash
+        val clusters = AuthorGrouping.group(itemsWithAuthors) { it.author }
         authorClusters = clusters
-        return clusters.map { cluster ->
+        cachedAuthorTiles = clusters.map { cluster ->
             val covers = cluster.items
                 .mapNotNull { item ->
                     (item as? HomeItem.AudioBookItem)?.book
@@ -144,6 +244,61 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
                 coverArt = (covers.firstOrNull() as? CoverRef.Bytes)?.data
             ).apply { gridCovers = covers }
         }.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
+        return cachedAuthorTiles
+    }
+
+    /** Cheap hash over author-relevant fields so we skip re-clustering when nothing changed. */
+    private fun authorStructuralHash(items: List<HomeItem>): Int {
+        var h = 1
+        for (item in items) {
+            h = 31 * h + item.author.hashCode()
+            h = 31 * h + item.id.hashCode()
+            when (item) {
+                is HomeItem.AudioBookItem -> {
+                    h = 31 * h + (item.book.albumArt?.size ?: 0)
+                    h = 31 * h + item.book.albumArtURL.hashCode()
+                }
+                is HomeItem.EbookItem -> {}
+                is HomeItem.CollectionItem -> {}
+            }
+        }
+        return h
+    }
+
+    /** Cheap hash over fields that affect home-screen sections. Used with
+     * [distinctUntilChanged] to skip re-processing on progress-only updates. */
+    private fun homeStructuralHash(
+        books: List<AudioBookAndFiles>,
+        ebooks: List<EbookEntity>,
+        collections: List<CollectionEntity>
+    ): Int {
+        var h = 1
+        for (b in books) {
+            h = 31 * h + b.book.audioBookId.hashCode()
+            h = 31 * h + b.book.name.hashCode()
+            h = 31 * h + b.book.author.hashCode()
+            h = 31 * h + b.book.addedOn.hashCode()
+            h = 31 * h + b.book.isFinished.hashCode()
+            h = 31 * h + b.book.lastActivity.hashCode()
+            h = 31 * h + (b.book.collectionId ?: 0).hashCode()
+            h = 31 * h + b.book.image.size
+            h = 31 * h + b.book.imageURL.hashCode()
+            h = 31 * h + b.bookFiles.any { it.elapsedSeconds > 0 }.hashCode()
+        }
+        for (e in ebooks) {
+            h = 31 * h + e.ebookId.hashCode()
+            h = 31 * h + e.name.hashCode()
+            h = 31 * h + e.author.hashCode()
+            h = 31 * h + e.addedOn.hashCode()
+            h = 31 * h + e.isFinished.hashCode()
+            h = 31 * h + e.lastActivity.hashCode()
+            h = 31 * h + (e.progressPercent > 0).hashCode()
+        }
+        for (c in collections) {
+            h = 31 * h + c.id.hashCode()
+            h = 31 * h + (c.parentCollectionId ?: 0).hashCode()
+        }
+        return h
     }
 
     // ── Expanded collections / authors ─────────────────────────────────────

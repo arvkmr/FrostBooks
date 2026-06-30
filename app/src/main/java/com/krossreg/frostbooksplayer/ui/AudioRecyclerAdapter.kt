@@ -220,16 +220,17 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     fun setCollections(newCollections: List<CollectionEntity>) {
-        val oldCollections = ArrayList(this.collections)
-        this.collections.clear()
-        this.collections.addAll(newCollections)
-
         if (viewType == ViewType.BOOKS_ONLY) return
-
-        val diffCallback = CollectionDiffCallback(oldCollections, newCollections)
-        val diffResult = DiffUtil.calculateDiff(diffCallback)
-        
-        diffResult.dispatchUpdatesTo(this)
+        val oldCollections = ArrayList(this.collections)
+        diffJob?.cancel()
+        diffJob = adapterScope.launch {
+            val diffResult = withContext(Dispatchers.Default) {
+                DiffUtil.calculateDiff(CollectionDiffCallback(oldCollections, newCollections))
+            }
+            this@AudioRecyclerAdapter.collections.clear()
+            this@AudioRecyclerAdapter.collections.addAll(newCollections)
+            diffResult.dispatchUpdatesTo(this@AudioRecyclerAdapter)
+        }
     }
     
     override fun getItemViewType(position: Int): Int {

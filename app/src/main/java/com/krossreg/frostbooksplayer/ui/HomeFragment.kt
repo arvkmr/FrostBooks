@@ -218,7 +218,7 @@ class HomeFragment : Fragment() {
         }
 
         viewModel.homeSections.observe(viewLifecycleOwner) { s ->
-            adapterRecent?.setAudioBooks(s.recentlyAdded, sync = true)
+            adapterRecent?.setAudioBooks(s.recentlyAdded, sync = false)
             recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
             recentlyAddedView.visibility = if (s.recentlyAdded.isEmpty()) View.GONE else View.VISIBLE
 
@@ -228,7 +228,7 @@ class HomeFragment : Fragment() {
             // left edge.
             prevRecentCount = s.recentlyAdded.size
 
-            adapterStarted?.setAudioBooks(s.started, sync = true)
+            adapterStarted?.setAudioBooks(s.started, sync = false)
             startedTitle.visibility = View.VISIBLE
             startedView.visibility = if (s.started.isEmpty()) View.GONE else View.VISIBLE
             startedNothing.visibility = if (s.started.isEmpty()) View.VISIBLE else View.GONE
@@ -243,7 +243,7 @@ class HomeFragment : Fragment() {
             authorsView.visibility = if (s.authors.isEmpty()) View.GONE else View.VISIBLE
             authorsNothing.visibility = if (s.authors.isEmpty()) View.VISIBLE else View.GONE
 
-            adapterFinished?.setAudioBooks(s.finished, sync = true)
+            adapterFinished?.setAudioBooks(s.finished, sync = false)
             finishedTitle.visibility = View.VISIBLE
             finishedView.visibility = if (s.finished.isEmpty()) View.GONE else View.VISIBLE
             finishedNothing.visibility = if (s.finished.isEmpty()) View.VISIBLE else View.GONE
@@ -251,15 +251,12 @@ class HomeFragment : Fragment() {
             checkEmptyState(s)
         }
 
-        // When any library scan finishes, scroll the recently-added row back to
-        // the start so newly-added books are visible. The 400 ms delay gives Room's
-        // Flow enough time to propagate DB writes through to the adapter.
+        // Scroll the recently-added row to the start after a library scan finishes
+        // so newly-added books are visible.
         var wasScanning = false
         ScanState.isScanning.asLiveData().observe(viewLifecycleOwner) { scanning ->
             if (wasScanning && !scanning) {
-                recentlyAddedView?.postDelayed({
-                    recentlyAddedView?.scrollToPosition(0)
-                }, 400)
+                recentlyAddedView?.scrollToPosition(0)
             }
             wasScanning = scanning
         }
