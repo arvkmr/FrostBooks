@@ -1,7 +1,6 @@
 package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
@@ -15,31 +14,47 @@ import me.ag2s.epublib.epub.EpubReader
 import com.krossreg.frostbooksplayer.R
 import kotlinx.coroutines.flow.firstOrNull
 import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
-import java.io.OutputStream
 
-class EbookScanner(uri: Uri, private val context: Context, private val ebookDao: EbookDao) {
-
-    private val ioScope = CoroutineScope(Dispatchers.IO)
+class EbookScanner(
+    private val uri: Uri,
+    private val context: Context,
+    private val ebookDao: EbookDao
+) {
     private val TAG = "EBOOK_SCAN"
 
-    init {
-        ioScope.launch {
-            try {
-                Log.d(TAG, "Starting ebook scan for URI: $uri")
-                val treeId = DocumentsContract.getTreeDocumentId(uri)
-                scanDirectory(uri, treeId)
+    /**
+     * Fire-and-forget scan on [Dispatchers.IO]. Retained for call-site compatibility
+     * where the caller does not need to await the result.
+     */
+    fun scanAsync() {
+        CoroutineScope(Dispatchers.IO).launch { scan() }
+    }
 
-                // Remove missing ebooks if setting is enabled
-                val sharedPrefs = context.getSharedPreferences(context.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                if (sharedPrefs.getBoolean("remove_missing", true)) {
-                    removeMissingEbooks()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error scanning ebooks", e)
+    /**
+     * Run the ebook scan on the calling thread and return the number of newly-added ebooks.
+     * Call from a background coroutine/dispatcher (e.g. Dispatchers.IO).
+     */
+    suspend fun scan(): Int {
+        ScanState.start()
+        var added = 0
+        try {
+            Log.d(TAG, "Starting ebook scan for URI: $uri")
+            val treeId = DocumentsContract.getTreeDocumentId(uri)
+            added = scanDirectory(uri, treeId)
+
+            val sharedPrefs = context.getSharedPreferences(
+                context.getString(R.string.preferences_open_books), Context.MODE_PRIVATE
+            )
+            if (sharedPrefs.getBoolean("remove_missing", true)) {
+                removeMissingEbooks()
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error scanning ebooks", e)
+        } finally {
+            ScanState.reportResult(added)
+            ScanState.stop()
         }
+        return added
     }
 
     private suspend fun removeMissingEbooks() {
@@ -50,7 +65,6 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
             if (!documentExists(ebookUri)) {
                 Log.d(TAG, "  - Removing missing ebook: ${ebook.name} (Path: ${ebook.path})")
                 ebookDao.deleteEbook(ebook)
-                // Clean up cover image if it exists
                 if (ebook.coverPath.isNotEmpty()) {
                     val coverFile = File(ebook.coverPath)
                     if (coverFile.exists()) coverFile.delete()
@@ -61,15 +75,17 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
 
     private fun documentExists(uri: Uri): Boolean {
         return try {
-            val c = context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
-            val exists = c?.use { it.count > 0 } ?: false
-            exists
+            val c = context.contentResolver.query(
+                uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null
+            )
+            c?.use { it.count > 0 } ?: false
         } catch (e: Exception) {
             false
         }
     }
 
-    private suspend fun scanDirectory(baseUri: Uri, docId: String) {
+    private suspend fun scanDirectory(baseUri: Uri, docId: String): Int {
+        var added = 0
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId)
         val cursor = context.contentResolver.query(
             childrenUri,
@@ -87,14 +103,15 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
                 val childDocId = c.getString(0)
                 val name = c.getString(1) ?: ""
                 val mime = c.getString(2) ?: ""
-                
+
                 if (DocumentsContract.Document.MIME_TYPE_DIR == mime) {
-                    scanDirectory(baseUri, childDocId)
+                    added += scanDirectory(baseUri, childDocId)
                 } else if (isEbookFile(name)) {
-                    processEbookFile(baseUri, childDocId, name)
+                    if (processEbookFile(baseUri, childDocId, name)) added++
                 }
             }
         }
+        return added
     }
 
     private fun isEbookFile(name: String): Boolean {
@@ -102,17 +119,17 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
         return low.endsWith(".epub") || low.endsWith(".txt")
     }
 
-    private suspend fun processEbookFile(baseUri: Uri, docId: String, name: String) {
+    private suspend fun processEbookFile(baseUri: Uri, docId: String, name: String): Boolean {
         val ebookUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, docId)
         val path = ebookUri.toString()
-        
+
         val existing = ebookDao.getEbookByPath(path)
         if (existing != null) {
             if (existing.isExcluded) {
                 Log.d(TAG, "Ebook already exists but is excluded: $name")
-                return
+                return false
             }
-            return
+            return false
         }
 
         var title = name.substringBeforeLast(".")
@@ -124,11 +141,10 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
                 context.contentResolver.openInputStream(ebookUri)?.use { input ->
                     val book: EpubBook = EpubReader().readEpub(input)
                     title = if (!book.title.isNullOrBlank()) book.title else title
-                    author = book.metadata.authors.firstOrNull()?.let { 
-                        "${it.firstname} ${it.lastname}".trim() 
+                    author = book.metadata.authors.firstOrNull()?.let {
+                        "${it.firstname} ${it.lastname}".trim()
                     } ?: "Unknown"
-                    
-                    // Extract cover
+
                     book.coverImage?.let { coverResource ->
                         val coverDir = File(context.filesDir, "covers")
                         if (!coverDir.exists()) coverDir.mkdirs()
@@ -143,15 +159,16 @@ class EbookScanner(uri: Uri, private val context: Context, private val ebookDao:
                 Log.e(TAG, "Error parsing EPUB metadata for $name", e)
             }
         }
-        
+
         val ebook = EbookEntity(
             name = title,
             author = author,
             path = path,
             coverPath = coverPath
         )
-        
+
         ebookDao.insertEbook(ebook)
         Log.d(TAG, "Added ebook: $title")
+        return true
     }
 }

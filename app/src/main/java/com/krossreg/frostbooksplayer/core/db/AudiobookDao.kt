@@ -79,4 +79,7 @@ interface AudiobookDao {
       @Transaction
       suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles>
 
+      @Query("SELECT collectionId, MAX(addedOn) AS maxAddedOn FROM audiobooks WHERE collectionId IS NOT NULL AND isExcluded = 0 GROUP BY collectionId")
+      suspend fun getMaxAddedOnPerCollection(): List<CollectionAddedOn>
+
 }

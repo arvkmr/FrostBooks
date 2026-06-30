@@ -35,6 +35,8 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.ui.toAudioBook
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.asLiveData
+import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.utils.ImageUtils
@@ -77,6 +79,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniPlayerAuthor: TextView
     private lateinit var miniPlayBtn: ImageButton
     private lateinit var miniRewindBtn: ImageButton
+
+    // App-wide scan progress bar (see ScanState).
+    private lateinit var scanProgress: com.google.android.material.progressindicator.LinearProgressIndicator
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -126,6 +131,7 @@ class MainActivity : AppCompatActivity() {
 
         setupWindowInsets()
         applySystemBarIconColors()
+        setupScanProgress()
 
         // Initialize PocketTTS with user preferences
         lifecycleScope.launch {
@@ -328,11 +334,8 @@ class MainActivity : AppCompatActivity() {
         if (duplicates.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 for (duplicate in duplicates) {
+                    repository.deleteAudioFile(duplicate.book.audioBookId.toString())
                     repository.deleteAudioBook(duplicate.book)
-                    val files = repository.getAudioFilesFor(duplicate.book.audioBookId.toString())
-                    for (file in files) {
-                        repository.deleteAudioFile(file.path)
-                    }
                 }
             }
         }
@@ -450,6 +453,36 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isNight
             isAppearanceLightNavigationBars = !isNight
+        }
+    }
+
+    /**
+     * Bind the single app-wide scan progress bar to [ScanState]: it shows for
+     * the real duration of any scan, and when a scan finishes we post a
+     * "N books added" snackbar (or a "Scan complete" toast when nothing was
+     * added).
+     */
+    private fun setupScanProgress() {
+        scanProgress = findViewById(R.id.scan_progress)
+        ViewCompat.setOnApplyWindowInsetsListener(scanProgress) { view, insets ->
+            val topInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            (view.layoutParams as? android.widget.RelativeLayout.LayoutParams)?.topMargin = topInset
+            view.layoutParams = view.layoutParams
+            insets
+        }
+        ScanState.isScanning.asLiveData().observe(this) { scanning ->
+            if (scanning) scanProgress.show() else scanProgress.hide()
+        }
+        ScanState.scanResults.asLiveData().observe(this) { added ->
+            if (added == null) return@observe
+            if (added > 0) {
+                val msg = if (added == 1) "1 book added" else "$added books added"
+                com.google.android.material.snackbar.Snackbar
+                    .make(findViewById(R.id.container), msg, com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                    .show()
+            } else {
+                android.widget.Toast.makeText(this, "Scan complete", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

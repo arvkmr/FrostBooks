@@ -27,6 +27,8 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.asLiveData
+import com.krossreg.frostbooksplayer.core.ScanState
 
 @AndroidEntryPoint
 class HomeFragment : Fragment() {
@@ -72,6 +74,10 @@ class HomeFragment : Fragment() {
 
     private var displayedItem: HomeItem? = null
 
+    // "Recently Added" auto-scroll state.
+    private var recentlyAddedView: RecyclerView? = null
+    private var prevRecentCount = -1
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         return inflater.inflate(R.layout.home_fragment, container, false)
     }
@@ -80,6 +86,7 @@ class HomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
+        this.recentlyAddedView = recentlyAddedView
         val startedView = view.findViewById<RecyclerView>(R.id.recycler_started)
         val collectionsView = view.findViewById<RecyclerView>(R.id.recycler_collections)
         val authorsView = view.findViewById<RecyclerView>(R.id.recycler_authors)
@@ -109,6 +116,7 @@ class HomeFragment : Fragment() {
                         }
                         findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                     }
+                    is HomeItem.CollectionItem -> { }
                 }
             }
         }
@@ -214,6 +222,12 @@ class HomeFragment : Fragment() {
             recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
             recentlyAddedView.visibility = if (s.recentlyAdded.isEmpty()) View.GONE else View.VISIBLE
 
+            // New books are prepended to "Recently Added" (sorted by addedOn
+            // desc). When the row grows, scroll back to the start so the
+            // newly-added book is actually visible instead of landing off the
+            // left edge.
+            prevRecentCount = s.recentlyAdded.size
+
             adapterStarted?.setAudioBooks(s.started, sync = true)
             startedTitle.visibility = View.VISIBLE
             startedView.visibility = if (s.started.isEmpty()) View.GONE else View.VISIBLE
@@ -235,6 +249,19 @@ class HomeFragment : Fragment() {
             finishedNothing.visibility = if (s.finished.isEmpty()) View.VISIBLE else View.GONE
 
             checkEmptyState(s)
+        }
+
+        // When any library scan finishes, scroll the recently-added row back to
+        // the start so newly-added books are visible. The 400 ms delay gives Room's
+        // Flow enough time to propagate DB writes through to the adapter.
+        var wasScanning = false
+        ScanState.isScanning.asLiveData().observe(viewLifecycleOwner) { scanning ->
+            if (wasScanning && !scanning) {
+                recentlyAddedView?.postDelayed({
+                    recentlyAddedView?.scrollToPosition(0)
+                }, 400)
+            }
+            wasScanning = scanning
         }
 
         // The card reflects the most-recently-engaged item (audiobook OR ebook). We do
@@ -303,6 +330,7 @@ class HomeFragment : Fragment() {
                         }
                         findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                     }
+                    is HomeItem.CollectionItem -> { }
                 }
             }
         }
@@ -405,10 +433,10 @@ class HomeFragment : Fragment() {
                     narrLabel.visibility = View.GONE
                     narrVal.visibility = View.GONE
                 }
-                
+
                 lengthLabel.visibility = View.VISIBLE
                 lenVal.visibility = View.VISIBLE
-                
+
                 if (book.isFinished) {
                     currentProgress.progress = 100
                 } else {
@@ -424,13 +452,14 @@ class HomeFragment : Fragment() {
                 val ebook = item.ebook
                 narrLabel.visibility = View.GONE
                 narrVal.visibility = View.GONE
-                
+
                 lengthLabel.visibility = View.GONE
                 lenVal.visibility = View.GONE
-                
+
                 currentProgress.progress = (ebook.progressPercent * 100).toInt()
                 loadCover(ebook.coverPath, currentImg)
             }
+            is HomeItem.CollectionItem -> { }
         }
     }
 

@@ -89,8 +89,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     fun setCollectionProgress(progress: Map<Long, Int>) {
         if (collectionProgress == progress) return
         collectionProgress = progress
-        if (viewType != ViewType.BOOKS_ONLY && collections.isNotEmpty()) {
-            notifyItemRangeChanged(0, collections.size, PAYLOAD_COLLECTION_PROGRESS)
+        if (audiobooks.isNotEmpty()) {
+            notifyItemRangeChanged(0, audiobooks.size, PAYLOAD_COLLECTION_PROGRESS)
         }
     }
 
@@ -111,8 +111,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     private fun rebindCollections() {
-        if (viewType != ViewType.BOOKS_ONLY && collections.isNotEmpty()) {
-            notifyItemRangeChanged(0, collections.size)
+        if (audiobooks.isNotEmpty()) {
+            notifyItemRangeChanged(0, audiobooks.size)
         }
     }
 
@@ -149,25 +149,21 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         if (payloads.isEmpty()) {
             onBindViewHolder(holder, position)
         } else {
+            val itemType = getItemViewType(position)
             var handled = false
             if (payloads.contains(PAYLOAD_SWIPE)) {
                 holder.applySwipeState(position == swipedPosition, animate = true)
                 handled = true
             }
-            if (payloads.contains(PAYLOAD_PROGRESS)) {
-                val bookPosition = when (viewType) {
-                    ViewType.MIXED -> position - collections.size
-                    ViewType.BOOKS_ONLY -> position
-                    else -> -1
-                }
-                if (bookPosition in audiobooks.indices) {
-                    holder.updateProgressOnly(audiobooks[bookPosition])
+            if (payloads.contains(PAYLOAD_PROGRESS) && itemType == VIEW_TYPE_BOOK) {
+                audiobooks.getOrNull(position)?.let {
+                    holder.updateProgressOnly(it)
                     handled = true
                 }
             }
-            if (payloads.contains(PAYLOAD_COLLECTION_PROGRESS)) {
-                if (position in collections.indices) {
-                    holder.updateCollectionProgressOnly(collections[position])
+            if (payloads.contains(PAYLOAD_COLLECTION_PROGRESS) && itemType == VIEW_TYPE_COLLECTION) {
+                collectionForPosition(position)?.let {
+                    holder.updateCollectionProgressOnly(it)
                     handled = true
                 }
             }
@@ -197,10 +193,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
 
     fun addAudioBook(item: HomeItem) {
         audiobooks.add(item)
-        if (viewType != ViewType.COLLECTIONS_ONLY) {
-            val offset = if (viewType == ViewType.MIXED) collections.size else 0
-            notifyItemInserted(offset + audiobooks.size - 1)
-        }
+        notifyItemInserted(audiobooks.size - 1)
     }
     
     fun setAudioBooks(items: List<HomeItem>, sync: Boolean = false) {
@@ -211,14 +204,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun applyDiff(diffResult: DiffUtil.DiffResult) {
             audiobooks.clear()
             audiobooks.addAll(newItems)
-            if (viewType == ViewType.COLLECTIONS_ONLY) return
-            val offset = if (viewType == ViewType.MIXED) collections.size else 0
-            diffResult.dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
-                override fun onInserted(position: Int, count: Int) = notifyItemRangeInserted(position + offset, count)
-                override fun onRemoved(position: Int, count: Int) = notifyItemRangeRemoved(position + offset, count)
-                override fun onMoved(fromPosition: Int, toPosition: Int) = notifyItemMoved(fromPosition + offset, toPosition + offset)
-                override fun onChanged(position: Int, count: Int, payload: Any?) = notifyItemRangeChanged(position + offset, count, payload)
-            })
+            diffResult.dispatchUpdatesTo(this@AudioRecyclerAdapter)
         }
 
         if (sync) {
@@ -247,16 +233,12 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
     
     override fun getItemViewType(position: Int): Int {
-        return when (viewType) {
-            ViewType.MIXED -> {
-                if (position < collections.size) {
-                    VIEW_TYPE_COLLECTION
-                } else {
-                    VIEW_TYPE_BOOK
-                }
-            }
-            ViewType.BOOKS_ONLY -> VIEW_TYPE_BOOK
-            ViewType.COLLECTIONS_ONLY -> VIEW_TYPE_COLLECTION
+        val item = audiobooks.getOrNull(position)
+        return when {
+            viewType == ViewType.BOOKS_ONLY -> VIEW_TYPE_BOOK
+            viewType == ViewType.COLLECTIONS_ONLY -> VIEW_TYPE_COLLECTION
+            item is HomeItem.CollectionItem -> VIEW_TYPE_COLLECTION
+            else -> VIEW_TYPE_BOOK
         }
     }
     
@@ -273,21 +255,14 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         when (getItemViewType(position)) {
             VIEW_TYPE_COLLECTION -> {
-                val collection = collections[position]
+                val collection = collectionForPosition(position) ?: return
                 holder.applySwipeState(false, animate = false)
                 holder.bindCollection(collection, defaultImage)
             }
             else -> {
-                val bookPosition = when (viewType) {
-                    ViewType.MIXED -> position - collections.size
-                    ViewType.BOOKS_ONLY -> position
-                    else -> 0
-                }
-                if (bookPosition in audiobooks.indices) {
-                    val book = audiobooks[bookPosition]
-                    val isSwiped = position == swipedPosition
-                    holder.bindBook(book, defaultImage, showProgress, isSwiped)
-                }
+                val item = audiobooks.getOrNull(position) ?: return
+                val isSwiped = position == swipedPosition
+                holder.bindBook(item, defaultImage, showProgress, isSwiped)
             }
         }
     }
@@ -303,16 +278,22 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     fun getAudioBookAt(position: Int): HomeItem? {
-        val bookPosition = if (viewType == ViewType.MIXED) position - collections.size else position
-        if (bookPosition in audiobooks.indices) {
-            return audiobooks[bookPosition]
+        if (viewType == ViewType.COLLECTIONS_ONLY) return null
+        val item = audiobooks.getOrNull(position)
+        return if (item is HomeItem.CollectionItem) null else item
+    }
+
+    private fun collectionForPosition(position: Int): CollectionEntity? {
+        return when (viewType) {
+            ViewType.COLLECTIONS_ONLY -> collections.getOrNull(position)
+            ViewType.MIXED -> (audiobooks.getOrNull(position) as? HomeItem.CollectionItem)?.collection
+            else -> null
         }
-        return null
     }
 
     override fun getItemCount(): Int {
         return when (viewType) {
-            ViewType.MIXED -> collections.size + audiobooks.size
+            ViewType.MIXED -> audiobooks.size
             ViewType.BOOKS_ONLY -> audiobooks.size
             ViewType.COLLECTIONS_ONLY -> collections.size
         }
@@ -504,19 +485,16 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             foregroundView.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                
-                val book = getAudioBookAt(pos)
-                val collection = when (this@AudioRecyclerAdapter.viewType) {
-                    ViewType.MIXED -> if (pos < collections.size) collections[pos] else null
-                    ViewType.COLLECTIONS_ONLY -> if (pos in collections.indices) collections[pos] else null
-                    else -> null
-                }
-                
+
                 when {
                     pos == swipedPosition -> setSwipedPosition(-1)
                     swipedPosition != -1 -> setSwipedPosition(-1)
-                    book != null -> listener?.onItemClick(book)
-                    collection != null -> collectionListener?.onCollectionClick(collection, pos)
+                    getItemViewType(pos) == VIEW_TYPE_COLLECTION -> {
+                        collectionForPosition(pos)?.let { collectionListener?.onCollectionClick(it, pos) }
+                    }
+                    else -> {
+                        audiobooks.getOrNull(pos)?.let { listener?.onItemClick(it) }
+                    }
                 }
             }
             
@@ -669,6 +647,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                         if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                     }
                     is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+                    is HomeItem.CollectionItem -> 0
                 }
             }
             applyProgressIndicator(pv)
@@ -684,6 +663,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     bindEbook(item.ebook, defaultImage, showProgress)
                 }
+                is HomeItem.CollectionItem -> { /* bound in bindCollection */ }
             }
         }
 
@@ -922,6 +902,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                 }
                 is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+                is HomeItem.CollectionItem -> 0
             }
             applyProgressIndicator(progressValue)
 
@@ -937,6 +918,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     bookProgress?.visibility = View.VISIBLE
                     bookProgress?.progress = (item.ebook.progressPercent * 100).toInt()
                 }
+                is HomeItem.CollectionItem -> { /* collection progress updated via collectionProgress map */ }
             }
         }
 

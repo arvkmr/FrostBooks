@@ -6,6 +6,23 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <!-- Single app-wide indeterminate scan bar, shown for the real duration of
+         any library scan (see ScanState). Overlaid at the very top so it is
+         visible on every screen. -->
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/scan_progress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentTop="true"
+        android:elevation="4dp"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:indicatorColor="@color/colorPrimary100"
+        app:trackColor="@android:color/transparent"
+        app:trackThickness="3dp"
+        app:showAnimationBehavior="none"
+        app:hideAnimationBehavior="none" />
+
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/nav_view"
         android:layout_width="match_parent"

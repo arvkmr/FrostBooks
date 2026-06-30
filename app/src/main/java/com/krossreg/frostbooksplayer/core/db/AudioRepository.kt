@@ -56,6 +56,11 @@ class AudioRepository(
         return audioBookDao.getRootLevelBooksSync()
     }
 
+    suspend fun getMaxAddedOnPerCollection(): Map<Long, Long> {
+        return audioBookDao.getMaxAddedOnPerCollection()
+            .associate { it.collectionId to it.maxAddedOn }
+    }
+
     // Get all sub-collection IDs (including the collection itself)
     suspend fun getAllSubCollectionIds(collectionId: Long): List<Long> {
         return collectionDao.getAllSubCollectionIds(collectionId)
@@ -180,6 +185,10 @@ class AudioRepository(
 
     suspend fun updateEbook(ebook: EbookEntity) {
         ebookDao.updateEbook(ebook)
+    }
+
+    suspend fun deleteEbook(ebook: EbookEntity) {
+        ebookDao.deleteEbook(ebook)
     }
 
     suspend fun updateEbookLastActivity(id: Int, timestamp: Long = System.currentTimeMillis()) {

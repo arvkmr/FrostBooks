@@ -25,6 +25,10 @@ import com.krossreg.frostbooksplayer.core.EbookScanner
 import android.content.Context
 import android.view.MotionEvent
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
 
 @AndroidEntryPoint
 class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener, EbookRecyclerAdapter.OnItemLongClickListener {
@@ -38,7 +42,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var swipeRefresh: SwipeRefreshLayout? = null
-    private var syncProgress: LinearProgressIndicator? = null
+    //private var syncProgress: LinearProgressIndicator? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -60,7 +64,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
         swipeRefresh = view.findViewById(R.id.swipe_refresh)
-        syncProgress = view.findViewById(R.id.sync_progress)
+        //syncProgress = view.findViewById(R.id.sync_progress)
 
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
         recyclerView?.layoutManager = LinearLayoutManager(context)
@@ -161,13 +165,12 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val path = sharedPref.getString("ebooks_directory", "")
         if (!path.isNullOrEmpty()) {
-            syncProgress?.visibility = View.VISIBLE
-            EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao)
-
-            view?.postDelayed({
-                swipeRefresh?.isRefreshing = false
-                syncProgress?.visibility = View.GONE
-            }, 2000)
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao).scan()
+                withContext(Dispatchers.Main) {
+                    swipeRefresh?.isRefreshing = false
+                }
+            }
         } else {
             swipeRefresh?.isRefreshing = false
         }

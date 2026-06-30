@@ -66,6 +66,7 @@ class HomeViewModel @Inject constructor(private val repository: AudioRepository)
                         item.book.audioFileList.any { it.elapsedSeconds > 0 }
                     is HomeItem.EbookItem -> !item.ebook.isFinished &&
                         item.ebook.progressPercent > 0
+                    is HomeItem.CollectionItem -> false
                 }
             }.sortedByDescending { it.lastActivity },
             collections = collections,
@@ -251,6 +252,7 @@ private fun List<HomeItem>.sortedForCollection(): List<HomeItem> =
             when (item) {
                 is HomeItem.AudioBookItem -> item.book.year.trim().toIntOrNull() ?: Int.MAX_VALUE
                 is HomeItem.EbookItem -> Int.MAX_VALUE
+                is HomeItem.CollectionItem -> Int.MAX_VALUE
             }
         },
         { it.name.lowercase() }

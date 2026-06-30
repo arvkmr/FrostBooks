@@ -17,7 +17,6 @@ import com.krossreg.frostbooksplayer.R
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.PopupMenu
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import android.net.Uri
@@ -45,7 +44,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var swipeRefresh: SwipeRefreshLayout? = null
-    private var syncProgress: LinearProgressIndicator? = null
     
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -65,8 +63,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
         swipeRefresh = view.findViewById(R.id.swipe_refresh)
-        syncProgress = view.findViewById(R.id.sync_progress)
-        
         // Restore saved sort order
             val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val savedSort = sortPref.getString("audiobooks_sort_order", "date_added")
@@ -118,16 +114,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Observe view mode changes
             viewModel.currentViewMode.observe(viewLifecycleOwner) { viewMode ->
                 updateUIForViewMode(viewMode)
-                if (viewMode == ViewMode.ROOT) {
-                    // Update collections
-                    viewModel.rootCollections.value?.let {
-                        adapter.setCollections(it)
-                    }
-                    // Update books
-                    viewModel.rootLevelBooks.value?.let {
-                        viewModel.refreshData()
-                    }
-                }
             }
             
             // Observe breadcrumb trail
@@ -142,19 +128,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 }
             }
             
-            // Observe filtered collections
-            viewModel.filteredCollections.observe(viewLifecycleOwner) { collections ->
-                if (viewModel.currentViewMode.value == ViewMode.COLLECTION) {
-                    if (collections != null) {
-                        adapter.setCollections(collections)
-                    }
-                }
-            }
-            
-            // Observe root collections
-            viewModel.rootCollections.observe(viewLifecycleOwner) { collections ->
-                if (viewModel.currentViewMode.value == ViewMode.ROOT && collections != null) {
-                    adapter.setCollections(collections)
+            // Observe root collections — trigger refresh when they change
+            viewModel.rootCollections.observe(viewLifecycleOwner) {
+                if (viewModel.currentViewMode.value == ViewMode.ROOT) {
+                    viewModel.refreshData()
                 }
             }
             
@@ -165,6 +142,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
             viewModel.collectionProgress.observe(viewLifecycleOwner) { progress ->
                 adapter.setCollectionProgress(progress)
+            }
+
+            // The app-wide scan bar lives in MainActivity; here we just clear
+            // the pull-to-refresh spinner once a scan (incl. this tab's pull)
+            // finishes.
+            viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
+                if (!scanning) swipeRefresh?.isRefreshing = false
             }
 
             applyCoverStyle()
@@ -288,15 +272,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
         if (!baseUri.isNullOrEmpty()) {
-            syncProgress?.visibility = View.VISIBLE
+            // The app-wide scan bar (MainActivity) + ScanState handle progress
+            // and the completion snackbar; the swipe spinner is cleared by the
+            // isScanning observer when the scan ends.
             LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository).scanAsync()
-
-            // Hide after 2 seconds as a simple workaround for now
-            view?.postDelayed({
-                swipeRefresh?.isRefreshing = false
-                syncProgress?.visibility = View.GONE
-                viewModel.refreshData()
-            }, 2000)
         } else {
             swipeRefresh?.isRefreshing = false
         }
@@ -365,6 +344,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 }
                 findNavController().navigate(R.id.navigation_ebook_reader, bundle)
             }
+            is HomeItem.CollectionItem -> { /* handled by onCollectionClick */ }
         }
     }
     
@@ -400,10 +380,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     override fun onDeleteClick(item: HomeItem) {
+        if (item is HomeItem.CollectionItem) return
         val typeLabel = if (item is HomeItem.AudioBookItem) "Book" else "Ebook"
         val fileUris = when (item) {
             is HomeItem.AudioBookItem -> item.book.audioFileList.map { it.path }
             is HomeItem.EbookItem -> listOf(item.ebook.path)
+            is HomeItem.CollectionItem -> emptyList()
         }
         showDeleteWithFilesDialog(
             context = requireContext(),

@@ -22,6 +22,7 @@ import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.EbookScanner
+import com.krossreg.frostbooksplayer.core.ScanState
 
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
@@ -33,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.asLiveData
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
@@ -65,7 +67,7 @@ class SettingsFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(it, takeFlags)
 
             viewModel.setEbooksFolderPath(it.toString())
-            EbookScanner(it, requireContext().applicationContext, ebookDao)
+            EbookScanner(it, requireContext().applicationContext, ebookDao).scanAsync()
         }
     }
 
@@ -518,19 +520,21 @@ class SettingsFragment : Fragment() {
         btnSync.setOnClickListener {
             val path = sharedPrefs.getString(getString(R.string.pref_key_books_directory), "")
             if (!path.isNullOrEmpty()) {
-                progressSync.visibility = View.VISIBLE
-                btnSync.isEnabled = false
-                
-                lifecycleScope.launch(Dispatchers.IO) {
-                    LibraryBuilderSAF(Uri.parse(path), requireContext().applicationContext, repository).scanAsync()
-                    withContext(Dispatchers.Main) {
-                        viewModel.updateBookCount()
-                        progressSync.visibility = View.GONE
-                        btnSync.isEnabled = true
-                        Toast.makeText(requireContext(), "Library sync complete", Toast.LENGTH_SHORT).show()
-                    }
-                }
+                // Scan runs fire-and-forget; the app-wide scan bar (in
+                // MainActivity) shows progress and the completion snackbar/toast
+                // is posted from there. Here we only disable the button while
+                // scanning (driven by the isScanning observer below).
+                LibraryBuilderSAF(Uri.parse(path), requireContext().applicationContext, repository).scanAsync()
             }
+        }
+
+        // Disable the sync button while a scan is running, and refresh the
+        // displayed book count once it finishes. The progress indicator itself
+        // is the unified bar in MainActivity; the local progressSync is unused.
+        ScanState.isScanning.asLiveData().observe(viewLifecycleOwner) { scanning ->
+            btnSync.isEnabled = !scanning
+            progressSync.visibility = View.GONE
+            if (!scanning) viewModel.updateBookCount()
         }
 
         btnChangeFolder.setOnClickListener {
@@ -553,15 +557,14 @@ class SettingsFragment : Fragment() {
         btnSyncEbooks.setOnClickListener {
             val path = sharedPrefs.getString("ebooks_directory", "")
             if (!path.isNullOrEmpty()) {
-                progressEbooks.visibility = View.VISIBLE
                 btnSyncEbooks.isEnabled = false
 
                 lifecycleScope.launch(Dispatchers.IO) {
-                    EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao)
+                    val added = EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao).scan()
                     withContext(Dispatchers.Main) {
-                        progressEbooks.visibility = View.GONE
                         btnSyncEbooks.isEnabled = true
-                        Toast.makeText(requireContext(), "Ebook sync complete", Toast.LENGTH_SHORT).show()
+                        val msg = if (added > 0) "Ebook sync: $added added" else "Ebook sync complete"
+                        Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
