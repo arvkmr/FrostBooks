@@ -87,6 +87,9 @@
     <string name="tts_downloaded">Downloaded</string>
     <string name="tts_not_downloaded">Not downloaded</string>
     <string name="tts_starting_download">Starting download…</string>
+    <string name="tts_downloading_models">Downloading language models…</string>
+    <string name="tts_downloading_voices">Downloading %s voices…</string>
+    <string name="tts_downloading_voices_short">Downloading voices…</string>
     <string name="tts_downloading_lang">Downloading %s...</string>
     <string name="tts_download_progress_file">Downloading %s - %s (%d%%)</string>
     <string name="tts_download_error">Error downloading %s: %s</string>
@@ -213,5 +216,16 @@
     <string name="segment_position">Start: %1$s → End: %2$s</string>
     <string name="segment_duration">Duration: %1$s (Fixed)</string>
     <string name="select_a_15_clip">For best results select a clip that shows a broad range of the narrator, avoid noise or effects</string>
+
+    <!-- Voice Picker -->
+    <string name="tts_custom_voices">Custom</string>
+    <string name="tts_female_voices">Female Voices</string>
+    <string name="tts_male_voices">Male Voices</string>
+    <string name="tts_generating_voice">Generating voice…</string>
+    <string name="tts_generating_voice_title">Preparing Voice</string>
+    <string name="tts_generation_failed">Voice generation failed. Please check that voice files are downloaded.</string>
+    <string name="tts_delete_voice_title">Delete Voice?</string>
+    <string name="tts_delete_voice_message">Are you sure you want to delete \'%s\'?</string>
+    <string name="btn_delete">Delete</string>
 
 </resources>

@@ -28,6 +28,10 @@ import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
+import com.krossreg.frostbooksplayer.core.voice.Voice
+import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
+import com.krossreg.frostbooksplayer.core.voice.VoiceManager
+import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,8 +39,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 import android.widget.Toast
 import javax.inject.Inject
@@ -48,6 +50,7 @@ class SettingsFragment : Fragment() {
     @Inject lateinit var repository: AudioRepository
     @Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
     private lateinit var assetManager: PocketTtsAssetManager
+    private lateinit var voiceManager: VoiceManager
     
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
@@ -125,6 +128,7 @@ class SettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         assetManager = PocketTtsAssetManager(requireContext())
+        voiceManager = VoiceManager(requireContext())
 
         setupLibrarySection(view)
         setupEbooksSection(view)
@@ -184,7 +188,7 @@ class SettingsFragment : Fragment() {
 
         val currentVoiceText: TextView = view.findViewById(R.id.text_current_voice)
         viewModel.ttsVoice.observe(viewLifecycleOwner) { voice ->
-            currentVoiceText.text = formatVoiceName(voice)
+            currentVoiceText.text = voiceDisplayText(voice)
         }
 
         val currentLanguageText: TextView = view.findViewById(R.id.text_current_language)
@@ -194,15 +198,10 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun formatVoiceName(name: String): String {
-        return name.removeSuffix(".safetensors")
-            .removeSuffix("_very_fast")
-            .removeSuffix("_fast")
-            .removeSuffix("_brisk")
-            .removeSuffix("_normal")
-            .replace("_", " ")
-            .split(" ")
-            .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+    private fun voiceDisplayText(name: String): String {
+        val voice = VoiceCatalog[name]
+        return if (voice != null) "${voice.displayName}  ·  ${voice.region}"
+        else Voice.nameToDisplay(name)
     }
 
     private fun setupTtsSection(view: View) {
@@ -235,141 +234,21 @@ class SettingsFragment : Fragment() {
     }
 
     private fun showVoicePickerDialog() {
-        val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-        val allVoices = voicesDir.listFiles { _, name -> name.endsWith(".safetensors") }
-            ?.map { it.name } ?: listOf()
+        val languageCode = viewModel.ttsLanguage.value ?: "en"
+        val currentVoice = viewModel.ttsVoice.value ?: "alba"
 
-        // Filter out speed variants and get unique base names
-        val baseVoices = allVoices.map { 
-            it.removeSuffix(".safetensors")
-              .removeSuffix("_very_fast")
-              .removeSuffix("_brisk")
-              .removeSuffix("_fast")
-              .removeSuffix("_normal")
-        }.distinct().map { "$it.safetensors" }
-
-        if (baseVoices.isEmpty()) {
-            AlertDialog.Builder(requireContext())
-                .setTitle(R.string.tts_no_voices_title)
-                .setMessage(R.string.tts_no_voices_message)
-                .setPositiveButton(R.string.btn_ok, null)
-                .show()
-            return
-        }
-
-        // Filter voices into categories
-        val malePrefixes = listOf( "alba", "bill_boerst", "caro_davy", "charles", "george", "jean", "marius", "paul", "stuart_bell")
-        val femalePrefixes = listOf("anna", "azelma", "michael", "azelma", "cosette" ,"eponine","eve","jane","mary", "fantine","vera")
-
-        val maleVoices = mutableListOf<String>()
-        val femaleVoices = mutableListOf<String>()
-        val customVoices = mutableListOf<String>()
-
-        baseVoices.forEach { name ->
-            val lower = name.lowercase()
-            when {
-                malePrefixes.any { lower.startsWith(it) } -> maleVoices.add(name)
-                femalePrefixes.any { lower.startsWith(it) } -> femaleVoices.add(name)
-                else -> customVoices.add(name)
+        VoicePickerDialog.show(
+            context = requireContext(),
+            scope = lifecycleScope,
+            languageCode = languageCode,
+            voiceManager = voiceManager,
+            currentVoiceName = currentVoice,
+            showDelete = true,
+            onVoiceSelected = { voice ->
+                viewModel.setTtsVoice(voice.name)
+                testVoice(voice)
             }
-        }
-
-        val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.bottom_sheet_chapters, null)
-        val recyclerView = dialogView.findViewById<RecyclerView>(R.id.chapters_recycler_view)
-        recyclerView.layoutManager = LinearLayoutManager(requireContext())
-        
-        val dialog = AlertDialog.Builder(requireContext())
-            .setTitle(R.string.tts_choose_voice_title)
-            .setView(dialogView)
-            .create()
-
-        val adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-            private val HEADER = 0
-            private val ITEM = 1
-            
-            private val items = mutableListOf<Pair<Int, String>>()
-            
-            init {
-                if (maleVoices.isNotEmpty()) {
-                    items.add(HEADER to "Male Voices")
-                    maleVoices.sorted().forEach { items.add(ITEM to it) }
-                }
-                if (femaleVoices.isNotEmpty()) {
-                    items.add(HEADER to "Female Voices")
-                    femaleVoices.sorted().forEach { items.add(ITEM to it) }
-                }
-                if (customVoices.isNotEmpty()) {
-                    items.add(HEADER to "Custom / Cloned Voices")
-                    customVoices.sorted().forEach { items.add(ITEM to it) }
-                }
-            }
-
-            override fun getItemViewType(position: Int) = items[position].first
-            override fun getItemCount() = items.size
-
-            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-                return if (viewType == HEADER) {
-                    val view = LayoutInflater.from(parent.context).inflate(R.layout.item_chapter, parent, false)
-                    object : RecyclerView.ViewHolder(view) {}
-                } else {
-                    val view = LayoutInflater.from(parent.context).inflate(R.layout.item_voice, parent, false)
-                    object : RecyclerView.ViewHolder(view) {}
-                }
-            }
-
-            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-                val (type, value) = items[position]
-                if (type == HEADER) {
-                    val tv = holder.itemView.findViewById<TextView>(R.id.chapter_title)
-                    tv.text = value
-                    tv.setTypeface(null, android.graphics.Typeface.BOLD)
-                    tv.setTextColor(requireContext().getColor(R.color.colorNeutral60))
-                } else {
-                    val tv = holder.itemView.findViewById<TextView>(R.id.voice_name)
-                    val btnDelete = holder.itemView.findViewById<View>(R.id.btn_delete_voice)
-                    
-                    val formattedName = formatVoiceName(value)
-                    
-                    tv.text = formattedName
-                    
-                    holder.itemView.setOnClickListener {
-                        val cleanBaseName = value.removeSuffix(".safetensors")
-                            .removeSuffix("_very_fast")
-                            .removeSuffix("_fast")
-                            .removeSuffix("_brisk")
-                            .removeSuffix("_normal")
-                        
-                        viewModel.setTtsVoice(cleanBaseName)
-                        testVoice(cleanBaseName)
-                        dialog.dismiss()
-                    }
-
-                    btnDelete.setOnClickListener {
-                        AlertDialog.Builder(requireContext())
-                            .setTitle("Delete Voice?")
-                            .setMessage("Are you sure you want to delete '$formattedName'?")
-                            .setPositiveButton("Delete") { _, _ ->
-                                val baseName = value.removeSuffix(".safetensors")
-                                    .removeSuffix("_very_fast")
-                                    .removeSuffix("_fast")
-                                    .removeSuffix("_brisk")
-                                    .removeSuffix("_normal")
-                                val extensionsToDelete = listOf(".safetensors", "_normal.safetensors", "_fast.safetensors", "_brisk.safetensors", "_very_fast.safetensors", ".wav")
-                                extensionsToDelete.forEach { ext ->
-                                    File(voicesDir, "$baseName$ext").delete()
-                                }
-                                showVoicePickerDialog() // Refresh
-                                dialog.dismiss()
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    }
-                }
-            }
-        }
-
-        recyclerView.adapter = adapter
-        dialog.show()
+        )
     }
 
     private fun showLanguagePickerDialog() {
@@ -411,7 +290,44 @@ class SettingsFragment : Fragment() {
         progressDialog.show()
 
         lifecycleScope.launch {
+            var phase1Failed = false
+
+            // Phase 1: Download ONNX model files
+            statusText.text = getString(R.string.tts_downloading_models)
             assetManager.downloadAssets(language, object : PocketTtsAssetManager.ProgressListener {
+                override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
+                    requireActivity().runOnUiThread {
+                        progressBar.progress = progress
+                        statusText.text = getString(R.string.tts_download_progress, currentFileIndex, totalFiles)
+                        fileInfoText.text = fileName
+                    }
+                }
+                override fun onAllCompleted() {}
+                override fun onError(fileName: String, e: Exception) {
+                    phase1Failed = true
+                    requireActivity().runOnUiThread {
+                        progressDialog.dismiss()
+                        AlertDialog.Builder(requireContext())
+                            .setTitle(R.string.tts_download_failed_title)
+                            .setMessage(getString(R.string.tts_download_failed_message, fileName, e.message ?: ""))
+                            .setPositiveButton(R.string.dialog_retry) { _, _ ->
+                                downloadLanguageAssets(language)
+                            }
+                            .setNegativeButton(R.string.btn_cancel, null)
+                            .show()
+                    }
+                }
+            })
+
+            if (phase1Failed) return@launch
+
+            // Phase 2: Download voice WAV files
+            requireActivity().runOnUiThread {
+                statusText.text = getString(R.string.tts_downloading_voices_short)
+                progressBar.progress = 0
+            }
+
+            assetManager.downloadVoiceWavs(language, object : PocketTtsAssetManager.ProgressListener {
                 override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
                     requireActivity().runOnUiThread {
                         progressBar.progress = progress
@@ -433,41 +349,31 @@ class SettingsFragment : Fragment() {
                 }
 
                 override fun onError(fileName: String, e: Exception) {
-                    requireActivity().runOnUiThread {
-                        progressDialog.dismiss()
-                        AlertDialog.Builder(requireContext())
-                            .setTitle(R.string.tts_download_failed_title)
-                            .setMessage(getString(R.string.tts_download_failed_message, fileName, e.message ?: ""))
-                            .setPositiveButton(R.string.dialog_retry) { _, _ ->
-                                downloadLanguageAssets(language)
-                            }
-                            .setNegativeButton(R.string.btn_cancel, null)
-                            .show()
-                    }
+                    android.util.Log.w("SettingsFragment", "Voice WAV download failed: $fileName", e)
+                    onAllCompleted()
                 }
             })
         }
     }
 
-    private fun testVoice(voiceName: String) {
+    private fun testVoice(voice: com.krossreg.frostbooksplayer.core.voice.Voice) {
         val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
         if (!assetManager.areAssetsDownloaded(language)) {
             AlertDialog.Builder(requireContext())
-                .setTitle("Assets Missing")
-                .setMessage("Assets for ${language.name} are missing. Please download them from the language picker.")
-                .setPositiveButton("OK", null)
+                .setTitle(R.string.tts_assets_missing_title)
+                .setMessage(getString(R.string.tts_assets_missing_message, language.name))
+                .setPositiveButton(R.string.btn_ok, null)
                 .show()
             return
         }
 
         val voiceLoadProgress: View = view?.findViewById(R.id.progress_voice_load) ?: return
         voiceLoadProgress.visibility = View.VISIBLE
-        
+
         lifecycleScope.launch {
             val ttsManager = PocketTtsManager.getInstance(requireContext())
             val temp = viewModel.ttsTemperature.value ?: 0.7f
-            
-            // In main settings, we use _normal for testing if not specified
+
             val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
             val suffix = when (speed) {
@@ -476,21 +382,15 @@ class SettingsFragment : Fragment() {
                 "turbo" -> "_very_fast"
                 else -> "_normal"
             }
-            val cleanBaseName = voiceName.removeSuffix(".safetensors")
-                .removeSuffix("_very_fast")
-                .removeSuffix("_fast")
-                .removeSuffix("_normal")
-                .removeSuffix("_brisk")
 
             val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-            val suffixedName = "$cleanBaseName$suffix.safetensors"
-            val fullVoiceName = if (File(voicesDir, suffixedName).exists()) suffixedName else "$cleanBaseName.safetensors"
+            val suffixedName = "${voice.name}$suffix.safetensors"
+            val fullVoiceName = if (File(voicesDir, suffixedName).exists()) suffixedName else "${voice.name}.safetensors"
 
             withContext(Dispatchers.Default) {
                 ttsManager.restart(language, fullVoiceName, null)
             }
-            
-            // Wait for engine to be ready
+
             var timeout = 0
             while (!ttsManager.isInitialized() && timeout < 100) {
                 delay(100)
@@ -498,10 +398,10 @@ class SettingsFragment : Fragment() {
             }
 
             voiceLoadProgress.visibility = View.GONE
-            
+
             if (ttsManager.isInitialized()) {
-                Toast.makeText(requireContext(), "Voice loaded: ${voiceName.removeSuffix(".safetensors")}", Toast.LENGTH_SHORT).show()
-                ttsManager.speak("This is a test of the selected voice.", temp, 8)
+                Toast.makeText(requireContext(), "Voice loaded: ${voice.displayName}", Toast.LENGTH_SHORT).show()
+                ttsManager.speak(getString(R.string.tts_test_message), temp, 8)
             } else {
                 Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
             }

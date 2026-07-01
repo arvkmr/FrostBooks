@@ -132,7 +132,8 @@ class PocketTtsManager private constructor(context: Context) {
     private var isEngineReady = false
 
     fun isInitialized(): Boolean = isInitialized
-    
+    fun isEngineReady(): Boolean = isEngineReady
+
     private val synthesisGeneration = AtomicInteger(0)
 
     @Volatile private var totalBytesWritten = 0L
@@ -852,10 +853,10 @@ class PocketTtsManager private constructor(context: Context) {
 
     }
 
-    suspend fun cloneVoiceBatch(wavPath: String, voiceBaseName: String, listener: CloneListener) = synthesisMutex.withLock {
+    suspend fun cloneVoiceBatch(wavPath: String, voiceBaseName: String, listener: CloneListener): Boolean = synthesisMutex.withLock {
         if (!isEngineReady) {
             Log.e(TAG, "cloneVoiceBatch: engine not initialised")
-            return@withLock
+            return@withLock false
         }
 
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
@@ -863,12 +864,13 @@ class PocketTtsManager private constructor(context: Context) {
 
         Log.i(TAG, "Starting nativeCloneVoiceBatch for $voiceBaseName")
         val success = nativeCloneVoiceBatch(wavPath, voicesDir.absolutePath, voiceBaseName, listener)
-        
+
         if (success) {
             isInitialized = true
         } else {
             Log.e(TAG, "nativeCloneVoiceBatch failed")
         }
+        success
     }
 
     fun pause() {

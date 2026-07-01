@@ -171,21 +171,21 @@ class Walkthrough3Fragment : Fragment() {
 
         lifecycleScope.launch {
             for (language in languagesToDownload) {
-                statusText.text = getString(R.string.tts_downloading_lang, language.name.lowercase().replaceFirstChar { it.uppercase() })
+                val langName = language.name.lowercase().replaceFirstChar { it.uppercase() }
 
+                // Phase 1: Download ONNX model files
+                statusText.text = getString(R.string.tts_downloading_lang, langName)
+                var modelsFailed = false
                 try {
                     assetManager.downloadAssets(language, object : PocketTtsAssetManager.ProgressListener {
                         override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
                             activity?.runOnUiThread {
-                                statusText.text = getString(R.string.tts_download_progress_file, language.name.lowercase().replaceFirstChar { it.uppercase() }, fileName, progress)
+                                statusText.text = getString(R.string.tts_download_progress_file, langName, fileName, progress)
                             }
                         }
-
-                        override fun onAllCompleted() {
-                            downloadedLanguages.add(language)
-                        }
-
+                        override fun onAllCompleted() {}
                         override fun onError(fileName: String, e: Exception) {
+                            modelsFailed = true
                             activity?.runOnUiThread {
                                 statusText.text = getString(R.string.tts_download_error, language.name, e.message ?: "")
                                 downloadBtn.isEnabled = true
@@ -201,6 +201,25 @@ class Walkthrough3Fragment : Fragment() {
                     }
                     break
                 }
+
+                if (modelsFailed) break
+
+                // Phase 2: Download voice WAV files for this language
+                statusText.text = getString(R.string.tts_downloading_voices, langName)
+                assetManager.downloadVoiceWavs(language, object : PocketTtsAssetManager.ProgressListener {
+                    override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
+                        activity?.runOnUiThread {
+                            statusText.text = getString(R.string.tts_download_progress_file, langName, fileName, progress)
+                        }
+                    }
+                    override fun onAllCompleted() {
+                        downloadedLanguages.add(language)
+                    }
+                    override fun onError(fileName: String, e: Exception) {
+                        // Voice WAVs are non-critical; continue
+                        android.util.Log.w("Walkthrough3", "Voice WAV download failed: $fileName", e)
+                    }
+                })
             }
 
             // All downloads complete

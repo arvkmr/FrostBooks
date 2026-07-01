@@ -1117,6 +1117,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         refreshTtsVoice()
     }
 
+    override fun onRestartNarration() {
+        isTtsPlaying = false
+        startTts()
+    }
+
     override fun onChapterSelected(index: Int) {
         val loaded = loadedChapters.find { it.index == index }
         if (loaded != null) {

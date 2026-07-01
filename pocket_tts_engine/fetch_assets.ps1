@@ -1,21 +1,17 @@
-$modelsDir = "src/main/assets/pocket_tts/models"
-$voicesDir = "src/main/assets/pocket_tts/voices"
+$assetsDir = "src/main/assets/pocket_tts"
+$modelsDir = "$assetsDir/models"
 
 if (!(Test-Path $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Force }
-if (!(Test-Path $voicesDir)) { New-Item -ItemType Directory -Path $voicesDir -Force }
 
-# Base URLs for the repositories
-$modelsBaseUrlEnglish = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
-$modelsBaseUrlGerman = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/german"
-$modelsBaseUrlSpanish = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/spanish"
-$modelsBaseUrlPortuguese = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/portuguese"
-$modelsBaseUrlItalian = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/italian"
+# Model file URLs (one set per language)
+$languageModels = @{
+    "english_2026-04" = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
+    "german"           = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/german"
+    "spanish"          = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/spanish"
+    "portuguese"       = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/portuguese"
+    "italian"          = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/italian"
+}
 
-
-$modelsBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
-$voicesBaseUrl = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/voices"
-
-# List of all files to download from the models directory
 $modelFiles = @(
     "bos_before_voice.npy",
     "bundle.json",
@@ -27,47 +23,28 @@ $modelFiles = @(
     "tokenizer.model"
 )
 
-# List of all voices to download
-$voiceFiles = @(
-    "alba.safetensors",
-    "anna.safetensors",
-    "azelma.safetensors",
-    "bill_boerst.safetensors",
-    "caro_davy.safetensors",
-    "charles.safetensors",
-    "cosette.safetensors",
-    "eponine.safetensors",
-    "eve.safetensors",
-    "fantine.safetensors",
-    "george.safetensors",
-    "jane.safetensors",
-    "javert.safetensors",
-    "jean.safetensors",
-    "marius.safetensors",
-    "mary.safetensors",
-    "michael.safetensors",
-    "paul.safetensors",
-    "peter_yearsley.safetensors",
-    "stuart_bell.safetensors",
-    "vera.safetensors"
-)
+# Download model files for each language
+foreach ($lang in $languageModels.Keys) {
+    $langDir = Join-Path $modelsDir $lang
+    if (!(Test-Path $langDir)) { New-Item -ItemType Directory -Path $langDir -Force }
 
-Write-Host "Downloading model assets from $modelsBaseUrl..."
-foreach ($fileName in $modelFiles) {
-    $dest = Join-Path $modelsDir $fileName
-    $url = "$modelsBaseUrl/$fileName"
-    Write-Host "Downloading $fileName..."
-    Invoke-WebRequest -Uri $url -OutFile $dest
-}
-
-Write-Host "`nDownloading voice assets from $voicesBaseUrl..."
-foreach ($fileName in $voiceFiles) {
-    $dest = Join-Path $voicesDir $fileName
-    $url = "$voicesBaseUrl/$fileName"
-    if (!(Test-Path $dest)) {
-        Write-Host "Downloading $fileName..."
-        Invoke-WebRequest -Uri $url -OutFile $dest
-    } else {
-        Write-Host "Skipping $fileName (already exists)."
+    Write-Host "Downloading model assets for $lang..."
+    foreach ($fileName in $modelFiles) {
+        $dest = Join-Path $langDir $fileName
+        if (!(Test-Path $dest)) {
+            $url = "$($languageModels[$lang])/$fileName"
+            Write-Host "  $fileName..."
+            try {
+                Invoke-WebRequest -Uri $url -OutFile $dest
+            } catch {
+                Write-Host "  FAILED: $fileName - $_"
+            }
+        } else {
+            Write-Host "  Skipping $fileName (already exists)"
+        }
     }
 }
+
+Write-Host "`nAll model downloads complete."
+Write-Host "Voice WAV files are downloaded at runtime via the app (walkthrough or Settings > Language picker)."
+Write-Host "Safetensors are generated on-device from WAV files on first voice selection."

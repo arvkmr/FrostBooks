@@ -8,13 +8,28 @@
     android:gravity="center_vertical"
     android:background="?attr/selectableItemBackground">
 
-    <TextView
-        android:id="@+id/voice_name"
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:textSize="16sp"
-        android:textColor="@color/colorNeutral100" />
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/voice_name"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="16sp"
+            android:textColor="@color/colorNeutral100" />
+
+        <TextView
+            android:id="@+id/voice_region"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="@color/colorNeutral60"
+            android:layout_marginTop="1dp" />
+
+    </LinearLayout>
 
     <ImageButton
         android:id="@+id/btn_delete_voice"
