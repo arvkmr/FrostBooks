@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 //database creation using singelton pattern
 // NOTE: Real migrations are a pre-release task. For now, version bump with fallbackToDestructiveMigration(true)
 // is acceptable for rapid dev. version: 6 -> 7
-@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, EbookEntity::class], version = 7, exportSchema = false)
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, EbookEntity::class], version = 8, exportSchema = false)
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao

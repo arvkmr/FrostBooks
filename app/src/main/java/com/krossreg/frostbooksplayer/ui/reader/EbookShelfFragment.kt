@@ -59,6 +59,11 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         
         // Hide back button for root shelf
         view.findViewById<ImageButton>(R.id.back_button)?.visibility = View.GONE
+
+        // Hide selection-mode views (shared layout with audiobook shelf)
+        view.findViewById<View>(R.id.btn_select)?.visibility = View.GONE
+        view.findViewById<View>(R.id.fab_selection_actions)?.visibility = View.GONE
+        view.findViewById<View>(R.id.selection_count)?.visibility = View.GONE
         
         btnSort = view.findViewById(R.id.btn_sort)
         searchView = view.findViewById(R.id.search_view)

@@ -52,4 +52,10 @@ interface EbookDao {
     
     @Query("DELETE FROM ebooks")
     suspend fun deleteAllEbooks()
+
+    @Query("UPDATE ebooks SET collectionId = :collectionId WHERE id IN (:ebookIds)")
+    suspend fun batchUpdateCollectionId(collectionId: Long?, ebookIds: List<Int>)
+
+    @Query("UPDATE ebooks SET collectionId = NULL WHERE collectionId IN (:collectionIds)")
+    suspend fun spillEbooksFromCollections(collectionIds: List<Long>)
 }

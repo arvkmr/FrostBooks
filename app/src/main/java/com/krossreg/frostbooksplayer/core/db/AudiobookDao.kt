@@ -85,4 +85,10 @@ interface AudiobookDao {
       @Query("SELECT collectionId, MAX(addedOn) AS maxAddedOn FROM audiobooks WHERE collectionId IS NOT NULL AND isExcluded = 0 GROUP BY collectionId")
       suspend fun getMaxAddedOnPerCollection(): List<CollectionAddedOn>
 
+      @Query("UPDATE audiobooks SET collectionId = :collectionId WHERE audioBookId IN (:bookIds)")
+      suspend fun batchUpdateCollectionId(collectionId: Long?, bookIds: List<Long>)
+
+      @Query("UPDATE audiobooks SET collectionId = NULL WHERE collectionId IN (:collectionIds)")
+      suspend fun spillBooksFromCollections(collectionIds: List<Long>)
+
 }

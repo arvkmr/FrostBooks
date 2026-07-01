@@ -11,7 +11,8 @@ data class CollectionEntity(
     val path: String,
     val bookCount: Int = 0,
     val parentCollectionId: Long? = null,
-    val coverArt: ByteArray? = null
+    val coverArt: ByteArray? = null,
+    val isUserCreated: Boolean = false
 ) {
     /**
      * Transient (not persisted): up to 4 book covers used to render an author tile

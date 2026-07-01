@@ -196,8 +196,13 @@ class LibraryBuilderSAF(
             }
 
             if (totalBooks == 0) {
-                Log.d(TAG, "  - Removing empty collection: ${collection.name} (id: ${collection.id})")
-                repository.deleteCollection(collection)
+                if (collection.isUserCreated) {
+                    Log.d(TAG, "  - Preserving empty user collection: ${collection.name}")
+                    repository.updateCollection(collection.copy(bookCount = 0))
+                } else {
+                    Log.d(TAG, "  - Removing empty collection: ${collection.name} (id: ${collection.id})")
+                    repository.deleteCollection(collection)
+                }
                 continue
             }
             
@@ -464,7 +469,7 @@ class LibraryBuilderSAF(
         if (existingFolderBook != null) {
             Log.d(TAG, "  - Book '$dirName' already in database, fast-skipping metadata extraction")
             if (!existingFolderBook.book.isExcluded &&
-                existingFolderBook.book.collectionId != parentCollectionId) {
+                existingFolderBook.book.collectionId == null) {
                 existingFolderBook.book.collectionId = parentCollectionId
                 repository.updateAudioBook(existingFolderBook.book)
             }
@@ -875,8 +880,8 @@ class LibraryBuilderSAF(
                 return false
             }
             Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $displayName")
-            if (existingBook.book.collectionId != parentCollectionId) {
-                Log.d(TAG, "    - Updating book '$displayName' collectionId to $parentCollectionId")
+            if (existingBook.book.collectionId == null) {
+                Log.d(TAG, "    - Assigning new book '$displayName' to collection $parentCollectionId")
                 existingBook.book.collectionId = parentCollectionId
                 repository.updateAudioBook(existingBook.book)
             }

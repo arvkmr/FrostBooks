@@ -109,6 +109,83 @@ class BookShelfViewModel @Inject constructor(
     private var currentBooks: List<HomeItem> = emptyList()
     private var currentSubCollections: List<CollectionEntity> = emptyList()
 
+    // ── Selection Mode State ──────────────────────────────────────────────
+    private val _isSelectionMode = MutableLiveData(false)
+    val isSelectionMode: LiveData<Boolean> = _isSelectionMode
+
+    private val _selectedBookIds = MutableLiveData<Set<Long>>(emptySet())
+    val selectedBookIds: LiveData<Set<Long>> = _selectedBookIds
+
+    val allCollectionsForSelection: LiveData<List<CollectionEntity>> = repository.allCollections
+
+    // ── Selection Mode Methods ────────────────────────────────────────────
+
+    fun toggleSelectionMode() {
+        val newMode = !(_isSelectionMode.value ?: false)
+        _isSelectionMode.value = newMode
+        if (!newMode) {
+            _selectedBookIds.value = emptySet()
+        }
+    }
+
+    fun exitSelectionMode() {
+        _isSelectionMode.value = false
+        _selectedBookIds.value = emptySet()
+    }
+
+    fun toggleBookSelection(audioBookId: Long) {
+        val current = _selectedBookIds.value?.toMutableSet() ?: mutableSetOf()
+        if (current.contains(audioBookId)) current.remove(audioBookId) else current.add(audioBookId)
+        _selectedBookIds.value = current
+    }
+
+    // ── Collection Management Methods ─────────────────────────────────────
+
+    fun createNewCollection(name: String, selectedBookIds: Set<Long>, onComplete: () -> Unit) {
+        viewModelScope.launch {
+            val newCollectionId = repository.insertCollection(CollectionEntity(
+                name = name,
+                path = "user_collection://${System.currentTimeMillis()}",
+                isUserCreated = true
+            ))
+            repository.updateCollection(
+                repository.getCollectionById(newCollectionId)?.copy(path = "user_collection://$newCollectionId")
+                    ?: return@launch
+            )
+            repository.batchUpdateBooksCollectionId(selectedBookIds.toList(), newCollectionId)
+            repository.getCollectionById(newCollectionId)?.let {
+                repository.updateCollection(it.copy(bookCount = selectedBookIds.size))
+            }
+            exitSelectionMode()
+            refreshData()
+            onComplete()
+        }
+    }
+
+    fun addBooksToCollection(collectionId: Long, selectedBookIds: Set<Long>, onComplete: () -> Unit) {
+        viewModelScope.launch {
+            repository.batchUpdateBooksCollectionId(selectedBookIds.toList(), collectionId)
+            repository.getCollectionById(collectionId)?.let {
+                repository.updateCollection(it.copy(bookCount = it.bookCount + selectedBookIds.size))
+            }
+            exitSelectionMode()
+            refreshData()
+            onComplete()
+        }
+    }
+
+    fun deleteUserCollection(collection: CollectionEntity) {
+        viewModelScope.launch {
+            val allIds = repository.getAllSubCollectionIds(collection.id)
+            repository.spillBooksFromCollections(allIds)
+            allIds.forEach { id ->
+                val col = repository.getCollectionById(id)
+                if (col != null) repository.deleteCollection(col)
+            }
+            refreshData()
+        }
+    }
+
     enum class SortOrder {
         NAME, DATE_ADDED
     }
@@ -263,6 +340,7 @@ class BookShelfViewModel @Inject constructor(
     private var subCollectionsObserver: androidx.lifecycle.Observer<List<CollectionEntity>>? = null
     
     fun navigateToCollection(collection: CollectionEntity) {
+        exitSelectionMode()
         viewModelScope.launch {
             // Remove old observer if exists
             subCollectionsLiveData?.let { liveData ->
@@ -318,6 +396,7 @@ class BookShelfViewModel @Inject constructor(
     }
     
     fun navigateBack() {
+        exitSelectionMode()
         viewModelScope.launch {
             val currentTrail = _breadcrumbTrail.value ?: return@launch
             if (currentTrail.isEmpty()) {
@@ -357,6 +436,7 @@ class BookShelfViewModel @Inject constructor(
     }
     
     fun navigateToRoot() {
+        exitSelectionMode()
         // Remove old observer
         subCollectionsLiveData?.let { liveData ->
             subCollectionsObserver?.let { observer ->

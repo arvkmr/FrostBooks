@@ -202,4 +202,13 @@ class AudioRepository(
         return ebookDao.getEbooksByCollection(collectionId).first()
     }
 
+    suspend fun batchUpdateBooksCollectionId(bookIds: List<Long>, collectionId: Long?) {
+        audioBookDao.batchUpdateCollectionId(collectionId, bookIds)
+    }
+
+    suspend fun spillBooksFromCollections(collectionIds: List<Long>) {
+        audioBookDao.spillBooksFromCollections(collectionIds)
+        ebookDao.spillEbooksFromCollections(collectionIds)
+    }
+
 }

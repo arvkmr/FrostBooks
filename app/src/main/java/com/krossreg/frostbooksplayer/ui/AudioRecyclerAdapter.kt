@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
@@ -79,6 +80,11 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     // When true, collection/author tiles render a cover grid; when false, a single cover.
     private var useGridCovers: Boolean = true
 
+    // Selection mode state
+    private var isSelectionMode: Boolean = false
+    private var selectedBookIds: Set<Long> = emptySet()
+    private var onSelectionToggleListener: ((HomeItem, Boolean) -> Unit)? = null
+
     private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var diffJob: Job? = null
 
@@ -101,6 +107,17 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         if (collectionGridCovers == covers) return
         collectionGridCovers = covers
         rebindCollections()
+    }
+
+    fun setSelectionMode(enabled: Boolean, selectedIds: Set<Long>) {
+        if (this.isSelectionMode == enabled && this.selectedBookIds == selectedIds) return
+        this.isSelectionMode = enabled
+        this.selectedBookIds = selectedIds
+        notifyDataSetChanged()
+    }
+
+    fun setOnSelectionToggleListener(listener: (HomeItem, Boolean) -> Unit) {
+        this.onSelectionToggleListener = listener
     }
 
     /** Choose between a single cover (false) and a cover grid (true) for collection/author tiles. */
@@ -489,6 +506,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 val pos = bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
 
+                if (isSelectionMode) {
+                    val item = audiobooks.getOrNull(pos) ?: return@setOnClickListener
+                    if (item is HomeItem.AudioBookItem && item.book.collectionId == null) {
+                        val isNowSelected = !selectedBookIds.contains(item.book.audioBookId)
+                        onSelectionToggleListener?.invoke(item, isNowSelected)
+                    }
+                    return@setOnClickListener
+                }
+
                 when {
                     pos == swipedPosition -> setSwipedPosition(-1)
                     swipedPosition != -1 -> setSwipedPosition(-1)
@@ -500,11 +526,12 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     }
                 }
             }
-            
+
             foregroundView.setOnLongClickListener {
                 val pos = bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
-                // Books only — collection tiles return null here and get no context menu.
+                if (isSelectionMode) return@setOnLongClickListener false
+
                 val book = getAudioBookAt(pos) ?: return@setOnLongClickListener false
                 if (swipedPosition != -1) setSwipedPosition(-1)
                 longClickListener?.onItemLongClick(book, foregroundView)
@@ -514,7 +541,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             deleteBackground?.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION && pos == swipedPosition) {
-                    getAudioBookAt(pos)?.let { deleteClickListener?.onDeleteClick(it) }
+                    val bookItem = getAudioBookAt(pos)
+                    if (bookItem != null) {
+                        deleteClickListener?.onDeleteClick(bookItem)
+                    } else {
+                        val collection = collectionForPosition(pos)
+                        if (collection != null) {
+                            deleteClickListener?.onDeleteClick(HomeItem.CollectionItem(collection, 0L))
+                        }
+                    }
                 }
             }
         }
@@ -654,6 +689,29 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 }
             }
             applyProgressIndicator(pv)
+
+            // Selection mode UI
+            val selectionCheck = itemView.findViewById<android.widget.CheckBox>(R.id.selection_check)
+            val disabledOverlay = itemView.findViewById<View>(R.id.disabled_overlay)
+            if (isSelectionMode) {
+                selectionCheck?.visibility = View.VISIBLE
+                when (item) {
+                    is HomeItem.AudioBookItem -> {
+                        val alreadyInCollection = item.book.collectionId != null
+                        selectionCheck?.isEnabled = !alreadyInCollection
+                        selectionCheck?.isChecked = selectedBookIds.contains(item.book.audioBookId)
+                        disabledOverlay?.visibility = if (alreadyInCollection) View.VISIBLE else View.GONE
+                    }
+                    else -> {
+                        selectionCheck?.isEnabled = false
+                        selectionCheck?.isChecked = false
+                        disabledOverlay?.visibility = View.VISIBLE
+                    }
+                }
+            } else {
+                selectionCheck?.visibility = View.GONE
+                disabledOverlay?.visibility = View.GONE
+            }
 
             when (item) {
                 is HomeItem.AudioBookItem -> {
@@ -818,6 +876,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             bookAuthor.text = "${collection.bookCount} books"
             bookProgress?.visibility = View.GONE
             typeIcon?.visibility = View.GONE
+
+            // Hide selection UI for collection tiles
+            itemView.findViewById<CheckBox>(R.id.selection_check)?.visibility = View.GONE
+            itemView.findViewById<View>(R.id.disabled_overlay)?.visibility = View.GONE
 
             updateCollectionProgressOnly(collection)
 

@@ -23,10 +23,11 @@ import android.net.Uri
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import android.content.Context
 import android.view.MotionEvent
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener, AudioRecyclerAdapter.OnItemLongClickListener {
+class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener, AudioRecyclerAdapter.OnItemLongClickListener, SelectionActionsBottomSheet.SelectionActionsListener {
 
     companion object {
         fun newInstance() = BookShelfFragment()
@@ -38,12 +39,16 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     
     private var backButton: ImageButton? = null
     private var btnSort: ImageButton? = null
+    private var btnSelect: ImageButton? = null
+    private var fabSelectionActions: com.google.android.material.floatingactionbutton.FloatingActionButton? = null
+    private var selectionCount: TextView? = null
     private var breadcrumbTrail: TextView? = null
     private var bookshelfTitle: TextView? = null
     private var recyclerView: RecyclerView? = null
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var swipeRefresh: SwipeRefreshLayout? = null
+    private var currentItems: List<HomeItem> = emptyList()
     
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -57,6 +62,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         
         backButton = view.findViewById(R.id.back_button)
         btnSort = view.findViewById(R.id.btn_sort)
+        btnSelect = view.findViewById(R.id.btn_select)
+        fabSelectionActions = view.findViewById(R.id.fab_selection_actions)
+        selectionCount = view.findViewById(R.id.selection_count)
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
         bookshelfTitle = view.findViewById(R.id.bookshelf_title)
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
@@ -72,7 +80,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Handle system back button
             requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (searchView?.visibility == View.VISIBLE) {
+                    if (viewModel.isSelectionMode.value == true) {
+                        viewModel.exitSelectionMode()
+                    } else if (searchView?.visibility == View.VISIBLE) {
                         closeSearch()
                     } else if (viewModel.currentViewMode.value != ViewMode.ROOT) {
                         viewModel.navigateBack()
@@ -140,7 +150,8 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // Observe filtered items
             viewModel.filteredItems.observe(viewLifecycleOwner) { items ->
                 if (items != null) {
-                    adapter.setAudioBooks(items)
+                    currentItems = items
+                    applyItemsToAdapter()
                 }
             }
             
@@ -165,6 +176,40 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // finishes.
             viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
                 if (!scanning) swipeRefresh?.isRefreshing = false
+                if (scanning) viewModel.exitSelectionMode()
+            }
+
+            // ── Selection mode ───────────────────────────────────────────────
+            btnSelect?.setOnClickListener {
+                viewModel.toggleSelectionMode()
+            }
+
+            viewModel.isSelectionMode.observe(viewLifecycleOwner) { enabled ->
+                btnSelect?.isSelected = enabled
+                btnSort?.visibility = if (enabled) View.GONE else View.VISIBLE
+                fabSelectionActions?.visibility = View.GONE
+                selectionCount?.visibility = if (enabled) View.VISIBLE else View.GONE
+                adapter.setSelectionMode(enabled, viewModel.selectedBookIds.value ?: emptySet())
+                applyItemsToAdapter()
+                if (!enabled) selectionCount?.text = ""
+            }
+
+            viewModel.selectedBookIds.observe(viewLifecycleOwner) { selectedIds ->
+                val count = selectedIds.size
+                selectionCount?.text = if (count > 0) "$count selected" else getString(R.string.select_books_collection)
+                val showFab = count > 0 && (viewModel.isSelectionMode.value ?: false)
+                fabSelectionActions?.visibility = if (showFab) View.VISIBLE else View.GONE
+                adapter.setSelectionMode(viewModel.isSelectionMode.value ?: false, selectedIds)
+            }
+
+            adapter.setOnSelectionToggleListener { item, _ ->
+                if (item is HomeItem.AudioBookItem) {
+                    viewModel.toggleBookSelection(item.book.audioBookId)
+                }
+            }
+
+            fabSelectionActions?.setOnClickListener {
+                showSelectionActionsSheet()
             }
 
             applyCoverStyle()
@@ -335,7 +380,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
     
     fun onBackClicked() {
-        if (searchView?.visibility == View.VISIBLE) {
+        if (viewModel.isSelectionMode.value == true) {
+            viewModel.exitSelectionMode()
+        } else if (searchView?.visibility == View.VISIBLE) {
             closeSearch()
         } else {
             viewModel.navigateBack()
@@ -369,7 +416,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     override fun onItemLongClick(item: HomeItem, anchor: View) {
-        val book = (item as? HomeItem.AudioBookItem)?.book ?: return
+        if (item !is HomeItem.AudioBookItem) return
+        showBookContextMenu(item, anchor)
+    }
+
+    private fun showBookContextMenu(item: HomeItem.AudioBookItem, anchor: View) {
+        val book = item.book
         val labels = mutableListOf<String>()
         val actions = mutableListOf<() -> Unit>()
 
@@ -395,8 +447,74 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             .show()
     }
 
+    private fun applyItemsToAdapter() {
+        val inSelection = viewModel.isSelectionMode.value ?: false
+        val items = if (inSelection) {
+            currentItems.filter { it !is HomeItem.CollectionItem }
+        } else {
+            currentItems
+        }
+        adapter.setAudioBooks(items, sync = true)
+    }
+
+    private fun showSelectionActionsSheet() {
+        val selectedIds = viewModel.selectedBookIds.value ?: return
+        if (selectedIds.isEmpty()) return
+        val sheet = SelectionActionsBottomSheet.newInstance(selectedIds)
+        sheet.show(childFragmentManager, "SelectionActionsBottomSheet")
+    }
+
+    private fun showCreateCollectionDialog(selectedBookIds: Set<Long>) {
+        val input = android.widget.EditText(requireContext()).apply {
+            hint = getString(R.string.create_collection_hint)
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.create_collection_title))
+            .setView(input)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotBlank()) {
+                    viewModel.createNewCollection(name, selectedBookIds) {}
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSelectExistingCollectionDialog(selectedBookIds: Set<Long>) {
+        val collections = viewModel.allCollectionsForSelection.value ?: return
+        if (collections.isEmpty()) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("No Collections")
+                .setMessage(getString(R.string.no_collections_message))
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val names = collections.map { it.name }.toTypedArray()
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.add_to_collection_title))
+            .setItems(names) { _, which ->
+                viewModel.addBooksToCollection(collections[which].id, selectedBookIds) {}
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    override fun onCreateNewCollection(selectedBookIds: Set<Long>) {
+        showCreateCollectionDialog(selectedBookIds)
+    }
+
+    override fun onAddToExistingCollection(selectedBookIds: Set<Long>) {
+        showSelectExistingCollectionDialog(selectedBookIds)
+    }
+
     override fun onDeleteClick(item: HomeItem) {
-        if (item is HomeItem.CollectionItem) return
+        if (item is HomeItem.CollectionItem) {
+            adapter.setSwipedPosition(-1)
+            viewModel.deleteUserCollection(item.collection)
+            return
+        }
         val typeLabel = if (item is HomeItem.AudioBookItem) "Book" else "Ebook"
         val fileUris = when (item) {
             is HomeItem.AudioBookItem -> item.book.audioFileList.map { it.path }
