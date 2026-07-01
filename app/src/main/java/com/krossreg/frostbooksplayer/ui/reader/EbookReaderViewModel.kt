@@ -19,7 +19,9 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class EbookReaderViewModel @Inject constructor(private val ebookDao: EbookDao) : ViewModel() {
+class EbookReaderViewModel @Inject constructor(
+    private val ebookDao: EbookDao
+) : ViewModel() {
 
     /**
      * Wrapper used by [appendContent] / [prependContent] so observers always know
@@ -84,12 +86,13 @@ class EbookReaderViewModel @Inject constructor(private val ebookDao: EbookDao) :
     private val contentMutex = Mutex()
 
     fun loadEbook(id: Int) {
+        val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
             // Opening an ebook counts as activity immediately — mirroring how playing
             // an audiobook bumps its lastActivity — so it becomes the most-recently-
             // opened item right away. This is the single signal the widget, Home
             // "currently listening" card, and mini-player all read.
-            ebookDao.updateLastActivity(id, System.currentTimeMillis())
+            ebookDao.updateLastActivity(id, now)
             val book = ebookDao.getEbookById(id)
             _ebook.postValue(book)
         }

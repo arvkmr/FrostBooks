@@ -149,10 +149,6 @@ class MainActivity : AppCompatActivity() {
 
         setupGlobalMiniPlayer()
 
-        // Check if there was a last playing book and resume it
-        val lastBookId = sharedPref.getLong("last_book_id", -1L)
-        android.util.Log.d("MINI", "Restoring last book ID: $lastBookId")
-
         lifecycleScope.launch {
             // Only restore on a genuine cold start. PlayerInstance is a process-wide
             // singleton that outlives the Activity, so on a recreate — changing the
@@ -167,24 +163,18 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
-            // Restore exactly one audiobook into the player/mini-player: the saved
-            // last book — but never a finished one (a finished book isn't "continue
-            // listening") — else the most-recently-active unfinished book.
-            // (No ebook comparison here: the mini-player is audiobook-only and is
-            // already hidden when the last item opened was an ebook via lastItemIsEbook.)
-            val lastBook = if (lastBookId != -1L) {
-                withContext(Dispatchers.IO) { database.getAudioBookDao().getAudioBookSync(lastBookId) }
-            } else null
-
-            val bookAndFiles = lastBook?.takeIf { !it.book.isFinished } ?: withContext(Dispatchers.IO) {
-                repository.getAllAudioBooksSync()
-                    .filter { !it.book.isFinished && it.book.lastActivity > 0 }
-                    .maxByOrNull { it.book.lastActivity }
+            // Restore the most-recently-active unfinished audiobook using the same
+            // DB query the Home card and Widget use — a single source of truth that
+            // already filters isFinished=0, isExcluded=0, and lastActivity>addedOn.
+            val bookAndFiles = withContext(Dispatchers.IO) {
+                database.getAudioBookDao().getMostRecentlyActiveBook()?.let { entity ->
+                    database.getAudioBookDao().getAudioBookSync(entity.audioBookId)
+                }
             }
 
             if (bookAndFiles != null) {
                 val book = bookAndFiles.toAudioBook()
-                audioBookPlayer.activeBook = book
+                audioBookPlayer.restoreActiveBook(book)
                 val index = book.currentIndex.takeIf { it in book.audioFileList.indices } ?: 0
                 book.audioFileList.getOrNull(index)?.let { file ->
                     audioBookPlayer.resumeRestored(file, file.elapsedSeconds)

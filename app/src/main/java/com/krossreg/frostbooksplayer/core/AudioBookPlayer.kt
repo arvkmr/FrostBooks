@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.HandlerThread
 import android.util.Log
-import androidx.core.content.edit
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
@@ -101,20 +100,34 @@ class AudioBookPlayer(
             for (listener in mStateListeners) listener.onStateChanged(value)
         }
 
-    var activeBook: AudioBook? = null
+    // Backing field for activeBook — allows restoreActiveBook() to set it
+    // without bumping lastActivity (cold-start state recovery isn't a user action).
+    @Volatile
+    private var _activeBook: AudioBook? = null
+
+    var activeBook: AudioBook?
+        get() = _activeBook
         set(value) {
-            field = value
+            _activeBook = value
             value?.let { book ->
                 book.audioFileList.sortBy { it.index }
                 artworkLoader.load(book)
-
-                mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE).edit {
-                    putLong("last_book_id", book.audioBookId)
-                }
             } ?: run {
                 artWork = null
             }
         }
+
+    /**
+     * Sets [activeBook] for cold-start state recovery **without** bumping
+     * [lastActivity]. Restoring a previously-playing book isn't a new user
+     * action — it must not overwrite the [lastActivity] of a book or ebook
+     * the user opened more recently.
+     */
+    fun restoreActiveBook(book: AudioBook) {
+        _activeBook = book
+        book.audioFileList.sortBy { it.index }
+        artworkLoader.load(book)
+    }
 
     // ── Event listener bridge ────────────────────────────────────────────
     private val mixingAudioPlayerEventListener = object : MixingAudioPlayer.EventListener {
@@ -383,8 +396,10 @@ class AudioBookPlayer(
             // Bump last-activity the moment playback actually starts so this book
             // immediately becomes the "currently listening" item on Home — otherwise
             // a recently-read ebook can keep winning the lastActivity comparison.
+            // Timestamp captured at call-site so DB ordering matches user-action ordering.
+            val now = System.currentTimeMillis()
             audiobookDao?.let { dao ->
-                ioScope.launch { dao.updateLastActivity(book.audioBookId, System.currentTimeMillis()) }
+                ioScope.launch { dao.updateLastActivity(book.audioBookId, now) }
             }
             mPlayer.play()
         }
@@ -436,8 +451,11 @@ class AudioBookPlayer(
         // flag and rewind progress to the start (in memory + DB) so it shows up in
         // "currently listening" and doesn't resume parked at the very end.
         if (book.isFinished) progressStore.resetBookProgress(book)
+        // Bump lastActivity — user actively selected this book, so it should
+        // become the "currently listening" item. Timestamp captured at call-site.
+        val now = System.currentTimeMillis()
         audiobookDao?.let { dao ->
-            ioScope.launch { dao.updateLastActivity(book.audioBookId, System.currentTimeMillis()) }
+            ioScope.launch { dao.updateLastActivity(book.audioBookId, now) }
         }
         mPlayer.flushAndIncludeCurrent(true)
 

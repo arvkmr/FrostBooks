@@ -28,6 +28,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.core.Chapter
+import com.krossreg.frostbooksplayer.widget.WidgetUpdater
 import android.graphics.BitmapFactory
 import com.google.android.material.snackbar.Snackbar
 import androidx.core.graphics.toColorInt
@@ -150,6 +151,15 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         setupWindowInsets()
         viewModel.loadEbook(ebookId)
+        // Refresh the widget so it immediately reflects the opened ebook as the
+        // most-recently-active item. Without this the widget stays frozen on the
+        // last audiobook until the next audiobook/TTS play-state change.
+        // Brief delay gives the DB lastActivity write time to land.
+        viewLifecycleOwner.lifecycleScope.launch {
+            delay(300)
+            try { WidgetUpdater.pushPlayingState(requireContext().applicationContext) }
+            catch (_: Exception) {}
+        }
         setupViewModelObservers()
         setupListeners()
         applyReaderSettings()

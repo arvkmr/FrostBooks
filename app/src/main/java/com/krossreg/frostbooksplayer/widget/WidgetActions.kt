@@ -85,19 +85,15 @@ class PlayPauseAction : ActionCallback {
      */
     private suspend fun startAudiobookPlayback(context: Context, glanceId: GlanceId) {
         val db = AudioDatabase.getDatabase(context)
-        val prefs = context.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
-        val lastBookId = prefs.getLong("last_book_id", -1L)
 
-        val bookAndFiles = if (lastBookId != -1L) {
-            withContext(Dispatchers.IO) { db.getAudioBookDao().getAudioBookSync(lastBookId) }
-        } else null
-
-        val toPlay = bookAndFiles?.takeIf { !it.book.isFinished }
-            ?: withContext(Dispatchers.IO) {
-                db.getAudioBookDao().getAllAudioBooksSync()
-                    .filter { !it.book.isFinished && it.book.lastActivity > 0 }
-                    .maxByOrNull { it.book.lastActivity }
+        // Same query the widget display uses — the single source of truth for
+        // "most recently active unfinished audiobook." Already filters isFinished=0,
+        // isExcluded=0, and lastActivity>addedOn.
+        val toPlay = withContext(Dispatchers.IO) {
+            db.getAudioBookDao().getMostRecentlyActiveBook()?.let { entity ->
+                db.getAudioBookDao().getAudioBookSync(entity.audioBookId)
             }
+        }
 
         if (toPlay == null) {
             WidgetLauncher.openApp(context, isEbook = false)
