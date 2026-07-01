@@ -85,6 +85,22 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
             // Setup RecyclerView
             recyclerView?.layoutManager = LinearLayoutManager(context)
+            // Disable change animations to prevent image flicker during playback
+            // progress updates. The DefaultItemAnimator cross-fades items on every
+            // DiffUtil change event, which fires each time elapsed time is persisted
+            // (~every 5 s). Add/remove/move animations are preserved.
+            recyclerView?.itemAnimator = object : androidx.recyclerview.widget.DefaultItemAnimator() {
+                override fun animateChange(
+                    oldHolder: RecyclerView.ViewHolder,
+                    newHolder: RecyclerView.ViewHolder,
+                    from: RecyclerView.ItemAnimator.ItemHolderInfo,
+                    to: RecyclerView.ItemAnimator.ItemHolderInfo
+                ): Boolean {
+                    dispatchChangeFinished(oldHolder, true)
+                    if (newHolder !== oldHolder) dispatchChangeFinished(newHolder, false)
+                    return false
+                }
+            }
             adapter = AudioRecyclerAdapter(repository)
             adapter.setUseListLayout(true)
             recyclerView?.adapter = adapter

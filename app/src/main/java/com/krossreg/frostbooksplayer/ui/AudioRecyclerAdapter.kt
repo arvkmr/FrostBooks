@@ -161,11 +161,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     handled = true
                 }
             }
-            if (payloads.contains(PAYLOAD_COLLECTION_PROGRESS) && itemType == VIEW_TYPE_COLLECTION) {
-                collectionForPosition(position)?.let {
-                    holder.updateCollectionProgressOnly(it)
-                    handled = true
+            if (payloads.contains(PAYLOAD_COLLECTION_PROGRESS)) {
+                if (itemType == VIEW_TYPE_COLLECTION) {
+                    collectionForPosition(position)?.let {
+                        holder.updateCollectionProgressOnly(it)
+                    }
                 }
+                handled = true
             }
             if (!handled) {
                 onBindViewHolder(holder, position)
