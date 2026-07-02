@@ -789,8 +789,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     }
                 }
             } else {
-                // No artwork data at all — image is genuinely missing
+                // No artwork data at all — show the default as a placeholder while
+                // we attempt to fetch a cover from the web. fetchFromWeb() replaces
+                // it if a cover is found, and leaves the default in place on failure.
+                // On success the bytes are persisted to the DB (image column), so this
+                // only runs once per book — subsequent binds take the bytes branch above.
                 bookImage.setImageResource(defaultImage)
+                fetchFromWeb(book)
             }
         }
 
