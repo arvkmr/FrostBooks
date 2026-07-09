@@ -38,6 +38,7 @@
     <string name="pref_key_ebooks_directory">ebooks_directory</string>
     <string name="pref_key_remove_missing">remove_missing</string>
     <string name="pref_key_create_collections">create_collections</string>
+    <string name="pref_key_organize_files_by_collection">organize_files_by_collection</string>
     <string name="pref_key_collection_art_mode">collection_art_mode</string>
     <string name="pref_key_skip_forward">skip_forward</string>
     <string name="pref_key_skip_backward">skip_backward</string>
@@ -133,6 +134,11 @@
     <string name="desc_remove_missing">Automatically remove books whose files no longer exist when syncing</string>
     <string name="label_create_collections">Create collections for new books</string>
     <string name="desc_create_collections">Automatically create collections based on folder structure when new books are imported</string>
+    <string name="label_organize_files_by_collection">Organize files by collection</string>
+    <string name="desc_organize_files_by_collection">Move library files into folders that match your collections</string>
+    <string name="organizer_notification_channel">Library organization</string>
+    <string name="organizer_notification_title">Organizing audiobook files</string>
+    <string name="organizer_notification_text">Moving files to match collections</string>
     <string name="label_collection_art">Collection cover art</string>
     <string name="desc_collection_art">How cover art is displayed for collections in the library</string>
     <string name="art_grid">Grid</string>

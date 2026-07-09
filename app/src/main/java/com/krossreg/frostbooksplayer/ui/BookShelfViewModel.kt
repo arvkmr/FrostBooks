@@ -12,6 +12,7 @@ import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.CollectionCovers
 import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.FileDeleter
+import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
 import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.core.TtsPlayer
@@ -166,6 +167,7 @@ class BookShelfViewModel @Inject constructor(
             }
             exitSelectionMode()
             refreshData()
+            organizeFilesIfEnabled()
             onComplete()
         }
     }
@@ -181,6 +183,7 @@ class BookShelfViewModel @Inject constructor(
             }
             exitSelectionMode()
             refreshData()
+            organizeFilesIfEnabled()
             onComplete()
         }
     }
@@ -199,6 +202,7 @@ class BookShelfViewModel @Inject constructor(
                 }
             }
             refreshData()
+            organizeFilesIfEnabled()
         }
     }
 
@@ -482,6 +486,16 @@ class BookShelfViewModel @Inject constructor(
         // Collection progress is averaged over every contained item and recursed through
         // nested collections, so we recompute at most this often rather than on every DB tick.
         private const val PROGRESS_REFRESH_INTERVAL_MS = 30_000L
+    }
+
+    private fun organizeFilesIfEnabled() {
+        val prefs = appContext.getSharedPreferences(
+            appContext.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        )
+        if (prefs.getBoolean(appContext.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+            LibraryOrganizerService.start(appContext)
+        }
     }
 }
 

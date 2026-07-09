@@ -90,6 +90,10 @@ class AudioRepository(
         audioBookDao.update(audioBookEntity)
     }
 
+    suspend fun updateAudioFiles(files: List<AudioBookFileEntity>) {
+        audioFileDao.updateAll(files)
+    }
+
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
         return audioBookDao.getAllAudioBooksSync()
     }

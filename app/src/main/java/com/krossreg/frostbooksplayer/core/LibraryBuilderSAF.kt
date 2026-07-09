@@ -92,6 +92,9 @@ class LibraryBuilderSAF(
         
         // Final database dump
         logDatabaseContents()
+        if (sharedPrefs.getBoolean(context.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+            LibraryOrganizerService.start(context.applicationContext)
+        }
         return added
     }
 

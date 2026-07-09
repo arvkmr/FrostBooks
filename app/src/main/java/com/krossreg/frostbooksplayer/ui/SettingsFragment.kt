@@ -21,6 +21,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
+import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.krossreg.frostbooksplayer.core.ScanState
 
@@ -414,6 +415,7 @@ class SettingsFragment : Fragment() {
         val progressSync: View = view.findViewById(R.id.progress_sync)
         val btnChangeFolder: Button = view.findViewById(R.id.btn_change_folder)
         val switchRemoveMissing: SwitchMaterial = view.findViewById(R.id.switch_remove_missing)
+        val switchOrganizeFiles: SwitchMaterial = view.findViewById(R.id.switch_organize_files)
 
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
@@ -444,6 +446,16 @@ class SettingsFragment : Fragment() {
         switchRemoveMissing.isChecked = sharedPrefs.getBoolean("remove_missing", true)
         switchRemoveMissing.setOnCheckedChangeListener { _, isChecked ->
             sharedPrefs.edit { putBoolean("remove_missing", isChecked) }
+        }
+
+        switchOrganizeFiles.isChecked = sharedPrefs.getBoolean(getString(R.string.pref_key_organize_files_by_collection), false)
+        switchOrganizeFiles.setOnCheckedChangeListener { _, isChecked ->
+            sharedPrefs.edit {
+                putBoolean(getString(R.string.pref_key_organize_files_by_collection), isChecked)
+            }
+            if (isChecked) {
+                LibraryOrganizerService.start(requireContext().applicationContext)
+            }
         }
     }
 
