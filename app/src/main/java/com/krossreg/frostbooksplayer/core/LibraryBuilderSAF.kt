@@ -143,8 +143,12 @@ class LibraryBuilderSAF(
 
             val collectionUri = Uri.parse(collection.path)
             if (!documentExists(context, collectionUri)) {
-                Log.d(TAG, "  - Removing missing collection: ${collection.name} (Path: ${collection.path})")
-                repository.deleteCollection(collection)
+                if (collection.isUserCreated) {
+                    Log.d(TAG, "  - Preserving user collection with missing source: ${collection.name} (Path: ${collection.path})")
+                } else {
+                    Log.d(TAG, "  - Removing missing collection: ${collection.name} (Path: ${collection.path})")
+                    repository.deleteCollection(collection)
+                }
             }
         }
     }
@@ -549,19 +553,25 @@ class LibraryBuilderSAF(
         return added
     }
 
-    private suspend fun getOrCreateCollection(context: Context, baseUri: Uri, docId: String, parentCollectionId: Long?): Long {
+    private suspend fun getOrCreateCollection(context: Context, baseUri: Uri, docId: String, parentCollectionId: Long?): Long? {
         val path = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId).toString()
         val dirName = getDirName(context, baseUri, docId)
         
         val existing = repository.getCollectionByPathSync(path)
         if (existing != null) {
+            repository.clearAutoCollectionSuppression(path)
             Log.d(TAG, "    - Collection '$dirName' exists (id: ${existing.id})")
-            if (existing.parentCollectionId != parentCollectionId) {
+            if (!existing.isUserCreated && existing.parentCollectionId != parentCollectionId) {
                 Log.d(TAG, "    - Updating parent ID for '$dirName' from ${existing.parentCollectionId} to $parentCollectionId")
                 val updated = existing.copy(parentCollectionId = parentCollectionId)
                 repository.updateCollection(updated)
             }
             return existing.id
+        }
+
+        if (repository.isAutoCollectionPathSuppressed(path)) {
+            Log.d(TAG, "    - Auto collection '$dirName' was deleted by the user; scanning contents without recreating it")
+            return null
         }
         
         val newId = repository.insertCollection(CollectionEntity(

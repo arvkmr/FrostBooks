@@ -24,6 +24,12 @@ data class CollectionEntity(
     var gridCovers: List<com.krossreg.frostbooksplayer.core.CoverRef> = emptyList()
 }
 
+@Entity(tableName = "auto_collection_suppressions")
+data class AutoCollectionSuppressionEntity(
+    @PrimaryKey val path: String,
+    val suppressedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface CollectionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -64,6 +70,18 @@ interface CollectionDao {
 
     @Query("DELETE FROM collections")
     suspend fun deleteAllCollections()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSuppression(suppression: AutoCollectionSuppressionEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM auto_collection_suppressions WHERE path = :path)")
+    suspend fun isAutoCollectionSuppressed(path: String): Boolean
+
+    @Query("DELETE FROM auto_collection_suppressions WHERE path = :path")
+    suspend fun deleteSuppression(path: String)
+
+    @Query("DELETE FROM auto_collection_suppressions")
+    suspend fun deleteAllSuppressions()
 
     // Get all sub-collection IDs for a given collection (recursive)
     @Query("""

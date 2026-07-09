@@ -174,7 +174,10 @@ class BookShelfViewModel @Inject constructor(
         viewModelScope.launch {
             repository.batchUpdateBooksCollectionId(selectedBookIds.toList(), collectionId)
             repository.getCollectionById(collectionId)?.let {
-                repository.updateCollection(it.copy(bookCount = it.bookCount + selectedBookIds.size))
+                repository.updateCollection(it.copy(
+                    bookCount = it.bookCount + selectedBookIds.size,
+                    isUserCreated = true
+                ))
             }
             exitSelectionMode()
             refreshData()
@@ -188,7 +191,12 @@ class BookShelfViewModel @Inject constructor(
             repository.spillBooksFromCollections(allIds)
             allIds.forEach { id ->
                 val col = repository.getCollectionById(id)
-                if (col != null) repository.deleteCollection(col)
+                if (col != null) {
+                    if (!col.isUserCreated && col.path.isSafLibraryPath()) {
+                        repository.suppressAutoCollectionPath(col.path)
+                    }
+                    repository.deleteCollection(col)
+                }
             }
             refreshData()
         }
@@ -643,6 +651,9 @@ sealed class ViewMode {
     object ROOT : ViewMode()
     object COLLECTION : ViewMode()
 }
+
+private fun String.isSafLibraryPath(): Boolean =
+    startsWith("content://")
 
 // Extension function to convert entity to domain model
 fun com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles.toAudioBook(): com.krossreg.frostbooksplayer.core.AudioBook {

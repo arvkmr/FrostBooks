@@ -47,6 +47,18 @@ class AudioRepository(
         collectionDao.delete(collection)
     }
 
+    suspend fun suppressAutoCollectionPath(path: String) {
+        collectionDao.insertSuppression(AutoCollectionSuppressionEntity(path = path))
+    }
+
+    suspend fun isAutoCollectionPathSuppressed(path: String): Boolean {
+        return collectionDao.isAutoCollectionSuppressed(path)
+    }
+
+    suspend fun clearAutoCollectionSuppression(path: String) {
+        collectionDao.deleteSuppression(path)
+    }
+
     suspend fun getBooksInCollection(collectionId: Long): List<AudioBookAndFiles> {
         return audioBookDao.getBooksInCollectionSync(collectionId)
     }
@@ -145,6 +157,7 @@ class AudioRepository(
         audioFileDao.deleteAllFiles()
         bookmarkDao.deleteAllBookmarks()
         collectionDao.deleteAllCollections()
+        collectionDao.deleteAllSuppressions()
         ebookDao.deleteAllEbooks()
     }
 
