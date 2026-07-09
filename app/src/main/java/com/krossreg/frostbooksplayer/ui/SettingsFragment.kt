@@ -560,15 +560,23 @@ class SettingsFragment : Fragment() {
                 }
                 sharedPrefs.edit { putString("app_theme", selectedTheme) }
                 
-                when (selectedTheme) {
-                    "light" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                    "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                    "eink" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                    "system" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+                val currentNightMode = AppCompatDelegate.getDefaultNightMode()
+                val newNightMode = when (selectedTheme) {
+                    "light" -> AppCompatDelegate.MODE_NIGHT_NO
+                    "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+                    "eink" -> AppCompatDelegate.MODE_NIGHT_NO
+                    "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                    else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 }
-                
-                // Theme change might require activity recreate to apply theme-based icons immediately
-                requireActivity().recreate()
+
+                AppCompatDelegate.setDefaultNightMode(newNightMode)
+
+                // AppCompatDelegate recreates the activity automatically when night mode changes.
+                // Only manually recreate when the night mode stayed the same (e.g. light→eink)
+                // to avoid a double-recreate that can leave stale drawable caches.
+                if (currentNightMode == newNightMode) {
+                    requireActivity().recreate()
+                }
             }
         }
     }

@@ -103,14 +103,26 @@ class HomeViewModel @Inject constructor(
      * Recomputed only when the set of books/covers/collections actually changes (not on
      * every playback progress tick), via a cheap structural signature. */
     private val collectionCoversFlow =
-        combine(repository.booksFlow, repository.allCollections.asFlow()) { books, collections ->
-            Triple(coverSignature(books, collections), books, collections)
+        combine(
+            repository.booksFlow,
+            repository.getAllEbooks(),
+            repository.allCollections.asFlow()
+        ) { books, ebooks, collections ->
+            Pair(coverSignature(books, ebooks, collections), Triple(books, ebooks, collections))
         }
             .debounce(150)
             .distinctUntilChanged { a, b -> a.first == b.first }
-            .map { (_, books, collections) ->
+            .map { (_, data) ->
+                val (books, ebooks, collections) = data
+                val audioCovers = books.map {
+                    it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL)
+                }
+                val ebookCovers = ebooks.map {
+                    it.collectionId to (it.coverPath.takeIf { p -> p.isNotEmpty() }
+                        ?.let { CoverRef.Path(it) })
+                }
                 CollectionCovers.gather(
-                    books.map { it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL) },
+                    audioCovers + ebookCovers,
                     collections.map { it.id to it.parentCollectionId }
                 )
             }
@@ -187,6 +199,7 @@ class HomeViewModel @Inject constructor(
 
     private fun coverSignature(
         books: List<AudioBookAndFiles>,
+        ebooks: List<EbookEntity>,
         collections: List<CollectionEntity>
     ): Int {
         var h = 1
@@ -194,6 +207,10 @@ class HomeViewModel @Inject constructor(
             h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
             h = 31 * h + b.book.image.size
             h = 31 * h + b.book.imageURL.hashCode()
+        }
+        for (e in ebooks) {
+            h = 31 * h + (e.collectionId?.hashCode() ?: 0)
+            h = 31 * h + e.coverPath.hashCode()
         }
         for (c in collections) {
             h = 31 * h + c.id.hashCode()
@@ -231,10 +248,7 @@ class HomeViewModel @Inject constructor(
         authorClusters = clusters
         cachedAuthorTiles = clusters.map { cluster ->
             val covers = cluster.items
-                .mapNotNull { item ->
-                    (item as? HomeItem.AudioBookItem)?.book
-                        ?.let { CoverRef.of(it.albumArt, it.albumArtURL) }
-                }
+                .mapNotNull { it.coverRef }
                 .distinctBy { it.key }
                 .take(4)
             CollectionEntity(
@@ -258,7 +272,9 @@ class HomeViewModel @Inject constructor(
                     h = 31 * h + (item.book.albumArt?.size ?: 0)
                     h = 31 * h + item.book.albumArtURL.hashCode()
                 }
-                is HomeItem.EbookItem -> {}
+                is HomeItem.EbookItem -> {
+                    h = 31 * h + item.ebook.coverPath.hashCode()
+                }
                 is HomeItem.CollectionItem -> {}
             }
         }

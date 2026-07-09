@@ -77,13 +77,21 @@ class BookShelfViewModel @Inject constructor(
      * signature), not on every playback progress tick.
      */
     val collectionCovers: LiveData<Map<Long, List<CoverRef>>> =
-        combine(repository.books.asFlow(), repository.allCollections.asFlow()) { books, collections ->
-            Triple(coverSignature(books, collections), books, collections)
+        combine(repository.books.asFlow(), repository.getAllEbooks(), repository.allCollections.asFlow()) { books, ebooks, collections ->
+            Pair(coverSignature(books, ebooks, collections), Triple(books, ebooks, collections))
         }
             .distinctUntilChanged { a, b -> a.first == b.first }
-            .flowMap { (_, books, collections) ->
+            .flowMap { (_, data) ->
+                val (books, ebooks, collections) = data
+                val audioCovers = books.map {
+                    it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL)
+                }
+                val ebookCovers = ebooks.map {
+                    it.collectionId to (it.coverPath.takeIf { p -> p.isNotEmpty() }
+                        ?.let { CoverRef.Path(it) })
+                }
                 CollectionCovers.gather(
-                    books.map { it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL) },
+                    audioCovers + ebookCovers,
                     collections.map { it.id to it.parentCollectionId }
                 )
             }
@@ -476,6 +484,7 @@ class BookShelfViewModel @Inject constructor(
  */
 private fun coverSignature(
     books: List<AudioBookAndFiles>,
+    ebooks: List<EbookEntity>,
     collections: List<CollectionEntity>
 ): Int {
     var h = 1
@@ -483,6 +492,10 @@ private fun coverSignature(
         h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
         h = 31 * h + b.book.image.size
         h = 31 * h + b.book.imageURL.hashCode()
+    }
+    for (e in ebooks) {
+        h = 31 * h + (e.collectionId?.hashCode() ?: 0)
+        h = 31 * h + e.coverPath.hashCode()
     }
     for (c in collections) {
         h = 31 * h + c.id.hashCode()
