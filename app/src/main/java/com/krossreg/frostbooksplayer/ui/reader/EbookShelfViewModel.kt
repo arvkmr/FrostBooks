@@ -6,6 +6,7 @@ import com.krossreg.frostbooksplayer.core.FileDeleter
 import com.krossreg.frostbooksplayer.core.NaturalOrder
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -20,6 +21,7 @@ import javax.inject.Inject
 @HiltViewModel
 class EbookShelfViewModel @Inject constructor(
     private val ebookDao: EbookDao,
+    private val repository: AudioRepository,
     private val ttsPlayer: TtsPlayer,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
@@ -96,7 +98,7 @@ class EbookShelfViewModel @Inject constructor(
     /** Toggle the completed (isFinished) flag for the given ebook. */
     fun toggleCompleted(ebook: EbookEntity) {
         viewModelScope.launch {
-            ebookDao.updateFinishedStatus(ebook.id, !ebook.isFinished)
+            repository.updateEbookFinishedStatus(ebook, !ebook.isFinished)
         }
     }
 

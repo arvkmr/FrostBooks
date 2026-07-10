@@ -43,6 +43,8 @@ import androidx.lifecycle.asLiveData
 import java.io.File
 import android.widget.Toast
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -50,6 +52,7 @@ class SettingsFragment : Fragment() {
     private val viewModel: SettingsViewModel by viewModels()
     @Inject lateinit var repository: AudioRepository
     @Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
+    @Inject lateinit var storyGraphSyncCoordinator: StoryGraphSyncCoordinator
     private lateinit var assetManager: PocketTtsAssetManager
     private lateinit var voiceManager: VoiceManager
     
@@ -78,6 +81,16 @@ class SettingsFragment : Fragment() {
     private val wavPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             cloneVoiceFromUri(it)
+        }
+    }
+
+    private val storyGraphLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            lifecycleScope.launch {
+                storyGraphSyncCoordinator.connected()
+                updateStoryGraphUi(requireView())
+                Toast.makeText(requireContext(), "StoryGraph connected", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -133,6 +146,7 @@ class SettingsFragment : Fragment() {
 
         setupLibrarySection(view)
         setupEbooksSection(view)
+        setupStoryGraphSection(view)
         setupPlaybackSection(view)
         setupTtsSection(view)
         setupAppearanceSection(view)
@@ -484,6 +498,42 @@ class SettingsFragment : Fragment() {
 
         btnChangeEbooksFolder.setOnClickListener {
             ebookFolderPicker.launch(null)
+        }
+    }
+
+    private fun setupStoryGraphSection(view: View) {
+        val connect = view.findViewById<Button>(R.id.btn_storygraph_connect)
+        val disconnect = view.findViewById<Button>(R.id.btn_storygraph_disconnect)
+        val retry = view.findViewById<Button>(R.id.btn_storygraph_retry)
+        connect.setOnClickListener {
+            storyGraphLogin.launch(Intent(requireContext(), StoryGraphLoginActivity::class.java))
+        }
+        disconnect.setOnClickListener {
+            storyGraphSyncCoordinator.disconnect()
+            updateStoryGraphUi(view)
+        }
+        retry.setOnClickListener {
+            storyGraphSyncCoordinator.retry()
+            Toast.makeText(requireContext(), "StoryGraph sync queued", Toast.LENGTH_SHORT).show()
+        }
+        updateStoryGraphUi(view)
+    }
+
+    private fun updateStoryGraphUi(view: View) {
+        val connected = storyGraphSyncCoordinator.isConnected()
+        view.findViewById<TextView>(R.id.storygraph_status).setText(
+            if (connected) R.string.storygraph_status_connected else R.string.storygraph_status_disconnected
+        )
+        view.findViewById<Button>(R.id.btn_storygraph_connect).visibility = if (connected) View.GONE else View.VISIBLE
+        view.findViewById<Button>(R.id.btn_storygraph_disconnect).visibility = if (connected) View.VISIBLE else View.GONE
+        view.findViewById<Button>(R.id.btn_storygraph_retry).visibility = if (connected) View.VISIBLE else View.GONE
+        if (connected) {
+            lifecycleScope.launch {
+                val error = storyGraphSyncCoordinator.latestError()
+                if (error != null && view.isAttachedToWindow) {
+                    view.findViewById<TextView>(R.id.storygraph_status).text = "Reconnect StoryGraph: $error"
+                }
+            }
         }
     }
 

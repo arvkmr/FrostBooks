@@ -10,6 +10,7 @@ import com.krossreg.frostbooksplayer.core.Media3PlayerService
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 
 @SuppressLint("StaticFieldLeak")
 object PlayerInstance {
@@ -44,12 +45,13 @@ object PlayerInstance {
         context: Context,
         bookmarkDao: com.krossreg.frostbooksplayer.core.db.BookmarkDao? = null,
         audioFileDao: com.krossreg.frostbooksplayer.core.db.AudioFileDao? = null,
-        audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null
+        audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null,
+        storyGraphSyncCoordinator: StoryGraphSyncCoordinator? = null
     ) {
         if (audioBookPlayer != null) return
 
         mContext = context.applicationContext
-        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao)
+        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao, storyGraphSyncCoordinator)
         audioBookPlayer!!.addStateListener { state ->
             if (state === State.PLAYING) {
                 // Audiobook playback just started — promote the media service to the

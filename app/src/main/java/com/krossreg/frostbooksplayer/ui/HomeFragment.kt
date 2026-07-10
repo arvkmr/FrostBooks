@@ -46,17 +46,13 @@ class HomeFragment : Fragment() {
     private var stateListener: StateListener? = null
 
     private lateinit var currentlyPlayingContainer: View
-    private lateinit var noContentText: View
+    private lateinit var currentlyListeningTitle: View
+    private lateinit var emptyLibraryPanel: View
     private lateinit var recentTitle: View
     private lateinit var startedTitle: View
     private lateinit var collectionsTitle: View
     private lateinit var authorsTitle: View
     private lateinit var finishedTitle: View
-    private lateinit var recentNothing: View
-    private lateinit var startedNothing: View
-    private lateinit var collectionsNothing: View
-    private lateinit var authorsNothing: View
-    private lateinit var finishedNothing: View
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
     private lateinit var currAuthor: TextView
@@ -177,17 +173,13 @@ class HomeFragment : Fragment() {
         }
 
         currentlyPlayingContainer = view.findViewById(R.id.currently_playing_container)
-        noContentText = view.findViewById(R.id.no_content_text)
+        currentlyListeningTitle = view.findViewById(R.id.currently_listening_title)
+        emptyLibraryPanel = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
         startedTitle = view.findViewById(R.id.started)
         collectionsTitle = view.findViewById(R.id.collections_title)
         authorsTitle = view.findViewById(R.id.authors_title)
         finishedTitle = view.findViewById(R.id.finished)
-        recentNothing = view.findViewById(R.id.recent_nothing)
-        startedNothing = view.findViewById(R.id.started_nothing)
-        collectionsNothing = view.findViewById(R.id.collections_nothing)
-        authorsNothing = view.findViewById(R.id.authors_nothing)
-        finishedNothing = view.findViewById(R.id.finished_nothing)
         collectionsExpandedPanel = view.findViewById(R.id.collections_expanded_panel)
         collectionsExpandedArrow = view.findViewById(R.id.collections_expanded_arrow)
         collectionsExpandedRecycler = view.findViewById(R.id.collections_expanded_recycler)
@@ -219,8 +211,9 @@ class HomeFragment : Fragment() {
 
         viewModel.homeSections.observe(viewLifecycleOwner) { s ->
             adapterRecent?.setAudioBooks(s.recentlyAdded, sync = false)
-            recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
-            recentlyAddedView.visibility = if (s.recentlyAdded.isEmpty()) View.GONE else View.VISIBLE
+            val hasRecent = s.recentlyAdded.isNotEmpty()
+            recentTitle.visibility = if (hasRecent) View.VISIBLE else View.GONE
+            recentlyAddedView.visibility = if (hasRecent) View.VISIBLE else View.GONE
 
             // New books are prepended to "Recently Added" (sorted by addedOn
             // desc). When the row grows, scroll back to the start so the
@@ -229,24 +222,24 @@ class HomeFragment : Fragment() {
             prevRecentCount = s.recentlyAdded.size
 
             adapterStarted?.setAudioBooks(s.started, sync = false)
-            startedTitle.visibility = View.VISIBLE
-            startedView.visibility = if (s.started.isEmpty()) View.GONE else View.VISIBLE
-            startedNothing.visibility = if (s.started.isEmpty()) View.VISIBLE else View.GONE
+            val hasStarted = s.started.isNotEmpty()
+            startedTitle.visibility = if (hasStarted) View.VISIBLE else View.GONE
+            startedView.visibility = if (hasStarted) View.VISIBLE else View.GONE
 
             adapterCollections?.setCollections(s.collections)
-            collectionsTitle.visibility = View.VISIBLE
-            collectionsView.visibility = if (s.collections.isEmpty()) View.GONE else View.VISIBLE
-            collectionsNothing.visibility = if (s.collections.isEmpty()) View.VISIBLE else View.GONE
+            val hasCollections = s.collections.isNotEmpty()
+            collectionsTitle.visibility = if (hasCollections) View.VISIBLE else View.GONE
+            collectionsView.visibility = if (hasCollections) View.VISIBLE else View.GONE
 
             adapterAuthors?.setCollections(s.authors)
-            authorsTitle.visibility = View.VISIBLE
-            authorsView.visibility = if (s.authors.isEmpty()) View.GONE else View.VISIBLE
-            authorsNothing.visibility = if (s.authors.isEmpty()) View.VISIBLE else View.GONE
+            val hasAuthors = s.authors.isNotEmpty()
+            authorsTitle.visibility = if (hasAuthors) View.VISIBLE else View.GONE
+            authorsView.visibility = if (hasAuthors) View.VISIBLE else View.GONE
 
             adapterFinished?.setAudioBooks(s.finished, sync = false)
-            finishedTitle.visibility = View.VISIBLE
-            finishedView.visibility = if (s.finished.isEmpty()) View.GONE else View.VISIBLE
-            finishedNothing.visibility = if (s.finished.isEmpty()) View.VISIBLE else View.GONE
+            val hasFinished = s.finished.isNotEmpty()
+            finishedTitle.visibility = if (hasFinished) View.VISIBLE else View.GONE
+            finishedView.visibility = if (hasFinished) View.VISIBLE else View.GONE
 
             checkEmptyState(s)
         }
@@ -331,12 +324,16 @@ class HomeFragment : Fragment() {
                 }
             }
         }
+
+        view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
+            findNavController().navigate(R.id.navigation_bookshelf)
+        }
     }
 
     private fun checkEmptyState(s: HomeSections) {
         val isEmpty = s.recentlyAdded.isEmpty() && s.started.isEmpty() &&
                       s.collections.isEmpty() && s.authors.isEmpty() && s.finished.isEmpty()
-        noContentText.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        emptyLibraryPanel.visibility = if (isEmpty) View.VISIBLE else View.GONE
     }
 
     override fun onResume() {
@@ -411,9 +408,12 @@ class HomeFragment : Fragment() {
 
     private fun updateUI(item: HomeItem?, state: State) {
         if (item == null) {
+            displayedItem = null
+            currentlyListeningTitle.visibility = View.GONE
             currentlyPlayingContainer.visibility = View.GONE
             return
         }
+        currentlyListeningTitle.visibility = View.VISIBLE
         currentlyPlayingContainer.visibility = View.VISIBLE
         displayedItem = item
         currTitle.text = item.name

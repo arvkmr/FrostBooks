@@ -267,6 +267,62 @@
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
+            <!-- STORYGRAPH SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/section_storygraph"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/storygraph_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/storygraph_status_disconnected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/storygraph_description"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/btn_storygraph_connect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/storygraph_connect"
+                    android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btn_storygraph_disconnect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="@string/storygraph_disconnect"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+                <Button
+                    android:id="@+id/btn_storygraph_retry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/storygraph_retry"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+            </LinearLayout>
+
             <!-- PLAYBACK SECTION -->
             <TextView
                 android:layout_width="wrap_content"

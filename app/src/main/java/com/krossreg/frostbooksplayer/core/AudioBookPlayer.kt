@@ -14,6 +14,7 @@ import com.krossreg.frostbooksplayer.core.audio.SleepTimer
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import com.vmichalak.sonoscontroller.SonosDevice
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,7 +24,8 @@ class AudioBookPlayer(
     private val mContext: Context,
     private val bookmarkDao: BookmarkDao? = null,
     private val audioFileDao: AudioFileDao? = null,
-    internal val audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null
+    internal val audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null,
+    private val storyGraphSyncCoordinator: StoryGraphSyncCoordinator? = null
 ) {
 
     companion object {
@@ -143,6 +145,7 @@ class AudioBookPlayer(
                 }
             }
             for (listener in mPlayListeners) listener.onBookStarted(play, activeBook!!)
+            activeBook?.let { storyGraphSyncCoordinator?.recordStarted(it) }
         }
         override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
             if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
@@ -153,6 +156,7 @@ class AudioBookPlayer(
                     if (ChapterMath.allChaptersFinished(book.audioFileList)) {
                         book.isFinished = true
                         progressStore.updateFinishedStatus(book.audioBookId, true)
+                        storyGraphSyncCoordinator?.recordFinished(book)
                     }
                 }
 

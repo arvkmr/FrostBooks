@@ -72,6 +72,11 @@
             android:name=".cloning.AudiobookVoiceSourceActivity"
             android:label="Clone Voice"
             android:exported="false" />
+
+        <activity
+            android:name=".storygraph.StoryGraphLoginActivity"
+            android:label="Connect StoryGraph"
+            android:exported="false" />
     </application>
 
 </manifest>

@@ -105,6 +105,13 @@
     <string name="length">Remaining</string>
     <string name="narrator">Narrator</string>
     <string name="currently_listening">Currently Listening</string>
+    <string name="home">Home</string>
+    <string name="collections">Collections</string>
+    <string name="authors">Authors</string>
+    <string name="started">Started</string>
+    <string name="home_empty_title">Your next story starts here</string>
+    <string name="home_empty_message">Add a library folder to see your audiobooks, ebooks, collections, and listening progress.</string>
+    <string name="open_library">Open library</string>
 
     <!-- Bookshelf -->
     <string name="bookshel_title"> Bookshelf</string>
@@ -148,6 +155,13 @@
     <string name="art_initials">Initials</string>
 
     <string name="section_playback">PLAYBACK</string>
+    <string name="section_storygraph">STORYGRAPH</string>
+    <string name="storygraph_status_disconnected">Not connected</string>
+    <string name="storygraph_status_connected">Connected — syncs reading activity automatically</string>
+    <string name="storygraph_connect">Connect StoryGraph</string>
+    <string name="storygraph_disconnect">Disconnect</string>
+    <string name="storygraph_retry">Retry sync</string>
+    <string name="storygraph_description">Unofficial integration. FrostBooks uses your StoryGraph browser session and never stores your password.</string>
     <string name="label_skip_forward">Skip forward</string>
     <string name="label_skip_backward">Skip backward</string>
     <string name="label_default_speed">Default speed</string>

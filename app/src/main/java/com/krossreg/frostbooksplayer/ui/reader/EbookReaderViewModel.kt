@@ -10,6 +10,7 @@ import com.krossreg.frostbooksplayer.core.Chapter
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,7 +21,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class EbookReaderViewModel @Inject constructor(
-    private val ebookDao: EbookDao
+    private val ebookDao: EbookDao,
+    private val storyGraphSyncCoordinator: StoryGraphSyncCoordinator
 ) : ViewModel() {
 
     /**
@@ -94,6 +96,7 @@ class EbookReaderViewModel @Inject constructor(
             // "currently listening" card, and mini-player all read.
             ebookDao.updateLastActivity(id, now)
             val book = ebookDao.getEbookById(id)
+            book?.let { storyGraphSyncCoordinator.recordStarted(it) }
             _ebook.postValue(book)
         }
     }
@@ -391,18 +394,23 @@ class EbookReaderViewModel @Inject constructor(
             }
         }
 
+        val finished = bookPercent >= 1f && chapterIndex >= ((_chapters.value?.size ?: 1) - 1)
         val now = System.currentTimeMillis()
-        if (now - lastSaveTime < SAVE_THROTTLE_MS) return
+        // A terminal update must never be discarded by the normal position-save throttle.
+        if (!finished && now - lastSaveTime < SAVE_THROTTLE_MS) return
         lastSaveTime = now
 
         viewModelScope.launch(Dispatchers.IO) {
-            ebookDao.updateEbook(currentBook.copy(
-                progressPercent = bookPercent,
+            val updated = currentBook.copy(
+                progressPercent = bookPercent.coerceAtMost(1f),
                 lastReadPosition = charOffset,
                 lastReadChapter = chapterIndex,
-                lastActivity = now
-            ))
-            _ebook.postValue(ebookDao.getEbookById(currentBook.id))
+                lastActivity = now,
+                isFinished = currentBook.isFinished || finished
+            )
+            ebookDao.updateEbook(updated)
+            if (!currentBook.isFinished && finished) storyGraphSyncCoordinator.recordFinished(updated)
+            _ebook.postValue(updated)
         }
     }
 

@@ -1,442 +1,394 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/home_scroll_view"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    tools:context=".ui.HomeFragment"
-    android:background="@drawable/ic_bg_gradient">
+    android:background="@drawable/ic_bg_gradient"
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:overScrollMode="always"
+    android:paddingBottom="28dp"
+    android:scrollbars="none"
+    tools:context=".ui.HomeFragment">
 
     <androidx.constraintlayout.widget.ConstraintLayout
-        android:id="@+id/cc"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <ImageButton
-            android:id="@+id/search"
-            android:layout_width="19dp"
-            android:layout_height="19dp"
-            android:layout_marginTop="28dp"
-            android:layout_marginEnd="32dp"
-            android:background="@android:color/transparent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-
-            app:tint="@color/icon_tint" />
+        android:layout_height="wrap_content"
+        android:paddingStart="30dp"
+        android:paddingEnd="0dp">
 
         <TextView
-            app:layout_constraintTop_toTopOf="parent"
+            android:id="@+id/home_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="15dp"
+            android:text="@string/home"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="27sp"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
             android:id="@+id/currently_listening_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            app:layout_constraintStart_toStartOf="parent"
+            android:layout_marginTop="16dp"
             android:text="@string/currently_listening"
-            android:layout_marginStart="32dp"
-            android:textSize="27sp"
             android:textAppearance="@style/TextStyleH2"
             android:textColor="@color/colorNeutral100"
-            />
+            android:textSize="24sp"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/home_title" />
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/currently_playing_container"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="16dp"
             android:visibility="gone"
-            app:layout_constraintTop_toBottomOf="@+id/currently_listening_title"
+            app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toEndOf="parent">
+            app:layout_constraintTop_toBottomOf="@id/currently_listening_title">
 
             <com.google.android.material.imageview.ShapeableImageView
                 android:id="@+id/currentImg"
                 android:layout_width="140dp"
                 android:layout_height="140dp"
                 android:adjustViewBounds="true"
-                android:minWidth="160dp"
-                android:minHeight="160dp"
-                android:layout_marginStart="32dp"
+                android:contentDescription="@null"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent"
-                app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover"
-                 />
-            <!-- Add a Progress Bar under the length text -->
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover" />
+
             <com.google.android.material.progressindicator.LinearProgressIndicator
                 android:id="@+id/currentProgress"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/currentImg"
-                app:layout_constraintStart_toStartOf="@+id/currentImg"
-                app:layout_constraintEnd_toEndOf="@+id/currentImg"
                 android:progress="65"
-                app:trackCornerRadius="4dp"
-                app:trackThickness="4dp"
                 app:indicatorColor="@color/colorAccentGold"
-                app:trackColor="@color/colorDivider" />
+                app:layout_constraintEnd_toEndOf="@id/currentImg"
+                app:layout_constraintStart_toStartOf="@id/currentImg"
+                app:layout_constraintTop_toBottomOf="@id/currentImg"
+                app:trackColor="@color/colorDivider"
+                app:trackCornerRadius="4dp"
+                app:trackThickness="4dp" />
+
             <TextView
                 android:id="@+id/currTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                app:layout_constraintStart_toEndOf="@+id/currentImg"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintTop_toTopOf="@+id/currentImg"
-                android:layout_marginTop="2dp"
                 android:layout_marginStart="15dp"
-                android:layout_marginEnd="32dp"
-                android:textSize="18sp"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100"
-                android:maxLines="2"
-                android:ellipsize="end"
-                />
+                android:textSize="18sp"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toEndOf="@id/currentImg"
+                app:layout_constraintTop_toTopOf="@id/currentImg" />
 
             <TextView
                 android:id="@+id/currAuthor"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="@+id/currTitle"
-                app:layout_constraintEnd_toEndOf="@+id/currTitle"
-                app:layout_constraintTop_toBottomOf="@+id/currTitle"
                 android:layout_marginTop="2dp"
-                android:textSize="16sp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textAppearance="@style/TextStyleH4"
                 android:textColor="@color/colorTextSecondary"
-                android:maxLines="1"
-                android:ellipsize="end"
-                />
+                android:textSize="16sp"
+                app:layout_constraintEnd_toEndOf="@id/currTitle"
+                app:layout_constraintStart_toStartOf="@id/currTitle"
+                app:layout_constraintTop_toBottomOf="@id/currTitle" />
 
             <TextView
                 android:id="@+id/narr"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="@+id/currTitle"
-                app:layout_constraintTop_toBottomOf="@+id/currAuthor"
                 android:layout_marginTop="24dp"
                 android:text="@string/narrator"
-                android:textSize="13sp"
                 android:textAppearance="@style/TextStyleH4"
                 android:textColor="@color/colorTextTertiary"
-                />
+                android:textSize="13sp"
+                app:layout_constraintStart_toStartOf="@id/currTitle"
+                app:layout_constraintTop_toBottomOf="@id/currAuthor" />
+
             <TextView
                 android:id="@+id/narrVal"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                app:layout_constraintStart_toEndOf="@+id/narr"
-                app:layout_constraintEnd_toEndOf="@+id/currTitle"
-                app:layout_constraintTop_toTopOf="@+id/narr"
-                app:layout_constraintBottom_toBottomOf="@+id/narr"
-                android:textSize="13sp"
+                android:layout_marginStart="21dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorTextSecondary"
-                android:layout_marginStart="21dp"
-                android:maxLines="1"
-                android:ellipsize="end"
-                />
+                android:textSize="13sp"
+                app:layout_constraintBottom_toBottomOf="@id/narr"
+                app:layout_constraintEnd_toEndOf="@id/currTitle"
+                app:layout_constraintStart_toEndOf="@id/narr"
+                app:layout_constraintTop_toTopOf="@id/narr" />
 
             <TextView
                 android:id="@+id/length"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="@+id/currTitle"
-                app:layout_constraintTop_toBottomOf="@+id/narr"
-                android:layout_marginTop="0dp"
-                android:text="Remaining"
-                android:textSize="13sp"
+                android:text="@string/length"
                 android:textAppearance="@style/TextStyleH4"
                 android:textColor="@color/colorTextTertiary"
-                />
+                android:textSize="13sp"
+                app:layout_constraintStart_toStartOf="@id/currTitle"
+                app:layout_constraintTop_toBottomOf="@id/narr" />
 
             <TextView
                 android:id="@+id/lenVal"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                app:layout_constraintStart_toEndOf="@+id/length"
-                app:layout_constraintEnd_toEndOf="@+id/currTitle"
-                app:layout_constraintTop_toTopOf="@+id/length"
-                app:layout_constraintBottom_toBottomOf="@+id/length"
-                android:textSize="13sp"
+                android:layout_marginStart="10dp"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorTextSecondary"
-                android:layout_marginStart="10dp"
-                />
+                android:textSize="13sp"
+                app:layout_constraintBottom_toBottomOf="@id/length"
+                app:layout_constraintEnd_toEndOf="@id/currTitle"
+                app:layout_constraintStart_toEndOf="@id/length"
+                app:layout_constraintTop_toTopOf="@id/length" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
 
-    </androidx.constraintlayout.widget.ConstraintLayout>
+        <LinearLayout
+            android:id="@+id/no_content_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="56dp"
+            android:background="@drawable/home_empty_state_background"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="28dp"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/currently_playing_container">
 
-    <ScrollView
-        android:id="@+id/home_scroll_view"
-        android:layout_marginTop="12dp"
-        android:layout_marginBottom="0dp"
-        android:layout_below="@+id/cc"
-        android:layout_marginStart="30dp"
-        android:overScrollMode="always"
-        android:scrollbars="none"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent">
+            <ImageView
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_folder"
+                app:tint="@color/colorAccentGold" />
 
-        <androidx.constraintlayout.widget.ConstraintLayout
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/home_empty_title"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100"
+                android:textSize="20sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="@string/home_empty_message"
+                android:textAppearance="@style/TextStyleH4"
+                android:textColor="@color/colorTextSecondary"
+                android:textSize="14sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/empty_library_action"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="@string/open_library"
+                android:textColor="@color/button_text_color"
+                app:backgroundTint="@color/colorAccentBlue"
+                app:cornerRadius="12dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/recent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/recently_added"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="20sp"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/currently_playing_container" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recently_added_view"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingBottom="28dp"
-            >
+            android:layout_marginTop="13dp"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="@id/recent"
+            app:layout_constraintTop_toBottomOf="@id/recent"
+            tools:listitem="@layout/audio_item" />
 
-            <TextView
-                android:id="@+id/no_content_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Nothing to show"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorTextTertiary"
-                android:visibility="gone"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                android:layout_marginTop="50dp" />
+        <TextView
+            android:id="@+id/collections_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/collections"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="20sp"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/recently_added_view" />
 
-            <TextView
-                android:id="@+id/recent"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toTopOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                android:text="@string/recently_added"
-                android:layout_marginTop="27dp"
-                android:textSize="20sp"
-                android:textAppearance="@style/TextStyleH2"
-                android:textColor="@color/colorNeutral100"
-                />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_collections"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="13dp"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/collections_title"
+            tools:listitem="@layout/audio_item" />
 
-            <TextView
-                android:id="@+id/recent_nothing"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/recent"
-                app:layout_constraintStart_toStartOf="@+id/recent"
-                android:text="Nothing yet"
-                android:textSize="14sp"
-                android:textAppearance="@style/TextStyleH4"
-                android:visibility="gone"
-                />
+        <LinearLayout
+            android:id="@+id/collections_expanded_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/recycler_collections">
+
+            <ImageView
+                android:id="@+id/collections_expanded_arrow"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="32dp"
+                android:contentDescription="@null"
+                android:rotation="180"
+                android:src="@drawable/ic_down"
+                app:tint="@color/colorNeutral80" />
 
             <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recently_added_view"
-                android:layout_width="wrap_content"
+                android:id="@+id/collections_expanded_recycler"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="13dp"
+                android:layout_marginTop="2dp"
                 android:orientation="horizontal"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintStart_toStartOf="@+id/recent"
-                app:layout_constraintTop_toBottomOf="@+id/recent"
                 tools:listitem="@layout/audio_item" />
+        </LinearLayout>
 
-            <TextView
-                android:id="@+id/collections_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/recently_added_view"
-                android:text="Collections"
-                android:layout_marginTop="27dp"
-                android:textSize="20sp"
-                android:textAppearance="@style/TextStyleH2"
-                android:textColor="@color/colorNeutral100"
-                />
+        <TextView
+            android:id="@+id/authors_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/authors"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="20sp"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/collections_expanded_panel" />
 
-            <TextView
-                android:id="@+id/collections_nothing"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/collections_title"
-                app:layout_constraintStart_toStartOf="@+id/collections_title"
-                android:text="Nothing yet"
-                android:textSize="14sp"
-                android:textAppearance="@style/TextStyleH4"
-                android:visibility="gone"
-                />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_authors"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="13dp"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/authors_title"
+            tools:listitem="@layout/audio_item" />
+
+        <LinearLayout
+            android:id="@+id/authors_expanded_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/recycler_authors">
+
+            <ImageView
+                android:id="@+id/authors_expanded_arrow"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="24dp"
+                android:contentDescription="@null"
+                android:rotation="180"
+                android:src="@drawable/ic_down"
+                app:tint="@color/colorNeutral80" />
 
             <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_collections"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintTop_toBottomOf="@+id/collections_title"
-                app:layout_constraintStart_toStartOf="@+id/recent"
-                android:layout_marginTop="13dp"
-                tools:listitem="@layout/audio_item"
-                />
-
-            <LinearLayout
-                android:id="@+id/collections_expanded_panel"
+                android:id="@+id/authors_expanded_recycler"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone"
-                android:layout_marginTop="4dp"
-                app:layout_constraintTop_toBottomOf="@+id/recycler_collections"
-                app:layout_constraintStart_toStartOf="parent">
-
-                <ImageView
-                    android:id="@+id/collections_expanded_arrow"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_down"
-                    android:rotation="180"
-                    android:layout_marginStart="32dp" />
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/collections_expanded_recycler"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                    android:layout_marginTop="2dp"
-                    tools:listitem="@layout/audio_item" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/authors_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/collections_expanded_panel"
-                android:text="Authors"
-                android:layout_marginTop="27dp"
-                android:textSize="20sp"
-                android:textAppearance="@style/TextStyleH2"
-                android:textColor="@color/colorNeutral100"
-                />
-
-            <TextView
-                android:id="@+id/authors_nothing"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/authors_title"
-                app:layout_constraintStart_toStartOf="@+id/authors_title"
-                android:text="Nothing yet"
-                android:textSize="14sp"
-                android:textAppearance="@style/TextStyleH4"
-                android:visibility="gone"
-                />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_authors"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:orientation="horizontal"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintTop_toBottomOf="@+id/authors_title"
-                app:layout_constraintStart_toStartOf="@+id/recent"
-                android:layout_marginTop="13dp"
-                tools:listitem="@layout/audio_item"
-                />
+                tools:listitem="@layout/audio_item" />
+        </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/authors_expanded_panel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone"
-                android:layout_marginTop="4dp"
-                app:layout_constraintTop_toBottomOf="@+id/recycler_authors"
-                app:layout_constraintStart_toStartOf="parent">
+        <TextView
+            android:id="@+id/started"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/started"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="20sp"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/authors_expanded_panel" />
 
-                <ImageView
-                    android:id="@+id/authors_expanded_arrow"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_down"
-                    app:tint="@color/colorNeutral80"
-                    android:rotation="180"
-                    android:layout_marginStart="32dp" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_started"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="13dp"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/started"
+            tools:listitem="@layout/audio_item" />
 
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/authors_expanded_recycler"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                    android:layout_marginTop="2dp"
-                    tools:listitem="@layout/audio_item" />
-            </LinearLayout>
+        <TextView
+            android:id="@+id/finished"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/finished"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="20sp"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/recycler_started" />
 
-            <TextView
-                android:id="@+id/started"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/authors_expanded_panel"
-                android:text="Started"
-                android:layout_marginTop="27dp"
-                android:textSize="20sp"
-                android:textAppearance="@style/TextStyleH2"
-                android:textColor="@color/colorNeutral100"
-                />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_view3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="13dp"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/finished"
+            tools:listitem="@layout/audio_item" />
 
-            <TextView
-                android:id="@+id/started_nothing"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/started"
-                app:layout_constraintStart_toStartOf="@+id/started"
-                android:text="Nothing yet"
-                android:textSize="14sp"
-                android:textAppearance="@style/TextStyleH4"
-                android:visibility="gone"
-                />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_started"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintTop_toBottomOf="@+id/started"
-                app:layout_constraintStart_toStartOf="@+id/recent"
-                android:layout_marginTop="13dp"
-                tools:listitem="@layout/audio_item"
-                />
-
-            <TextView
-                android:id="@+id/finished"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/recycler_started"
-                android:text="@string/finished"
-                android:layout_marginTop="27dp"
-                android:textSize="20sp"
-                android:textAppearance="@style/TextStyleH2"
-                android:textColor="@color/colorNeutral100"
-                />
-
-            <TextView
-                android:id="@+id/finished_nothing"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@+id/finished"
-                app:layout_constraintStart_toStartOf="@+id/finished"
-                android:text="Nothing yet"
-                android:textSize="14sp"
-                android:textAppearance="@style/TextStyleH4"
-                android:visibility="gone"
-                />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_view3"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                app:layout_constraintTop_toBottomOf="@+id/finished"
-                app:layout_constraintStart_toStartOf="@+id/finished"
-                android:layout_marginTop="13dp"
-                tools:listitem="@layout/audio_item"
-                />
-
-        </androidx.constraintlayout.widget.ConstraintLayout>
-    </ScrollView>
-
-</RelativeLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</ScrollView>

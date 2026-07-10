@@ -98,4 +98,5 @@ dependencies {
     implementation project(':pocket_tts_engine')
     implementation project(':sonos-controller')
     implementation 'org.jsoup:jsoup:1.18.3' // For cleaning HTML from EPUBs
+    implementation 'androidx.work:work-runtime-ktx:2.11.2'
 }

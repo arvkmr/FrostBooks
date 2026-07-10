@@ -3,13 +3,16 @@ package com.krossreg.frostbooksplayer.core.db
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
+import com.krossreg.frostbooksplayer.core.AudioBook
 
 class AudioRepository(
     private val audioBookDao: AudiobookDao,
     private val audioFileDao: AudioFileDao,
     private val bookmarkDao: BookmarkDao,
     private val collectionDao: CollectionDao,
-    private val ebookDao: EbookDao
+    private val ebookDao: EbookDao,
+    private val storyGraphSyncCoordinator: StoryGraphSyncCoordinator? = null
 ) {
 
 
@@ -119,6 +122,11 @@ class AudioRepository(
         audioBookDao.updateFinishedStatus(audioBookId, isFinished)
         if (isFinished) {
             audioFileDao.markAllChaptersComplete(audioBookId)
+            audioBookDao.getAudioBookSync(audioBookId)?.book?.let { entity ->
+                storyGraphSyncCoordinator?.recordFinished(
+                    AudioBook(audioBookId = entity.audioBookId, name = entity.name, author = entity.author)
+                )
+            }
         }
     }
 
@@ -205,6 +213,11 @@ class AudioRepository(
 
     suspend fun updateEbook(ebook: EbookEntity) {
         ebookDao.updateEbook(ebook)
+    }
+
+    suspend fun updateEbookFinishedStatus(ebook: EbookEntity, isFinished: Boolean) {
+        ebookDao.updateFinishedStatus(ebook.id, isFinished)
+        if (isFinished) storyGraphSyncCoordinator?.recordFinished(ebook)
     }
 
     suspend fun deleteEbook(ebook: EbookEntity) {

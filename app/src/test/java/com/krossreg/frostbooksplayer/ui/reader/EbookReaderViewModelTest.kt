@@ -6,6 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import io.mockk.mockk
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 
 class EbookReaderViewModelTest {
 
@@ -18,7 +20,7 @@ class EbookReaderViewModelTest {
             arrayOf(EbookDao::class.java)
         ) { _, _, _ -> null } as EbookDao
 
-        val viewModel = EbookReaderViewModel(dummyDao)
+        val viewModel = EbookReaderViewModel(dummyDao, mockk<StoryGraphSyncCoordinator>(relaxed = true))
 
         // Use reflection to access private splitToSentences
         val method: Method = EbookReaderViewModel::class.java.getDeclaredMethod(
@@ -51,7 +53,7 @@ class EbookReaderViewModelTest {
             arrayOf(EbookDao::class.java)
         ) { _, _, _ -> null } as EbookDao
 
-        val viewModel = EbookReaderViewModel(dummyDao)
+        val viewModel = EbookReaderViewModel(dummyDao, mockk<StoryGraphSyncCoordinator>(relaxed = true))
 
         val method: Method = EbookReaderViewModel::class.java.getDeclaredMethod(
             "splitToSentences",

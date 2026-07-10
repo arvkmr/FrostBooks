@@ -13,6 +13,8 @@ import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import com.krossreg.frostbooksplayer.core.db.CollectionDao
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncDao
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import dagger.Module
@@ -48,14 +50,27 @@ object AppModule {
     fun provideEbookDao(db: AudioDatabase): EbookDao = db.getEbookDao()
 
     @Provides
+    fun provideStoryGraphSyncDao(db: AudioDatabase): StoryGraphSyncDao = db.getStoryGraphSyncDao()
+
+    @Provides
+    @Singleton
+    fun provideStoryGraphSyncCoordinator(
+        @ApplicationContext context: Context,
+        audiobookDao: AudiobookDao,
+        ebookDao: EbookDao,
+        syncDao: StoryGraphSyncDao
+    ) = StoryGraphSyncCoordinator(context, audiobookDao, ebookDao, syncDao)
+
+    @Provides
     @Singleton
     fun provideAudioRepository(
         audioBookDao: AudiobookDao,
         audioFileDao: AudioFileDao,
         bookmarkDao: BookmarkDao,
         collectionDao: CollectionDao,
-        ebookDao: EbookDao
-    ): AudioRepository = AudioRepository(audioBookDao, audioFileDao, bookmarkDao, collectionDao, ebookDao)
+        ebookDao: EbookDao,
+        storyGraphSyncCoordinator: StoryGraphSyncCoordinator
+    ): AudioRepository = AudioRepository(audioBookDao, audioFileDao, bookmarkDao, collectionDao, ebookDao, storyGraphSyncCoordinator)
 
     @Provides
     @Singleton
@@ -76,10 +91,11 @@ object AppModule {
         @ApplicationContext context: Context,
         bookmarkDao: BookmarkDao,
         audioFileDao: AudioFileDao,
-        audiobookDao: AudiobookDao
+        audiobookDao: AudiobookDao,
+        storyGraphSyncCoordinator: StoryGraphSyncCoordinator
     ): AudioBookPlayer {
         if (!PlayerInstance.isInitialized()) {
-            PlayerInstance.initialize(context, bookmarkDao, audioFileDao, audiobookDao)
+            PlayerInstance.initialize(context, bookmarkDao, audioFileDao, audiobookDao, storyGraphSyncCoordinator)
         }
         return PlayerInstance.getInstance()
     }
