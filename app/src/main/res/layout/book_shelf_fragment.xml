@@ -156,8 +156,8 @@
         android:visibility="gone"
         android:src="@drawable/ic_folder"
         android:contentDescription="@string/selection_actions"
-        app:backgroundTint="@color/colorPrimary100"
-        app:tint="@android:color/white"
+        app:backgroundTint="@color/color_blue"
+        app:tint="@color/button_text_color"
         app:fabSize="normal" />
 
 </RelativeLayout>

@@ -1,31 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="color_play">#0030DC</color>
-    <color name="color_blue">#0030DC</color>
-    <!-- Dark Mode / OLED Optimized --><!-- OLED Black -->
-    <color name="colorBG_light">#000000</color> <!-- OLED Black -->
-    <color name="colorBG_dark">#FAFAFF</color>
-    <color name="colorPrimary5">#080f2a</color>
-    <color name="colorPrimary10">#0F1E53</color>
-    <color name="colorPrimary15">#0F1E53</color>
-    <color name="colorPrimary20">#273565</color>
-    <color name="colorPrimary30">#5F6E9C</color>
-    <color name="colorPrimary40">#AEBBDA</color>
-    <color name="colorPrimary80">#0030DC</color>
-    <color name="colorPrimary100">#FFFFFF</color>
+    <!-- FrostBooks dark palette -->
+    <color name="colorAppBackground">#070B16</color>
+    <color name="colorSurfacePrimary">#0D1324</color>
+    <color name="colorSurfaceElevated">#131B31</color>
+    <color name="colorNavSurface">#080F2A</color>
+    <color name="colorMiniPlayerSurface">#12366F</color>
+    <color name="colorDivider">#8026314A</color>
+    <color name="colorTextPrimary">#F3F6FF</color>
+    <color name="colorTextSecondary">#AAB4CC</color>
+    <color name="colorTextTertiary">#76829D</color>
+    <color name="colorAccentGold">#D6A85C</color>
+    <color name="colorAccentBlue">#7EA7FF</color>
+    <color name="colorAccentBlue1">#0030DC</color>
 
-    <color name="colorNeutral5">#0030DC</color>
-    <color name="colorNeutral10">#0F1E53</color>
-    <color name="colorNeutral60">#CCD5F1</color>
-    <color name="colorNeutral40">#1A2442</color>
-<!--    <color name="colorNeutral60">#5F6E9C</color>-->
-    <color name="colorNeutral80">#DFE8FF</color>
-    <color name="colorNeutral100">#FFFFFF</color>
+    <color name="color_play">@color/colorAccentBlue1</color>
+    <color name="color_blue">@color/colorAccentGold</color>
+    <color name="colorBG_light">@color/colorAppBackground</color>
+    <color name="colorBG_dark">@color/colorTextPrimary</color>
+    <color name="colorPrimary5">@color/colorAppBackground</color>
+    <color name="colorPrimary10">@color/colorSurfacePrimary</color>
+    <color name="colorPrimary15">@color/colorMiniPlayerSurface</color>
+    <color name="colorPrimary20">@color/colorDivider</color>
+    <color name="colorPrimary30">@color/colorTextTertiary</color>
+    <color name="colorPrimary40">@color/colorTextSecondary</color>
+    <color name="colorPrimary80">@color/colorAccentGold</color>
+    <color name="colorPrimary100">@color/colorTextPrimary</color>
 
-    <color name="colorPrimary_nav_selected">#FFFFFF</color>
-    <color name="colorPrimary_nav_default">#80B7BFD8</color>
+    <color name="colorNeutral5">@color/colorAppBackground</color>
+    <color name="colorNeutral10">@color/colorSurfacePrimary</color>
+    <color name="colorNeutral40">@color/colorSurfaceElevated</color>
+    <color name="colorNeutral60">@color/colorTextSecondary</color>
+    <color name="colorNeutral80">@color/colorTextTertiary</color>
+    <color name="colorNeutral100">@color/colorTextPrimary</color>
+
+    <color name="colorPrimary_nav_selected">#DDE7FF</color>
+    <color name="colorPrimary_nav_default">#8490AA</color>
 
     <!-- Themed Tints -->
-    <color name="icon_tint">#AEBBDA</color>
-    <color name="button_text_color">#FFFFFF</color>
+    <color name="icon_tint">@color/colorTextSecondary</color>
+    <color name="button_text_color">#070B16</color>
 </resources>

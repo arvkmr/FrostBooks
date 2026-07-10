@@ -4,19 +4,19 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:strokeColor="#3F4B75"
+        android:strokeColor="@color/icon_tint"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M3 12h14"/>
     <path
-        android:strokeColor="#3F4B75"
+        android:strokeColor="@color/icon_tint"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M3 6h18"/>
     <path
-        android:strokeColor="#3F4B75"
+        android:strokeColor="@color/icon_tint"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"

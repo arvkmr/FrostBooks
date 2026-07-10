@@ -48,7 +48,7 @@
                     app:layout_constraintTop_toTopOf="parent"
                     app:srcCompat="@drawable/ic_like" />
 
-                <ImageView
+                <com.google.android.material.imageview.ShapeableImageView
                     android:id="@+id/trackCover"
                     android:layout_width="wrap_content"
                     android:layout_height="200dp"
@@ -57,6 +57,7 @@
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toBottomOf="@+id/previous"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover"
                      />
 
 
@@ -70,6 +71,7 @@
                     android:layout_marginTop="15dp"
                     android:textAlignment="center"
                     android:textAppearance="@style/TextStyleH2"
+                    android:textColor="@color/colorTextPrimary"
                     android:textSize="18sp"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintStart_toStartOf="parent"
@@ -81,6 +83,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
                     android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorTextSecondary"
                     android:textSize="16sp"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintStart_toStartOf="parent"
@@ -95,6 +98,7 @@
                     android:layout_marginStart="80dp"
                     android:layout_marginTop="10dp"
                     android:textAppearance="@style/TextStyleH2"
+                    android:textColor="@color/colorTextPrimary"
                     android:textSize="14sp"
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintTop_toBottomOf="@+id/trackauthor" />
@@ -104,6 +108,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:textAppearance="@style/TextStyleH4"
+                    android:textColor="@color/colorTextTertiary"
                     android:textSize="11sp"
                     app:layout_constraintStart_toStartOf="@+id/totalChapters"
                     app:layout_constraintTop_toBottomOf="@+id/totalChapters" />
@@ -117,7 +122,7 @@
                     app:layout_constraintBottom_toBottomOf="@id/totalChapTime"
                     app:layout_constraintRight_toLeftOf="@+id/totalChapters"
                     app:layout_constraintTop_toTopOf="@+id/totalChapters"
-                    app:tint="@color/colorNeutral80"
+                    app:tint="@color/colorAccentGold"
                     app:srcCompat="@drawable/ic_book" />
 
                 <!--Total Completed Component-->
@@ -129,6 +134,7 @@
                     android:layout_marginTop="10dp"
                     android:layout_marginEnd="62dp"
                     android:textAppearance="@style/TextStyleH2"
+                    android:textColor="@color/colorTextPrimary"
                     android:textSize="15sp"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toBottomOf="@+id/trackauthor" />
@@ -138,6 +144,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:textAppearance="@style/TextStyleH4"
+                    android:textColor="@color/colorTextTertiary"
                     android:textSize="11sp"
                     app:layout_constraintStart_toStartOf="@+id/chapCompleted"
                     app:layout_constraintTop_toBottomOf="@+id/chapCompleted" />
@@ -147,7 +154,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="7dp"
-                    app:tint="@color/colorNeutral80"
+                    app:tint="@color/colorAccentGold"
                     android:background="@android:color/transparent"
                     app:layout_constraintBottom_toBottomOf="@id/totalCompTime"
                     app:layout_constraintRight_toLeftOf="@+id/chapCompleted"

@@ -28,6 +28,8 @@
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
     <string name="play_button_desc">Play</string>
+    <string name="media_type_audiobook">Audiobook</string>
+    <string name="media_type_ebook">Ebook</string>
     <string name="bookmarkTitle">Harry Potter </string>
     <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
     <string name="bookmarkChap">Chapter VII </string>

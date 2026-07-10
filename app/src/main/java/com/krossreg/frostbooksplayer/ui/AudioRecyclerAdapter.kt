@@ -715,12 +715,18 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
 
             when (item) {
                 is HomeItem.AudioBookItem -> {
+                    typeIcon?.visibility = View.VISIBLE
                     typeIcon?.setImageResource(R.drawable.ic_audiobooks)
+                    typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
+                    typeIcon?.contentDescription = itemView.context.getString(R.string.media_type_audiobook)
                     bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     bindAudioBook(item.book, defaultImage, showProgress)
                 }
                 is HomeItem.EbookItem -> {
+                    typeIcon?.visibility = View.VISIBLE
                     typeIcon?.setImageResource(R.drawable.ic_book)
+                    typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
+                    typeIcon?.contentDescription = itemView.context.getString(R.string.media_type_ebook)
                     bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     bindEbook(item.ebook, defaultImage, showProgress)
                 }

@@ -1,10 +1,10 @@
 <resources>
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/colorPrimary100</item>
+        <item name="colorPrimary">@color/color_blue</item>
         <item name="colorOnPrimary">#FFFFFF</item>
         <item name="colorPrimaryDark">@color/colorNeutral100</item>
-        <item name="colorAccent">@color/colorNeutral10</item>
+        <item name="colorAccent">@color/colorAccentGold</item>
         <item name="colorSecondary">@color/colorNeutral60</item>
         <item name="colorOnSecondary">#FFFFFF</item>
         <item name="colorSurface">#FFFFFF</item>
@@ -113,5 +113,10 @@
     <style name="TextStyleLight" parent="BaseTextStyle">
         <item name="android:fontFamily">@font/hkgrotesk_light</item>
         <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="ShapeAppearance.FrostBooks.Cover" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">4dp</item>
     </style>
 </resources>

@@ -30,7 +30,7 @@
             android:layout_width="24dp"
             android:layout_height="24dp"
             android:src="@drawable/ic__add"
-            app:tint="@color/colorPrimary100" />
+            app:tint="@color/colorAccentGold" />
 
         <TextView
             android:layout_width="0dp"
@@ -58,7 +58,7 @@
             android:layout_width="24dp"
             android:layout_height="24dp"
             android:src="@drawable/ic_folder"
-            app:tint="@color/colorPrimary100" />
+            app:tint="@color/colorAccentGold" />
 
         <TextView
             android:layout_width="0dp"

@@ -174,7 +174,7 @@
             android:layout_height="wrap_content"
             android:text="Choose Voice"
             android:textAllCaps="false"
-            android:backgroundTint="@color/colorPrimary80"
+            android:backgroundTint="@color/colorAccentGold"
             android:textColor="@color/button_text_color" />
     </LinearLayout>
 
@@ -231,7 +231,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="24dp"
         android:text="Close"
-        android:backgroundTint="@color/colorPrimary80"
+        android:backgroundTint="@color/colorAccentGold"
         android:textColor="@color/button_text_color"/>
 
 </LinearLayout>

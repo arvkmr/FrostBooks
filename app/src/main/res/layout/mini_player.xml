@@ -4,11 +4,20 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/colorPrimary15"
+    android:background="@color/colorMiniPlayerSurface"
     android:id="@+id/mini_player_root"
     android:visibility="gone">
 
-    <ImageView
+    <View
+        android:id="@+id/mini_player_divider"
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:background="@color/colorDivider"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <com.google.android.material.imageview.ShapeableImageView
             android:id="@+id/miniplayerImg"
             android:layout_width="50dp"
             android:layout_height="50dp"
@@ -18,6 +27,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover"
             app:srcCompat="@drawable/book_cover" />
 
         <TextView
@@ -49,7 +59,7 @@
             android:maxLines="1"
             android:text="Jane Austen"
             android:textAppearance="@style/TextStyleH4"
-            android:textColor="@color/colorNeutral100"
+            android:textColor="@color/colorTextSecondary"
             android:textSize="13sp"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/miniRewindBtn"

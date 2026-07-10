@@ -725,7 +725,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private fun updateSleepTimerButton() {
         if (!::sleepBtn.isInitialized || !::sleepCountdown.isInitialized) return
         if (player.isSleepTimerActive) {
-            sleepBtn.setColorFilter(requireContext().getColor(R.color.colorPrimary100))
+            sleepBtn.setColorFilter(requireContext().getColor(R.color.colorAccentGold))
             val remaining = player.sleepTimerRemainingMillis
             if (remaining != null) {
                 val minutes = Math.ceil(remaining / 60000.0).toInt().coerceAtLeast(1)
