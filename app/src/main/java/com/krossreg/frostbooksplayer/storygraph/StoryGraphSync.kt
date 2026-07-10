@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.storygraph
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.util.Log
 import android.webkit.CookieManager
 import androidx.core.content.edit
 import androidx.work.BackoffPolicy
@@ -22,6 +23,7 @@ import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncDao
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
@@ -32,23 +34,136 @@ import java.util.concurrent.TimeUnit
 
 enum class StoryGraphStatus(val wireValue: String) { READING("currently-reading"), READ("read") }
 
-data class StoryGraphSearchResult(val id: String, val title: String, val author: String, val href: String)
+data class StoryGraphSearchResult(
+    val id: String,
+    val title: String,
+    val author: String,
+    val href: String,
+    val coverUrl: String? = null
+)
 
 internal object StoryGraphMatcher {
     fun best(candidates: List<StoryGraphSearchResult>, title: String, author: String): StoryGraphSearchResult? =
-        candidates.maxByOrNull { score(it, title, author) }
+        candidates.maxWithOrNull(
+            compareBy<StoryGraphSearchResult> { score(it, title, author) }
+                .thenBy { !it.coverUrl.isNullOrBlank() }
+        )
 
     fun score(candidate: StoryGraphSearchResult, title: String, author: String): Int {
-        val target = normalize("$title $author")
-        val value = normalize("${candidate.title} ${candidate.author}")
+        val titleScore = titleForms(title).maxOf { local ->
+            titleForms(candidate.title).maxOf { remote -> titleSimilarity(local, remote) }
+        }
+        val volumeScore = volumeScore(title, candidate.title)
+        if (volumeScore < 0) return volumeScore
+        return titleScore + authorScore(author, candidate.author) + volumeScore
+    }
+
+    /** The full title and a subtitle-free variant; hyphens inside words are retained. */
+    private fun titleForms(value: String): Set<String> = buildSet {
+        add(compact(value))
+        value.split(Regex("\\s*[:—–-]\\s+")).firstOrNull()?.let { add(compact(it)) }
+    }.filter { it.isNotBlank() }.toSet()
+
+    private fun titleSimilarity(local: String, remote: String): Int = when {
+        local == remote -> 1_000
+        local.contains(remote) || remote.contains(local) -> 760 + (240 * minOf(local.length, remote.length) / maxOf(local.length, remote.length))
+        else -> editSimilarity(local, remote)
+    }
+
+    private fun authorScore(local: String, remote: String): Int {
+        if (remote.isBlank()) return 0
+        val left = compact(local)
+        val right = compact(remote)
         return when {
-            value == target -> 1000
-            value.contains(normalize(title)) -> 500 + normalize(author).split(" ").count { it.isNotBlank() && value.contains(it) }
-            else -> normalize(title).split(" ").count { it.isNotBlank() && value.contains(it) }
+            left.isBlank() -> 0
+            left == right -> 180
+            left.contains(right) || right.contains(left) -> 110
+            else -> wordOverlap(local, remote)
         }
     }
 
-    private fun normalize(value: String) = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private fun volumeScore(local: String, remote: String): Int {
+        val localNumbers = Regex("\\b\\d{1,3}\\b").findAll(local).map { it.value }.toSet()
+        if (localNumbers.isEmpty()) return 0
+        val remoteNumbers = Regex("\\b\\d{1,3}\\b").findAll(remote).map { it.value }.toSet()
+        return when {
+            remoteNumbers.isEmpty() -> 0
+            localNumbers.intersect(remoteNumbers).isNotEmpty() -> 120
+            else -> -1_000
+        }
+    }
+
+    /** Handles small typos once formatting and subtitle differences have been removed. */
+    private fun editSimilarity(left: String, right: String): Int {
+        if (left.isBlank() || right.isBlank()) return 0
+        var previous = IntArray(right.length + 1) { it }
+        for (i in left.indices) {
+            val current = IntArray(right.length + 1)
+            current[0] = i + 1
+            for (j in right.indices) {
+                current[j + 1] = minOf(
+                    current[j] + 1,
+                    previous[j + 1] + 1,
+                    previous[j] + if (left[i] == right[j]) 0 else 1
+                )
+            }
+            previous = current
+        }
+        return (1_000 * (maxOf(left.length, right.length) - previous.last()) / maxOf(left.length, right.length)).coerceAtLeast(0)
+    }
+
+    private fun wordOverlap(left: String, right: String): Int {
+        val leftWords = left.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").split(" ").filter { it.isNotBlank() }.toSet()
+        val rightWords = right.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").split(" ").filter { it.isNotBlank() }.toSet()
+        if (leftWords.isEmpty() || rightWords.isEmpty()) return 0
+        return leftWords.intersect(rightWords).size * 100 / maxOf(leftWords.size, rightWords.size)
+    }
+
+    private fun compact(value: String) = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+}
+
+internal object StoryGraphSearchResultParser {
+    fun parse(html: String): List<StoryGraphSearchResult> = Jsoup.parse(html)
+        .select("#search-results-ul a[href*=/books/], a[href^=/books/]")
+        .mapNotNull { link ->
+            val href = link.attr("href")
+            val id = Regex("/books/([0-9a-fA-F-]{36})").find(href)?.groupValues?.get(1) ?: return@mapNotNull null
+            val container = resultContainer(link)
+            val title = link.selectFirst("h1, h2, h3, .book-title")?.text()?.trim().orEmpty().ifBlank { link.text().trim() }
+            val author = container.select(".book-title-author-and-series p, .book-author, .author, h2, p")
+                .map { it.text().trim().removePrefix("by ").removePrefix("By ") }
+                .firstOrNull { it.isNotBlank() && it != title }.orEmpty()
+            val coverImage = container.selectFirst("img[src], img[data-src]")
+            val cover = coverImage?.let { image ->
+                image.attr("src").ifBlank { image.attr("data-src") }
+                    .takeUnless { it.isBlank() || it.contains("placeholder-cover") || image.parents().any { parent -> parent.hasClass("placeholder-cover") } }
+            }
+            StoryGraphSearchResult(id, title, author, href, cover)
+        }
+        .distinctBy { it.id }
+
+    private fun resultContainer(link: org.jsoup.nodes.Element): org.jsoup.nodes.Element {
+        var current = link
+        repeat(5) {
+            current = current.parent() ?: return current
+            val hasOneBook = current.select("a[href*=/books/]").size == 1
+            if (hasOneBook && current.select("p, .author, .book-author, img").isNotEmpty()) return current
+        }
+        return link
+    }
+}
+
+/** Candidate discovery must not depend on an audiobook's often-incomplete author metadata. */
+internal object StoryGraphSearchQueryPlanner {
+    fun queries(title: String, author: String): List<String> {
+        val fullTitle = title.trim()
+        val subtitleFree = fullTitle.split(Regex("\\s*[:—–-]\\s+")).firstOrNull()?.trim().orEmpty()
+        return linkedSetOf(
+            subtitleFree,
+            fullTitle,
+            listOf(subtitleFree, author.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        ).filter { it.isNotBlank() }.toList()
+    }
 }
 
 sealed interface StoryGraphResult {
@@ -66,7 +181,12 @@ class StoryGraphSession(private val context: Context) {
     fun connect() { prefs.edit { putBoolean("storygraph_enabled", true) } }
     fun disconnect() {
         prefs.edit { putBoolean("storygraph_enabled", false) }
-        CookieManager.getInstance().apply { removeAllCookies(null); flush() }
+        CookieManager.getInstance().apply {
+            getCookie(BASE_URL)?.split(";")?.mapNotNull { it.substringBefore("=").trim().takeIf(String::isNotBlank) }?.forEach { name ->
+                setCookie(BASE_URL, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+            }
+            flush()
+        }
     }
     fun cookieHeader(): String? = CookieManager.getInstance().getCookie(BASE_URL)
 }
@@ -81,7 +201,17 @@ class StoryGraphClient(private val session: StoryGraphSession) {
             if (isSignInPage(page.first, page.second)) return StoryGraphResult.AuthenticationRequired("StoryGraph session expired")
             val status = StoryGraphStatus.valueOf(state.desiredStatus)
             submitStatus(page.second, bookId, status, cookie)
-            if (status == StoryGraphStatus.READ) submitFinishDate(bookId, state.finishedOnEpochDay ?: LocalDate.now().toEpochDay(), cookie)
+            if (status == StoryGraphStatus.READ) {
+                try {
+                    val dateSaved = submitFinishDate(bookId, state.finishedOnEpochDay ?: LocalDate.now().toEpochDay(), cookie)
+                    if (!dateSaved) Log.w(TAG, "Read status saved for $bookId, but StoryGraph did not expose a finish-date form")
+                } catch (e: AuthenticationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A changed date editor must not retry the already-successful read update.
+                    Log.w(TAG, "Read status saved for $bookId, but finish date could not be updated", e)
+                }
+            }
             StoryGraphResult.Success(bookId)
         } catch (e: AuthenticationException) {
             StoryGraphResult.AuthenticationRequired("StoryGraph session expired")
@@ -92,17 +222,22 @@ class StoryGraphClient(private val session: StoryGraphSession) {
         }
     }
 
-    private fun findBestBook(title: String, author: String, cookie: String): String? {
-        val query = URLEncoder.encode("$title $author", StandardCharsets.UTF_8.name())
-        val (_, html) = request("/search?search_term=$query", cookie)
-        val candidates = Jsoup.parse(html).select("#search-results-ul a[href*=/books/], a[href^=/books/]")
-            .mapNotNull { link ->
-                val href = link.attr("href")
-                val id = Regex("/books/([0-9a-fA-F-]{36})").find(href)?.groupValues?.get(1) ?: return@mapNotNull null
-                val text = link.text().trim()
-                StoryGraphSearchResult(id, text, text, href)
-            }.distinctBy { it.id }
-        return StoryGraphMatcher.best(candidates, title, author)?.id
+    private suspend fun findBestBook(title: String, author: String, cookie: String): String? {
+        val queries = StoryGraphSearchQueryPlanner.queries(title, author)
+        val candidates = mutableListOf<StoryGraphSearchResult>()
+        queries.forEachIndexed { index, query ->
+            if (index > 0) delay(200) // Keep the unofficial integration gentle on StoryGraph.
+            val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+            val (_, html) = request("/search?search_term=$encoded", cookie)
+            candidates += StoryGraphSearchResultParser.parse(html)
+        }
+        val uniqueCandidates = candidates.groupBy { it.id }.values.map { sameBook ->
+            // The same edition may appear in several searches; keep the entry with real artwork.
+            sameBook.maxBy { !it.coverUrl.isNullOrBlank() }
+        }
+        val best = StoryGraphMatcher.best(uniqueCandidates, title, author)
+        Log.d(TAG, "StoryGraph matched '$title' from ${uniqueCandidates.size} candidates to '${best?.title}' (score=${best?.let { StoryGraphMatcher.score(it, title, author) }})")
+        return best?.id
     }
 
     private fun submitStatus(html: String, bookId: String, status: StoryGraphStatus, cookie: String) {
@@ -112,18 +247,19 @@ class StoryGraphClient(private val session: StoryGraphSession) {
         submitForm(form, cookie)
     }
 
-    private fun submitFinishDate(bookId: String, epochDay: Long, cookie: String) {
+    private fun submitFinishDate(bookId: String, epochDay: Long, cookie: String): Boolean {
         val (_, page) = request("/books/$bookId", cookie)
         val link = Jsoup.parse(page).select("a").firstOrNull { it.text().contains("Click to add a read date") || it.text().contains("Click to edit read date") }
-            ?: return // Already read; a finish date is optional when StoryGraph does not expose the edit action.
+            ?: return false // Already read; a finish date is optional when StoryGraph does not expose the edit action.
         val (_, editPage) = request(link.attr("href"), cookie)
-        val form = Jsoup.parse(editPage).select("form").firstOrNull { it.attr("action").startsWith("/read_instances/") }
-            ?: throw IllegalStateException("StoryGraph finish-date form not found")
+        val form = Jsoup.parse(editPage).select("form").firstOrNull { it.attr("action").contains("/read_instances/") }
+            ?: return false
         val date = LocalDate.ofEpochDay(epochDay)
         form.select("[name=read_instance\\[day\\]]").`val`(date.dayOfMonth.toString())
         form.select("[name=read_instance\\[month\\]]").`val`(date.monthValue.toString())
         form.select("[name=read_instance\\[year\\]]").`val`(date.year.toString())
         submitForm(form, cookie)
+        return true
     }
 
     private fun submitForm(form: org.jsoup.nodes.Element, cookie: String) {
@@ -157,6 +293,8 @@ class StoryGraphClient(private val session: StoryGraphSession) {
     private fun encode(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
     private fun isSignInPage(url: String, html: String) = url.endsWith("/users/sign_in") || html.contains("/users/sign_in") && html.contains("user[password]")
     private class AuthenticationException : Exception()
+
+    private companion object { const val TAG = "StoryGraphClient" }
 }
 
 class StoryGraphSyncCoordinator(
@@ -169,7 +307,12 @@ class StoryGraphSyncCoordinator(
     fun isConnected() = session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
     fun disconnect() { session.disconnect(); WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
-    suspend fun connected() { session.connect(); syncDao.clearAuthenticationRequirement(); enqueueCurrentBooks(); schedule() }
+    suspend fun connected() {
+        session.connect()
+        syncDao.clearAuthenticationRequirement()
+        enqueueCurrentBooks()
+        schedule()
+    }
     fun retry() { if (session.enabled) schedule() }
 
     fun recordStarted(book: AudioBook) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READING)
@@ -180,18 +323,34 @@ class StoryGraphSyncCoordinator(
     private fun record(key: String, type: String, id: Long, title: String, author: String, status: StoryGraphStatus, finishedOn: LocalDate? = null) {
         if (!session.enabled) return
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            val old = syncDao.get(key)
-            // A reread transitions through READING. Clear a previous READ acknowledgement so
-            // the subsequent completion creates another StoryGraph read instance.
-            val syncedStatus = if (status == StoryGraphStatus.READ && old?.desiredStatus == StoryGraphStatus.READING.name) null else old?.syncedStatus
-            syncDao.upsert(StoryGraphSyncState(key, type, id, title, author, old?.storyGraphBookId, status.name, syncedStatus, finishedOn?.toEpochDay(), System.currentTimeMillis(), old?.attemptCount ?: 0, null, false))
+            recordNow(key, type, id, title, author, status, finishedOn)
             schedule()
         }
     }
 
     private suspend fun enqueueCurrentBooks() {
-        audiobookDao.getAllAudioBooksSync().filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }.forEach { recordStarted(it.book.toAudioBook(it.bookFiles)) }
-        ebookDao.getAllEbooks().first().filter { !it.isFinished && it.lastActivity > it.addedOn }.forEach { recordStarted(it) }
+        audiobookDao.getAllAudioBooksSync()
+            .filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }
+            .forEach { book -> recordNow("audio:${book.book.audioBookId}", "audio", book.book.audioBookId, book.book.name, book.book.author, StoryGraphStatus.READING) }
+        ebookDao.getAllEbooks().first()
+            .filter { !it.isFinished && it.lastActivity > it.addedOn }
+            .forEach { book -> recordNow("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, StoryGraphStatus.READING) }
+    }
+
+    private suspend fun recordNow(
+        key: String,
+        type: String,
+        id: Long,
+        title: String,
+        author: String,
+        status: StoryGraphStatus,
+        finishedOn: LocalDate? = null
+    ) {
+        val old = syncDao.get(key)
+        // A reread transitions through READING. Clear a previous READ acknowledgement so
+        // the subsequent completion creates another StoryGraph read instance.
+        val syncedStatus = if (status == StoryGraphStatus.READ && old?.desiredStatus == StoryGraphStatus.READING.name) null else old?.syncedStatus
+        syncDao.upsert(StoryGraphSyncState(key, type, id, title, author, old?.storyGraphBookId, status.name, syncedStatus, finishedOn?.toEpochDay(), System.currentTimeMillis(), old?.attemptCount ?: 0, null, false))
     }
 
     private fun schedule() {
@@ -212,7 +371,8 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
         val session = StoryGraphSession(applicationContext)
         if (!session.enabled) return Result.success()
         val client = StoryGraphClient(session)
-        for (state in dao.pending()) {
+        val processed = dao.pending().associateBy { it.localKey }
+        for (state in processed.values) {
             when (val result = client.sync(state)) {
                 is StoryGraphResult.Success -> dao.upsert(state.copy(storyGraphBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false))
                 is StoryGraphResult.AuthenticationRequired -> { dao.requireAuthentication(result.message); return Result.success() }
@@ -220,6 +380,13 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
                 is StoryGraphResult.PermanentFailure -> dao.upsert(state.copy(attemptCount = state.attemptCount + 1, lastError = result.message))
             }
         }
+        // A player event can arrive after the initial query while this worker is running.
+        // Ask WorkManager for another pass instead of leaving that event stranded.
+        val newPendingWork = dao.pending().any { latest ->
+            val before = processed[latest.localKey]
+            before == null || before.desiredStatus != latest.desiredStatus || before.occurredAt != latest.occurredAt
+        }
+        if (newPendingWork) return Result.retry()
         return Result.success()
     }
 }

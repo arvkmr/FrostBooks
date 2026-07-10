@@ -75,7 +75,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
     private val castDiscoveryCallback = object : MediaRouter.Callback() {}
     @javax.inject.Inject lateinit var repository: AudioRepository
-    private lateinit var adapter: BookmarksRecyclerAdapter
     private var isSeeking = false
     private var displayProgress: Float = -1f
     private var lastProgressFileIndex: Int = -1
@@ -178,17 +177,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     }
                 }
             }
-        }
-        
-        adapter = BookmarksRecyclerAdapter()
-        adapter.setOnItemClick { bookmark ->
-            seekToBookmark(bookmark)
-        }
-        adapter.setOnDeleteClick { bookmark ->
-            deleteBookmark(bookmark)
-        }
-        adapter.setOnEditClick { bookmark ->
-            editBookmark(bookmark)
         }
         
         // Setup button click listeners
@@ -751,7 +739,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showAddBookmarkDialog()
-                    1 -> showAllBookmarksDialog()
+                    1 -> openBookmarks()
                 }
             }
             .show()
@@ -795,60 +783,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         ).show()
     }
 
-    private fun showAllBookmarksDialog() {
+    private fun openBookmarks() {
         val currentBook = player.getCurrentBook() ?: return
-        val bookmarksLiveData = viewModel.getBookmarksForBook(currentBook.audioBookId)
-
-        val dialogView = layoutInflater.inflate(R.layout.dialog_bookmark_list, null)
-        val recyclerView = dialogView.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.bookmarksRecyclerView)
-        recyclerView.layoutManager = LinearLayoutManager(context)
-        recyclerView.adapter = adapter
-
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Bookmarks")
-            .setView(dialogView)
-            .setPositiveButton("Close", null)
-            .create()
-
-        dialog.show()
-
-        bookmarksLiveData.observe(viewLifecycleOwner) { bookmarkEntities ->
-            adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
-        }
-    }
-
-    private fun seekToBookmark(bookmark: Bookmark) {
-        val currentBook = player.getCurrentBook() ?: return
-        val targetFile = currentBook.audioFileList.find { it.path == bookmark.audioFileId }
-        
-        if (targetFile != null) {
-            player.resumeFromBookmark(bookmark)
-            Toast.makeText(context, "Seeking to bookmark", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun deleteBookmark(bookmark: Bookmark) {
-        viewModel.deleteBookmark(Bookmark.toEntity(bookmark))
-        Toast.makeText(context, "Bookmark deleted", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun editBookmark(bookmark: Bookmark) {
-        val editText = EditText(context)
-        editText.setText(bookmark.note)
-        editText.hint = "Edit note"
-        editText.inputType = android.text.InputType.TYPE_CLASS_TEXT
-
-        AlertDialog.Builder(context)
-            .setTitle("Edit Bookmark")
-            .setView(editText)
-            .setPositiveButton("Save") { _, _ ->
-                val updatedNote = editText.text.toString()
-                val updatedBookmark = bookmark.copy(note = updatedNote)
-                viewModel.updateBookmark(Bookmark.toEntity(updatedBookmark))
-                Toast.makeText(context, "Bookmark updated", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        findNavController().navigate(
+            R.id.navigation_bookmark,
+            Bundle().apply { putLong("audioBookId", currentBook.audioBookId) }
+        )
     }
 
     private fun dismissWithAnimation() {

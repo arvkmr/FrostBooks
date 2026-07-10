@@ -24,6 +24,7 @@
 
     <!-- Bookmarks Fragment -->
     <string name="title_bookmarks">Audiobooks</string>
+    <string name="title_bookmarks_fragment">Bookmarks</string>
     <string name="title_ebooks">Ebooks</string>
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
@@ -162,6 +163,13 @@
     <string name="storygraph_disconnect">Disconnect</string>
     <string name="storygraph_retry">Retry sync</string>
     <string name="storygraph_description">Unofficial integration. FrostBooks uses your StoryGraph browser session and never stores your password.</string>
+    <string name="section_goodreads">GOODREADS</string>
+    <string name="goodreads_status_disconnected">Not connected</string>
+    <string name="goodreads_status_connected">Connected — syncs reading activity automatically</string>
+    <string name="goodreads_connect">Connect Goodreads</string>
+    <string name="goodreads_disconnect">Disconnect</string>
+    <string name="goodreads_retry">Retry sync</string>
+    <string name="goodreads_description">Unofficial integration. FrostBooks uses your Goodreads browser session and never stores your password.</string>
     <string name="label_skip_forward">Skip forward</string>
     <string name="label_skip_backward">Skip backward</string>
     <string name="label_default_speed">Default speed</string>
@@ -184,8 +192,11 @@
     <string name="desc_tts_voice">Select the AI voice personality for narration.</string>
     <string name="no_voice_selected">No voice selected</string>
     <string name="btn_choose_voice">Choose</string>
-    <string name="btn_clone_voice">Clone Voice from WAV</string>
+    <string name="btn_clone_voice">Voice cloning</string>
     <string name="desc_clone_voice">Create a custom AI voice by providing a short audio sample (15s Max).</string>
+    <string name="clone_voice_source_title">Clone Voice</string>
+    <string name="clone_voice_from_wav_option">From a WAV file</string>
+    <string name="clone_voice_from_audiobook_option">From an audiobook</string>
 
     <string name="section_appearance">APPEARANCE</string>
     <string name="label_theme">Theme</string>

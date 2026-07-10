@@ -79,10 +79,19 @@ class LibraryBuilderSAF(
         }
 
         Log.d(TAG, "Root Tree ID: $treeId")
+        val sharedPrefs = context.getSharedPreferences(
+            context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        )
+        // Reconcile any previous move before scanning. Otherwise a stale source URI
+        // would be re-imported as a new book and the old record pruned, losing its
+        // listening progress before the organizer gets a chance to repair it.
+        if (sharedPrefs.getBoolean(context.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+            LibraryOrganizerService.reconcile(context, repository)
+        }
         val added = scanDirectory(uri, context, treeId, null, isRoot = true)
         
         // Remove missing books/collections if setting is enabled
-        val sharedPrefs = context.getSharedPreferences(context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
         if (sharedPrefs.getBoolean("remove_missing", true)) {
             removeMissingItems(context)
         }

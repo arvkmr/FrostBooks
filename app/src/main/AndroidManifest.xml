@@ -77,6 +77,11 @@
             android:name=".storygraph.StoryGraphLoginActivity"
             android:label="Connect StoryGraph"
             android:exported="false" />
+
+        <activity
+            android:name=".goodreads.GoodreadsLoginActivity"
+            android:label="Connect Goodreads"
+            android:exported="false" />
     </application>
 
 </manifest>

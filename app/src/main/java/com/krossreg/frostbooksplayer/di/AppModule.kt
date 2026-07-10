@@ -14,6 +14,9 @@ import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import com.krossreg.frostbooksplayer.core.db.CollectionDao
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncDao
+import com.krossreg.frostbooksplayer.core.db.GoodreadsSyncDao
+import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
@@ -53,6 +56,9 @@ object AppModule {
     fun provideStoryGraphSyncDao(db: AudioDatabase): StoryGraphSyncDao = db.getStoryGraphSyncDao()
 
     @Provides
+    fun provideGoodreadsSyncDao(db: AudioDatabase): GoodreadsSyncDao = db.getGoodreadsSyncDao()
+
+    @Provides
     @Singleton
     fun provideStoryGraphSyncCoordinator(
         @ApplicationContext context: Context,
@@ -63,14 +69,30 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideGoodreadsSyncCoordinator(
+        @ApplicationContext context: Context,
+        audiobookDao: AudiobookDao,
+        ebookDao: EbookDao,
+        syncDao: GoodreadsSyncDao
+    ) = GoodreadsSyncCoordinator(context, audiobookDao, ebookDao, syncDao)
+
+    @Provides
+    @Singleton
+    fun provideReadingActivitySyncCoordinator(
+        storyGraph: StoryGraphSyncCoordinator,
+        goodreads: GoodreadsSyncCoordinator
+    ) = ReadingActivitySyncCoordinator(storyGraph, goodreads)
+
+    @Provides
+    @Singleton
     fun provideAudioRepository(
         audioBookDao: AudiobookDao,
         audioFileDao: AudioFileDao,
         bookmarkDao: BookmarkDao,
         collectionDao: CollectionDao,
         ebookDao: EbookDao,
-        storyGraphSyncCoordinator: StoryGraphSyncCoordinator
-    ): AudioRepository = AudioRepository(audioBookDao, audioFileDao, bookmarkDao, collectionDao, ebookDao, storyGraphSyncCoordinator)
+        readingActivitySyncCoordinator: ReadingActivitySyncCoordinator
+    ): AudioRepository = AudioRepository(audioBookDao, audioFileDao, bookmarkDao, collectionDao, ebookDao, readingActivitySyncCoordinator)
 
     @Provides
     @Singleton
@@ -92,10 +114,10 @@ object AppModule {
         bookmarkDao: BookmarkDao,
         audioFileDao: AudioFileDao,
         audiobookDao: AudiobookDao,
-        storyGraphSyncCoordinator: StoryGraphSyncCoordinator
+        readingActivitySyncCoordinator: ReadingActivitySyncCoordinator
     ): AudioBookPlayer {
         if (!PlayerInstance.isInitialized()) {
-            PlayerInstance.initialize(context, bookmarkDao, audioFileDao, audiobookDao, storyGraphSyncCoordinator)
+            PlayerInstance.initialize(context, bookmarkDao, audioFileDao, audiobookDao, readingActivitySyncCoordinator)
         }
         return PlayerInstance.getInstance()
     }

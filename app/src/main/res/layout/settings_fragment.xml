@@ -323,6 +323,62 @@
                     android:visibility="gone" />
             </LinearLayout>
 
+            <!-- GOODREADS SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/section_goodreads"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/goodreads_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/goodreads_status_disconnected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/goodreads_description"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/btn_goodreads_connect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/goodreads_connect"
+                    android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btn_goodreads_disconnect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="@string/goodreads_disconnect"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+                <Button
+                    android:id="@+id/btn_goodreads_retry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/goodreads_retry"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+            </LinearLayout>
+
             <!-- PLAYBACK SECTION -->
             <TextView
                 android:layout_width="wrap_content"
@@ -584,30 +640,6 @@
                 android:textAllCaps="false"
                 android:backgroundTint="@color/color_blue"
                 android:textColor="@color/button_text_color" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/desc_clone_voice"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <Button
-                android:id="@+id/btn_clone_voice_from_audiobook"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/clone_voice_from_audiobook_btn"
-                android:textAllCaps="false"
-                android:backgroundTint="@color/color_blue"
-                android:textColor="@color/button_text_color" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/clone_voice_from_audiobook_desc"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
 
             <!-- APPEARANCE SECTION -->
             <TextView

@@ -16,6 +16,23 @@ interface AudiobookDao {
       @Update
       suspend fun update(audioBookEntity: AudioBookEntity)
 
+      /**
+       * A library move changes both the book source and its playable chapter URIs.
+       * Keep those writes in one transaction so observers never receive a book whose
+       * source has moved while one or more chapters still point at the old document.
+       */
+      @Transaction
+      suspend fun updateBookAndFiles(
+          audioBookEntity: AudioBookEntity,
+          files: List<AudioBookFileEntity>
+      ) {
+          update(audioBookEntity)
+          if (files.isNotEmpty()) updateFilesForBook(files)
+      }
+
+      @Update
+      suspend fun updateFilesForBook(files: List<AudioBookFileEntity>)
+
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
 

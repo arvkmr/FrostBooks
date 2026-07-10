@@ -3,8 +3,8 @@ package com.krossreg.frostbooksplayer.core.db
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
 
 class AudioRepository(
     private val audioBookDao: AudiobookDao,
@@ -12,7 +12,7 @@ class AudioRepository(
     private val bookmarkDao: BookmarkDao,
     private val collectionDao: CollectionDao,
     private val ebookDao: EbookDao,
-    private val storyGraphSyncCoordinator: StoryGraphSyncCoordinator? = null
+    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null
 ) {
 
 
@@ -97,6 +97,13 @@ class AudioRepository(
         audioFileDao.updateAll(files)
     }
 
+    suspend fun updateAudioBookAndFiles(
+        book: AudioBookEntity,
+        files: List<AudioBookFileEntity>
+    ) {
+        audioBookDao.updateBookAndFiles(book, files)
+    }
+
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
         return audioBookDao.getAllAudioBooksSync()
     }
@@ -123,7 +130,7 @@ class AudioRepository(
         if (isFinished) {
             audioFileDao.markAllChaptersComplete(audioBookId)
             audioBookDao.getAudioBookSync(audioBookId)?.book?.let { entity ->
-                storyGraphSyncCoordinator?.recordFinished(
+                readingActivitySyncCoordinator?.recordFinished(
                     AudioBook(audioBookId = entity.audioBookId, name = entity.name, author = entity.author)
                 )
             }
@@ -217,7 +224,7 @@ class AudioRepository(
 
     suspend fun updateEbookFinishedStatus(ebook: EbookEntity, isFinished: Boolean) {
         ebookDao.updateFinishedStatus(ebook.id, isFinished)
-        if (isFinished) storyGraphSyncCoordinator?.recordFinished(ebook)
+        if (isFinished) readingActivitySyncCoordinator?.recordFinished(ebook)
     }
 
     suspend fun deleteEbook(ebook: EbookEntity) {

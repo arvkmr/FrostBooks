@@ -1,22 +1,24 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.app.AlertDialog
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.Bookmark
 import dagger.hilt.android.AndroidEntryPoint
@@ -60,6 +62,9 @@ class BookmarksFragment : Fragment() {
         recyclerView.layoutManager = LinearLayoutManager(context)
         adapter = BookmarksRecyclerAdapter()
         recyclerView.adapter = adapter
+        adapter.setOnItemClick(::seekToBookmark)
+        adapter.setOnEditClick(::editBookmark)
+        adapter.setOnDeleteClick(::deleteBookmark)
 
         val audioBookId = arguments?.getLong("audioBookId", -1L) ?: -1L
         if (audioBookId != -1L) {
@@ -84,6 +89,41 @@ class BookmarksFragment : Fragment() {
                 adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
             }
         }
+    }
+
+    private fun seekToBookmark(bookmark: Bookmark) {
+        val player = PlayerInstance.getInstance()
+        if (player.getCurrentBook()?.audioBookId != bookmark.audioBookId) {
+            Toast.makeText(context, "Open the book to resume this bookmark", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        player.resumeFromBookmark(bookmark)
+        Toast.makeText(context, "Seeking to bookmark", Toast.LENGTH_SHORT).show()
+        findNavController().popBackStack()
+    }
+
+    private fun deleteBookmark(bookmark: Bookmark) {
+        viewModel.deleteBookmark(Bookmark.toEntity(bookmark))
+        Toast.makeText(context, "Bookmark deleted", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun editBookmark(bookmark: Bookmark) {
+        val editText = EditText(requireContext()).apply {
+            setText(bookmark.note)
+            hint = "Edit note"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+
+        AlertDialog.Builder(requireContext())
+            .setTitle("Edit Bookmark")
+            .setView(editText)
+            .setPositiveButton("Save") { _, _ ->
+                viewModel.updateBookmark(Bookmark.toEntity(bookmark.copy(note = editText.text.toString())))
+                Toast.makeText(context, "Bookmark updated", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun loadCover(albumArtURL: String) {

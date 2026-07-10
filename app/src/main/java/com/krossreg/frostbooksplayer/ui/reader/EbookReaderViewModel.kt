@@ -10,7 +10,7 @@ import com.krossreg.frostbooksplayer.core.Chapter
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
-import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
+import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,7 +22,7 @@ import javax.inject.Inject
 @HiltViewModel
 class EbookReaderViewModel @Inject constructor(
     private val ebookDao: EbookDao,
-    private val storyGraphSyncCoordinator: StoryGraphSyncCoordinator
+    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator
 ) : ViewModel() {
 
     /**
@@ -96,7 +96,7 @@ class EbookReaderViewModel @Inject constructor(
             // "currently listening" card, and mini-player all read.
             ebookDao.updateLastActivity(id, now)
             val book = ebookDao.getEbookById(id)
-            book?.let { storyGraphSyncCoordinator.recordStarted(it) }
+            book?.let { readingActivitySyncCoordinator.recordStarted(it) }
             _ebook.postValue(book)
         }
     }
@@ -409,7 +409,7 @@ class EbookReaderViewModel @Inject constructor(
                 isFinished = currentBook.isFinished || finished
             )
             ebookDao.updateEbook(updated)
-            if (!currentBook.isFinished && finished) storyGraphSyncCoordinator.recordFinished(updated)
+            if (!currentBook.isFinished && finished) readingActivitySyncCoordinator.recordFinished(updated)
             _ebook.postValue(updated)
         }
     }

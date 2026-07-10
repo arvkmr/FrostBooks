@@ -116,6 +116,11 @@ class LibraryOrganizerService : Service() {
                 Log.e(TAG, "Failed to start organizer service", e)
             }
         }
+
+        /** Reconcile pending or interrupted moves before a library scan prunes stale URIs. */
+        suspend fun reconcile(context: Context, repository: AudioRepository) {
+            LibraryFileOrganizer(context.applicationContext, repository).organize()
+        }
     }
 }
 
@@ -202,10 +207,24 @@ private class LibraryFileOrganizer(
         val folderDocId = sourceChildrenUri.documentIdFromUri() ?: return
         val currentParent = folderDocId.parentDocId(rootDocId) ?: return
         val targetParentDocId = targetParent.documentIdFromUri() ?: return
+        val folderDocUri = DocumentsContract.buildDocumentUriUsingTree(rootUri, folderDocId)
+
+        // If the move completed but the app stopped before it saved the new URIs,
+        // repair the existing database record rather than adding a duplicate book
+        // (and losing its listening progress) on the next organization run.
+        if (!documentExists(folderDocUri)) {
+            val recoveredFolder = childrenByName(childDocumentsUri(targetParent))
+                .values
+                .firstOrNull { it.isDirectory && it.displayName == folderDocId.documentName() }
+            if (recoveredFolder != null) {
+                Log.w(TAG, "Repairing moved folder book ${bookAndFiles.book.name}")
+                updateFolderBookUris(rootUri, bookAndFiles, recoveredFolder.uri)
+            }
+            return
+        }
         if (currentParent == targetParentDocId) return
 
         val oldChildrenByName = childrenByName(sourceChildrenUri)
-        val folderDocUri = DocumentsContract.buildDocumentUriUsingTree(rootUri, folderDocId)
         val sourceParentUri = DocumentsContract.buildDocumentUriUsingTree(rootUri, currentParent)
         val movedFolderUri = runCatching {
             DocumentsContract.moveDocument(resolver, folderDocUri, sourceParentUri, targetParent)
@@ -214,17 +233,13 @@ private class LibraryFileOrganizer(
             null
         } ?: return
 
-        val newFolderDocId = movedFolderUri.documentIdFromUri() ?: return
-        val newChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, newFolderDocId)
-        val newChildrenByName = childrenByName(newChildrenUri)
-        val updatedFiles = bookAndFiles.bookFiles.map { file ->
-            val oldName = oldChildrenByName[file.path]?.displayName
-            val newPath = oldName?.let { newChildrenByName[it]?.uri?.toString() } ?: file.path
-            file.copy(path = newPath)
-        }
-
-        repository.updateAudioBook(bookAndFiles.book.apply { source = newChildrenUri.toString() })
-        repository.updateAudioFiles(updatedFiles)
+        // Query the destination instead of trusting a provider's returned URI. Some
+        // document providers keep the old document ID in that return value after a move.
+        val destinationFolder = childrenByName(childDocumentsUri(targetParent))
+            .values
+            .firstOrNull { it.isDirectory && it.displayName == folderDocId.documentName() }
+            ?.uri ?: movedFolderUri
+        updateFolderBookUris(rootUri, bookAndFiles, destinationFolder, oldChildrenByName)
     }
 
     private suspend fun organizeSingleFileBook(
@@ -237,12 +252,23 @@ private class LibraryFileOrganizer(
         val sourceDocId = sourceDocUri.documentIdFromUri() ?: return
         val currentParent = sourceDocId.parentDocId(rootDocId) ?: return
         val targetParentDocId = targetParent.documentIdFromUri() ?: return
+        val sourceName = sourceDocId.documentName()
+
+        // Recover an interrupted move before attempting another one. The document ID
+        // retains the original filename even when the old URI no longer resolves.
+        if (!documentExists(sourceDocUri)) {
+            val recoveredAudio = childrenByName(childDocumentsUri(targetParent))[sourceName]
+            if (recoveredAudio != null && !recoveredAudio.isDirectory) {
+                Log.w(TAG, "Repairing moved single-file book ${bookAndFiles.book.name}")
+                updateSingleFileBookUris(bookAndFiles, sourceDocUri, recoveredAudio.uri)
+            }
+            return
+        }
         if (currentParent == targetParentDocId) return
 
         val sourceParentUri = DocumentsContract.buildDocumentUriUsingTree(rootUri, currentParent)
         val siblings = childrenByName(DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, currentParent))
-        val sourceName = sourceDocUri.displayName() ?: siblings.values.firstOrNull { it.uri == sourceDocUri }?.displayName
-        val sourceBase = sourceName?.substringBeforeLast('.', sourceName) ?: ""
+        val sourceBase = sourceName.substringBeforeLast('.', sourceName)
 
         var movedAudioUri: Uri? = null
         for (doc in siblings.values) {
@@ -257,14 +283,62 @@ private class LibraryFileOrganizer(
             if (doc.uri == sourceDocUri) movedAudioUri = movedUri
         }
 
-        val newSource = movedAudioUri ?: return
-        val updatedFiles = bookAndFiles.bookFiles.map { file ->
-            if (file.path == sourceDocUri.toString()) file.copy(path = newSource.toString()) else file
-        }
-
-        repository.updateAudioBook(bookAndFiles.book.apply { source = newSource.toString() })
-        repository.updateAudioFiles(updatedFiles)
+        val newSource = childrenByName(childDocumentsUri(targetParent))[sourceName]?.uri
+            ?: movedAudioUri
+            ?: return
+        updateSingleFileBookUris(bookAndFiles, sourceDocUri, newSource)
     }
+
+    private suspend fun updateFolderBookUris(
+        rootUri: Uri,
+        bookAndFiles: AudioBookAndFiles,
+        folderUri: Uri,
+        oldChildrenByName: Map<String, DocumentInfo> = emptyMap()
+    ) {
+        val folderDocId = folderUri.documentIdFromUri() ?: return
+        val newChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, folderDocId)
+        val newChildrenByName = childrenByName(newChildrenUri)
+        val updatedFiles = bookAndFiles.bookFiles.map { file ->
+            val oldName = oldChildrenByName[file.path]?.displayName
+                ?: Uri.parse(file.path).documentIdFromUri()?.documentName()
+            val newPath = oldName?.let { newChildrenByName[it]?.uri?.toString() }
+                ?: return
+            file.copy(path = newPath)
+        }
+        repository.updateAudioBookAndFiles(
+            bookAndFiles.book.apply { source = newChildrenUri.toString() },
+            updatedFiles
+        )
+    }
+
+    private suspend fun updateSingleFileBookUris(
+        bookAndFiles: AudioBookAndFiles,
+        oldSource: Uri,
+        newSource: Uri
+    ) {
+        val updatedFiles = bookAndFiles.bookFiles.map { file ->
+            if (file.path == oldSource.toString()) file.copy(path = newSource.toString()) else file
+        }
+        repository.updateAudioBookAndFiles(
+            bookAndFiles.book.apply { source = newSource.toString() },
+            updatedFiles
+        )
+    }
+
+    private fun childDocumentsUri(parent: Uri): Uri {
+        val documentId = parent.documentIdFromUri() ?: return parent
+        return DocumentsContract.buildChildDocumentsUriUsingTree(parent, documentId)
+    }
+
+    private fun documentExists(uri: Uri): Boolean = runCatching {
+        resolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+            null,
+            null,
+            null
+        )?.use { it.moveToFirst() } ?: false
+    }.getOrDefault(false)
 
     private fun ensureDirectory(parent: Uri, name: String): Uri? {
         childrenByName(DocumentsContract.buildChildDocumentsUriUsingTree(parent, parent.documentIdFromUri() ?: return null))
@@ -314,20 +388,6 @@ private class LibraryFileOrganizer(
         return result
     }
 
-    private fun Uri.displayName(): String? {
-        val cursor = resolver.query(
-            this,
-            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            null,
-            null,
-            null
-        )
-        cursor?.use {
-            if (it.moveToFirst()) return it.getString(0)
-        }
-        return null
-    }
-
     private data class DocumentInfo(
         val uri: Uri,
         val displayName: String,
@@ -364,6 +424,8 @@ private fun String.parentDocId(rootDocId: String): String? {
     val colon = indexOf(':')
     return if (colon >= 0) substring(0, colon + 1) else rootDocId
 }
+
+private fun String.documentName(): String = substringAfterLast('/')
 
 private fun String.toSafeFolderName(): String {
     return replace(Regex("""[\\/:*?"<>|]"""), "_")

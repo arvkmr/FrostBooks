@@ -1,0 +1,47 @@
+package com.krossreg.frostbooksplayer.core.db
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+
+/** Durable desired Goodreads state. One row per local book coalesces stale activity. */
+@Entity(tableName = "goodreads_sync_state")
+data class GoodreadsSyncState(
+    @PrimaryKey val localKey: String,
+    val localType: String,
+    val localId: Long,
+    val title: String,
+    val author: String,
+    val goodreadsBookId: String? = null,
+    val desiredStatus: String,
+    val syncedStatus: String? = null,
+    val finishedOnEpochDay: Long? = null,
+    val occurredAt: Long,
+    val attemptCount: Int = 0,
+    val lastError: String? = null,
+    val authenticationRequired: Boolean = false
+)
+
+@Dao
+interface GoodreadsSyncDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(state: GoodreadsSyncState)
+
+    @Query("SELECT * FROM goodreads_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 ORDER BY occurredAt")
+    suspend fun pending(): List<GoodreadsSyncState>
+
+    @Query("SELECT * FROM goodreads_sync_state WHERE localKey = :localKey LIMIT 1")
+    suspend fun get(localKey: String): GoodreadsSyncState?
+
+    @Query("UPDATE goodreads_sync_state SET authenticationRequired = 1, lastError = :message WHERE desiredStatus != IFNULL(syncedStatus, '')")
+    suspend fun requireAuthentication(message: String)
+
+    @Query("UPDATE goodreads_sync_state SET authenticationRequired = 0, lastError = NULL")
+    suspend fun clearAuthenticationRequirement()
+
+    @Query("SELECT lastError FROM goodreads_sync_state WHERE lastError IS NOT NULL ORDER BY occurredAt DESC LIMIT 1")
+    suspend fun latestError(): String?
+}

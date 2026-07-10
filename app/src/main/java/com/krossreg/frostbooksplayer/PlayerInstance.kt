@@ -10,6 +10,8 @@ import com.krossreg.frostbooksplayer.core.Media3PlayerService
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
+import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 
 @SuppressLint("StaticFieldLeak")
@@ -46,12 +48,16 @@ object PlayerInstance {
         bookmarkDao: com.krossreg.frostbooksplayer.core.db.BookmarkDao? = null,
         audioFileDao: com.krossreg.frostbooksplayer.core.db.AudioFileDao? = null,
         audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null,
-        storyGraphSyncCoordinator: StoryGraphSyncCoordinator? = null
+        readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null
     ) {
-        if (audioBookPlayer != null) return
+        if (audioBookPlayer != null) {
+            readingActivitySyncCoordinator?.let { audioBookPlayer?.attachReadingActivitySyncCoordinator(it) }
+            return
+        }
 
         mContext = context.applicationContext
-        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao, storyGraphSyncCoordinator)
+        val coordinator = readingActivitySyncCoordinator ?: createReadingActivityCoordinator(mContext!!)
+        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao, coordinator)
         audioBookPlayer!!.addStateListener { state ->
             if (state === State.PLAYING) {
                 // Audiobook playback just started — promote the media service to the
@@ -64,6 +70,18 @@ object PlayerInstance {
                 startForegroundPlaybackService()
             }
         }
+    }
+
+    /** Covers widget/service startup, which bypasses Hilt and previously disabled sync events. */
+    private fun createReadingActivityCoordinator(context: Context): ReadingActivitySyncCoordinator? = try {
+        val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(context)
+        ReadingActivitySyncCoordinator(
+            StoryGraphSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getStoryGraphSyncDao()),
+            GoodreadsSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getGoodreadsSyncDao())
+        )
+    } catch (e: Exception) {
+        Log.w("PlayerInstance", "Could not initialize reading activity sync", e)
+        null
     }
 
     /**

@@ -45,6 +45,8 @@ import android.widget.Toast
 import javax.inject.Inject
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
+import com.krossreg.frostbooksplayer.goodreads.GoodreadsLoginActivity
+import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -53,6 +55,7 @@ class SettingsFragment : Fragment() {
     @Inject lateinit var repository: AudioRepository
     @Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
     @Inject lateinit var storyGraphSyncCoordinator: StoryGraphSyncCoordinator
+    @Inject lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
     private lateinit var assetManager: PocketTtsAssetManager
     private lateinit var voiceManager: VoiceManager
     
@@ -90,6 +93,20 @@ class SettingsFragment : Fragment() {
                 storyGraphSyncCoordinator.connected()
                 updateStoryGraphUi(requireView())
                 Toast.makeText(requireContext(), "StoryGraph connected", Toast.LENGTH_SHORT).show()
+                // WebView login creates a second activity. Recreate the host once it closes
+                // so all fragment resources resolve against the saved FrostBooks theme again.
+                restoreThemeAfterStoryGraphLogin()
+            }
+        }
+    }
+
+    private val goodreadsLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            lifecycleScope.launch {
+                goodreadsSyncCoordinator.connected()
+                updateGoodreadsUi(requireView())
+                Toast.makeText(requireContext(), "Goodreads connected", Toast.LENGTH_SHORT).show()
+                restoreThemeAfterStoryGraphLogin()
             }
         }
     }
@@ -147,6 +164,7 @@ class SettingsFragment : Fragment() {
         setupLibrarySection(view)
         setupEbooksSection(view)
         setupStoryGraphSection(view)
+        setupGoodreadsSection(view)
         setupPlaybackSection(view)
         setupTtsSection(view)
         setupAppearanceSection(view)
@@ -235,17 +253,33 @@ class SettingsFragment : Fragment() {
         }
 
         btnCloneVoice.setOnClickListener {
-            wavPicker.launch(arrayOf("audio/wav", "audio/x-wav"))
+            showVoiceCloningSourceDialog()
         }
 
         btnChooseLanguage.setOnClickListener {
             showLanguagePickerDialog()
         }
 
-        val btnCloneVoiceFromAudiobook: Button = view.findViewById(R.id.btn_clone_voice_from_audiobook)
-        btnCloneVoiceFromAudiobook.setOnClickListener {
+    }
+
+    private fun showVoiceCloningSourceDialog() {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_voice_cloning_source, null)
+        val dialog = AlertDialog.Builder(requireContext())
+            .setTitle(R.string.clone_voice_source_title)
+            .setView(dialogView)
+            .setNegativeButton(R.string.btn_cancel, null)
+            .create()
+
+        dialogView.findViewById<View>(R.id.clone_from_wav).setOnClickListener {
+            dialog.dismiss()
+            wavPicker.launch(arrayOf("audio/wav", "audio/x-wav"))
+        }
+        dialogView.findViewById<View>(R.id.clone_from_audiobook).setOnClickListener {
+            dialog.dismiss()
             startActivity(AudiobookVoiceSourceActivity.createIntent(requireContext()))
         }
+
+        dialog.show()
     }
 
     private fun showVoicePickerDialog() {
@@ -519,6 +553,22 @@ class SettingsFragment : Fragment() {
         updateStoryGraphUi(view)
     }
 
+    private fun setupGoodreadsSection(view: View) {
+        view.findViewById<Button>(R.id.btn_goodreads_connect).setOnClickListener {
+            goodreadsLogin.launch(Intent(requireContext(), GoodreadsLoginActivity::class.java))
+        }
+        view.findViewById<Button>(R.id.btn_goodreads_disconnect).setOnClickListener {
+            goodreadsSyncCoordinator.disconnect()
+            updateGoodreadsUi(view)
+        }
+        view.findViewById<Button>(R.id.btn_goodreads_retry).setOnClickListener {
+            goodreadsSyncCoordinator.retry()
+            Toast.makeText(requireContext(), "Goodreads sync queued", Toast.LENGTH_SHORT).show()
+            view.postDelayed({ if (view.isAttachedToWindow) updateGoodreadsUi(view) }, 1_000)
+        }
+        updateGoodreadsUi(view)
+    }
+
     private fun updateStoryGraphUi(view: View) {
         val connected = storyGraphSyncCoordinator.isConnected()
         view.findViewById<TextView>(R.id.storygraph_status).setText(
@@ -535,6 +585,36 @@ class SettingsFragment : Fragment() {
                 }
             }
         }
+    }
+
+    private fun updateGoodreadsUi(view: View) {
+        val connected = goodreadsSyncCoordinator.isConnected()
+        view.findViewById<TextView>(R.id.goodreads_status).setText(
+            if (connected) R.string.goodreads_status_connected else R.string.goodreads_status_disconnected
+        )
+        view.findViewById<Button>(R.id.btn_goodreads_connect).visibility = if (connected) View.GONE else View.VISIBLE
+        view.findViewById<Button>(R.id.btn_goodreads_disconnect).visibility = if (connected) View.VISIBLE else View.GONE
+        view.findViewById<Button>(R.id.btn_goodreads_retry).visibility = if (connected) View.VISIBLE else View.GONE
+        if (connected) lifecycleScope.launch {
+            val error = goodreadsSyncCoordinator.latestError()
+            if (error != null && view.isAttachedToWindow) {
+                view.findViewById<TextView>(R.id.goodreads_status).text = "Reconnect Goodreads: $error"
+            }
+        }
+    }
+
+    private fun restoreThemeAfterStoryGraphLogin() {
+        val selectedTheme = requireContext().getSharedPreferences(
+            getString(R.string.preferences_open_books), Context.MODE_PRIVATE
+        ).getString("app_theme", "system")
+        AppCompatDelegate.setDefaultNightMode(
+            when (selectedTheme) {
+                "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+                "light", "eink" -> AppCompatDelegate.MODE_NIGHT_NO
+                else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            }
+        )
+        if (isAdded) requireActivity().recreate()
     }
 
     private fun setupPlaybackSection(view: View) {
