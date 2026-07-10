@@ -303,6 +303,15 @@
                 android:text="Get Premium"
                 android:textAllCaps="false" />
 
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/switch_debug_premium"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:text="Debug: enable Premium"
+                android:textColor="@color/colorNeutral100"
+                android:visibility="gone" />
+
             <!-- STORYGRAPH SECTION -->
             <TextView
                 android:layout_width="wrap_content"

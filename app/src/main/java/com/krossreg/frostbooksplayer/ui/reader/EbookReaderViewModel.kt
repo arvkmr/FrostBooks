@@ -35,9 +35,16 @@ class EbookReaderViewModel @Inject constructor(
     data class ChapterContent(val content: String, val chapterIndex: Int)
 
     /**
-     * Represents a sentence's text and its exact location in the displayed TextView.
+     * A sentence's immutable location within one chapter. Offsets must stay local
+     * to their chapter: the reader window can prepend and append asynchronously,
+     * so global offsets have no stable coordinate system for TTS highlighting.
      */
-    data class SentenceOffset(val text: String, val start: Int, val end: Int)
+    data class SentenceOffset(
+        val text: String,
+        val chapterIndex: Int,
+        val start: Int,
+        val end: Int
+    )
 
     /**
      * Represents a group of sentences just appended to the book, allowing
@@ -103,26 +110,34 @@ class EbookReaderViewModel @Inject constructor(
 
     fun setContent(text: String, chapterIndex: Int? = null) {
         viewModelScope.launch {
-            contentMutex.withLock {
-                val chapterList = _chapters.value
-                val index = chapterIndex ?: _currentChapterIndex.value ?: 0
-                val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
+            setContentInternal(text, chapterIndex)
+        }
+    }
 
-                val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
+    /**
+     * Serializes replacement of the active chapter with its sentence model. The
+     * initial chapter must be complete before preload events are emitted; otherwise
+     * the fragment can render a different window from the TTS sentence list.
+     */
+    private suspend fun setContentInternal(text: String, chapterIndex: Int? = null) {
+        contentMutex.withLock {
+            val chapterList = _chapters.value
+            val index = chapterIndex ?: _currentChapterIndex.value ?: 0
+            val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
 
-                if (chapterIndex != null) {
-                    _currentChapterIndex.value = chapterIndex
-                }
-                _content.value = displayContent
-                _appendContent.value = null
-                _prependContent.value = null
+            val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
 
-                // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
-                val sentenceOffsets = withContext(Dispatchers.Default) {
-                    splitToSentences(displayContent)
-                }
-                _paragraphs.value = sentenceOffsets
+            if (chapterIndex != null) {
+                _currentChapterIndex.value = chapterIndex
             }
+            _content.value = displayContent
+            _appendContent.value = null
+            _prependContent.value = null
+
+            val sentenceOffsets = withContext(Dispatchers.Default) {
+                splitToSentences(displayContent, index)
+            }
+            _paragraphs.value = sentenceOffsets
         }
     }
 
@@ -148,13 +163,11 @@ class EbookReaderViewModel @Inject constructor(
 
                     _appendContent.value = ChapterContent(formattedContent, next)
 
-                    val baseOffset = _paragraphs.value?.lastOrNull()?.end ?: 0
-
                     val newPs = withContext(Dispatchers.Default) {
-                        splitToSentences(formattedContent, baseOffset)
+                        splitToSentences(formattedContent, next)
                     }
 
-                    android.util.Log.d("EbookReaderVM", "nextChapter(append=true) index $next split into ${newPs.size} paragraphs. baseOffset=$baseOffset")
+                    android.util.Log.d("EbookReaderVM", "nextChapter(append=true) index $next split into ${newPs.size} paragraphs")
 
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
                     currentPs.addAll(newPs)
@@ -165,6 +178,16 @@ class EbookReaderViewModel @Inject constructor(
             } else {
                 loadChapter(next)
             }
+        }
+    }
+
+    /**
+     * Keep one chapter ahead of TTS playback. This is driven by narration rather
+     * than scroll position, which can remain unchanged for a short chapter.
+     */
+    fun ensureChapterAfterForNarration(chapterIndex: Int) {
+        if (highestLoadedChapter <= chapterIndex) {
+            nextChapter(append = true, tag = "ttsLowWatermark")
         }
     }
 
@@ -191,20 +214,14 @@ class EbookReaderViewModel @Inject constructor(
                 _prependContent.value = ChapterContent(formattedContent, prev)
 
                 contentMutex.withLock {
-                    val addedLength = formattedContent.length
-
-                    // OFF-LOAD HEAVY REGEX TO BACKGROUND THREAD
                     val newPs = withContext(Dispatchers.Default) {
-                        splitToSentences(formattedContent, 0)
+                        splitToSentences(formattedContent, prev)
                     }
                     val currentPs = _paragraphs.value?.toMutableList() ?: mutableListOf()
 
-                    // Shift existing sentence offsets
-                    val shiftedPs = currentPs.map { it.copy(start = it.start + addedLength, end = it.end + addedLength) }
-
                     val combined = mutableListOf<SentenceOffset>()
                     combined.addAll(newPs)
-                    combined.addAll(shiftedPs)
+                    combined.addAll(currentPs)
                     _paragraphs.value = combined
                 }
             } else {
@@ -232,9 +249,15 @@ class EbookReaderViewModel @Inject constructor(
     }
 
     // Saves position accurately during TTS
-    fun saveCurrentPosition(charOffset: Int) {
+    fun saveCurrentPosition(charOffset: Int, chapterIndex: Int) {
         val currentBook = _ebook.value ?: return
-        val currentChapter = _currentChapterIndex.value ?: return
+
+        // A TTS callback identifies its chapter directly. Scroll progress updates
+        // lag behind the callback, so using currentChapterIndex here can persist a
+        // next-chapter offset under the previous chapter.
+        if (_currentChapterIndex.value != chapterIndex) {
+            _currentChapterIndex.value = chapterIndex
+        }
 
         val now = System.currentTimeMillis()
         if (now - lastSaveTime < SAVE_THROTTLE_MS) return
@@ -243,7 +266,7 @@ class EbookReaderViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val updatedBook = currentBook.copy(
                 lastReadPosition = charOffset,
-                lastReadChapter = currentChapter,
+                lastReadChapter = chapterIndex,
                 lastActivity = now
             )
             ebookDao.updateEbook(updatedBook)
@@ -281,7 +304,7 @@ class EbookReaderViewModel @Inject constructor(
             viewModelScope.launch {
                 // Load Current - this replaces the full content and clears appends/prepends
                 val content = getChapterContent(index)
-                setContent(content, index)
+                setContentInternal(content, index)
 
                 // Sliding Window: Load Prev and Next in the background
                 if (index > 0) {
@@ -327,7 +350,7 @@ class EbookReaderViewModel @Inject constructor(
         }
     }
 
-    private fun splitToSentences(text: String, baseOffset: Int = 0): List<SentenceOffset> {
+    private fun splitToSentences(text: String, chapterIndex: Int): List<SentenceOffset> {
         // Use a regex that splits after punctuation or at newlines
         val sentenceRegex = Regex("(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s*|\\n")
         val minChunkLength = 60
@@ -341,8 +364,9 @@ class EbookReaderViewModel @Inject constructor(
             if (splitPoint - bufferStart >= minChunkLength) {
                 results.add(SentenceOffset(
                     text.substring(bufferStart, splitPoint),
-                    baseOffset + bufferStart,
-                    baseOffset + splitPoint
+                    chapterIndex,
+                    bufferStart,
+                    splitPoint
                 ))
                 bufferStart = splitPoint
             }
@@ -353,15 +377,17 @@ class EbookReaderViewModel @Inject constructor(
                 // Merge trailing text into the last sentence to avoid tiny chunks
                 val last = results.removeAt(results.size - 1)
                 results.add(SentenceOffset(
-                    text.substring(last.start - baseOffset, text.length),
+                    text.substring(last.start, text.length),
+                    chapterIndex,
                     last.start,
-                    baseOffset + text.length
+                    text.length
                 ))
             } else {
                 results.add(SentenceOffset(
                     text.substring(bufferStart, text.length),
-                    baseOffset + bufferStart,
-                    baseOffset + text.length
+                    chapterIndex,
+                    bufferStart,
+                    text.length
                 ))
             }
         }

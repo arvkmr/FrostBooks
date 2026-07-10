@@ -197,6 +197,8 @@ class PocketTtsManager private constructor(context: Context) {
 
     @Volatile private var isNarrating = false
     @Volatile private var isPaused = false
+    /** Keeps the playback consumer alive while the reader loads another chapter. */
+    @Volatile private var keepChannelOpen = false
     @Volatile private var currentTemperature: Float = 0.7f
     @Volatile private var currentLsdSteps: Int = 1
 
@@ -460,6 +462,7 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         isNarrating = true
+        keepChannelOpen = false
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisGeneration.incrementAndGet()
@@ -484,11 +487,17 @@ class PocketTtsManager private constructor(context: Context) {
     /**
      * Narrate a list of pre-split sentences. Avoids re-chunking on the main thread.
      */
-    fun narrate(sentences: List<String>, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+    fun narrate(
+        sentences: List<String>,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1,
+        keepChannelOpen: Boolean = false
+    ) {
         stop()
         if (!isInitialized) return
 
         isNarrating = true
+        this.keepChannelOpen = keepChannelOpen
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisGeneration.incrementAndGet()
@@ -588,7 +597,7 @@ class PocketTtsManager private constructor(context: Context) {
                 Log.w(TAG, "Synthesis producer ended: ${e.message}")
             } finally {
                 activeSynthesisJobs.remove(currentJob)
-                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                if (activeProducers.decrementAndGet() == 0 && isNarrating && !keepChannelOpen) {
                     try {
                         synthesisChannel.close()
                     } catch (_: Throwable) {
@@ -602,7 +611,12 @@ class PocketTtsManager private constructor(context: Context) {
      * Enqueue a list of pre-split sentences.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun enqueue(sentences: List<String>, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+    fun enqueue(
+        sentences: List<String>,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1,
+        keepChannelOpen: Boolean = false
+    ) {
         if (!isInitialized) return
         currentTemperature = temperature
         currentLsdSteps = lsdSteps
@@ -610,9 +624,11 @@ class PocketTtsManager private constructor(context: Context) {
         Log.d(TAG, "enqueue called with ${sentences.size} sentences. isNarrating=$isNarrating")
 
         if (!isNarrating || synthesisChannel.isClosedForSend) {
-            narrate(sentences, temperature, lsdSteps)
+            narrate(sentences, temperature, lsdSteps, keepChannelOpen)
             return
         }
+
+        if (keepChannelOpen) this.keepChannelOpen = true
 
         activeProducers.incrementAndGet()
         val generation = synthesisGeneration.get()
@@ -630,7 +646,7 @@ class PocketTtsManager private constructor(context: Context) {
                 Log.w(TAG, "Synthesis producer ended: ${e.message}")
             } finally {
                 activeSynthesisJobs.remove(currentJob)
-                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                if (activeProducers.decrementAndGet() == 0 && isNarrating && !this@PocketTtsManager.keepChannelOpen) {
                     try {
                         synthesisChannel.close()
                     } catch (_: Throwable) {
@@ -787,6 +803,7 @@ class PocketTtsManager private constructor(context: Context) {
         val wasNarrating = isNarrating
         isNarrating = false
         isPaused = false
+        keepChannelOpen = false
         activeProducers.set(0)
         
         if (wasNarrating) notifyPlaybackStateChanged(false)
@@ -898,7 +915,18 @@ class PocketTtsManager private constructor(context: Context) {
      * Releases the hold on the synthesis channel after a seamless switch.
      */
     fun finalizeSeamlessSwitch() {
-        if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+        if (activeProducers.decrementAndGet() == 0 && isNarrating && !keepChannelOpen) {
+            try { synthesisChannel.close() } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Marks an open-ended reader stream as complete. Playback continues until all
+     * synthesized audio has drained, then the normal completion callback fires.
+     */
+    fun finishNarration() {
+        keepChannelOpen = false
+        if (activeProducers.get() == 0 && isNarrating) {
             try { synthesisChannel.close() } catch (_: Throwable) {}
         }
     }

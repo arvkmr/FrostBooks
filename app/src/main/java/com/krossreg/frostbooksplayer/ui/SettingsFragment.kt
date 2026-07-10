@@ -186,6 +186,12 @@ class SettingsFragment : Fragment() {
     private fun setupPremiumSection(view: View) {
         val status = view.findViewById<TextView>(R.id.premium_status)
         val button = view.findViewById<Button>(R.id.btn_premium)
+        val debugSwitch = view.findViewById<SwitchMaterial>(R.id.switch_debug_premium)
+        debugSwitch.visibility = if (premium.canOverrideForDebugging) View.VISIBLE else View.GONE
+        debugSwitch.isChecked = premium.debugPremiumEnabled
+        debugSwitch.setOnCheckedChangeListener { _, enabled ->
+            premium.setDebugPremiumEnabled(enabled)
+        }
         button.setOnClickListener {
             if (premium.isPremium) premium.refresh()
             else premium.showPaywall(requireActivity(), "all Premium features")

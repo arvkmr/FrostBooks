@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.core.content.edit
 import androidx.appcompat.app.AlertDialog
+import com.krossreg.frostbooksplayer.BuildConfig
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -29,9 +30,22 @@ class PremiumEntitlementManager private constructor(context: Context) {
     enum class State { UNKNOWN, FREE, PREMIUM }
 
     private val appContext = context.applicationContext
-    private val _state = MutableStateFlow(State.UNKNOWN)
+    private val debugPreferences = appContext.getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
+    private var billingState = State.UNKNOWN
+    private val _state = MutableStateFlow(
+        if (BuildConfig.DEBUG && debugPreferences.getBoolean(DEBUG_OVERRIDE_KEY, false)) State.PREMIUM else State.UNKNOWN
+    )
     val state: StateFlow<State> = _state
     val isPremium: Boolean get() = _state.value == State.PREMIUM
+    val canOverrideForDebugging: Boolean get() = BuildConfig.DEBUG
+    val debugPremiumEnabled: Boolean get() = BuildConfig.DEBUG && debugPreferences.getBoolean(DEBUG_OVERRIDE_KEY, false)
+
+    /** Debug builds can exercise every Premium path without a Play Store transaction. */
+    fun setDebugPremiumEnabled(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        debugPreferences.edit { putBoolean(DEBUG_OVERRIDE_KEY, enabled) }
+        _state.value = if (enabled) State.PREMIUM else billingState
+    }
 
     /** Unknown entitlement is deliberately restricted to the free defaults. */
     fun allowedVoiceName(name: String): String = if (isPremium || VoiceCatalog.isFreeVoice(name)) name else "alba"
@@ -63,23 +77,15 @@ class PremiumEntitlementManager private constructor(context: Context) {
     /** Shows one reusable explanation before entering the Google Play purchase flow. */
     fun showPaywall(activity: Activity, feature: String) {
         if (isPremium) return
-        fetchProductDetails { details ->
-            if (details == null) {
-                Toast.makeText(activity, "Premium is unavailable. Check your Play Store connection and try again.", Toast.LENGTH_LONG).show()
-                return@fetchProductDetails
-            }
-            val offer = details.oneTimePurchaseOfferDetailsList?.firstOrNull()
-            val price = offer?.formattedPrice ?: ""
-            AlertDialog.Builder(activity)
-                .setTitle("FrostBooks Premium")
-                .setMessage("Unlock $feature, voice cloning, Goodreads and StoryGraph sync, and every AI voice.${if (price.isBlank()) "" else "\n\nOne-time purchase: $price"}")
-                .setPositiveButton(if (price.isBlank()) "Buy Premium" else "Buy for $price") { _, _ ->
-                    launchPurchase(activity, details)
-                }
-                .setNeutralButton("Restore purchases") { _, _ -> refresh() }
-                .setNegativeButton("Not now", null)
-                .show()
-        }
+        // The explanation must not depend on Play Store availability. Product details
+        // are only required once the user explicitly chooses to purchase.
+        AlertDialog.Builder(activity)
+            .setTitle("FrostBooks Premium")
+            .setMessage("Unlock $feature, voice cloning, Goodreads and StoryGraph sync, and every AI voice.")
+            .setPositiveButton("Buy Premium") { _, _ -> launchPurchase(activity) }
+            .setNeutralButton("Restore purchases") { _, _ -> refresh() }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     fun launchPurchase(activity: Activity) {
@@ -151,7 +157,8 @@ class PremiumEntitlementManager private constructor(context: Context) {
         val premiumPurchase = purchases.firstOrNull { purchase ->
             PRODUCT_ID in purchase.products && purchase.purchaseState == Purchase.PurchaseState.PURCHASED
         }
-        _state.value = if (premiumPurchase == null) State.FREE else State.PREMIUM
+        billingState = if (premiumPurchase == null) State.FREE else State.PREMIUM
+        if (!debugPremiumEnabled) _state.value = billingState
         premiumPurchase?.takeIf { !it.isAcknowledged }?.let { purchase ->
             billingClient.acknowledgePurchase(
                 AcknowledgePurchaseParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build()
@@ -188,6 +195,8 @@ class PremiumEntitlementManager private constructor(context: Context) {
 
     companion object {
         const val PRODUCT_ID = "premium"
+        private const val DEBUG_PREFS = "premium_debug"
+        private const val DEBUG_OVERRIDE_KEY = "premium_enabled"
 
         @Volatile private var instance: PremiumEntitlementManager? = null
 
