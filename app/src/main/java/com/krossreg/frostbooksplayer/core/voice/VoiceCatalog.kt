@@ -11,13 +11,13 @@ object VoiceCatalog {
             name = "alba", displayName = "Alba", gender = Gender.MALE,
             languageCode = "en", region = "US",
             wavFileName = "alba.wav", wavUrl = "$TTS_VOICES_BASE/alba-mackenna/casual.wav",
-            source = "Alba MacKenna (Voice Artist)"
+            source = "Alba MacKenna (Voice Artist)", isPremium = false
         ),
         Voice(
             name = "anna", displayName = "Anna", gender = Gender.FEMALE,
             languageCode = "en", region = "UK (England)",
             wavFileName = "anna.wav", wavUrl = "$TTS_VOICES_BASE/vctk/p228_023_enhanced.wav",
-            source = "VCTK (p228)"
+            source = "VCTK (p228)", isPremium = false
         ),
         Voice(
             name = "azelma", displayName = "Azelma", gender = Gender.FEMALE,
@@ -179,6 +179,14 @@ object VoiceCatalog {
 
     operator fun get(name: String): Voice? = byName[name]
 
+    /** Alba and Anna are the only voices available without FrostBooks Premium. */
+    fun isFreeVoice(name: String): Boolean = byName[baseName(name)]?.isPremium == false
+
+    fun isPremiumVoice(name: String): Boolean = !isFreeVoice(name)
+
+    private fun baseName(name: String): String = name.removeSuffix(".safetensors")
+        .removeSuffix("_very_fast").removeSuffix("_brisk").removeSuffix("_fast").removeSuffix("_normal")
+
     fun byLanguage(languageCode: String): List<Voice> {
         val code = languageCode.lowercase()
         val voices = ALL.filter { it.languageCode == code }
@@ -219,7 +227,8 @@ object VoiceCatalog {
                         region = "Custom",
                         wavFileName = "",
                         wavUrl = "",
-                        source = "Cloned"
+                        source = "Cloned",
+                        isPremium = true
                     )
                 }
             }

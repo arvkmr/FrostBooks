@@ -20,6 +20,7 @@ import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -30,6 +31,11 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    @Provides
+    @Singleton
+    fun providePremiumEntitlementManager(@ApplicationContext context: Context): PremiumEntitlementManager =
+        PremiumEntitlementManager.get(context)
 
     @Provides
     @Singleton

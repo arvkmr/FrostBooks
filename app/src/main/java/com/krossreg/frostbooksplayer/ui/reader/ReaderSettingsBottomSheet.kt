@@ -26,6 +26,7 @@ import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -132,7 +133,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         // TTS Voice
         val currentVoiceText = view.findViewById<TextView>(R.id.reader_current_voice)
-        val currentVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+        val currentVoice = PremiumEntitlementManager.get(requireContext()).sanitizeSavedVoice(ttsPrefs)
         val currentVoiceObj = VoiceCatalog[currentVoice]
         currentVoiceText.text = if (currentVoiceObj != null) "${currentVoiceObj.displayName}  ·  ${currentVoiceObj.region}"
             else Voice.nameToDisplay(currentVoice)
@@ -239,6 +240,11 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun updateTtsVoice(baseVoiceName: String, ttsPrefs: SharedPreferences, progress: View?) {
+        val premium = PremiumEntitlementManager.get(requireContext())
+        if (!premium.isPremium && VoiceCatalog.isPremiumVoice(baseVoiceName)) {
+            premium.showPaywall(requireActivity(), "this AI voice")
+            return
+        }
         val speed = ttsPrefs.getString("tts_speed", "normal") ?: "normal"
         val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
             .removeSuffix("_very_fast")
@@ -323,7 +329,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
     private fun showVoicePickerDialog(ttsPrefs: SharedPreferences, currentVoiceText: TextView) {
         val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-        val currentVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+        val currentVoice = PremiumEntitlementManager.get(requireContext()).sanitizeSavedVoice(ttsPrefs)
 
         VoicePickerDialog.show(
             context = requireContext(),
@@ -332,6 +338,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             voiceManager = voiceManager,
             currentVoiceName = currentVoice,
             showDelete = false,
+            isPremium = PremiumEntitlementManager.get(requireContext()).isPremium,
+            onPremiumRequired = { PremiumEntitlementManager.get(requireContext()).showPaywall(requireActivity(), "this AI voice") },
             onVoiceSelected = { voice ->
                 currentVoiceText.text = "${voice.displayName}  ·  ${voice.region}"
                 updateTtsVoice(voice.name, ttsPrefs, view?.findViewById(R.id.progress_reader_voice_load))

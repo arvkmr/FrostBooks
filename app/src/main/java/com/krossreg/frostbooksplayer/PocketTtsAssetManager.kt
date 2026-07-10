@@ -84,9 +84,10 @@ class PocketTtsAssetManager(private val context: Context) {
      */
     suspend fun downloadVoiceWavs(
         language: PocketTtsLanguage,
+        includePremium: Boolean = false,
         listener: ProgressListener? = null
     ) = withContext(Dispatchers.IO) {
-        val voices = VoiceCatalog.byLanguage(language.code)
+        val voices = VoiceCatalog.byLanguage(language.code).filter { includePremium || !it.isPremium }
         if (voices.isEmpty()) {
             Log.w(TAG, "No voices defined for language ${language.code}")
             listener?.onAllCompleted()

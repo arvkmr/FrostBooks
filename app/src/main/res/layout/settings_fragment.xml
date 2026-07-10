@@ -267,6 +267,42 @@
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
+            <!-- PREMIUM SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp"
+                android:text="PREMIUM"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/premium_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Checking Premium status…"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="8dp"
+                android:text="Unlock voice cloning, reading sync, and every AI voice."
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <Button
+                android:id="@+id/btn_premium"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:text="Get Premium"
+                android:textAllCaps="false" />
+
             <!-- STORYGRAPH SECTION -->
             <TextView
                 android:layout_width="wrap_content"

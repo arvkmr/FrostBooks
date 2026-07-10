@@ -9,7 +9,8 @@ data class Voice(
     val wavFileName: String,
     val wavUrl: String,
     val source: String,
-    val isNonEnglish: Boolean = false
+    val isNonEnglish: Boolean = false,
+    val isPremium: Boolean = true
 ) {
     /** File-safe identifier, same as [name]. */
     val id: String get() = name

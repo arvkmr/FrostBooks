@@ -21,6 +21,11 @@ import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncDao
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncState
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -304,16 +309,33 @@ class StoryGraphSyncCoordinator(
     private val syncDao: StoryGraphSyncDao
 ) {
     private val session = StoryGraphSession(context)
-    fun isConnected() = session.enabled
+    private val premium = PremiumEntitlementManager.get(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        scope.launch {
+            premium.state.collect { state ->
+                if (state == PremiumEntitlementManager.State.PREMIUM && session.enabled) {
+                    enqueueCurrentBooks()
+                    schedule()
+                } else if (state != PremiumEntitlementManager.State.PREMIUM) {
+                    WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+                }
+            }
+        }
+    }
+
+    fun isConnected() = premium.isPremium && session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
     fun disconnect() { session.disconnect(); WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
     suspend fun connected() {
+        if (!premium.isPremium) return
         session.connect()
         syncDao.clearAuthenticationRequirement()
         enqueueCurrentBooks()
         schedule()
     }
-    fun retry() { if (session.enabled) schedule() }
+    fun retry() { if (premium.isPremium && session.enabled) schedule() }
 
     fun recordStarted(book: AudioBook) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READING)
     fun recordFinished(book: AudioBook, finishedOn: LocalDate = LocalDate.now()) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READ, finishedOn)
@@ -321,7 +343,7 @@ class StoryGraphSyncCoordinator(
     fun recordFinished(book: EbookEntity, finishedOn: LocalDate = LocalDate.now()) = record("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, StoryGraphStatus.READ, finishedOn)
 
     private fun record(key: String, type: String, id: Long, title: String, author: String, status: StoryGraphStatus, finishedOn: LocalDate? = null) {
-        if (!session.enabled) return
+        if (!premium.isPremium || !session.enabled) return
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             recordNow(key, type, id, title, author, status, finishedOn)
             schedule()
@@ -354,6 +376,7 @@ class StoryGraphSyncCoordinator(
     }
 
     private fun schedule() {
+        if (!premium.isPremium) return
         val request = OneTimeWorkRequestBuilder<StoryGraphSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
@@ -369,7 +392,7 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
         val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(applicationContext)
         val dao = db.getStoryGraphSyncDao()
         val session = StoryGraphSession(applicationContext)
-        if (!session.enabled) return Result.success()
+        if (!PremiumEntitlementManager.get(applicationContext).isPremium || !session.enabled) return Result.success()
         val client = StoryGraphClient(session)
         val processed = dao.pending().associateBy { it.localKey }
         for (state in processed.values) {

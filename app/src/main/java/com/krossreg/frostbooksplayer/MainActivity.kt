@@ -33,6 +33,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.ui.toAudioBook
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
@@ -141,7 +142,7 @@ class MainActivity : AppCompatActivity() {
             val ttsPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
             val language = PocketTtsLanguage.fromCode(languageCode)
-            val baseVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+            val baseVoice = PremiumEntitlementManager.get(applicationContext).sanitizeSavedVoice(ttsPrefs)
             val voice = getSpeedAwareVoiceName(applicationContext, baseVoice)
 
             ttsManager.start(language, voice)

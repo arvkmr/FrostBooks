@@ -660,7 +660,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         if (ttsManager == null) ttsManager = PocketTtsManager.getInstance(context)
 
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
-        val baseVoice = sharedPrefs.getString("tts_voice", "alba") ?: "alba"
+        val baseVoice = com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager.get(context).sanitizeSavedVoice(sharedPrefs)
         val voice = getSpeedAwareVoiceName(context, baseVoice)
         ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice)
 
@@ -900,7 +900,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             getString(R.string.preferences_open_books),
             Context.MODE_PRIVATE
         )
-        val baseVoice = sharedPrefs.getString("tts_voice", "alba") ?: "alba"
+        val baseVoice = com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager.get(requireContext()).sanitizeSavedVoice(sharedPrefs)
         val voice = getSpeedAwareVoiceName(requireContext(), baseVoice)
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)

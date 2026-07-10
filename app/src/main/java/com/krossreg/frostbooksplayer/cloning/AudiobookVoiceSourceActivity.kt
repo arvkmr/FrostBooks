@@ -26,6 +26,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.CloneListener
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -59,6 +60,12 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val premium = PremiumEntitlementManager.get(this)
+        premium.refresh()
+        if (!premium.isPremium) {
+            premium.showPaywall(this, "voice cloning")
+            return
+        }
         setContentView(R.layout.activity_audiobook_voice_source)
 
         viewFlipper = findViewById(R.id.view_flipper)

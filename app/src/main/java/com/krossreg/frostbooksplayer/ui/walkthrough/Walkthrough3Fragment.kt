@@ -206,7 +206,7 @@ class Walkthrough3Fragment : Fragment() {
 
                 // Phase 2: Download voice WAV files for this language
                 statusText.text = getString(R.string.tts_downloading_voices, langName)
-                assetManager.downloadVoiceWavs(language, object : PocketTtsAssetManager.ProgressListener {
+                assetManager.downloadVoiceWavs(language, false, object : PocketTtsAssetManager.ProgressListener {
                     override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
                         activity?.runOnUiThread {
                             statusText.text = getString(R.string.tts_download_progress_file, langName, fileName, progress)

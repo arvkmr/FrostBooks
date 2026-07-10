@@ -24,6 +24,7 @@ import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.GoodreadsSyncDao
 import com.krossreg.frostbooksplayer.core.db.GoodreadsSyncState
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -34,6 +35,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
 import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -557,12 +560,28 @@ class GoodreadsSyncCoordinator(
     private val syncDao: GoodreadsSyncDao
 ) {
     private val session = GoodreadsSession(context)
-    fun isConnected() = session.enabled
+    private val premium = PremiumEntitlementManager.get(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        scope.launch {
+            premium.state.collect { state ->
+                if (state == PremiumEntitlementManager.State.PREMIUM && session.enabled) {
+                    enqueueCurrentBooks()
+                    schedule()
+                } else if (state != PremiumEntitlementManager.State.PREMIUM) {
+                    WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+                }
+            }
+        }
+    }
+
+    fun isConnected() = premium.isPremium && session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
     fun disconnect() { session.debug("Disconnected; cancelling worker"); session.disconnect(); WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
-    suspend fun connected() { session.debug("Connected; enqueueing active books"); session.connect(); syncDao.clearAuthenticationRequirement(); enqueueCurrentBooks(); schedule() }
+    suspend fun connected() { if (!premium.isPremium) return; session.debug("Connected; enqueueing active books"); session.connect(); syncDao.clearAuthenticationRequirement(); enqueueCurrentBooks(); schedule() }
     fun retry() {
-        if (session.enabled) {
+        if (premium.isPremium && session.enabled) {
             session.debug("Manual retry requested; replacing existing worker")
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
             schedule(ExistingWorkPolicy.REPLACE)
@@ -575,7 +594,7 @@ class GoodreadsSyncCoordinator(
     fun recordFinished(book: EbookEntity, finishedOn: LocalDate = LocalDate.now()) = record("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, GoodreadsStatus.READ, finishedOn)
 
     private fun record(key: String, type: String, id: Long, title: String, author: String, status: GoodreadsStatus, finishedOn: LocalDate? = null) {
-        if (!session.enabled) return
+        if (!premium.isPremium || !session.enabled) return
         CoroutineScope(Dispatchers.IO).launch { recordNow(key, type, id, title, author, status, finishedOn); schedule() }
     }
     private suspend fun enqueueCurrentBooks() {
@@ -588,6 +607,7 @@ class GoodreadsSyncCoordinator(
         syncDao.upsert(GoodreadsSyncState(key, type, id, title, author, old?.goodreadsBookId, status.name, synced, finishedOn?.toEpochDay(), System.currentTimeMillis(), old?.attemptCount ?: 0, null, false))
     }
     private fun schedule(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
+        if (!premium.isPremium) return
         val request = OneTimeWorkRequestBuilder<GoodreadsSyncWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build()
         session.debug("Enqueue worker: policy=$policy")
         WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, policy, request)
@@ -599,7 +619,7 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(applicationContext)
         val dao = db.getGoodreadsSyncDao(); val session = GoodreadsSession(applicationContext)
-        if (!session.enabled) { session.debug("Worker skipped: Goodreads disconnected"); Log.d(WORKER_TAG, "worker skipped: Goodreads disconnected"); return Result.success() }
+        if (!PremiumEntitlementManager.get(applicationContext).isPremium || !session.enabled) { session.debug("Worker skipped: Premium required or Goodreads disconnected"); Log.d(WORKER_TAG, "worker skipped: Premium required or Goodreads disconnected"); return Result.success() }
         val processed = dao.pending().associateBy { it.localKey }
         Log.i(WORKER_TAG, "worker start pending=${processed.size}")
         session.debug("Worker start: pending=${processed.size}")

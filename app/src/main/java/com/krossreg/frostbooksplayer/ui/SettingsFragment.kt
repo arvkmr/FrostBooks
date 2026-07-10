@@ -47,6 +47,8 @@ import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsLoginActivity
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
+import kotlinx.coroutines.flow.collectLatest
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -58,6 +60,7 @@ class SettingsFragment : Fragment() {
     @Inject lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
     private lateinit var assetManager: PocketTtsAssetManager
     private lateinit var voiceManager: VoiceManager
+    private lateinit var premium: PremiumEntitlementManager
     
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
@@ -112,6 +115,10 @@ class SettingsFragment : Fragment() {
     }
 
     private fun cloneVoiceFromUri(uri: Uri) {
+        if (!premium.isPremium) {
+            premium.showPaywall(requireActivity(), "voice cloning")
+            return
+        }
         val context = requireContext()
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         if (!voicesDir.exists()) voicesDir.mkdirs()
@@ -160,7 +167,10 @@ class SettingsFragment : Fragment() {
 
         assetManager = PocketTtsAssetManager(requireContext())
         voiceManager = VoiceManager(requireContext())
+        premium = PremiumEntitlementManager.get(requireContext())
+        premium.refresh()
 
+        setupPremiumSection(view)
         setupLibrarySection(view)
         setupEbooksSection(view)
         setupStoryGraphSection(view)
@@ -171,6 +181,28 @@ class SettingsFragment : Fragment() {
         setupResetButton(view)
         
         observeViewModel(view)
+    }
+
+    private fun setupPremiumSection(view: View) {
+        val status = view.findViewById<TextView>(R.id.premium_status)
+        val button = view.findViewById<Button>(R.id.btn_premium)
+        button.setOnClickListener {
+            if (premium.isPremium) premium.refresh()
+            else premium.showPaywall(requireActivity(), "all Premium features")
+        }
+        lifecycleScope.launch {
+            premium.state.collectLatest { entitlement ->
+                if (!isAdded || !view.isAttachedToWindow) return@collectLatest
+                status.text = when (entitlement) {
+                    PremiumEntitlementManager.State.UNKNOWN -> "Checking Premium status…"
+                    PremiumEntitlementManager.State.FREE -> "Free plan"
+                    PremiumEntitlementManager.State.PREMIUM -> "Premium unlocked"
+                }
+                button.text = if (entitlement == PremiumEntitlementManager.State.PREMIUM) "Restore purchases" else "Get Premium"
+                updateStoryGraphUi(view)
+                updateGoodreadsUi(view)
+            }
+        }
     }
 
     override fun onResume() {
@@ -253,7 +285,8 @@ class SettingsFragment : Fragment() {
         }
 
         btnCloneVoice.setOnClickListener {
-            showVoiceCloningSourceDialog()
+            if (premium.isPremium) showVoiceCloningSourceDialog()
+            else premium.showPaywall(requireActivity(), "voice cloning")
         }
 
         btnChooseLanguage.setOnClickListener {
@@ -293,6 +326,8 @@ class SettingsFragment : Fragment() {
             voiceManager = voiceManager,
             currentVoiceName = currentVoice,
             showDelete = true,
+            isPremium = premium.isPremium,
+            onPremiumRequired = { premium.showPaywall(requireActivity(), "this AI voice") },
             onVoiceSelected = { voice ->
                 viewModel.setTtsVoice(voice.name)
                 testVoice(voice)
@@ -376,7 +411,7 @@ class SettingsFragment : Fragment() {
                 progressBar.progress = 0
             }
 
-            assetManager.downloadVoiceWavs(language, object : PocketTtsAssetManager.ProgressListener {
+            assetManager.downloadVoiceWavs(language, premium.isPremium, object : PocketTtsAssetManager.ProgressListener {
                 override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
                     requireActivity().runOnUiThread {
                         progressBar.progress = progress
@@ -540,13 +575,18 @@ class SettingsFragment : Fragment() {
         val disconnect = view.findViewById<Button>(R.id.btn_storygraph_disconnect)
         val retry = view.findViewById<Button>(R.id.btn_storygraph_retry)
         connect.setOnClickListener {
-            storyGraphLogin.launch(Intent(requireContext(), StoryGraphLoginActivity::class.java))
+            if (premium.isPremium) storyGraphLogin.launch(Intent(requireContext(), StoryGraphLoginActivity::class.java))
+            else premium.showPaywall(requireActivity(), "StoryGraph sync")
         }
         disconnect.setOnClickListener {
             storyGraphSyncCoordinator.disconnect()
             updateStoryGraphUi(view)
         }
         retry.setOnClickListener {
+            if (!premium.isPremium) {
+                premium.showPaywall(requireActivity(), "StoryGraph sync")
+                return@setOnClickListener
+            }
             storyGraphSyncCoordinator.retry()
             Toast.makeText(requireContext(), "StoryGraph sync queued", Toast.LENGTH_SHORT).show()
         }
@@ -555,13 +595,18 @@ class SettingsFragment : Fragment() {
 
     private fun setupGoodreadsSection(view: View) {
         view.findViewById<Button>(R.id.btn_goodreads_connect).setOnClickListener {
-            goodreadsLogin.launch(Intent(requireContext(), GoodreadsLoginActivity::class.java))
+            if (premium.isPremium) goodreadsLogin.launch(Intent(requireContext(), GoodreadsLoginActivity::class.java))
+            else premium.showPaywall(requireActivity(), "Goodreads sync")
         }
         view.findViewById<Button>(R.id.btn_goodreads_disconnect).setOnClickListener {
             goodreadsSyncCoordinator.disconnect()
             updateGoodreadsUi(view)
         }
         view.findViewById<Button>(R.id.btn_goodreads_retry).setOnClickListener {
+            if (!premium.isPremium) {
+                premium.showPaywall(requireActivity(), "Goodreads sync")
+                return@setOnClickListener
+            }
             goodreadsSyncCoordinator.retry()
             Toast.makeText(requireContext(), "Goodreads sync queued", Toast.LENGTH_SHORT).show()
             view.postDelayed({ if (view.isAttachedToWindow) updateGoodreadsUi(view) }, 1_000)
@@ -570,6 +615,13 @@ class SettingsFragment : Fragment() {
     }
 
     private fun updateStoryGraphUi(view: View) {
+        if (!::premium.isInitialized || !premium.isPremium) {
+            view.findViewById<TextView>(R.id.storygraph_status).text = "Premium required for StoryGraph sync"
+            view.findViewById<Button>(R.id.btn_storygraph_connect).visibility = View.VISIBLE
+            view.findViewById<Button>(R.id.btn_storygraph_disconnect).visibility = View.GONE
+            view.findViewById<Button>(R.id.btn_storygraph_retry).visibility = View.GONE
+            return
+        }
         val connected = storyGraphSyncCoordinator.isConnected()
         view.findViewById<TextView>(R.id.storygraph_status).setText(
             if (connected) R.string.storygraph_status_connected else R.string.storygraph_status_disconnected
@@ -588,6 +640,13 @@ class SettingsFragment : Fragment() {
     }
 
     private fun updateGoodreadsUi(view: View) {
+        if (!::premium.isInitialized || !premium.isPremium) {
+            view.findViewById<TextView>(R.id.goodreads_status).text = "Premium required for Goodreads sync"
+            view.findViewById<Button>(R.id.btn_goodreads_connect).visibility = View.VISIBLE
+            view.findViewById<Button>(R.id.btn_goodreads_disconnect).visibility = View.GONE
+            view.findViewById<Button>(R.id.btn_goodreads_retry).visibility = View.GONE
+            return
+        }
         val connected = goodreadsSyncCoordinator.isConnected()
         view.findViewById<TextView>(R.id.goodreads_status).setText(
             if (connected) R.string.goodreads_status_connected else R.string.goodreads_status_disconnected

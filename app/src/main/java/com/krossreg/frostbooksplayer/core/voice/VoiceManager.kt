@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.pocket_tts_engine.CloneListener
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -57,6 +58,10 @@ class VoiceManager(private val context: Context) {
         language: PocketTtsLanguage,
         listener: CloneListener
     ): Boolean = withContext(Dispatchers.IO) {
+        if (voice.isPremium && !PremiumEntitlementManager.get(context).isPremium) {
+            Log.w(TAG, "Premium voice generation blocked for ${voice.name}")
+            return@withContext false
+        }
         val tts = PocketTtsManager.getInstance(context)
 
         // Ensure engine is alive with the right language. If the engine hasn't
