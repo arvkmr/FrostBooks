@@ -1,5 +1,0 @@
-[shell_environment_policy]
-inherit = "core"
-
-[shell_environment_policy.set]
-JAVA_HOME = "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
