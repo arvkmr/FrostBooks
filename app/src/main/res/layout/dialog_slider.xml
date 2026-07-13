@@ -3,7 +3,9 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:paddingEnd="24dp"
+    android:paddingStart="24dp"
+    android:paddingTop="24dp">
 
     <TextView
         android:id="@+id/sliderValue"
@@ -22,5 +24,16 @@
         android:valueFrom="0.5"
         android:valueTo="2.0"
         android:stepSize="0.01" />
+
+    <Button
+        android:id="@+id/endOfChapterButton"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:layout_gravity="center"
+        android:text="End of chapter"
+        android:textAllCaps="false"
+        android:visibility="visible" />
 
 </LinearLayout>

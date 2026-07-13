@@ -76,8 +76,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private val castDiscoveryCallback = object : MediaRouter.Callback() {}
     @javax.inject.Inject lateinit var repository: AudioRepository
     private var isSeeking = false
-    private var displayProgress: Float = -1f
-    private var lastProgressFileIndex: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val start = System.currentTimeMillis()
@@ -201,8 +199,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 isSeeking = false
-                displayProgress = -1f
-                lastProgressFileIndex = -1
                 seekBar?.let {
                     player.seek(it.progress.toFloat())
                 }
@@ -222,8 +218,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 isSeeking = false
-                displayProgress = -1f
-                lastProgressFileIndex = -1
                 seekBar?.let {
                     player.getCurrentPlayer().seekTo(it.progress.toFloat())
                 }
@@ -585,20 +579,20 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
         val slider = dialogView.findViewById<com.google.android.material.slider.Slider>(R.id.slider)
         val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
+        val endOfChapterButton = dialogView.findViewById<Button>(R.id.endOfChapterButton)
 
         slider.valueFrom = 0f
-        slider.valueTo = 121f
+        slider.valueTo = 120f
         slider.stepSize = 1f
+        endOfChapterButton.visibility = View.VISIBLE
 
-        // Pre-fill the slider with the running timer's state, otherwise default to 30 min.
+        // The slider represents minutes only. End-of-chapter modes have dedicated
+        // actions below it, so reopening either mode leaves the minute default at 30.
         val timerActive = player.isSleepTimerActive
         val remainingMillis = player.sleepTimerRemainingMillis
-        val initialValue = when {
-            player.isSleepTimerEndOfChapterFadeOut -> 121f
-            player.isSleepTimerEndOfChapter -> 120f
-            remainingMillis != null -> Math.ceil(remainingMillis / 60000.0).toInt().coerceIn(1, 119).toFloat()
-            else -> 30f
-        }
+        val initialValue = remainingMillis
+            ?.let { Math.ceil(it / 60000.0).toInt().coerceIn(1, 120).toFloat() }
+            ?: 30f
         val sleepStepSize = slider.stepSize
         if (sleepStepSize > 0) {
             val steps = Math.round((initialValue - slider.valueFrom) / sleepStepSize)
@@ -609,8 +603,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         fun labelFor(value: Float): String = when (value) {
             0f -> "Off"
-            120f -> "End of Chapter"
-            121f -> "End of Chapter (Fade Out)"
             else -> "${value.toInt()} min"
         }
 
@@ -630,14 +622,6 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                         player.cancelSleepTimer()
                         Toast.makeText(context, "Sleep timer cancelled", Toast.LENGTH_SHORT).show()
                     }
-                    120f -> {
-                        player.setSleepTimerEndOfChapter()
-                        Toast.makeText(context, "Sleep timer set for end of chapter", Toast.LENGTH_SHORT).show()
-                    }
-                    121f -> {
-                        player.setSleepTimerEndOfChapter(fadeOut = true)
-                        Toast.makeText(context, "Sleep timer will fade out at end of chapter", Toast.LENGTH_SHORT).show()
-                    }
                     else -> {
                         player.setSleepTimer(value.toInt())
                         Toast.makeText(context, "Sleep timer set for ${value.toInt()} minutes", Toast.LENGTH_SHORT).show()
@@ -656,7 +640,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
         }
 
-        builder.show()
+        val dialog = builder.create()
+        endOfChapterButton.setOnClickListener {
+            player.setSleepTimerEndOfChapter()
+            Toast.makeText(context, "Sleep timer set for end of chapter", Toast.LENGTH_SHORT).show()
+            updateSleepTimerButton()
+            dialog.dismiss()
+        }
+        dialog.show()
     }
 
     private fun showExtraOptions() {
@@ -829,30 +820,28 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         activity?.runOnUiThread {
             if (isSeeking) return@runOnUiThread
 
-            val currentIndex = book.audioFileList.indexOfFirst {
-                it.path == file.path && it.startTimeMs == file.startTimeMs
+            // Progress callbacks cross from the player thread to main. If a chapter
+            // or book changes while a callback is queued, discard that old callback
+            // instead of trying to smooth its value. Valid resume/seek jumps must be
+            // rendered immediately; smoothing them made the book bar crawl from zero
+            // while the chapter bar already showed the restored position.
+            if (player.getCurrentBook()?.audioBookId != book.audioBookId) {
+                return@runOnUiThread
+            }
+            val activeFile = player.getCurrentFile()
+            if (activeFile != null &&
+                (activeFile.path != file.path || activeFile.startTimeMs != file.startTimeMs)
+            ) {
+                return@runOnUiThread
             }
 
-            // Smooth displayed global progress to prevent the bar from flickering
-            // when a stale chapter reference (from an onMediaItemTransition race)
-            // produces a wildly incorrect totalElapsedTime.
-            if (displayProgress < 0f || currentIndex != lastProgressFileIndex) {
-                // Initial load or chapter change — accept the value directly.
-                displayProgress = totalElapsedTime
-            } else if (totalElapsedTime > displayProgress + 2f) {
-                // Same chapter, unreasonably large forward jump — cap at one tick.
-                displayProgress += 0.5f
-            } else {
-                // Normal forward progress or backward correction — accept as-is.
-                displayProgress = totalElapsedTime
-            }
-            lastProgressFileIndex = currentIndex
+            val displayedTotalElapsed = totalElapsedTime.coerceIn(0f, totalDuration.coerceAtLeast(0f))
 
-            // Global Progress (smoothed)
+            // Global Progress
             progressBar.max = totalDuration.toInt()
-            progressBar.progress = displayProgress.toInt()
-            trackStart.text = formatTime(displayProgress)
-            trackEnd.text = "-" + formatTime(totalDuration - displayProgress)
+            progressBar.progress = displayedTotalElapsed.toInt()
+            trackStart.text = formatTime(displayedTotalElapsed)
+            trackEnd.text = "-" + formatTime(totalDuration - displayedTotalElapsed)
 
             // Chapter Progress (real values)
             chapterTitle.text = file.name
