@@ -587,13 +587,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
 
         slider.valueFrom = 0f
-        slider.valueTo = 120f
+        slider.valueTo = 121f
         slider.stepSize = 1f
 
         // Pre-fill the slider with the running timer's state, otherwise default to 30 min.
         val timerActive = player.isSleepTimerActive
         val remainingMillis = player.sleepTimerRemainingMillis
         val initialValue = when {
+            player.isSleepTimerEndOfChapterFadeOut -> 121f
             player.isSleepTimerEndOfChapter -> 120f
             remainingMillis != null -> Math.ceil(remainingMillis / 60000.0).toInt().coerceIn(1, 119).toFloat()
             else -> 30f
@@ -609,6 +610,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         fun labelFor(value: Float): String = when (value) {
             0f -> "Off"
             120f -> "End of Chapter"
+            121f -> "End of Chapter (Fade Out)"
             else -> "${value.toInt()} min"
         }
 
@@ -631,6 +633,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     120f -> {
                         player.setSleepTimerEndOfChapter()
                         Toast.makeText(context, "Sleep timer set for end of chapter", Toast.LENGTH_SHORT).show()
+                    }
+                    121f -> {
+                        player.setSleepTimerEndOfChapter(fadeOut = true)
+                        Toast.makeText(context, "Sleep timer will fade out at end of chapter", Toast.LENGTH_SHORT).show()
                     }
                     else -> {
                         player.setSleepTimer(value.toInt())

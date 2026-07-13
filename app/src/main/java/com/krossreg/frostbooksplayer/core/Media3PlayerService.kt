@@ -70,6 +70,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     private val ttsWidgetListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             isTtsPlaying = isPlaying
+            if (isPlaying) lastActiveSession = ttsMediaSession
             refreshWidget()
         }
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = refreshWidget()
@@ -186,6 +187,11 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             abortWithForeground(); return
         }
 
+        // Playback can start before this service is created. Seed the cache before
+        // registering listeners so onGetSession() never needs to query ExoPlayer
+        // from the service's main thread.
+        isAudiobookPlaying = audioBookPlayer.isPlaying()
+
         // ── Notification button layout ────────────────────────────────────
         //
         //   [ ⏮ Prev chapter ]  [ ⏪ 30 s ]  ▶/⏸  [ ⏩ 30 s ]  [ ⏭ Next chapter ]
@@ -285,6 +291,11 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
 
         addSession(ttsMediaSession!!)
 
+        // TtsPlayer uses the main looper, so this initial read is thread-safe.
+        // As with audiobook playback, narration may predate service creation.
+        isTtsPlaying = ttsPlayer.isPlaying
+        if (isTtsPlaying) lastActiveSession = ttsMediaSession
+
         // TtsPlayer's application looper is the main looper, so attaching here
         // (onCreate / onStartCommand both run on main) is safe.
         ttsMediaSession?.player?.addListener(ttsWidgetListener)
@@ -332,17 +343,14 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        val ttsPlayer = ttsMediaSession?.player
-        val mainPlayer = mediaSession?.player
-
         // 1. If TTS is actively playing, it owns the notification.
-        if (ttsPlayer?.isPlaying == true) {
+        if (isTtsPlaying) {
             lastActiveSession = ttsMediaSession
             return ttsMediaSession
         }
 
         // 2. If the Audiobook player is actively playing, it owns the notification.
-        if (mainPlayer?.isPlaying == true) {
+        if (isAudiobookPlaying) {
             lastActiveSession = mediaSession
             return mediaSession
         }
@@ -407,6 +415,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         // Media3 reacts to ExoPlayer playback state changes automatically; we
         // additionally refresh the home-screen widget's play/pause state.
         isAudiobookPlaying = state == State.PLAYING
+        if (isAudiobookPlaying) lastActiveSession = mediaSession
         refreshWidget()
     }
 

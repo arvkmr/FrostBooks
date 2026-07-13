@@ -66,6 +66,7 @@
             app:layout_constraintStart_toStartOf="parent"
              />
 
+        <!-- Cast control temporarily disabled.
         <androidx.mediarouter.app.MediaRouteButton
             android:id="@+id/btn_reader_cast"
             android:layout_width="40dp"
@@ -74,6 +75,7 @@
             app:layout_constraintBottom_toBottomOf="@id/btn_reader_back"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="@id/btn_reader_back" />
+        -->
 
         <TextView
             android:id="@+id/reader_book_title_top"
@@ -87,7 +89,7 @@
             android:textAppearance="@style/TextStyleH3"
             android:textColor="@color/colorNeutral5"
             app:layout_constraintBottom_toBottomOf="@id/btn_reader_back"
-            app:layout_constraintEnd_toStartOf="@id/btn_reader_cast"
+            app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toEndOf="@id/btn_reader_back"
             app:layout_constraintTop_toTopOf="@id/btn_reader_back" />
     </androidx.constraintlayout.widget.ConstraintLayout>

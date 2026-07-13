@@ -36,10 +36,9 @@ import androidx.core.text.PrecomputedTextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
-import androidx.mediarouter.app.MediaRouteButton
-import com.google.android.gms.cast.framework.CastButtonFactory
 import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -81,13 +80,14 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private lateinit var topBar: View
     private lateinit var bottomBar: View
     private lateinit var playTtsButton: ImageButton
-    private lateinit var castButton: MediaRouteButton
     private lateinit var readerContainer: View
     private lateinit var scrollView: NestedScrollView
     private lateinit var progressBar: ProgressBar
     private lateinit var chapterProgressText: TextView
     private lateinit var bottomMask: View
     private var navInsetsBottom: Int = 0
+    private var pendingSelectedChapterIndex: Int? = null
+    private var isInitialChapterReady: Boolean = false
 
     private var highlightColor: Int = "#ADD8E6".toColorInt()
 
@@ -172,7 +172,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         topBar = view.findViewById(R.id.reader_top_bar)
         bottomBar = view.findViewById(R.id.reader_bottom_bar)
         playTtsButton = view.findViewById(R.id.btn_play_tts)
-        castButton = view.findViewById<MediaRouteButton>(R.id.btn_reader_cast)
         readerContainer = view.findViewById(R.id.reader_container)
         scrollView = view.findViewById(R.id.reader_scroll_view)
         progressBar = view.findViewById(R.id.reader_progress_bar)
@@ -201,6 +200,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             // Adjust scrollView bottom padding so content isn't covered by system nav bar
             // We use padding on the scrollView itself, assuming clipToPadding=true (default)
             scrollView.setPadding(0, 0, 0, navInsets.bottom)
+            scrollView.post { updateBottomMask(scrollView.scrollY) }
             
             insets
         }
@@ -224,6 +224,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                         }
                         isLoadingPrevious = false
                         updateBottomMask(scrollView.scrollY)
+                        maintainSeamlessScrollWindow("prependAttached")
                     }
                 }
                 viewModel.consumePrependContent()
@@ -279,8 +280,13 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         viewModel.content.observe(viewLifecycleOwner) { content ->
-            isLoadingNext = true
-            isLoadingPrevious = true
+            isInitialChapterReady = false
+            val currentIndex = viewModel.currentChapterIndex.value ?: 0
+            val lastChapterIndex = (viewModel.chapters.value?.size ?: 0) - 1
+            // loadChapter() preloads available neighbors after publishing the
+            // main content. Keep each guard active until that side is attached.
+            isLoadingPrevious = currentIndex > 0
+            isLoadingNext = currentIndex < lastChapterIndex
             // Reset the in-flight TTS queue when the rendered chapter context
             // is rebuilt.
             ttsSentenceQueue.clear()
@@ -292,36 +298,61 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             loadedChapters.clear()
             readerContentLayout.removeAllViews()
             
-            val currentIndex = viewModel.currentChapterIndex.value ?: 0
             lifecycleScope.launch {
                 val (container, ranges) = renderChapter(content, currentIndex)
                 val chapter = attachChapter(currentIndex, container, ranges)
 
-                viewModel.ebook.value?.let { ebook ->
-                    container.post {
-                        val targetCharOffset = if (ebook.lastReadChapter == currentIndex) ebook.lastReadPosition else 0
+                // Do not grow the surrounding chapter window until this chapter
+                // has reached its first draw. Filling several short chapters in
+                // the same message-loop turn can leave NestedScrollView displaying
+                // an unpainted frame until a touch forces invalidation.
+                container.doOnPreDraw {
+                    val ebook = viewModel.ebook.value
+                    val wasExplicitlySelected = pendingSelectedChapterIndex == currentIndex
+                    val targetCharOffset = if (
+                        !wasExplicitlySelected &&
+                        ebook?.lastReadChapter == currentIndex
+                    ) {
+                        ebook.lastReadPosition
+                    } else {
+                        0
+                    }
 
-                        if (targetCharOffset == 0) {
-                            scrollView.scrollTo(0, 0)
-                        } else {
-                            val tvRange = chapter.ranges.find { it.startInChapter <= targetCharOffset && it.endInChapter > targetCharOffset }
-                                ?: chapter.ranges.firstOrNull()
+                    if (targetCharOffset == 0) {
+                        scrollView.scrollTo(0, 0)
+                    } else {
+                        val tvRange = chapter.ranges.find {
+                            it.startInChapter <= targetCharOffset && it.endInChapter > targetCharOffset
+                        } ?: chapter.ranges.firstOrNull()
 
-                            if (tvRange != null) {
-                                val layout = tvRange.textView.layout
-                                if (layout != null) {
-                                    val relOffset = (targetCharOffset - tvRange.startInChapter).coerceAtLeast(0)
-                                    val line = layout.getLineForOffset(relOffset.coerceAtMost(tvRange.textView.text.length))
-                                    val lineTop = layout.getLineTop(line)
-                                    scrollView.scrollTo(0, container.top + tvRange.textView.top + lineTop)
-                                }
-                            } else {
-                                scrollView.scrollTo(0, 0)
+                        if (tvRange != null) {
+                            val layout = tvRange.textView.layout
+                            if (layout != null) {
+                                val relOffset = (targetCharOffset - tvRange.startInChapter).coerceAtLeast(0)
+                                val line = layout.getLineForOffset(
+                                    relOffset.coerceAtMost(tvRange.textView.text.length)
+                                )
+                                val lineTop = layout.getLineTop(line)
+                                scrollView.scrollTo(0, container.top + tvRange.textView.top + lineTop)
                             }
+                        } else {
+                            scrollView.scrollTo(0, 0)
                         }
-                        isLoadingNext = false
-                        isLoadingPrevious = false
+                    }
+                    if (wasExplicitlySelected) {
+                        pendingSelectedChapterIndex = null
+                        viewModel.preloadAdjacentChapters(currentIndex)
+                    }
+
+                    isInitialChapterReady = true
+                    // Posting from pre-draw lets this frame paint before the
+                    // window starts extending across additional short chapters.
+                    scrollView.post {
+                        readerContentLayout.requestLayout()
+                        readerContentLayout.invalidate()
+                        scrollView.invalidate()
                         updateBottomMask(scrollView.scrollY)
+                        maintainSeamlessScrollWindow("chapterAttached")
                     }
                 }
             }
@@ -466,16 +497,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         playTtsButton.setOnClickListener { toggleTts() }
 
-        lifecycleScope.launch(Dispatchers.Main) {
-            withContext(Dispatchers.IO) {
-                try {
-                    com.google.android.gms.cast.framework.CastContext.getSharedInstance(requireContext())
-                } catch (e: Exception) {
-                    // Ignore cast context errors here
-                }
-            }
-            CastButtonFactory.setUpMediaRouteButton(requireContext(), castButton)
-        }
+        // Reader cast control is temporarily disabled.
 
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
             viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
@@ -495,9 +517,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         scrollView.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { v, _, scrollY, _, _ ->
             val child = v.getChildAt(0)
-            val maxScroll = child.height - v.height
-
-            if (isLoadingNext || isLoadingPrevious) return@OnScrollChangeListener
+            val viewportHeight = v.height - v.paddingTop - v.paddingBottom
+            val maxScroll = (child.height - viewportHeight).coerceAtLeast(0)
 
             if (maxScroll > 0) {
                 var currentChapterBoundary: ChapterBoundary? = null
@@ -553,36 +574,100 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     }
                 }
 
-                if (scrollY >= maxScroll - 50 && !isLoadingNext) {
-                    isLoadingNext = true
-                    viewModel.nextChapter(true, tag = "scrollListener")
-                } else if (scrollY <= 50 && !isLoadingPrevious) {
-                    isLoadingPrevious = true
-                    viewModel.prevChapter(true)
-                }
-
-                if (scrollY > 100 && scrollY < maxScroll - 100) {
-                    isLoadingNext = false
-                    isLoadingPrevious = false
-                }
-                
-                updateBottomMask(scrollY)
             }
+
+            // Run even when maxScroll == 0. A short chapter must extend the
+            // rendered window without requiring several up/down gestures.
+            maintainSeamlessScrollWindow("scrollListener")
+            updateBottomMask(scrollY)
         })
+    }
+
+    /**
+     * Extends either edge independently and repeats after each attachment. This
+     * fills a tablet-sized viewport across multiple short chapters and begins
+     * loading before the reader reaches an exact chapter boundary.
+     */
+    private fun maintainSeamlessScrollWindow(tag: String) {
+        if (loadedChapters.isEmpty()) return
+
+        val viewportHeight = scrollView.height - scrollView.paddingTop - scrollView.paddingBottom
+        val lastChapterIndex = viewModel.chapters.value?.lastIndex ?: return
+        val preloadThreshold = maxOf(
+            (64 * resources.displayMetrics.density).toInt(),
+            viewportHeight / 3
+        )
+        val request = ReaderWindowPolicy.decide(
+            scrollY = scrollView.scrollY,
+            contentHeight = readerContentLayout.height,
+            viewportHeight = viewportHeight,
+            preloadThreshold = preloadThreshold,
+            lowestLoadedChapter = loadedChapters.first().index,
+            highestLoadedChapter = loadedChapters.last().index,
+            lastChapterIndex = lastChapterIndex,
+            isInitialChapterReady = isInitialChapterReady,
+            isLoadingPrevious = isLoadingPrevious,
+            isLoadingNext = isLoadingNext
+        )
+
+        if (request.previous) {
+            isLoadingPrevious = true
+            viewModel.prevChapter(prepend = true)
+        }
+        if (request.next) {
+            isLoadingNext = true
+            viewModel.nextChapter(append = true, tag = tag)
+        }
     }
 
     private fun updateBottomMask(scrollY: Int) {
         val vh = scrollView.height - scrollView.paddingTop - scrollView.paddingBottom
         val bottomY = scrollY + vh
-        val cutLineTop = getElementTopAtY(bottomY - 1)
-        
-        val extraMask = if (cutLineTop != null && cutLineTop < bottomY) {
-            bottomY - cutLineTop
-        } else 0
+        val extraMask = getPartialTextLineMaskHeight(bottomY)
         
         val params = bottomMask.layoutParams
         params.height = navInsetsBottom + extraMask
         bottomMask.layoutParams = params
+    }
+
+    /**
+     * Returns only the height of a text line that is cut by the usable viewport's
+     * bottom edge. A chapter can also contain a large image. Treating that image as
+     * a line makes the bottom mask stretch from the image's top to the bottom of the
+     * screen, which can cover nearly the entire reader on a tablet.
+     */
+    private fun getPartialTextLineMaskHeight(viewportBottomY: Int): Int {
+        val probeY = viewportBottomY - 1
+        if (probeY < 0) return 0
+
+        for (chapter in loadedChapters) {
+            val container = chapter.container as? LinearLayout ?: continue
+            val chapterTop = container.top
+            if (probeY < chapterTop || probeY >= container.bottom) continue
+
+            for (i in 0 until container.childCount) {
+                val child = container.getChildAt(i)
+                if (child !is TextView) continue
+
+                val childTop = chapterTop + child.top
+                val childBottom = childTop + child.height
+                if (probeY < childTop || probeY >= childBottom) continue
+
+                val layout = child.layout ?: return 0
+                val relativeY = (probeY - childTop).coerceIn(0, child.height - 1)
+                val line = layout.getLineForVertical(relativeY)
+                val lineTop = childTop + layout.getLineTop(line)
+                val lineBottom = childTop + layout.getLineBottom(line)
+
+                return if (lineTop < viewportBottomY && lineBottom > viewportBottomY) {
+                    viewportBottomY - lineTop
+                } else {
+                    0
+                }
+            }
+        }
+
+        return 0
     }
 
     private fun setupInfiniteScroll() {
@@ -595,7 +680,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val (container, ranges) = renderChapter(newContent, nextIndex)
                     attachChapter(nextIndex, container, ranges)
 
-                    isLoadingNext = false
+                    container.post {
+                        isLoadingNext = false
+                        updateBottomMask(scrollView.scrollY)
+                        maintainSeamlessScrollWindow("appendAttached")
+                    }
                     viewModel.consumeAppendContent()
                 }
             }
@@ -1121,17 +1210,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     override fun onChapterSelected(index: Int) {
-        val loaded = loadedChapters.find { it.index == index }
-        if (loaded != null) {
-            scrollView.scrollTo(0, loaded.container.top)
-            val chapters = viewModel.chapters.value
-            val totalChapters = chapters?.size ?: 1
-            viewModel.updateProgress(index.toFloat() / totalChapters, 0, index)
-        } else {
-            // Only scroll to 0 if we are actually loading a new chapter that isn't here yet,
-            // but do it AFTER the content is rendered to avoid flickering the old chapter's top.
-            viewModel.loadChapter(index)
-        }
+        // Rebuild the sliding window around the selected logical chapter. Scrolling
+        // directly to an already-loaded neighbor races with an in-flight prepend or
+        // append and can leave the viewport in blank space until the user scrolls.
+        pendingSelectedChapterIndex = index
+        viewModel.loadChapter(index, preloadNeighbors = false)
     }
 
     @OptIn(UnstableApi::class)

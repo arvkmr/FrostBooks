@@ -291,7 +291,7 @@ class EbookReaderViewModel @Inject constructor(
         }
     }
 
-    fun loadChapter(index: Int, initialCharOffset: Int = 0) {
+    fun loadChapter(index: Int, initialCharOffset: Int = 0, preloadNeighbors: Boolean = true) {
         val chapterList = _chapters.value ?: return
         if (index in chapterList.indices) {
             // Re-anchor the loaded range to this chapter synchronously
@@ -306,17 +306,18 @@ class EbookReaderViewModel @Inject constructor(
                 val content = getChapterContent(index)
                 setContentInternal(content, index)
 
-                // Sliding Window: Load Prev and Next in the background
-                if (index > 0) {
-                    prevChapter(true)
-                }
-                if (index < chapterList.size - 1) {
-                    nextChapter(true, tag = "loadChapter")
-                }
+                if (preloadNeighbors) preloadAdjacentChapters(index)
 
                 updateChapterProgress(index, initialCharOffset)
             }
         }
+    }
+
+    /** Preload only after an explicitly selected chapter has been laid out and positioned. */
+    fun preloadAdjacentChapters(index: Int) {
+        val chapterList = _chapters.value ?: return
+        if (index > 0) prevChapter(true)
+        if (index < chapterList.size - 1) nextChapter(true, tag = "preloadAdjacent")
     }
 
     private suspend fun getChapterContent(index: Int): String {
@@ -329,7 +330,7 @@ class EbookReaderViewModel @Inject constructor(
         val uri = bookUri
         val context = applicationContext
         if (uri != null && context != null) {
-            val text = EpubParser.getChapterText(context, uri, index)
+            val text = EpubParser.getChapterText(context, uri, chapterList[index])
             // Update the list so we don't fetch it again
             val currentList = _chapters.value?.toMutableList() ?: return ""
             currentList[index] = currentList[index].copy(content = text)

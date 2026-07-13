@@ -29,51 +29,52 @@ object EpubParser {
 
     // 1. LIGHTWEIGHT: Only reads the Table of Contents (Takes milliseconds)
     suspend fun parseEpubMetadata(context: Context, uri: Uri): List<Chapter> = withContext(Dispatchers.IO) {
-        val chapters = mutableListOf<Chapter>()
         try {
             val book = getBook(context, uri)
-            val spineReferences = book.spine.spineReferences
-
-            // Build TOC Map: href (without fragment) -> list of TOC titles
-            val titleMap = mutableMapOf<String, MutableList<String>>()
-            fun buildTitleMap(refs: List<TOCReference>?) {
+            val navigationPoints = mutableListOf<EpubNavigationPoint>()
+            fun collectNavigationPoints(refs: List<TOCReference>?) {
                 refs?.forEach { ref ->
-                    val href = ref.resource?.href?.substringBefore('#')
-                    if (href != null) {
-                        titleMap.getOrPut(href) { mutableListOf() }.add(ref.title)
+                    val resource = ref.resource
+                    if (resource != null) {
+                        navigationPoints += EpubNavigationPoint(
+                            title = ref.title.orEmpty(),
+                            resourceHref = resource.href.substringBefore('#'),
+                            fragmentId = ref.fragmentId
+                        )
                     }
-                    buildTitleMap(ref.children)
+                    collectNavigationPoints(ref.children)
                 }
             }
-            buildTitleMap(book.tableOfContents.tocReferences)
+            collectNavigationPoints(book.tableOfContents.tocReferences)
 
+            // The TOC describes logical chapters. Several of them may point into the
+            // same physical XHTML resource using different fragments.
+            val tocChapters = EpubChapterParser.buildChapters(navigationPoints)
+            if (tocChapters.isNotEmpty()) return@withContext tocChapters
+
+            val chapters = mutableListOf<Chapter>()
+            val spineReferences = book.spine.spineReferences
             spineReferences.forEachIndexed { index, spineReference ->
                 val href = spineReference.resource.href
-                
-                // Priority 1: Table of Contents title
-                var title = titleMap[href]?.firstOrNull()
 
-                // Priority 2: Guess from filename (Cover, Title Page, etc.)
-                if (title == null) {
-                    title = guessTitleFromFileName(href)
-                }
+                // No usable navigation document: recover one chapter per spine item.
+                var title = guessTitleFromFileName(href)
 
-                // Priority 3: Extract from HTML content (Title or H1)
                 if (title == null) {
                     title = tryExtractTitle(spineReference.resource)
                 }
 
-                // Priority 4: Fallback to "Section X" (avoiding "Chapter" to prevent confusion)
                 if (title == null) {
                     title = "Section ${index + 1}"
                 }
-                
-                chapters.add(Chapter(title, "", index))
+
+                chapters.add(Chapter(title, "", index, sourceHref = href))
             }
+            return@withContext chapters
         } catch (e: Exception) {
             e.printStackTrace()
+            return@withContext emptyList()
         }
-        return@withContext chapters
     }
 
     private fun guessTitleFromFileName(href: String): String? {
@@ -119,35 +120,14 @@ object EpubParser {
     }
 
     // 2. HEAVY: Only parses the text for ONE specific chapter when requested
-    suspend fun getChapterText(context: Context, uri: Uri, chapterIndex: Int): String = withContext(Dispatchers.Default) {
+    suspend fun getChapterText(context: Context, uri: Uri, chapter: Chapter): String = withContext(Dispatchers.Default) {
         try {
             val book = getBook(context, uri)
-            val spineReferences = book.spine.spineReferences
-
-            if (chapterIndex !in spineReferences.indices) return@withContext ""
-
-            val resource = spineReferences[chapterIndex].resource
+            val resource = chapter.sourceHref?.let { book.resources.getByHref(it) }
+                ?: book.spine.spineReferences.getOrNull(chapter.index)?.resource
+                ?: return@withContext ""
             val htmlContent = String(resource.data, Charsets.UTF_8)
-
-            val document = Jsoup.parse(htmlContent)
-            document.select("script, style").remove()
-            
-            // Preserve image tags by converting them to a recognizable placeholder
-            // We'll use a custom tag format that the reader can identify: [IMAGE:href]
-            document.select("img").forEach { img ->
-                val src = img.attr("src")
-                if (src.isNotBlank()) {
-                    img.after("\n\n[IMAGE:$src]\n\n")
-                }
-                img.remove()
-            }
-
-            document.select("p, br").append("\\n")
-
-            return@withContext document.body().text()
-                .replace("\\n ", "\n")
-                .replace(" \\n", "\n")
-                .trim()
+            return@withContext EpubChapterParser.extractChapterText(htmlContent, chapter)
         } catch (e: Exception) {
             e.printStackTrace()
             return@withContext "Error loading chapter content."

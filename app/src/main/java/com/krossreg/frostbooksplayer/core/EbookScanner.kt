@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import me.ag2s.epublib.domain.EpubBook
+import me.ag2s.epublib.domain.MediaTypes
+import me.ag2s.epublib.domain.Resource
 import me.ag2s.epublib.epub.EpubReader
 import com.krossreg.frostbooksplayer.R
 import kotlinx.coroutines.flow.firstOrNull
@@ -122,6 +124,7 @@ class EbookScanner(
     private suspend fun processEbookFile(baseUri: Uri, docId: String, name: String): Boolean {
         val ebookUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, docId)
         val path = ebookUri.toString()
+        val isEpub = name.endsWith(".epub", ignoreCase = true)
 
         val existing = ebookDao.getEbookByPath(path)
         if (existing != null) {
@@ -129,46 +132,178 @@ class EbookScanner(
                 Log.d(TAG, "Ebook already exists but is excluded: $name")
                 return false
             }
+
+            val titleNeedsRepair = EbookMetadataResolver.isLowQualityTitle(existing.name)
+            val authorNeedsRepair = EbookMetadataResolver.isPlaceholderAuthor(existing.author)
+            val coverNeedsRepair = existing.coverPath.isBlank() || !File(existing.coverPath).isFile
+            if (isEpub && (titleNeedsRepair || authorNeedsRepair || coverNeedsRepair)) {
+                val parsed = parseEpubMetadata(ebookUri, name)
+                val repaired = existing.copy(
+                    name = if (titleNeedsRepair) parsed.title else existing.name,
+                    author = if (authorNeedsRepair) parsed.author else existing.author,
+                    coverPath = if (coverNeedsRepair) {
+                        parsed.cover?.let { saveCover(it, path) }.orEmpty()
+                    } else {
+                        existing.coverPath
+                    }
+                )
+                if (repaired != existing) {
+                    ebookDao.updateEbook(repaired)
+                    Log.d(TAG, "Repaired ebook metadata: ${repaired.name} by ${repaired.author}")
+                }
+            }
             return false
         }
 
-        var title = name.substringBeforeLast(".")
-        var author = "Unknown"
-        var coverPath = ""
-
-        if (name.lowercase().endsWith(".epub")) {
-            try {
-                context.contentResolver.openInputStream(ebookUri)?.use { input ->
-                    val book: EpubBook = EpubReader().readEpub(input)
-                    title = if (!book.title.isNullOrBlank()) book.title else title
-                    author = book.metadata.authors.firstOrNull()?.let {
-                        "${it.firstname} ${it.lastname}".trim()
-                    } ?: "Unknown"
-
-                    book.coverImage?.let { coverResource ->
-                        val coverDir = File(context.filesDir, "covers")
-                        if (!coverDir.exists()) coverDir.mkdirs()
-                        val coverFile = File(coverDir, "${System.currentTimeMillis()}.jpg")
-                        coverFile.outputStream().use { out ->
-                            out.write(coverResource.data)
-                        }
-                        coverPath = coverFile.absolutePath
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error parsing EPUB metadata for $name", e)
-            }
-        }
+        val parsed = if (isEpub) parseEpubMetadata(ebookUri, name) else ParsedEpubMetadata(
+            title = name.substringBeforeLast('.', name).ifBlank { "Unknown title" },
+            author = "Unknown",
+            cover = null
+        )
+        val coverPath = parsed.cover?.let { saveCover(it, path) }.orEmpty()
 
         val ebook = EbookEntity(
-            name = title,
-            author = author,
+            name = parsed.title,
+            author = parsed.author,
             path = path,
             coverPath = coverPath
         )
 
         ebookDao.insertEbook(ebook)
-        Log.d(TAG, "Added ebook: $title")
+        Log.d(TAG, "Added ebook: ${parsed.title}")
         return true
+    }
+
+    private data class ParsedEpubMetadata(
+        val title: String,
+        val author: String,
+        val cover: Resource?
+    )
+
+    private fun parseEpubMetadata(ebookUri: Uri, fileName: String): ParsedEpubMetadata {
+        val fileFallback = fileName.substringBeforeLast('.', fileName).trim()
+            .ifBlank { "Unknown title" }
+
+        return try {
+            val book = context.contentResolver.openInputStream(ebookUri)?.use { input ->
+                EpubReader().readEpub(input)
+            } ?: throw IllegalStateException("Could not open EPUB file")
+
+            // The package metadata is authoritative when it is useful. XHTML hints
+            // provide a recovery path for malformed conversions whose OPF contains an
+            // ISBN/UUID as the title, an Unknown author, or no declared cover.
+            val documentHints = book.spine.spineReferences.asSequence()
+                .map { it.resource }
+                .distinctBy { it.href }
+                .take(MAX_METADATA_DOCUMENTS)
+                .mapNotNull { resource ->
+                    try {
+                        EbookMetadataResolver.extractDocumentHints(
+                            resource.href,
+                            resource.readPrefix(MAX_METADATA_CHARS)
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Could not inspect EPUB document ${resource.href}", e)
+                        null
+                    }
+                }
+                .toList()
+
+            val packageAuthors = book.metadata.authors.map { author ->
+                listOf(author.firstname, author.lastname)
+                    .filterNot { it.isNullOrBlank() }
+                    .joinToString(" ")
+                    .trim()
+            }
+            val resolved = EbookMetadataResolver.resolve(
+                fileName = fileName,
+                packageTitle = book.title,
+                packageAuthors = packageAuthors,
+                documentHints = documentHints
+            )
+
+            ParsedEpubMetadata(
+                title = resolved.title,
+                author = resolved.author,
+                cover = findCoverResource(book, documentHints)
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing EPUB metadata for $fileName", e)
+            ParsedEpubMetadata(fileFallback, "Unknown", null)
+        }
+    }
+
+    private fun findCoverResource(book: EpubBook, hints: List<EpubDocumentHints>): Resource? {
+        val resources = book.resources.all
+        fun Resource.isBitmap() = MediaTypes.isBitmapImage(mediaType)
+
+        book.coverImage?.takeIf { it.isBitmap() }?.let { return it }
+
+        // EPUB 3 cover designation. Check tokens because properties can contain
+        // multiple values and Resources.getByProperties() only supports exact matches.
+        resources.firstOrNull { resource ->
+            resource.isBitmap() && resource.properties.orEmpty()
+                .split(Regex("\\s+"))
+                .any { it.equals("cover-image", ignoreCase = true) }
+        }?.let { return it }
+
+        // EPUBs converted from PDFs often omit every formal cover declaration but
+        // place the cover as the first image on the title page.
+        hints.forEach { hint ->
+            val referencedHref = hint.coverHref ?: return@forEach
+            val resolvedHref = EbookMetadataResolver.resolveResourceHref(
+                hint.documentHref,
+                referencedHref
+            )
+            val resource = book.resources.getByHref(referencedHref)
+                ?: book.resources.getByHref(resolvedHref)
+            if (resource != null && resource.isBitmap()) return resource
+        }
+
+        resources.firstOrNull { resource ->
+            resource.isBitmap() && listOf(resource.id, resource.href, resource.title)
+                .filterNotNull()
+                .any { it.contains("cover", ignoreCase = true) }
+        }?.let { return it }
+
+        // A single bitmap in an EPUB is overwhelmingly likely to be its cover and is
+        // a safer last resort than showing no artwork.
+        return resources.filter { it.isBitmap() }.singleOrNull()
+    }
+
+    private fun saveCover(resource: Resource, sourcePath: String): String {
+        return try {
+            val coverDir = File(context.filesDir, "covers")
+            if (!coverDir.exists() && !coverDir.mkdirs()) return ""
+
+            val extension = resource.mediaType?.defaultExtension
+                ?.takeIf { it in setOf(".jpg", ".jpeg", ".png", ".gif", ".webp") }
+                ?: ".jpg"
+            val stableKey = Integer.toUnsignedString(sourcePath.hashCode(), 16)
+            val coverFile = File(coverDir, "ebook_$stableKey$extension")
+            coverFile.outputStream().use { it.write(resource.data) }
+            coverFile.absolutePath
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not save extracted EPUB cover", e)
+            ""
+        }
+    }
+
+    private fun Resource.readPrefix(maxChars: Int): String {
+        return reader.use { source ->
+            val result = StringBuilder(minOf(maxChars, 8_192))
+            val buffer = CharArray(4_096)
+            while (result.length < maxChars) {
+                val count = source.read(buffer, 0, minOf(buffer.size, maxChars - result.length))
+                if (count < 0) break
+                result.append(buffer, 0, count)
+            }
+            result.toString()
+        }
+    }
+
+    private companion object {
+        const val MAX_METADATA_DOCUMENTS = 5
+        const val MAX_METADATA_CHARS = 64 * 1024
     }
 }

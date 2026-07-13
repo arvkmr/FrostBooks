@@ -183,12 +183,17 @@ class AudioBookPlayer(
                     }
                 }
 
-                if (sleepTimer.consumeEndOfChapterFlag()) pause()
+                if (sleepTimer.consumeEndOfChapterFlag()) {
+                    pause()
+                    // Queue full volume after pause so the next resume is audible.
+                    resetSleepFade()
+                }
             }
         }
         override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {}
         override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
             play.elapsedSeconds = elapsedTime
+            sleepTimer.onPlaybackProgress(elapsedTime, duration)
             val book = activeBook ?: return
             val totalElapsed = calculateTotalElapsed(book, play, elapsedTime)
             val totalDuration = calculateTotalDuration(book)
@@ -666,9 +671,9 @@ class AudioBookPlayer(
         sleepTimer.setTimer(minutes, sleepTimerFadeEnabled())
     }
 
-    fun setSleepTimerEndOfChapter() {
+    fun setSleepTimerEndOfChapter(fadeOut: Boolean = false) {
         resetSleepFade()
-        sleepTimer.setEndOfChapter()
+        sleepTimer.setEndOfChapter(fadeOut)
     }
 
     fun cancelSleepTimer() {
@@ -680,6 +685,7 @@ class AudioBookPlayer(
     val sleepTimerRemainingMillis: Long? get() = sleepTimer.remainingMillis
     val isSleepTimerActive: Boolean get() = sleepTimer.isActive
     val isSleepTimerEndOfChapter: Boolean get() = sleepTimer.isEndOfChapter
+    val isSleepTimerEndOfChapterFadeOut: Boolean get() = sleepTimer.isEndOfChapterFadeOut
 
     private fun resetSleepFade() {
         mSleepFadeFactor = 1f

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1024" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#31427A"/>
+      <stop offset="0.58" stop-color="#273565"/>
+      <stop offset="1" stop-color="#182447"/>
+    </linearGradient>
+    <linearGradient id="reader" x1="695" y1="82" x2="930" y2="428" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E7ECFB"/>
+    </linearGradient>
+    <linearGradient id="audio" x1="625" y1="190" x2="891" y2="379" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#B3C1F5"/>
+      <stop offset="1" stop-color="#839AF0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(872 82) rotate(120) scale(295 338)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8099FF" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#8099FF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft-shadow" x="-30%" y="-30%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#0B1430" flood-opacity="0.35"/>
+    </filter>
+    <filter id="small-shadow" x="-30%" y="-30%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#0B1430" flood-opacity="0.30"/>
+    </filter>
+    <clipPath id="reader-clip">
+      <rect x="700" y="55" width="258" height="390" rx="34"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1024" height="500" fill="url(#background)"/>
+  <rect width="1024" height="500" fill="url(#glow)"/>
+
+  <!-- Subtle frost facets -->
+  <path d="M0 420 210 500H0Z" fill="#B3C1F5" opacity="0.045"/>
+  <path d="m1024 0-158 0 158 144Z" fill="#EEF2FC" opacity="0.045"/>
+  <path d="M534 500 1024 174v326Z" fill="#081332" opacity="0.09"/>
+
+  <!-- Brand and message -->
+  <text x="76" y="91" fill="#B9C8FF" font-family="Helvetica Neue, Arial, sans-serif" font-size="19" font-weight="700" letter-spacing="5">FROSTBOOKS</text>
+  <text x="72" y="181" fill="#FFFFFF" font-family="Helvetica Neue, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-2.3">Your books.</text>
+  <text x="72" y="250" fill="#FFFFFF" font-family="Helvetica Neue, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-2.3">Your voice.</text>
+  <text x="76" y="304" fill="#D9E1FF" font-family="Helvetica Neue, Arial, sans-serif" font-size="24" font-weight="400">Listen. Read. Stay private.</text>
+
+  <!-- Feature chips -->
+  <g font-family="Helvetica Neue, Arial, sans-serif" font-size="15" font-weight="600" fill="#EEF2FC">
+    <rect x="76" y="357" width="128" height="42" rx="21" fill="#FFFFFF" opacity="0.10" stroke="#C6D1FA" stroke-opacity="0.25"/>
+    <text x="101" y="383">AUDIOBOOKS</text>
+    <rect x="216" y="357" width="86" height="42" rx="21" fill="#FFFFFF" opacity="0.10" stroke="#C6D1FA" stroke-opacity="0.25"/>
+    <text x="239" y="383">EPUB</text>
+    <rect x="314" y="357" width="141" height="42" rx="21" fill="#0030DC" opacity="0.72" stroke="#8DA2FF" stroke-opacity="0.46"/>
+    <text x="338" y="383">OFFLINE TTS</text>
+  </g>
+
+  <!-- Reader card -->
+  <g filter="url(#soft-shadow)">
+    <rect x="700" y="55" width="258" height="390" rx="34" fill="url(#reader)"/>
+  </g>
+  <g clip-path="url(#reader-clip)">
+    <rect x="700" y="55" width="258" height="58" fill="#FFFFFF" opacity="0.72"/>
+    <circle cx="733" cy="84" r="5" fill="#8C9BCB"/>
+    <rect x="750" y="79" width="86" height="10" rx="5" fill="#C5CEE9"/>
+
+    <text x="736" y="158" fill="#273565" font-family="Georgia, serif" font-size="20" font-weight="700">Chapter Seven</text>
+    <rect x="736" y="181" width="179" height="7" rx="3.5" fill="#AAB4D5" opacity="0.58"/>
+    <rect x="736" y="198" width="159" height="7" rx="3.5" fill="#AAB4D5" opacity="0.58"/>
+    <rect x="724" y="220" width="212" height="42" rx="12" fill="#C8D4FF"/>
+    <rect x="736" y="232" width="180" height="7" rx="3.5" fill="#0030DC" opacity="0.78"/>
+    <rect x="736" y="247" width="135" height="7" rx="3.5" fill="#0030DC" opacity="0.78"/>
+    <rect x="736" y="280" width="186" height="7" rx="3.5" fill="#AAB4D5" opacity="0.58"/>
+    <rect x="736" y="297" width="169" height="7" rx="3.5" fill="#AAB4D5" opacity="0.58"/>
+    <rect x="736" y="314" width="181" height="7" rx="3.5" fill="#AAB4D5" opacity="0.58"/>
+    <rect x="736" y="331" width="142" height="7" rx="3.5" fill="#AAB4D5" opacity="0.58"/>
+  </g>
+
+  <!-- Floating narration control -->
+  <g filter="url(#small-shadow)">
+    <rect x="595" y="340" width="281" height="88" rx="26" fill="url(#audio)"/>
+  </g>
+  <circle cx="640" cy="384" r="25" fill="#0030DC"/>
+  <path d="m634 373 18 11-18 11Z" fill="#FFFFFF"/>
+  <g fill="#0030DC">
+    <rect x="690" y="371" width="6" height="26" rx="3"/>
+    <rect x="704" y="363" width="6" height="42" rx="3"/>
+    <rect x="718" y="354" width="6" height="60" rx="3"/>
+    <rect x="732" y="366" width="6" height="36" rx="3"/>
+    <rect x="746" y="358" width="6" height="52" rx="3"/>
+    <rect x="760" y="370" width="6" height="28" rx="3"/>
+    <rect x="774" y="363" width="6" height="42" rx="3"/>
+    <rect x="788" y="372" width="6" height="24" rx="3"/>
+    <rect x="802" y="367" width="6" height="34" rx="3"/>
+    <rect x="816" y="374" width="6" height="20" rx="3"/>
+  </g>
+  <circle cx="850" cy="384" r="4" fill="#0030DC" opacity="0.45"/>
+</svg>
