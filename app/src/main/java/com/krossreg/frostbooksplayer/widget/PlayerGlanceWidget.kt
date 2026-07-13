@@ -70,8 +70,13 @@ class PlayerGlanceWidget : GlanceAppWidget() {
             val prefs = currentState<Preferences>()
             // Prefer the stored (optimistic) play state only while the player is
             // warm; when cold, trust the live read so a stale stored value can't
-            // show "playing" on a fresh launch.
-            val isPlaying = if (live.isWarm) prefs[WidgetKeys.IS_PLAYING] ?: live.isPlaying else live.isPlaying
+            // show "playing" on a fresh launch. An empty widget must always be
+            // paused, even if its DataStore still contains an earlier tap state.
+            val isPlaying = live.hasContent && if (live.isWarm) {
+                prefs[WidgetKeys.IS_PLAYING] ?: live.isPlaying
+            } else {
+                live.isPlaying
+            }
             WidgetContent(live.copy(isPlaying = isPlaying))
         }
     }
@@ -103,7 +108,7 @@ class PlayerGlanceWidget : GlanceAppWidget() {
                 .clickable(openApp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CoverImage(s.cover, coverSize)
+            CoverImage(s, coverSize)
             Spacer(GlanceModifier.width(12.dp))
 
             // Title + author take the remaining width, pushing controls right.
@@ -141,8 +146,8 @@ class PlayerGlanceWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(8.dp))
             }
             RoundControl(
-                resId = if (s.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                descRes = if (s.isPlaying) R.string.widget_pause else R.string.widget_play,
+                resId = if (s.hasContent && s.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+                descRes = if (s.hasContent && s.isPlaying) R.string.widget_pause else R.string.widget_play,
                 onClick = playAction,
                 boxWidth = playSize,
                 boxHeight = playSize,
@@ -154,8 +159,15 @@ class PlayerGlanceWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun CoverImage(cover: Bitmap?, sizeDp: Dp) {
-        val provider = if (cover != null) ImageProvider(cover) else ImageProvider(R.drawable.book_cover)
+    private fun CoverImage(s: WidgetSnapshot, sizeDp: Dp) {
+        // book_cover is sample Pride and Prejudice artwork. It must never be
+        // used for an empty widget, where book_default is the intended
+        // placeholder image.
+        val provider = when {
+            !s.hasContent -> ImageProvider(R.drawable.book_default)
+            s.cover != null -> ImageProvider(s.cover)
+            else -> ImageProvider(R.drawable.book_default)
+        }
         Image(
             provider = provider,
             contentDescription = null,

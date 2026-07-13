@@ -13,6 +13,7 @@ import com.krossreg.frostbooksplayer.core.audio.ProgressStore
 import com.krossreg.frostbooksplayer.core.audio.SleepTimer
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
+import com.krossreg.frostbooksplayer.R
 import com.vmichalak.sonoscontroller.SonosDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,11 @@ class AudioBookPlayer(
     companion object {
         // Shared tag for all Cast hand-off logging so it can be grepped in one go.
         private const val CAST_TAG = "CASTDBG"
+        private const val PREF_SKIP_SILENCE = "skip_silence"
+        private const val PREF_SKIP_SILENCE_MINIMUM_SECONDS = "skip_silence_minimum_seconds"
+        private const val DEFAULT_SKIP_SILENCE_MINIMUM_SECONDS = 2
+        private const val MIN_SKIP_SILENCE_MINIMUM_SECONDS = 1
+        private const val MAX_SKIP_SILENCE_MINIMUM_SECONDS = 10
     }
 
     // ── Player infrastructure ────────────────────────────────────────────
@@ -65,6 +71,13 @@ class AudioBookPlayer(
 
     // ── State & listeners ────────────────────────────────────────────────
     private var mVolume = 1f
+    private var skipSilenceEnabled = mContext
+        .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        .getBoolean(PREF_SKIP_SILENCE, false)
+    private var skipSilenceMinimumDurationSeconds = mContext
+        .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        .getInt(PREF_SKIP_SILENCE_MINIMUM_SECONDS, DEFAULT_SKIP_SILENCE_MINIMUM_SECONDS)
+        .coerceIn(MIN_SKIP_SILENCE_MINIMUM_SECONDS, MAX_SKIP_SILENCE_MINIMUM_SECONDS)
     // Sleep-timer fade multiplier, applied on top of mVolume and audio-focus ducking.
     private var mSleepFadeFactor = 1f
     private var mState = State.READY_TO_PLAY
@@ -185,7 +198,13 @@ class AudioBookPlayer(
 
     // ── Init ─────────────────────────────────────────────────────────────
     init {
-        mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, playerThread.looper)
+        mExoAudioPlayer = ExoAudioPlayer(
+            mContext,
+            mixingAudioPlayerEventListener,
+            playerThread.looper,
+            skipSilenceMinimumDurationSeconds,
+        )
+        mExoAudioPlayer.setSkipSilenceEnabled(skipSilenceEnabled)
         mPlayer = mExoAudioPlayer
 
         // CastContext.getSharedInstance() MUST run on the main thread (it throws
@@ -556,6 +575,38 @@ class AudioBookPlayer(
     fun isPaused() = mState == State.PAUSED
     fun getPlaybackSpeed() = mPlayer.playbackRate
     fun setPlaybackSpeed(speed: Float) { mPlayer.playbackRate = speed }
+    fun isSkipSilenceEnabled(): Boolean = skipSilenceEnabled
+
+    /**
+     * Persists the user's preference and updates the local ExoPlayer immediately.
+     * Cast and Sonos own their remote audio pipelines, so the preference takes effect
+     * the next time local audiobook playback is active.
+     */
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        skipSilenceEnabled = enabled
+        mContext.getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_SKIP_SILENCE, enabled)
+            .apply()
+        mExoAudioPlayer.setSkipSilenceEnabled(enabled)
+    }
+
+    fun getSkipSilenceMinimumDurationSeconds(): Int = skipSilenceMinimumDurationSeconds
+
+    fun setSkipSilenceMinimumDurationSeconds(seconds: Int) {
+        val clampedSeconds = seconds.coerceIn(
+            MIN_SKIP_SILENCE_MINIMUM_SECONDS,
+            MAX_SKIP_SILENCE_MINIMUM_SECONDS,
+        )
+        if (skipSilenceMinimumDurationSeconds == clampedSeconds) return
+
+        skipSilenceMinimumDurationSeconds = clampedSeconds
+        mContext.getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit()
+            .putInt(PREF_SKIP_SILENCE_MINIMUM_SECONDS, clampedSeconds)
+            .apply()
+        mExoAudioPlayer.setMinimumSilenceDurationSeconds(clampedSeconds)
+    }
     fun setVolume(volume: Float) {
         mVolume = volume
         applyVolume()

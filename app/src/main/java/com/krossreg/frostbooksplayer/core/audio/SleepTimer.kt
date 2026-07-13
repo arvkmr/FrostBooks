@@ -38,11 +38,20 @@ class SleepTimer(
         val totalMs = minutes * 60 * 1000L
         endElapsedRealtime = SystemClock.elapsedRealtime() + totalMs
         job = scope.launch {
-            val fadeMs = if (fadeOut) FADE_DURATION_MS.coerceAtMost(totalMs) else 0L
+            // Reserve a brief silent endpoint within the selected duration. This lets
+            // the audio thread process the final zero-volume update without making
+            // the timer finish late.
+            val fadeWindowMs = if (fadeOut) {
+                (FADE_DURATION_MS + SILENCE_SETTLE_MS).coerceAtMost(totalMs)
+            } else {
+                0L
+            }
+            val silenceSettleMs = SILENCE_SETTLE_MS.coerceAtMost(fadeWindowMs)
+            val fadeMs = fadeWindowMs - silenceSettleMs
             // Play normally until the fade window, then ramp the volume down to 0
             // over the final stretch so the timer ends on a gentle fade rather than
             // an abrupt cut.
-            delay(totalMs - fadeMs)
+            delay(totalMs - fadeWindowMs)
             if (fadeMs > 0) {
                 val stepMs = fadeMs / FADE_STEPS
                 for (step in 1..FADE_STEPS) {
@@ -50,6 +59,10 @@ class SleepTimer(
                     val factor = (1f - step.toFloat() / FADE_STEPS).coerceIn(0f, 1f)
                     withContext(Dispatchers.Main) { onFadeVolume(factor) }
                 }
+                // The volume update is forwarded to ExoPlayer's own looper. Give it
+                // a moment to apply and render the final 0-volume frame before
+                // pause() is queued, otherwise the last audible fade level is cut off.
+                delay(silenceSettleMs)
             }
             withContext(Dispatchers.Main) { onTimerExpired() }
         }
@@ -76,5 +89,6 @@ class SleepTimer(
     companion object {
         private const val FADE_DURATION_MS = 30_000L
         private const val FADE_STEPS = 30
+        private const val SILENCE_SETTLE_MS = 500L
     }
 }

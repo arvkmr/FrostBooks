@@ -175,24 +175,21 @@
     <string name="label_default_speed">Default speed</string>
     <string name="label_skip_silence">Skip silence</string>
     <string name="desc_skip_silence">Automatically skip silent parts of the audio</string>
+    <string name="label_skip_silence_minimum_duration">Skip only silences longer than</string>
     <string name="label_fade_out">Sleep timer fade out</string>
     <string name="desc_fade_out">Gradually lower volume before the sleep timer pauses</string>
 
-    <string name="section_page_sync">PAGE SYNC</string>
-    <string name="label_enable_page_sync">Enable Page Sync</string>
-    <string name="desc_enable_page_sync">Match your physical book pages to the audiobook position</string>
-
     <string name="section_tts">READ ALOUD (TTS)</string>
-    <string name="label_tts_temperature">Temperature</string>
-    <string name="desc_tts_temperature">Controls the randomness of the voice. Higher values are more expressive but can be unstable.</string>
-    <string name="label_tts_language">Language</string>
+    <string name="label_tts_temperature">TTS Temperature</string>
+    <string name="desc_tts_temperature">Controls the randomness of the AI voice. Higher values are more expressive but can be unstable.</string>
+    <string name="label_tts_language">TTS Language</string>
     <string name="btn_choose_language">Choose</string>
     <string name="dialog_language_title">Select Language</string>
-    <string name="label_tts_voice">Voice</string>
-    <string name="desc_tts_voice">Select the AI voice personality for narration.</string>
+    <string name="label_tts_voice">TTS Voice</string>
+    <string name="desc_tts_voice">Select the voice for AI narration.</string>
     <string name="no_voice_selected">No voice selected</string>
     <string name="btn_choose_voice">Choose</string>
-    <string name="btn_clone_voice">Voice cloning</string>
+    <string name="btn_clone_voice">TTS Voice cloning </string>
     <string name="desc_clone_voice">Create a custom AI voice by providing a short audio sample (15s Max).</string>
     <string name="clone_voice_source_title">Clone Voice</string>
     <string name="clone_voice_from_wav_option">From a WAV file</string>

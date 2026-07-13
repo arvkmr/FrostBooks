@@ -24,6 +24,7 @@ import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
@@ -58,6 +59,7 @@ class SettingsFragment : Fragment() {
     @Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
     @Inject lateinit var storyGraphSyncCoordinator: StoryGraphSyncCoordinator
     @Inject lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
+    @Inject lateinit var audioBookPlayer: AudioBookPlayer
     private lateinit var assetManager: PocketTtsAssetManager
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
@@ -689,6 +691,9 @@ class SettingsFragment : Fragment() {
         val textBackward: TextView = view.findViewById(R.id.skip_backward_val)
         val sliderSpeed: Slider = view.findViewById(R.id.slider_default_speed)
         val textSpeed: TextView = view.findViewById(R.id.default_speed_val)
+        val switchSkipSilence: SwitchMaterial = view.findViewById(R.id.switch_skip_silence)
+        val sliderSkipSilenceMinimumDuration: Slider = view.findViewById(R.id.slider_skip_silence_minimum_duration)
+        val textSkipSilenceMinimumDuration: TextView = view.findViewById(R.id.skip_silence_minimum_duration_val)
         val switchFadeOut: SwitchMaterial = view.findViewById(R.id.switch_fade_out)
 
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -723,6 +728,22 @@ class SettingsFragment : Fragment() {
         sliderSpeed.addOnChangeListener { _, value, _ ->
             textSpeed.text = "%.1fx".format(value)
             sharedPrefs.edit { putFloat("default_speed", value) }
+        }
+
+        val skipSilenceMinimumDuration = audioBookPlayer.getSkipSilenceMinimumDurationSeconds()
+        sliderSkipSilenceMinimumDuration.value = skipSilenceMinimumDuration.toFloat()
+        textSkipSilenceMinimumDuration.text = "${skipSilenceMinimumDuration}s"
+        sliderSkipSilenceMinimumDuration.addOnChangeListener { _, value, _ ->
+            val seconds = value.toInt()
+            textSkipSilenceMinimumDuration.text = "${seconds}s"
+            audioBookPlayer.setSkipSilenceMinimumDurationSeconds(seconds)
+        }
+
+        switchSkipSilence.isChecked = audioBookPlayer.isSkipSilenceEnabled()
+        sliderSkipSilenceMinimumDuration.isEnabled = switchSkipSilence.isChecked
+        switchSkipSilence.setOnCheckedChangeListener { _, isChecked ->
+            audioBookPlayer.setSkipSilenceEnabled(isChecked)
+            sliderSkipSilenceMinimumDuration.isEnabled = isChecked
         }
 
         switchFadeOut.isChecked = sharedPrefs.getBoolean("sleep_timer_fade", true)

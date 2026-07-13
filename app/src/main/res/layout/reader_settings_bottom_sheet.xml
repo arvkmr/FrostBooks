@@ -164,7 +164,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Voice"
+            android:text="TTS Voice"
             android:textAppearance="@style/TextStyleH3"
             android:textColor="@color/colorNeutral100" />
 
@@ -195,7 +195,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Expressiveness"
+            android:text="TTS Expressiveness"
             android:textAppearance="@style/TextStyleH3"
             android:textColor="@color/colorNeutral100"
             android:gravity="center_vertical" />
@@ -212,8 +212,8 @@
         android:id="@+id/reader_slider_tts_temp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:valueFrom="0.1"
-        android:valueTo="1.5"
+        android:valueFrom="0.3"
+        android:valueTo="0.9"
         android:stepSize="0.1" />
 
     <com.google.android.material.checkbox.MaterialCheckBox

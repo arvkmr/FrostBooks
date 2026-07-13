@@ -267,163 +267,6 @@
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
-            <!-- PREMIUM SECTION -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="12dp"
-                android:text="PREMIUM"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/premium_status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Checking Premium status…"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="8dp"
-                android:text="Unlock voice cloning, reading sync, and every AI voice."
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <Button
-                android:id="@+id/btn_premium"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="24dp"
-                android:text="Get Premium"
-                android:textAllCaps="false" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switch_debug_premium"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="24dp"
-                android:text="Debug: enable Premium"
-                android:textColor="@color/colorNeutral100"
-                android:visibility="gone" />
-
-            <!-- STORYGRAPH SECTION -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="12dp"
-                android:text="@string/section_storygraph"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/storygraph_status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/storygraph_status_disconnected"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="12dp"
-                android:text="@string/storygraph_description"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="24dp"
-                android:orientation="horizontal">
-                <Button
-                    android:id="@+id/btn_storygraph_connect"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/storygraph_connect"
-                    android:textAllCaps="false" />
-                <Button
-                    android:id="@+id/btn_storygraph_disconnect"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="@string/storygraph_disconnect"
-                    android:textAllCaps="false"
-                    android:visibility="gone" />
-                <Button
-                    android:id="@+id/btn_storygraph_retry"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/storygraph_retry"
-                    android:textAllCaps="false"
-                    android:visibility="gone" />
-            </LinearLayout>
-
-            <!-- GOODREADS SECTION -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="12dp"
-                android:text="@string/section_goodreads"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/goodreads_status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/goodreads_status_disconnected"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="12dp"
-                android:text="@string/goodreads_description"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="24dp"
-                android:orientation="horizontal">
-                <Button
-                    android:id="@+id/btn_goodreads_connect"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/goodreads_connect"
-                    android:textAllCaps="false" />
-                <Button
-                    android:id="@+id/btn_goodreads_disconnect"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="@string/goodreads_disconnect"
-                    android:textAllCaps="false"
-                    android:visibility="gone" />
-                <Button
-                    android:id="@+id/btn_goodreads_retry"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/goodreads_retry"
-                    android:textAllCaps="false"
-                    android:visibility="gone" />
-            </LinearLayout>
-
             <!-- PLAYBACK SECTION -->
             <TextView
                 android:layout_width="wrap_content"
@@ -522,6 +365,66 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_alignParentStart="true"
+                    android:layout_toStartOf="@+id/switch_skip_silence"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_skip_silence"
+                        android:textAppearance="@style/TextStyleH3"
+                        android:textColor="@color/colorNeutral100" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/desc_skip_silence"
+                        android:textAppearance="@style/TextStyleLight"
+                        android:textColor="@color/colorNeutral60" />
+                </LinearLayout>
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switch_skip_silence"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:layout_centerVertical="true"
+                    app:thumbTint="@color/color_blue"
+                    app:trackTint="@color/colorNeutral60" />
+            </RelativeLayout>
+
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_skip_silence_minimum_duration"
+                    android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorNeutral100" />
+                <TextView
+                    android:id="@+id/skip_silence_minimum_duration_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:text="2s"
+                    android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorNeutral100" />
+            </RelativeLayout>
+            <com.google.android.material.slider.Slider
+                android:id="@+id/slider_skip_silence_minimum_duration"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:valueFrom="1"
+                android:valueTo="10"
+                android:stepSize="1" />
+
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp">
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:layout_toStartOf="@+id/switch_fade_out"
                     android:layout_alignParentStart="true">
@@ -594,8 +497,8 @@
                 android:id="@+id/slider_tts_temp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:valueFrom="0.1"
-                android:valueTo="1.5"
+                android:valueFrom="0.3"
+                android:valueTo="0.9"
                 android:stepSize="0.1" />
 
             <TextView
@@ -675,16 +578,6 @@
                 android:layout_marginTop="8dp"
                 android:visibility="gone"
                 android:indeterminate="true" />
-
-            <Button
-                android:id="@+id/btn_clone_voice"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/btn_clone_voice"
-                android:textAllCaps="false"
-                android:backgroundTint="@color/color_blue"
-                android:textColor="@color/button_text_color" />
 
             <!-- APPEARANCE SECTION -->
             <TextView
@@ -777,6 +670,168 @@
                     android:text="@string/cover_style_grid"
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            <!-- EXTRAS SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="32dp"
+                android:layout_marginBottom="12dp"
+                android:text="EXTRAS"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/premium_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Checking Premium status…"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="8dp"
+                android:text="Unlock voice cloning, reading sync, and every AI voice."
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <Button
+                android:id="@+id/btn_premium"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Get Premium"
+                android:textAllCaps="false" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/switch_debug_premium"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:text="Debug: enable Premium"
+                android:textColor="@color/colorNeutral100"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btn_clone_voice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:text="@string/btn_clone_voice"
+                android:textAllCaps="false"
+                android:backgroundTint="@color/color_blue"
+                android:textColor="@color/button_text_color" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="@string/section_storygraph"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/storygraph_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/storygraph_status_disconnected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/storygraph_description"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/btn_storygraph_connect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/storygraph_connect"
+                    android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btn_storygraph_disconnect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="@string/storygraph_disconnect"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+                <Button
+                    android:id="@+id/btn_storygraph_retry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/storygraph_retry"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="@string/section_goodreads"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/goodreads_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/goodreads_status_disconnected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/goodreads_description"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/btn_goodreads_connect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/goodreads_connect"
+                    android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btn_goodreads_disconnect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="@string/goodreads_disconnect"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+                <Button
+                    android:id="@+id/btn_goodreads_retry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/goodreads_retry"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <!-- Reset All Data Button -->
             <Button
