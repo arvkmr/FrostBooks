@@ -2,6 +2,7 @@ package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AudiobookDao {
@@ -15,11 +16,40 @@ interface AudiobookDao {
       @Update
       suspend fun update(audioBookEntity: AudioBookEntity)
 
+      /**
+       * A library move changes both the book source and its playable chapter URIs.
+       * Keep those writes in one transaction so observers never receive a book whose
+       * source has moved while one or more chapters still point at the old document.
+       */
+      @Transaction
+      suspend fun updateBookAndFiles(
+          audioBookEntity: AudioBookEntity,
+          files: List<AudioBookFileEntity>
+      ) {
+          update(audioBookEntity)
+          if (files.isNotEmpty()) updateFilesForBook(files)
+      }
+
+      @Update
+      suspend fun updateFilesForBook(files: List<AudioBookFileEntity>)
+
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
 
+      @Query("UPDATE audiobooks SET isLiked = :isLiked WHERE audioBookId = :audioBookId")
+      suspend fun updateLikedStatus(audioBookId: Long, isLiked: Boolean)
+
+      @Query("UPDATE audiobooks SET currentIndex = :currentIndex WHERE audioBookId = :audioBookId")
+      suspend fun updateCurrentIndex(audioBookId: Long, currentIndex: Int)
+
       @Query("UPDATE audiobooks SET lastActivity = :timestamp WHERE audioBookId = :audioBookId")
       suspend fun updateLastActivity(audioBookId: Long, timestamp: Long)
+
+      /** Most-recently-played unfinished audiobook (entity only, no file join) —
+       *  used by the home-screen widget to render the last active book. Mirrors
+       *  EbookDao.getMostRecentlyActiveEbook(): "engaged" = lastActivity past addedOn. */
+      @Query("SELECT * FROM audiobooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > addedOn ORDER BY lastActivity DESC LIMIT 1")
+      suspend fun getMostRecentlyActiveBook(): AudioBookEntity?
 
       @Query("UPDATE audiobooks SET isExcluded = 1 WHERE audioBookId = :audioBookId")
       suspend fun excludeBook(audioBookId: Long)
@@ -30,7 +60,11 @@ interface AudiobookDao {
 
       @Query("select * from audiobooks where isExcluded = 0")
       @Transaction
-      fun getAudioBooks():LiveData<List<AudioBookAndFiles>>
+      fun getAudioBooks(): LiveData<List<AudioBookAndFiles>>
+
+      @Query("select * from audiobooks where isExcluded = 0")
+      @Transaction
+      fun getAudioBooksFlow(): Flow<List<AudioBookAndFiles>>
 
       @Query("select * from audiobooks where isExcluded = 0")
       @Transaction
@@ -42,6 +76,9 @@ interface AudiobookDao {
 
       @Query("UPDATE audiobooks SET image = :image, imageURL = :imageURL WHERE audioBookId = :audioBookId")
       suspend fun updateImage(audioBookId: Long, image: ByteArray, imageURL: String)
+
+      @Query("SELECT COUNT(*) FROM audiobooks WHERE isExcluded = 0")
+      suspend fun getBookCount(): Int
 
       @Query("DELETE FROM audiobooks")
       suspend fun deleteAllBooks()
@@ -61,5 +98,14 @@ interface AudiobookDao {
       @Query("select * from audiobooks where collectionId IS NULL and isExcluded = 0")
       @Transaction
       suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles>
+
+      @Query("SELECT collectionId, MAX(addedOn) AS maxAddedOn FROM audiobooks WHERE collectionId IS NOT NULL AND isExcluded = 0 GROUP BY collectionId")
+      suspend fun getMaxAddedOnPerCollection(): List<CollectionAddedOn>
+
+      @Query("UPDATE audiobooks SET collectionId = :collectionId WHERE audioBookId IN (:bookIds)")
+      suspend fun batchUpdateCollectionId(collectionId: Long?, bookIds: List<Long>)
+
+      @Query("UPDATE audiobooks SET collectionId = NULL WHERE collectionId IN (:collectionIds)")
+      suspend fun spillBooksFromCollections(collectionIds: List<Long>)
 
 }

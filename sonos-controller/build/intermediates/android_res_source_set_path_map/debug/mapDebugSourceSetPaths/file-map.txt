@@ -1,0 +1,9 @@
+com.vmichalak.sonoscontroller.sonos-controller-pngs-0 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/generated/res/pngs/debug
+com.vmichalak.sonoscontroller.sonos-controller-resValues-1 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/generated/res/resValues/debug
+com.vmichalak.sonoscontroller.sonos-controller-updated_navigation_xml-2 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/generated/updated_navigation_xml/debug
+com.vmichalak.sonoscontroller.sonos-controller-mergeDebugResources-3 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/intermediates/incremental/debug/mergeDebugResources/merged.dir
+com.vmichalak.sonoscontroller.sonos-controller-mergeDebugResources-4 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/intermediates/incremental/debug/mergeDebugResources/stripped.dir
+com.vmichalak.sonoscontroller.sonos-controller-debug-5 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/intermediates/merged_res/debug/mergeDebugResources
+com.vmichalak.sonoscontroller.sonos-controller-debug-6 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/intermediates/packaged_res/debug/packageDebugResources
+com.vmichalak.sonoscontroller.sonos-controller-debug-7 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/src/debug/res
+com.vmichalak.sonoscontroller.sonos-controller-main-8 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/src/main/res

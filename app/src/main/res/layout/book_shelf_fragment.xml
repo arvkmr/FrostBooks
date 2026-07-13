@@ -33,7 +33,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:visibility="gone"
-            app:layout_constraintEnd_toStartOf="@+id/btn_sort"
+            app:layout_constraintEnd_toStartOf="@+id/btn_select"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             android:layout_marginTop="20dp"
@@ -51,6 +51,21 @@
             android:background="@android:color/transparent"
             android:layout_marginTop="28dp"
             android:layout_marginEnd="16dp"
+            app:tint="@color/icon_tint"
+            />
+
+        <ImageButton
+            android:id="@+id/btn_select"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintEnd_toStartOf="@+id/btn_sort"
+            app:layout_constraintTop_toTopOf="@+id/search"
+            app:layout_constraintBottom_toBottomOf="@+id/search"
+            app:srcCompat="@drawable/ic_folder"
+            android:background="@android:color/transparent"
+            android:layout_marginEnd="8dp"
+            android:visibility="visible"
+            android:contentDescription="@string/btn_select"
             app:tint="@color/icon_tint"
             />
 
@@ -83,6 +98,20 @@
             />
 
         <TextView
+            android:id="@+id/selection_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textSize="14sp"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:visibility="gone"
+            app:layout_constraintTop_toBottomOf="@+id/breadcrumb_trail"
+            app:layout_constraintStart_toStartOf="parent"
+            android:layout_marginTop="8dp"
+            android:layout_marginStart="32dp" />
+
+        <TextView
             android:id="@+id/bookshelf_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -96,15 +125,6 @@
             android:textColor="@color/colorNeutral80"
             android:visibility="gone"
             />
-
-        <com.google.android.material.progressindicator.LinearProgressIndicator
-            android:id="@+id/sync_progress"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:indeterminate="true"
-            android:visibility="gone"
-            app:layout_constraintTop_toBottomOf="@id/bookshelf_title"
-            android:layout_marginTop="8dp" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -125,4 +145,19 @@
             tools:listitem="@layout/bookshelf_item"
             />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fab_selection_actions"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentEnd="true"
+        android:layout_alignParentBottom="true"
+        android:layout_margin="16dp"
+        android:visibility="gone"
+        android:src="@drawable/ic_folder"
+        android:contentDescription="@string/selection_actions"
+        app:backgroundTint="@color/color_blue"
+        app:tint="@color/button_text_color"
+        app:fabSize="normal" />
+
 </RelativeLayout>

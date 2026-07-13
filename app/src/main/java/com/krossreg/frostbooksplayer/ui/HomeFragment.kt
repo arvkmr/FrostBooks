@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -7,7 +8,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -18,19 +19,21 @@ import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.core.State
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
-import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import androidx.lifecycle.lifecycleScope
+import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.asLiveData
+import com.krossreg.frostbooksplayer.core.ScanState
 
+@AndroidEntryPoint
 class HomeFragment : Fragment() {
 
-    private lateinit var viewModel: HomeViewModel
+    private val viewModel: HomeViewModel by viewModels()
     private var adapterRecent: AudioRecyclerAdapter? = null
     private var adapterStarted: AudioRecyclerAdapter? = null
     private var adapterCollections: AudioRecyclerAdapter? = null
@@ -43,17 +46,13 @@ class HomeFragment : Fragment() {
     private var stateListener: StateListener? = null
 
     private lateinit var currentlyPlayingContainer: View
-    private lateinit var noContentText: View
+    private lateinit var currentlyListeningTitle: View
+    private lateinit var emptyLibraryPanel: View
     private lateinit var recentTitle: View
     private lateinit var startedTitle: View
     private lateinit var collectionsTitle: View
     private lateinit var authorsTitle: View
     private lateinit var finishedTitle: View
-    private lateinit var recentNothing: View
-    private lateinit var startedNothing: View
-    private lateinit var collectionsNothing: View
-    private lateinit var authorsNothing: View
-    private lateinit var finishedNothing: View
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
     private lateinit var currAuthor: TextView
@@ -71,6 +70,10 @@ class HomeFragment : Fragment() {
 
     private var displayedItem: HomeItem? = null
 
+    // "Recently Added" auto-scroll state.
+    private var recentlyAddedView: RecyclerView? = null
+    private var prevRecentCount = -1
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         return inflater.inflate(R.layout.home_fragment, container, false)
     }
@@ -78,17 +81,8 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        val database = AudioDatabase.getDatabase(requireContext())
-        val repository = AudioRepository(
-            database.getAudioBookDao(),
-            database.getAudioFileDao(),
-            database.getBookmarkDao(),
-            database.getCollectionDao(),
-            database.getEbookDao()
-        )
-        viewModel = ViewModelProvider(this, HomeViewModelFactory(repository))[HomeViewModel::class.java]
-
         val recentlyAddedView = view.findViewById<RecyclerView>(R.id.recently_added_view)
+        this.recentlyAddedView = recentlyAddedView
         val startedView = view.findViewById<RecyclerView>(R.id.recycler_started)
         val collectionsView = view.findViewById<RecyclerView>(R.id.recycler_collections)
         val authorsView = view.findViewById<RecyclerView>(R.id.recycler_authors)
@@ -118,6 +112,7 @@ class HomeFragment : Fragment() {
                         }
                         findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                     }
+                    is HomeItem.CollectionItem -> { }
                 }
             }
         }
@@ -178,17 +173,13 @@ class HomeFragment : Fragment() {
         }
 
         currentlyPlayingContainer = view.findViewById(R.id.currently_playing_container)
-        noContentText = view.findViewById(R.id.no_content_text)
+        currentlyListeningTitle = view.findViewById(R.id.currently_listening_title)
+        emptyLibraryPanel = view.findViewById(R.id.no_content_text)
         recentTitle = view.findViewById(R.id.recent)
         startedTitle = view.findViewById(R.id.started)
         collectionsTitle = view.findViewById(R.id.collections_title)
         authorsTitle = view.findViewById(R.id.authors_title)
         finishedTitle = view.findViewById(R.id.finished)
-        recentNothing = view.findViewById(R.id.recent_nothing)
-        startedNothing = view.findViewById(R.id.started_nothing)
-        collectionsNothing = view.findViewById(R.id.collections_nothing)
-        authorsNothing = view.findViewById(R.id.authors_nothing)
-        finishedNothing = view.findViewById(R.id.finished_nothing)
         collectionsExpandedPanel = view.findViewById(R.id.collections_expanded_panel)
         collectionsExpandedArrow = view.findViewById(R.id.collections_expanded_arrow)
         collectionsExpandedRecycler = view.findViewById(R.id.collections_expanded_recycler)
@@ -212,44 +203,63 @@ class HomeFragment : Fragment() {
             adapter = adapterExpandedAuthors
         }
 
-        viewModel.homeSections.observe(viewLifecycleOwner) { s ->
-            adapterRecent?.setAudioBooks(s.recentlyAdded, sync = true)
-            recentNothing.visibility = if (s.recentlyAdded.isEmpty()) View.VISIBLE else View.GONE
-            recentlyAddedView.visibility = if (s.recentlyAdded.isEmpty()) View.GONE else View.VISIBLE
+        applyCoverStyle()
 
-            adapterStarted?.setAudioBooks(s.started, sync = true)
-            startedTitle.visibility = View.VISIBLE
-            startedView.visibility = if (s.started.isEmpty()) View.GONE else View.VISIBLE
-            startedNothing.visibility = if (s.started.isEmpty()) View.VISIBLE else View.GONE
+        viewModel.collectionCovers.observe(viewLifecycleOwner) { covers ->
+            adapterCollections?.setCollectionGridCovers(covers)
+        }
+
+        viewModel.homeSections.observe(viewLifecycleOwner) { s ->
+            adapterRecent?.setAudioBooks(s.recentlyAdded, sync = false)
+            val hasRecent = s.recentlyAdded.isNotEmpty()
+            recentTitle.visibility = if (hasRecent) View.VISIBLE else View.GONE
+            recentlyAddedView.visibility = if (hasRecent) View.VISIBLE else View.GONE
+
+            // New books are prepended to "Recently Added" (sorted by addedOn
+            // desc). When the row grows, scroll back to the start so the
+            // newly-added book is actually visible instead of landing off the
+            // left edge.
+            prevRecentCount = s.recentlyAdded.size
+
+            adapterStarted?.setAudioBooks(s.started, sync = false)
+            val hasStarted = s.started.isNotEmpty()
+            startedTitle.visibility = if (hasStarted) View.VISIBLE else View.GONE
+            startedView.visibility = if (hasStarted) View.VISIBLE else View.GONE
 
             adapterCollections?.setCollections(s.collections)
-            collectionsTitle.visibility = View.VISIBLE
-            collectionsView.visibility = if (s.collections.isEmpty()) View.GONE else View.VISIBLE
-            collectionsNothing.visibility = if (s.collections.isEmpty()) View.VISIBLE else View.GONE
+            val hasCollections = s.collections.isNotEmpty()
+            collectionsTitle.visibility = if (hasCollections) View.VISIBLE else View.GONE
+            collectionsView.visibility = if (hasCollections) View.VISIBLE else View.GONE
 
             adapterAuthors?.setCollections(s.authors)
-            authorsTitle.visibility = View.VISIBLE
-            authorsView.visibility = if (s.authors.isEmpty()) View.GONE else View.VISIBLE
-            authorsNothing.visibility = if (s.authors.isEmpty()) View.VISIBLE else View.GONE
+            val hasAuthors = s.authors.isNotEmpty()
+            authorsTitle.visibility = if (hasAuthors) View.VISIBLE else View.GONE
+            authorsView.visibility = if (hasAuthors) View.VISIBLE else View.GONE
 
-            adapterFinished?.setAudioBooks(s.finished, sync = true)
-            finishedTitle.visibility = View.VISIBLE
-            finishedView.visibility = if (s.finished.isEmpty()) View.GONE else View.VISIBLE
-            finishedNothing.visibility = if (s.finished.isEmpty()) View.VISIBLE else View.GONE
+            adapterFinished?.setAudioBooks(s.finished, sync = false)
+            val hasFinished = s.finished.isNotEmpty()
+            finishedTitle.visibility = if (hasFinished) View.VISIBLE else View.GONE
+            finishedView.visibility = if (hasFinished) View.VISIBLE else View.GONE
 
             checkEmptyState(s)
         }
 
-        viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
-            val player = PlayerInstance.getInstance()
-            if (player.isPlaying()) {
-                // Always skip a DB-driven update while actively playing — the player
-                // is the source of truth. Even if getCurrentBook() is transiently null
-                // (buffering), don't let a stale DB result overwrite the display.
-                player.getCurrentBook()?.let { updateUI(HomeItem.AudioBookItem(it), player.state) }
-                return@observe
+        // Scroll the recently-added row to the start after a library scan finishes
+        // so newly-added books are visible.
+        var wasScanning = false
+        ScanState.isScanning.asLiveData().observe(viewLifecycleOwner) { scanning ->
+            if (wasScanning && !scanning) {
+                recentlyAddedView?.scrollToPosition(0)
             }
-            updateUI(item, player.state)
+            wasScanning = scanning
+        }
+
+        // The card reflects the most-recently-engaged item (audiobook OR ebook). We do
+        // NOT force the actively-playing audiobook here: an audiobook can keep playing
+        // in the background while you read an ebook, and in that case the ebook (engaged
+        // more recently) should remain shown.
+        viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
+            updateUI(item, PlayerInstance.getInstance().state)
         }
 
         viewModel.expandedItems.observe(viewLifecycleOwner) { items ->
@@ -287,7 +297,7 @@ class HomeFragment : Fragment() {
         })
 
         setupListeners()
-        
+
         currentlyPlayingContainer.setOnClickListener {
             displayedItem?.let { item ->
                 when (item) {
@@ -310,31 +320,40 @@ class HomeFragment : Fragment() {
                         }
                         findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                     }
+                    is HomeItem.CollectionItem -> { }
                 }
             }
+        }
+
+        view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
+            findNavController().navigate(R.id.navigation_bookshelf)
         }
     }
 
     private fun checkEmptyState(s: HomeSections) {
         val isEmpty = s.recentlyAdded.isEmpty() && s.started.isEmpty() &&
                       s.collections.isEmpty() && s.authors.isEmpty() && s.finished.isEmpty()
-        noContentText.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        emptyLibraryPanel.visibility = if (isEmpty) View.VISIBLE else View.GONE
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.refresh()
+        // Re-read in case it was changed in Settings while we were away.
+        applyCoverStyle()
 
-        val player = PlayerInstance.getInstance()
-        if (player.isPlaying()) {
-            // Actively playing — reflect real-time state immediately
-            player.getCurrentBook()?.let {
-                updateUI(HomeItem.AudioBookItem(it), player.state)
-                return
-            }
-        }
-        // Not playing — lastPlayed correctly handles both audiobooks and ebooks
-        viewModel.lastPlayed.value?.let { updateUI(it, State.COMPLETED) }
+        // lastPlayed (most-recently-engaged item) is the single source of truth for
+        // the card; it handles both audiobooks and ebooks.
+        viewModel.lastPlayed.value?.let { updateUI(it, PlayerInstance.getInstance().state) }
+    }
+
+    /** Apply the user's "single vs grid" cover preference to the collection & author tiles. */
+    private fun applyCoverStyle() {
+        val prefs = requireContext()
+            .getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val grid = prefs.getString("cover_style", "grid") != "single"
+        adapterCollections?.setCoverStyle(grid)
+        adapterAuthors?.setCoverStyle(grid)
     }
 
     private fun setupListeners() {
@@ -348,14 +367,32 @@ class HomeFragment : Fragment() {
                 totalDuration: Float
             ) {
                 if (displayedItem is HomeItem.AudioBookItem && (displayedItem as HomeItem.AudioBookItem).book.audioBookId == book.audioBookId) {
-                    val progress = if (totalDuration > 0) totalElapsedTime / totalDuration else 0f
+                    // Compute progress from the book's per-chapter elapsedSeconds
+                    // rather than the totalElapsedTime parameter.  The parameter
+                    // is derived from calculateTotalElapsed() which sums the FULL
+                    // duration of every chapter before the current one — so when a
+                    // user jumps back to an earlier chapter (e.g. chapter 51) in a
+                    // book whose later chapters (52-78) were previously marked
+                    // complete, the parameter briefly reports a position near the
+                    // end of the book, causing the progress bar to flicker.
+                    // Summing actual elapsedSeconds gives the true, stable position.
+                    val actualTotalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
+                    val actualTotalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
+                    val progress = if (actualTotalDuration > 0) actualTotalElapsed / actualTotalDuration else 0f
                     currentProgress.progress = (progress * 100).toInt()
                     updateRemainingTime(book)
                 }
             }
 
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
-                updateUI(HomeItem.AudioBookItem(book), State.PLAYING)
+                // Only refresh the card if this audiobook is already the displayed item
+                // (e.g. a chapter transition) — don't hijack it from a more-recently
+                // engaged ebook. Switching to a freshly-started book is driven by
+                // lastPlayed (play() bumps its lastActivity).
+                val displayed = displayedItem
+                if (displayed is HomeItem.AudioBookItem && displayed.book.audioBookId == book.audioBookId) {
+                    activity?.runOnUiThread { updateUI(HomeItem.AudioBookItem(book), State.PLAYING) }
+                }
             }
         }
 
@@ -371,9 +408,12 @@ class HomeFragment : Fragment() {
 
     private fun updateUI(item: HomeItem?, state: State) {
         if (item == null) {
+            displayedItem = null
+            currentlyListeningTitle.visibility = View.GONE
             currentlyPlayingContainer.visibility = View.GONE
             return
         }
+        currentlyListeningTitle.visibility = View.VISIBLE
         currentlyPlayingContainer.visibility = View.VISIBLE
         displayedItem = item
         currTitle.text = item.name
@@ -390,10 +430,10 @@ class HomeFragment : Fragment() {
                     narrLabel.visibility = View.GONE
                     narrVal.visibility = View.GONE
                 }
-                
+
                 lengthLabel.visibility = View.VISIBLE
                 lenVal.visibility = View.VISIBLE
-                
+
                 if (book.isFinished) {
                     currentProgress.progress = 100
                 } else {
@@ -409,13 +449,14 @@ class HomeFragment : Fragment() {
                 val ebook = item.ebook
                 narrLabel.visibility = View.GONE
                 narrVal.visibility = View.GONE
-                
+
                 lengthLabel.visibility = View.GONE
                 lenVal.visibility = View.GONE
-                
+
                 currentProgress.progress = (ebook.progressPercent * 100).toInt()
                 loadCover(ebook.coverPath, currentImg)
             }
+            is HomeItem.CollectionItem -> { }
         }
     }
 
@@ -464,16 +505,6 @@ class HomeFragment : Fragment() {
         super.onDestroyView()
         playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
         stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
-    }
-
-    class HomeViewModelFactory(private val repository: AudioRepository) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-            if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-                return HomeViewModel(repository) as T
-            }
-            throw IllegalArgumentException("Unknown ViewModel class")
-        }
     }
 
     companion object {

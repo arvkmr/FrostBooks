@@ -119,13 +119,13 @@ class Walkthrough2Fragment : Fragment() {
             db.getEbookDao()
         )
 
-        LibraryBuilderSAF(uri, requireContext(), repository)
+        LibraryBuilderSAF(uri, requireContext(), repository).scanAsync()
         Toast.makeText(requireContext(), "Scanning audiobooks...", Toast.LENGTH_SHORT).show()
     }
 
     private fun startEbookScanning(uri: Uri) {
         val db = AudioDatabase.getDatabase(requireContext())
-        EbookScanner(uri, requireContext(), db.getEbookDao())
+        EbookScanner(uri, requireContext(), db.getEbookDao()).scanAsync()
         Toast.makeText(requireContext(), "Scanning ebooks...", Toast.LENGTH_SHORT).show()
     }
 

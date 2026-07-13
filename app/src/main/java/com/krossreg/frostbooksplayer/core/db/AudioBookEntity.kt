@@ -52,3 +52,8 @@ data class AudioBookAndFiles(
     val bookFiles: List<AudioBookFileEntity>
 )
 
+data class CollectionAddedOn(
+    val collectionId: Long,
+    val maxAddedOn: Long
+)
+

@@ -7,7 +7,7 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.RecyclerView
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -17,17 +17,24 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.PopupMenu
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import android.content.Context
 import android.view.MotionEvent
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
 
-class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener {
+@AndroidEntryPoint
+class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener, EbookRecyclerAdapter.OnDeleteClickListener, EbookRecyclerAdapter.OnItemLongClickListener {
 
-    private lateinit var viewModel: EbookShelfViewModel
+    private val viewModel: EbookShelfViewModel by viewModels()
+    @javax.inject.Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
     private lateinit var adapter: EbookRecyclerAdapter
     private var recyclerView: RecyclerView? = null
     private var titleText: TextView? = null
@@ -35,7 +42,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var swipeRefresh: SwipeRefreshLayout? = null
-    private var syncProgress: LinearProgressIndicator? = null
+    //private var syncProgress: LinearProgressIndicator? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -52,12 +59,17 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         
         // Hide back button for root shelf
         view.findViewById<ImageButton>(R.id.back_button)?.visibility = View.GONE
+
+        // Hide selection-mode views (shared layout with audiobook shelf)
+        view.findViewById<View>(R.id.btn_select)?.visibility = View.GONE
+        view.findViewById<View>(R.id.fab_selection_actions)?.visibility = View.GONE
+        view.findViewById<View>(R.id.selection_count)?.visibility = View.GONE
         
         btnSort = view.findViewById(R.id.btn_sort)
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
         swipeRefresh = view.findViewById(R.id.swipe_refresh)
-        syncProgress = view.findViewById(R.id.sync_progress)
+        //syncProgress = view.findViewById(R.id.sync_progress)
 
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
         recyclerView?.layoutManager = LinearLayoutManager(context)
@@ -65,6 +77,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         adapter = EbookRecyclerAdapter()
         adapter.setOnItemClickListener(this)
         adapter.setOnDeleteClickListener(this)
+        adapter.setOnLongClickListener(this)
         recyclerView?.adapter = adapter
 
         setupSearch()
@@ -72,21 +85,15 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         setupSwipeRefresh()
 
 
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val ebookDao = database.getEbookDao()
-            viewModel = ViewModelProvider(this, EbookShelfViewModelFactory(ebookDao))[EbookShelfViewModel::class.java]
-
-            // Restore saved sort order
-            val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val savedSort = sortPref.getString("ebooks_sort_order", "date_added")
-            val initialSort = if (savedSort == "name") EbookShelfViewModel.SortOrder.NAME else EbookShelfViewModel.SortOrder.DATE_ADDED
-            viewModel.setSortOrder(initialSort)
+        // Restore saved sort order
+        val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val savedSort = sortPref.getString("ebooks_sort_order", "date_added")
+        val initialSort = if (savedSort == "name") EbookShelfViewModel.SortOrder.NAME else EbookShelfViewModel.SortOrder.DATE_ADDED
+        viewModel.setSortOrder(initialSort)
 
             viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
                 adapter.setEbooks(ebooks)
             }
-        }
     }
 
     private fun setupSearch() {
@@ -160,21 +167,17 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     }
 
     private fun triggerEbookSync() {
-        val database = (activity as? MainActivity)?.database
-        if (database != null) {
-            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val path = sharedPref.getString("ebooks_directory", "")
-            if (!path.isNullOrEmpty()) {
-                syncProgress?.visibility = View.VISIBLE
-                EbookScanner(Uri.parse(path), requireContext().applicationContext, database.getEbookDao())
-                
-                view?.postDelayed({
+        val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val path = sharedPref.getString("ebooks_directory", "")
+        if (!path.isNullOrEmpty()) {
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao).scan()
+                withContext(Dispatchers.Main) {
                     swipeRefresh?.isRefreshing = false
-                    syncProgress?.visibility = View.GONE
-                }, 2000)
-            } else {
-                swipeRefresh?.isRefreshing = false
+                }
             }
+        } else {
+            swipeRefresh?.isRefreshing = false
         }
     }
 
@@ -185,19 +188,48 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         findNavController().navigate(R.id.action_ebooks_to_reader, bundle)
     }
 
-    override fun onDeleteClick(ebook: EbookEntity) {
+    override fun onItemLongClick(ebook: EbookEntity, anchor: View) {
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+
+        labels.add(if (ebook.isLiked) "Remove from favorites" else "Mark as favorite")
+        actions.add { viewModel.toggleFavorite(ebook) }
+
+        labels.add(if (ebook.isFinished) "Mark as not completed" else "Mark completed")
+        actions.add { viewModel.toggleCompleted(ebook) }
+
+        val hasProgress = ebook.isFinished || ebook.progressPercent > 0f ||
+            ebook.lastReadPosition > 0 || ebook.lastReadChapter > 0
+        if (hasProgress) {
+            labels.add("Clear progress")
+            actions.add { viewModel.clearProgress(ebook) }
+        }
+
+        labels.add("Delete")
+        actions.add { onDeleteClick(ebook) }
+
         com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete Ebook")
-            .setMessage("Are you sure you want to delete '${ebook.name}'? It will be removed from your library but the file will remain on your device.")
-            .setPositiveButton("Delete") { _, _ ->
+            .setTitle(ebook.name)
+            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
+            .show()
+    }
+
+    override fun onDeleteClick(ebook: EbookEntity) {
+        showDeleteWithFilesDialog(
+            context = requireContext(),
+            itemName = ebook.name,
+            typeLabel = "Ebook",
+            fileUris = listOf(ebook.path),
+            onDeleteLibraryOnly = {
                 adapter.setSwipedPosition(-1)
                 viewModel.deleteEbook(ebook)
-            }
-            .setNegativeButton("Cancel") { dialog, _ ->
-                dialog.dismiss()
+            },
+            onDeleteWithFiles = {
                 adapter.setSwipedPosition(-1)
-            }
-            .show()
+                viewModel.deleteEbookWithFiles(ebook)
+            },
+            onDismissNoAction = { adapter.setSwipedPosition(-1) }
+        )
     }
 
 

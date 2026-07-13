@@ -3,21 +3,30 @@ package com.krossreg.frostbooksplayer
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.util.Log
+import androidx.core.content.ContextCompat
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.Media3PlayerService
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
+import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 
 @SuppressLint("StaticFieldLeak")
 object PlayerInstance {
 
+    @Volatile
     private var audioBookPlayer: AudioBookPlayer? = null
+    @Volatile
     private var ttsPlayer: TtsPlayer? = null
     var mediaCastServer: MediaCastServer? = null
     private var mContext: Context? = null
 
-    fun getInstance() :AudioBookPlayer  {
+    fun isInitialized(): Boolean = audioBookPlayer != null
+
+    fun getInstance(): AudioBookPlayer {
         return audioBookPlayer ?: throw IllegalStateException("PlayerInstance not initialized")
     }
 
@@ -29,36 +38,77 @@ object PlayerInstance {
         return ttsPlayer!!
     }
 
+    /** Returns the TTS player only if it has already been created — never
+     *  constructs one (which would spin up Cast). Used by the widget to read
+     *  narration state without side effects. */
+    fun peekTtsPlayer(): TtsPlayer? = ttsPlayer
+
     fun initialize(
         context: Context,
         bookmarkDao: com.krossreg.frostbooksplayer.core.db.BookmarkDao? = null,
         audioFileDao: com.krossreg.frostbooksplayer.core.db.AudioFileDao? = null,
-        audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null
+        audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null,
+        readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null
     ) {
         if (audioBookPlayer != null) {
+            readingActivitySyncCoordinator?.let { audioBookPlayer?.attachReadingActivitySyncCoordinator(it) }
             return
         }
 
         mContext = context.applicationContext
-        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao)
+        val coordinator = readingActivitySyncCoordinator ?: createReadingActivityCoordinator(mContext!!)
+        audioBookPlayer = AudioBookPlayer(mContext!!, bookmarkDao, audioFileDao, audiobookDao, coordinator)
         audioBookPlayer!!.addStateListener { state ->
             if (state === State.PLAYING) {
-                startService()
+                // Audiobook playback just started — promote the media service to the
+                // foreground. startForegroundService() (unlike startService()) is
+                // permitted from the background, so this also works when playback is
+                // triggered by a home-screen widget tap while the app has been
+                // backgrounded. Plain startService() threw IllegalStateException there,
+                // crashing the process the instant audio began (the widget would play
+                // for a moment, then die).
+                startForegroundPlaybackService()
             }
         }
     }
 
+    /** Covers widget/service startup, which bypasses Hilt and previously disabled sync events. */
+    private fun createReadingActivityCoordinator(context: Context): ReadingActivitySyncCoordinator? = try {
+        val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(context)
+        ReadingActivitySyncCoordinator(
+            StoryGraphSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getStoryGraphSyncDao()),
+            GoodreadsSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getGoodreadsSyncDao())
+        )
+    } catch (e: Exception) {
+        Log.w("PlayerInstance", "Could not initialize reading activity sync", e)
+        null
+    }
 
-    fun startService() {
-        if (mContext != null) {
-            val intent = Intent(mContext, Media3PlayerService::class.java)
-            // Use startService instead of startForegroundService.
-            // Media3's MediaSessionService will handle transitioning to foreground
-            // when playback actually starts. This avoids ForegroundServiceStartNotAllowedException
-            // and the 5-second startForeground() requirement when paused.
-            mContext!!.startService(intent)
+    /**
+     * Starts [Media3PlayerService] as a foreground service. Safe to call from the
+     * background (e.g. a widget tap, which grants a temporary FGS-start exemption);
+     * any failure is swallowed rather than crashing the player thread. Only called
+     * once audiobook playback is already PLAYING, so the service can satisfy
+     * Android's 5 s startForeground() deadline immediately.
+     */
+    private fun startForegroundPlaybackService() {
+        val context = mContext ?: return
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, Media3PlayerService::class.java))
+        } catch (e: Exception) {
+            // No background-start exemption available — don't crash. In-process audio
+            // keeps playing; we simply don't promote the service to the foreground.
+            Log.w("PlayerInstance", "Could not start playback service", e)
         }
     }
 
-
+    /**
+     * Plain service start for the TTS / ebook-reader path. Always invoked from the
+     * foreground (the reader is visible), and narration may take longer than the
+     * startForegroundService() 5 s deadline to begin, so a plain start is used here.
+     */
+    fun startService() {
+        val context = mContext ?: return
+        context.startService(Intent(context, Media3PlayerService::class.java))
+    }
 }

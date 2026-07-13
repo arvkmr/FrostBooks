@@ -1,21 +1,30 @@
 package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
 
 class AudioRepository(
     private val audioBookDao: AudiobookDao,
     private val audioFileDao: AudioFileDao,
     private val bookmarkDao: BookmarkDao,
     private val collectionDao: CollectionDao,
-    private val ebookDao: EbookDao
+    private val ebookDao: EbookDao,
+    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null
 ) {
 
 
-    val books:LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
+    val books: LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
+    val booksFlow: Flow<List<AudioBookAndFiles>> = audioBookDao.getAudioBooksFlow()
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = audioBookDao.getRootLevelBooks()
     val rootCollections: LiveData<List<CollectionEntity>> = collectionDao.getRootCollections()
+    val rootCollectionsFlow: Flow<List<CollectionEntity>> = collectionDao.getRootCollectionsFlow()
     val allCollections: LiveData<List<CollectionEntity>> = collectionDao.getAllCollections()
+
+    suspend fun getRootCollectionsSync(): List<CollectionEntity> = collectionDao.getRootCollectionsSync()
+    suspend fun getAllCollectionsSync(): List<CollectionEntity> = collectionDao.getAllCollectionsSync()
 
     suspend fun getCollectionById(collectionId: Long): CollectionEntity? {
         return collectionDao.getCollectionById(collectionId)
@@ -37,12 +46,20 @@ class AudioRepository(
         collectionDao.update(collection)
     }
 
-    suspend fun getAllCollectionsSync(): List<CollectionEntity> {
-        return collectionDao.getAllCollectionsSync()
-    }
-
     suspend fun deleteCollection(collection: CollectionEntity) {
         collectionDao.delete(collection)
+    }
+
+    suspend fun suppressAutoCollectionPath(path: String) {
+        collectionDao.insertSuppression(AutoCollectionSuppressionEntity(path = path))
+    }
+
+    suspend fun isAutoCollectionPathSuppressed(path: String): Boolean {
+        return collectionDao.isAutoCollectionSuppressed(path)
+    }
+
+    suspend fun clearAutoCollectionSuppression(path: String) {
+        collectionDao.deleteSuppression(path)
     }
 
     suspend fun getBooksInCollection(collectionId: Long): List<AudioBookAndFiles> {
@@ -51,6 +68,11 @@ class AudioRepository(
 
     suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles> {
         return audioBookDao.getRootLevelBooksSync()
+    }
+
+    suspend fun getMaxAddedOnPerCollection(): Map<Long, Long> {
+        return audioBookDao.getMaxAddedOnPerCollection()
+            .associate { it.collectionId to it.maxAddedOn }
     }
 
     // Get all sub-collection IDs (including the collection itself)
@@ -71,8 +93,23 @@ class AudioRepository(
         audioBookDao.update(audioBookEntity)
     }
 
+    suspend fun updateAudioFiles(files: List<AudioBookFileEntity>) {
+        audioFileDao.updateAll(files)
+    }
+
+    suspend fun updateAudioBookAndFiles(
+        book: AudioBookEntity,
+        files: List<AudioBookFileEntity>
+    ) {
+        audioBookDao.updateBookAndFiles(book, files)
+    }
+
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
         return audioBookDao.getAllAudioBooksSync()
+    }
+
+    suspend fun getBookCount(): Int {
+        return audioBookDao.getBookCount()
     }
 
     suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles? {
@@ -92,7 +129,23 @@ class AudioRepository(
         audioBookDao.updateFinishedStatus(audioBookId, isFinished)
         if (isFinished) {
             audioFileDao.markAllChaptersComplete(audioBookId)
+            audioBookDao.getAudioBookSync(audioBookId)?.book?.let { entity ->
+                readingActivitySyncCoordinator?.recordFinished(
+                    AudioBook(audioBookId = entity.audioBookId, name = entity.name, author = entity.author)
+                )
+            }
         }
+    }
+
+    suspend fun updateAudioBookLikedStatus(audioBookId: Long, isLiked: Boolean) {
+        audioBookDao.updateLikedStatus(audioBookId, isLiked)
+    }
+
+    /** Wipe all per-chapter elapsed time, reset the resume index, and clear finished status. */
+    suspend fun clearAudiobookProgress(audioBookId: Long) {
+        audioFileDao.resetAllChapters(audioBookId)
+        audioBookDao.updateCurrentIndex(audioBookId, 0)
+        audioBookDao.updateFinishedStatus(audioBookId, false)
     }
 
     suspend fun updateBookImage(audioBookId: Long, image: ByteArray, imageURL: String) {
@@ -123,6 +176,8 @@ class AudioRepository(
         audioFileDao.deleteAllFiles()
         bookmarkDao.deleteAllBookmarks()
         collectionDao.deleteAllCollections()
+        collectionDao.deleteAllSuppressions()
+        ebookDao.deleteAllEbooks()
     }
 
     // Bookmark operations
@@ -167,12 +222,30 @@ class AudioRepository(
         ebookDao.updateEbook(ebook)
     }
 
+    suspend fun updateEbookFinishedStatus(ebook: EbookEntity, isFinished: Boolean) {
+        ebookDao.updateFinishedStatus(ebook.id, isFinished)
+        if (isFinished) readingActivitySyncCoordinator?.recordFinished(ebook)
+    }
+
+    suspend fun deleteEbook(ebook: EbookEntity) {
+        ebookDao.deleteEbook(ebook)
+    }
+
     suspend fun updateEbookLastActivity(id: Int, timestamp: Long = System.currentTimeMillis()) {
         ebookDao.updateLastActivity(id, timestamp)
     }
 
     suspend fun getEbooksByCollectionSync(collectionId: Long): List<EbookEntity> {
         return ebookDao.getEbooksByCollection(collectionId).first()
+    }
+
+    suspend fun batchUpdateBooksCollectionId(bookIds: List<Long>, collectionId: Long?) {
+        audioBookDao.batchUpdateCollectionId(collectionId, bookIds)
+    }
+
+    suspend fun spillBooksFromCollections(collectionIds: List<Long>) {
+        audioBookDao.spillBooksFromCollections(collectionIds)
+        ebookDao.spillEbooksFromCollections(collectionIds)
     }
 
 }

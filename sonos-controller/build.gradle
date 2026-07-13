@@ -1,0 +1,25 @@
+apply plugin: 'com.android.library'
+
+// Vendored copy of https://github.com/vmichalak/sonos-controller (+ its bundled
+// ssdp-client) as an in-repo module. The upstream build files use removed Gradle
+// APIs (compile/jcenter), so we expose the Java sources here with a modern build
+// script instead of referencing the external project.
+android {
+    namespace 'com.vmichalak.sonoscontroller'
+    compileSdkVersion 36
+
+    defaultConfig {
+        minSdkVersion 26
+        targetSdkVersion 36
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:3.9.0'
+    implementation 'org.apache.commons:commons-text:1.1'
+}

@@ -35,6 +35,16 @@
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
+    <!-- Mask to hide partial lines at the bottom of the scrolling text.
+         Placed above the scroll view but BELOW the control bars so it never
+         covers the play/pause button or other controls. -->
+    <View
+        android:id="@+id/reader_bottom_mask"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="@color/colorNeutral10"
+        app:layout_constraintBottom_toBottomOf="parent" />
+
     <!-- Top Overlay (Hidden by default) -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/reader_top_bar"
@@ -167,13 +177,5 @@
             app:layout_constraintEnd_toEndOf="parent" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
-
-    <!-- Mask to hide partial lines at the bottom -->
-    <View
-        android:id="@+id/reader_bottom_mask"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:background="@color/colorNeutral10"
-        app:layout_constraintBottom_toBottomOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

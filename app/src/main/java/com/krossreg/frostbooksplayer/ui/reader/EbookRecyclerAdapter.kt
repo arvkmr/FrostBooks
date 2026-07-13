@@ -1,6 +1,5 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
-import android.app.Activity
 import android.graphics.Bitmap
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -31,6 +30,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     private var ebooks: List<EbookEntity> = emptyList()
     private var listener: OnItemClickListener? = null
     private var deleteClickListener: OnDeleteClickListener? = null
+    private var longClickListener: OnItemLongClickListener? = null
     private var swipedPosition: Int = -1
 
     private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -38,9 +38,11 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
 
     interface OnItemClickListener { fun onItemClick(ebook: EbookEntity) }
     interface OnDeleteClickListener { fun onDeleteClick(ebook: EbookEntity) }
+    interface OnItemLongClickListener { fun onItemLongClick(ebook: EbookEntity, anchor: View) }
 
     fun setOnItemClickListener(listener: OnItemClickListener) { this.listener = listener }
     fun setOnDeleteClickListener(listener: OnDeleteClickListener) { this.deleteClickListener = listener }
+    fun setOnLongClickListener(listener: OnItemLongClickListener) { this.longClickListener = listener }
 
     fun setEbooks(newEbooks: List<EbookEntity>) {
         val oldEbooks = ebooks
@@ -101,6 +103,9 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         private const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(2)
+        // See AudioRecyclerAdapter.mainHandler — under Hilt the Fragment Context is not an
+        // Activity, so post UI updates via the main looper instead of `context as? Activity`.
+        private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     }
 
     inner class EbookViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
@@ -133,6 +138,14 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                     swipedPosition != -1 -> setSwipedPosition(-1)
                     else -> listener?.onItemClick(ebook)
                 }
+            }
+            foregroundView.setOnLongClickListener {
+                val pos = bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
+                val ebook = ebooks.getOrNull(pos) ?: return@setOnLongClickListener false
+                if (swipedPosition != -1) setSwipedPosition(-1)
+                longClickListener?.onItemLongClick(ebook, foregroundView)
+                true
             }
             deleteBackground?.setOnClickListener {
                 val pos = bindingAdapterPosition
@@ -274,7 +287,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
                 val bitmap: Bitmap? = if (file.exists()) AudioRecyclerAdapter.decodeSampledBitmapFromFile(file) else null
                 if (bitmap != null) {
                     AudioRecyclerAdapter.putCached(cacheKey, bitmap)
-                    (itemView.context as? Activity)?.runOnUiThread {
+                    mainHandler.post {
                         if (itemView.tag == ebook) {
                             img.setImageBitmap(bitmap)
                         }

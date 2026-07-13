@@ -159,7 +159,7 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
 
     private suspend fun processDirectory(dir: File, parentCollectionId: Long? = null) {
         val allChildren = dir.listFiles()?.toList() ?: return
-        val audioFiles = allChildren.filter { isAudioFile(it) }.sortedBy { it.name.lowercase() }
+        val audioFiles = allChildren.filter { isAudioFile(it) }.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
         val subDirs = allChildren.filter { it.isDirectory }
 
         val folderType = classifyFolder(context, audioFiles)

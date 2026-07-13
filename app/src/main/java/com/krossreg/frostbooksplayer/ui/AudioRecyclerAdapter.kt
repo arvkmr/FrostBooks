@@ -1,9 +1,16 @@
 package com.krossreg.frostbooksplayer.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.LruCache
 import android.view.LayoutInflater
@@ -11,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
@@ -18,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +37,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.ArrayList
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -49,9 +59,14 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun onCollectionClick(collection: CollectionEntity, position: Int)
     }
 
+    interface OnItemLongClickListener {
+        fun onItemLongClick(item: HomeItem, anchor: View)
+    }
+
     private var listener: OnItemClickListener? = null
     private var deleteClickListener: OnDeleteClickListener? = null
     private var collectionListener: OnCollectionClickListener? = null
+    private var longClickListener: OnItemLongClickListener? = null
     private var swipedPosition: Int = -1
     private var audiobooks: MutableList<HomeItem> = ArrayList()
     private var collections: MutableList<CollectionEntity> = ArrayList()
@@ -60,6 +75,15 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     private var showProgress: Boolean = false
     // collectionId -> completion percent (0..100), precomputed by the ViewModel.
     private var collectionProgress: Map<Long, Int> = emptyMap()
+    // collectionId -> up to 4 book covers, precomputed by the ViewModel (for the grid style).
+    private var collectionGridCovers: Map<Long, List<CoverRef>> = emptyMap()
+    // When true, collection/author tiles render a cover grid; when false, a single cover.
+    private var useGridCovers: Boolean = true
+
+    // Selection mode state
+    private var isSelectionMode: Boolean = false
+    private var selectedBookIds: Set<Long> = emptySet()
+    private var onSelectionToggleListener: ((HomeItem, Boolean) -> Unit)? = null
 
     private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var diffJob: Job? = null
@@ -71,8 +95,41 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     fun setCollectionProgress(progress: Map<Long, Int>) {
         if (collectionProgress == progress) return
         collectionProgress = progress
-        if (viewType != ViewType.BOOKS_ONLY && collections.isNotEmpty()) {
-            notifyItemRangeChanged(0, collections.size, PAYLOAD_COLLECTION_PROGRESS)
+        if (audiobooks.isNotEmpty()) {
+            notifyItemRangeChanged(0, audiobooks.size, PAYLOAD_COLLECTION_PROGRESS)
+        }
+    }
+
+    /** Precomputed covers per collection id, used to render the grid style. */
+    fun setCollectionGridCovers(covers: Map<Long, List<CoverRef>>) {
+        // CoverRef equality is content-stable, so identical covers re-fetched from Room
+        // compare equal and don't trigger needless rebinds.
+        if (collectionGridCovers == covers) return
+        collectionGridCovers = covers
+        rebindCollections()
+    }
+
+    fun setSelectionMode(enabled: Boolean, selectedIds: Set<Long>) {
+        if (this.isSelectionMode == enabled && this.selectedBookIds == selectedIds) return
+        this.isSelectionMode = enabled
+        this.selectedBookIds = selectedIds
+        notifyDataSetChanged()
+    }
+
+    fun setOnSelectionToggleListener(listener: (HomeItem, Boolean) -> Unit) {
+        this.onSelectionToggleListener = listener
+    }
+
+    /** Choose between a single cover (false) and a cover grid (true) for collection/author tiles. */
+    fun setCoverStyle(grid: Boolean) {
+        if (useGridCovers == grid) return
+        useGridCovers = grid
+        rebindCollections()
+    }
+
+    private fun rebindCollections() {
+        if (audiobooks.isNotEmpty()) {
+            notifyItemRangeChanged(0, audiobooks.size)
         }
     }
 
@@ -109,27 +166,25 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         if (payloads.isEmpty()) {
             onBindViewHolder(holder, position)
         } else {
+            val itemType = getItemViewType(position)
             var handled = false
             if (payloads.contains(PAYLOAD_SWIPE)) {
                 holder.applySwipeState(position == swipedPosition, animate = true)
                 handled = true
             }
-            if (payloads.contains(PAYLOAD_PROGRESS)) {
-                val bookPosition = when (viewType) {
-                    ViewType.MIXED -> position - collections.size
-                    ViewType.BOOKS_ONLY -> position
-                    else -> -1
-                }
-                if (bookPosition in audiobooks.indices) {
-                    holder.updateProgressOnly(audiobooks[bookPosition])
+            if (payloads.contains(PAYLOAD_PROGRESS) && itemType == VIEW_TYPE_BOOK) {
+                audiobooks.getOrNull(position)?.let {
+                    holder.updateProgressOnly(it)
                     handled = true
                 }
             }
             if (payloads.contains(PAYLOAD_COLLECTION_PROGRESS)) {
-                if (position in collections.indices) {
-                    holder.updateCollectionProgressOnly(collections[position])
-                    handled = true
+                if (itemType == VIEW_TYPE_COLLECTION) {
+                    collectionForPosition(position)?.let {
+                        holder.updateCollectionProgressOnly(it)
+                    }
                 }
+                handled = true
             }
             if (!handled) {
                 onBindViewHolder(holder, position)
@@ -151,12 +206,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         this.collectionListener = listener
     }
 
+    fun addOnLongClickListener(listener: OnItemLongClickListener?) {
+        this.longClickListener = listener
+    }
+
     fun addAudioBook(item: HomeItem) {
         audiobooks.add(item)
-        if (viewType != ViewType.COLLECTIONS_ONLY) {
-            val offset = if (viewType == ViewType.MIXED) collections.size else 0
-            notifyItemInserted(offset + audiobooks.size - 1)
-        }
+        notifyItemInserted(audiobooks.size - 1)
     }
     
     fun setAudioBooks(items: List<HomeItem>, sync: Boolean = false) {
@@ -167,14 +223,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun applyDiff(diffResult: DiffUtil.DiffResult) {
             audiobooks.clear()
             audiobooks.addAll(newItems)
-            if (viewType == ViewType.COLLECTIONS_ONLY) return
-            val offset = if (viewType == ViewType.MIXED) collections.size else 0
-            diffResult.dispatchUpdatesTo(object : androidx.recyclerview.widget.ListUpdateCallback {
-                override fun onInserted(position: Int, count: Int) = notifyItemRangeInserted(position + offset, count)
-                override fun onRemoved(position: Int, count: Int) = notifyItemRangeRemoved(position + offset, count)
-                override fun onMoved(fromPosition: Int, toPosition: Int) = notifyItemMoved(fromPosition + offset, toPosition + offset)
-                override fun onChanged(position: Int, count: Int, payload: Any?) = notifyItemRangeChanged(position + offset, count, payload)
-            })
+            diffResult.dispatchUpdatesTo(this@AudioRecyclerAdapter)
         }
 
         if (sync) {
@@ -190,29 +239,26 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     fun setCollections(newCollections: List<CollectionEntity>) {
-        val oldCollections = ArrayList(this.collections)
-        this.collections.clear()
-        this.collections.addAll(newCollections)
-
         if (viewType == ViewType.BOOKS_ONLY) return
-
-        val diffCallback = CollectionDiffCallback(oldCollections, newCollections)
-        val diffResult = DiffUtil.calculateDiff(diffCallback)
-        
-        diffResult.dispatchUpdatesTo(this)
+        val oldCollections = ArrayList(this.collections)
+        diffJob?.cancel()
+        diffJob = adapterScope.launch {
+            val diffResult = withContext(Dispatchers.Default) {
+                DiffUtil.calculateDiff(CollectionDiffCallback(oldCollections, newCollections))
+            }
+            this@AudioRecyclerAdapter.collections.clear()
+            this@AudioRecyclerAdapter.collections.addAll(newCollections)
+            diffResult.dispatchUpdatesTo(this@AudioRecyclerAdapter)
+        }
     }
     
     override fun getItemViewType(position: Int): Int {
-        return when (viewType) {
-            ViewType.MIXED -> {
-                if (position < collections.size) {
-                    VIEW_TYPE_COLLECTION
-                } else {
-                    VIEW_TYPE_BOOK
-                }
-            }
-            ViewType.BOOKS_ONLY -> VIEW_TYPE_BOOK
-            ViewType.COLLECTIONS_ONLY -> VIEW_TYPE_COLLECTION
+        val item = audiobooks.getOrNull(position)
+        return when {
+            viewType == ViewType.BOOKS_ONLY -> VIEW_TYPE_BOOK
+            viewType == ViewType.COLLECTIONS_ONLY -> VIEW_TYPE_COLLECTION
+            item is HomeItem.CollectionItem -> VIEW_TYPE_COLLECTION
+            else -> VIEW_TYPE_BOOK
         }
     }
     
@@ -229,21 +275,14 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         when (getItemViewType(position)) {
             VIEW_TYPE_COLLECTION -> {
-                val collection = collections[position]
+                val collection = collectionForPosition(position) ?: return
                 holder.applySwipeState(false, animate = false)
                 holder.bindCollection(collection, defaultImage)
             }
             else -> {
-                val bookPosition = when (viewType) {
-                    ViewType.MIXED -> position - collections.size
-                    ViewType.BOOKS_ONLY -> position
-                    else -> 0
-                }
-                if (bookPosition in audiobooks.indices) {
-                    val book = audiobooks[bookPosition]
-                    val isSwiped = position == swipedPosition
-                    holder.bindBook(book, defaultImage, showProgress, isSwiped)
-                }
+                val item = audiobooks.getOrNull(position) ?: return
+                val isSwiped = position == swipedPosition
+                holder.bindBook(item, defaultImage, showProgress, isSwiped)
             }
         }
     }
@@ -259,16 +298,22 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
     }
 
     fun getAudioBookAt(position: Int): HomeItem? {
-        val bookPosition = if (viewType == ViewType.MIXED) position - collections.size else position
-        if (bookPosition in audiobooks.indices) {
-            return audiobooks[bookPosition]
+        if (viewType == ViewType.COLLECTIONS_ONLY) return null
+        val item = audiobooks.getOrNull(position)
+        return if (item is HomeItem.CollectionItem) null else item
+    }
+
+    private fun collectionForPosition(position: Int): CollectionEntity? {
+        return when (viewType) {
+            ViewType.COLLECTIONS_ONLY -> collections.getOrNull(position)
+            ViewType.MIXED -> (audiobooks.getOrNull(position) as? HomeItem.CollectionItem)?.collection
+            else -> null
         }
-        return null
     }
 
     override fun getItemCount(): Int {
         return when (viewType) {
-            ViewType.MIXED -> collections.size + audiobooks.size
+            ViewType.MIXED -> audiobooks.size
             ViewType.BOOKS_ONLY -> audiobooks.size
             ViewType.COLLECTIONS_ONLY -> collections.size
         }
@@ -282,6 +327,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         const val PAYLOAD_COLLECTION_PROGRESS = "COLLECTION_PROGRESS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
+        // Post UI updates here rather than relying on the view's Context being an Activity.
+        // Under Hilt @AndroidEntryPoint a Fragment's Context is a FragmentContextWrapper
+        // (not an Activity), so `context as? Activity` is null and the update would be dropped.
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
             (Runtime.getRuntime().maxMemory() / 8L).coerceAtMost(64L * 1024 * 1024).toInt()
@@ -300,10 +349,75 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         fun getCached(key: String): Bitmap? = bitmapCache.get(key)
         fun putCached(key: String, bitmap: Bitmap) { bitmapCache.put(key, bitmap) }
 
-        fun decodeSampledBitmapFromFile(file: File, targetSize: Int = 256): Bitmap? {
+        /**
+         * Decode a cover from inline bytes or its on-disk file. Pass [softwareOnly] = true
+         * when the result will be drawn onto a software Canvas (the grid): ImageDecoder
+         * otherwise returns a HARDWARE bitmap, which can't be drawn in software mode.
+         */
+        fun decodeCover(ref: CoverRef, softwareOnly: Boolean = false): Bitmap? = when (ref) {
+            is CoverRef.Bytes -> decodeSampledBitmapFromBytes(ref.data) // BitmapFactory -> software bitmap
+            is CoverRef.Path -> File(ref.path).takeIf { it.exists() }
+                ?.let { decodeSampledBitmapFromFile(it, softwareOnly = softwareOnly) }
+        }
+
+        /**
+         * Compose a collection/author tile from its book covers:
+         *  - 1 cover      -> the cover itself
+         *  - 2 or 3 covers -> 2-up (side by side)
+         *  - 4+ covers    -> 2x2 grid
+         * Each cell is center-cropped so portrait covers fill it without distortion.
+         */
+        fun composeCoverGrid(covers: List<Bitmap>, size: Int = 256): Bitmap? {
+            if (covers.isEmpty()) return null
+            if (covers.size == 1) return covers[0]
+
+            val (cols, rows, use) = when {
+                covers.size >= 4 -> Triple(2, 2, covers.take(4))
+                else -> Triple(2, 1, covers.take(2))
+            }
+
+            val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            canvas.drawColor(Color.BLACK)
+            val cellW = size / cols
+            val cellH = size / rows
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            use.forEachIndexed { i, bmp ->
+                val col = i % cols
+                val row = i / cols
+                val dst = Rect(col * cellW, row * cellH, (col + 1) * cellW, (row + 1) * cellH)
+                drawCenterCrop(canvas, bmp, dst, paint)
+            }
+            return result
+        }
+
+        private fun drawCenterCrop(canvas: Canvas, bmp: Bitmap, dst: Rect, paint: Paint) {
+            val srcW = bmp.width
+            val srcH = bmp.height
+            if (srcW <= 0 || srcH <= 0) return
+            val dstRatio = dst.width().toFloat() / dst.height()
+            val srcRatio = srcW.toFloat() / srcH
+            val src = if (srcRatio > dstRatio) {
+                // Source is wider than the cell: crop the sides.
+                val newW = (srcH * dstRatio).toInt().coerceIn(1, srcW)
+                val x = (srcW - newW) / 2
+                Rect(x, 0, x + newW, srcH)
+            } else {
+                // Source is taller than the cell: crop top/bottom.
+                val newH = (srcW / dstRatio).toInt().coerceIn(1, srcH)
+                val y = (srcH - newH) / 2
+                Rect(0, y, srcW, y + newH)
+            }
+            canvas.drawBitmap(bmp, src, dst, paint)
+        }
+
+        fun decodeSampledBitmapFromFile(file: File, targetSize: Int = 256, softwareOnly: Boolean = false): Bitmap? {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                        // Software allocation is required when the bitmap will be composited
+                        // onto a software Canvas (e.g. the cover grid).
+                        if (softwareOnly) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                         val w = info.size.width
                         val h = info.size.height
                         val scale = targetSize.toFloat() / maxOf(w, h).coerceAtLeast(1)
@@ -317,6 +431,46 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 } catch (e: Exception) { null }
             } else {
                 ImageUtils.decodeSampledBitmapFromFile(file.absolutePath, targetSize, targetSize)
+            }
+        }
+
+        // ── Persistent disk cache for composed grid tiles ────────────────────────
+        // Composing a grid (decode N covers + canvas draw) is wasteful to repeat across
+        // app restarts or after the in-memory LruCache evicts. We persist each composed
+        // grid as a PNG keyed by collection path + a content signature, so a tile is
+        // created exactly once until its underlying covers change.
+        const val GRID_CACHE_DIR = "grid_covers"
+
+        private fun gridCacheDir(context: Context): File =
+            File(context.cacheDir, GRID_CACHE_DIR).apply { if (!exists()) mkdirs() }
+
+        // Path-stable prefix (one logical file per collection); the content signature is
+        // appended so a covers change writes a new file and old ones are pruned on write.
+        private fun gridFilePrefix(pathKey: String): String {
+            val safe = pathKey.replace(Regex("[^A-Za-z0-9]"), "_").take(60)
+            return safe + "_" + Integer.toHexString(pathKey.hashCode()) + "__"
+        }
+
+        fun readGridFromDisk(context: Context, pathKey: String, contentSig: String): Bitmap? {
+            return try {
+                val file = File(gridCacheDir(context), gridFilePrefix(pathKey) + contentSig + ".png")
+                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        fun writeGridToDisk(context: Context, pathKey: String, contentSig: String, bitmap: Bitmap) {
+            try {
+                val dir = gridCacheDir(context)
+                val prefix = gridFilePrefix(pathKey)
+                // Drop any stale versions for this collection before writing the current one.
+                dir.listFiles { _, name -> name.startsWith(prefix) }?.forEach { it.delete() }
+                FileOutputStream(File(dir, prefix + contentSig + ".png")).use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            } catch (e: Exception) {
+                Log.e("AudioRecyclerAdapter", "Failed to cache grid cover", e)
             }
         }
     }
@@ -351,26 +505,51 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             foregroundView.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                
-                val book = getAudioBookAt(pos)
-                val collection = when (this@AudioRecyclerAdapter.viewType) {
-                    ViewType.MIXED -> if (pos < collections.size) collections[pos] else null
-                    ViewType.COLLECTIONS_ONLY -> if (pos in collections.indices) collections[pos] else null
-                    else -> null
+
+                if (isSelectionMode) {
+                    val item = audiobooks.getOrNull(pos) ?: return@setOnClickListener
+                    if (item is HomeItem.AudioBookItem && item.book.collectionId == null) {
+                        val isNowSelected = !selectedBookIds.contains(item.book.audioBookId)
+                        onSelectionToggleListener?.invoke(item, isNowSelected)
+                    }
+                    return@setOnClickListener
                 }
-                
+
                 when {
                     pos == swipedPosition -> setSwipedPosition(-1)
                     swipedPosition != -1 -> setSwipedPosition(-1)
-                    book != null -> listener?.onItemClick(book)
-                    collection != null -> collectionListener?.onCollectionClick(collection, pos)
+                    getItemViewType(pos) == VIEW_TYPE_COLLECTION -> {
+                        collectionForPosition(pos)?.let { collectionListener?.onCollectionClick(it, pos) }
+                    }
+                    else -> {
+                        audiobooks.getOrNull(pos)?.let { listener?.onItemClick(it) }
+                    }
                 }
             }
-            
+
+            foregroundView.setOnLongClickListener {
+                val pos = bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
+                if (isSelectionMode) return@setOnLongClickListener false
+
+                val book = getAudioBookAt(pos) ?: return@setOnLongClickListener false
+                if (swipedPosition != -1) setSwipedPosition(-1)
+                longClickListener?.onItemLongClick(book, foregroundView)
+                true
+            }
+
             deleteBackground?.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION && pos == swipedPosition) {
-                    getAudioBookAt(pos)?.let { deleteClickListener?.onDeleteClick(it) }
+                    val bookItem = getAudioBookAt(pos)
+                    if (bookItem != null) {
+                        deleteClickListener?.onDeleteClick(bookItem)
+                    } else {
+                        val collection = collectionForPosition(pos)
+                        if (collection != null) {
+                            deleteClickListener?.onDeleteClick(HomeItem.CollectionItem(collection, 0L))
+                        }
+                    }
                 }
             }
         }
@@ -506,21 +685,52 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                         if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                     }
                     is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+                    is HomeItem.CollectionItem -> 0
                 }
             }
             applyProgressIndicator(pv)
 
+            // Selection mode UI
+            val selectionCheck = itemView.findViewById<android.widget.CheckBox>(R.id.selection_check)
+            val disabledOverlay = itemView.findViewById<View>(R.id.disabled_overlay)
+            if (isSelectionMode) {
+                selectionCheck?.visibility = View.VISIBLE
+                when (item) {
+                    is HomeItem.AudioBookItem -> {
+                        val alreadyInCollection = item.book.collectionId != null
+                        selectionCheck?.isEnabled = !alreadyInCollection
+                        selectionCheck?.isChecked = selectedBookIds.contains(item.book.audioBookId)
+                        disabledOverlay?.visibility = if (alreadyInCollection) View.VISIBLE else View.GONE
+                    }
+                    else -> {
+                        selectionCheck?.isEnabled = false
+                        selectionCheck?.isChecked = false
+                        disabledOverlay?.visibility = View.VISIBLE
+                    }
+                }
+            } else {
+                selectionCheck?.visibility = View.GONE
+                disabledOverlay?.visibility = View.GONE
+            }
+
             when (item) {
                 is HomeItem.AudioBookItem -> {
+                    typeIcon?.visibility = View.VISIBLE
                     typeIcon?.setImageResource(R.drawable.ic_audiobooks)
+                    typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
+                    typeIcon?.contentDescription = itemView.context.getString(R.string.media_type_audiobook)
                     bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     bindAudioBook(item.book, defaultImage, showProgress)
                 }
                 is HomeItem.EbookItem -> {
+                    typeIcon?.visibility = View.VISIBLE
                     typeIcon?.setImageResource(R.drawable.ic_book)
+                    typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
+                    typeIcon?.contentDescription = itemView.context.getString(R.string.media_type_ebook)
                     bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     bindEbook(item.ebook, defaultImage, showProgress)
                 }
+                is HomeItem.CollectionItem -> { /* bound in bindCollection */ }
             }
         }
 
@@ -561,7 +771,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 ioExecutor.execute {
                     val bitmap = decodeSampledBitmapFromBytes(artData!!)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    mainHandler.post {
                         if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                             if (bitmap != null) bookImage.setImageBitmap(bitmap)
                             else bookImage.setImageResource(defaultImage)
@@ -575,7 +785,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                     if (bitmap != null) {
                         bitmapCache.put(cacheKey, bitmap)
-                        (itemView.context as? android.app.Activity)?.runOnUiThread {
+                        mainHandler.post {
                             if ((itemView.tag as? AudioBook)?.audioBookId == book.audioBookId) {
                                 bookImage.setImageBitmap(bitmap)
                             }
@@ -585,8 +795,13 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     }
                 }
             } else {
-                // No artwork data at all — image is genuinely missing
+                // No artwork data at all — show the default as a placeholder while
+                // we attempt to fetch a cover from the web. fetchFromWeb() replaces
+                // it if a cover is found, and leaves the default in place on failure.
+                // On success the bytes are persisted to the DB (image column), so this
+                // only runs once per book — subsequent binds take the bytes branch above.
                 bookImage.setImageResource(defaultImage)
+                fetchFromWeb(book)
             }
         }
 
@@ -625,7 +840,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 val file = File(filePath)
                 val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                 if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                (itemView.context as? android.app.Activity)?.runOnUiThread {
+                mainHandler.post {
                     if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
                         if (bitmap != null) bookImage.setImageBitmap(bitmap)
                         else bookImage.setImageResource(defaultImage)
@@ -654,7 +869,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                         }
                     }
                 }
-                (itemView.context as? android.app.Activity)?.runOnUiThread {
+                mainHandler.post {
                     if (itemView.tag == book) {
                         if (bitmap != null) bookImage.setImageBitmap(bitmap)
                         else bookImage.setImageResource(defaultImage)
@@ -673,6 +888,10 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             bookProgress?.visibility = View.GONE
             typeIcon?.visibility = View.GONE
 
+            // Hide selection UI for collection tiles
+            itemView.findViewById<CheckBox>(R.id.selection_check)?.visibility = View.GONE
+            itemView.findViewById<View>(R.id.disabled_overlay)?.visibility = View.GONE
+
             updateCollectionProgressOnly(collection)
 
             applySwipeState(false, animate = false)
@@ -684,39 +903,59 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 bookImage.setImageDrawable(null)
             }
 
-            if (collection.path.startsWith("author://")) {
-                val authorName = collection.name
-                val context = itemView.context.applicationContext
-                val cacheKey = "author_${authorName}"
+            // Covers for the grid come from the in-memory entity (authors) or the
+            // precomputed per-collection map (real collections). Built from the books'
+            // own covers — no web lookup.
+            val isAuthor = collection.path.startsWith("author://")
+            val gridCovers = if (isAuthor) collection.gridCovers
+                             else collectionGridCovers[collection.id] ?: emptyList()
 
+            if (useGridCovers && gridCovers.size >= 2) {
+                // GRID style: 2-up / 2x2 tile composed from the covers.
+                val contentSig = Integer.toHexString(gridCovers.joinToString("|") { it.key }.hashCode())
+                val cacheKey = "grid_${collection.path}_$contentSig"
                 bitmapCache.get(cacheKey)?.let {
                     bookImage.setImageBitmap(it)
                     return
                 }
-
+                val context = itemView.context.applicationContext
+                val path = collection.path
+                val coversForGrid = gridCovers.take(4)
                 ioExecutor.execute {
-                    val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
-                    val artData = coverApi.getImageBytes(authorName, true)
-                    val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null
-                    if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    // Build (and persist) the grid only once: re-check the in-memory cache in
+                    // case a concurrent bind just finished, then the on-disk cache, and only
+                    // compose as a last resort.
+                    var grid = bitmapCache.get(cacheKey) ?: readGridFromDisk(context, path, contentSig)
+                    if (grid == null) {
+                        val bitmaps = coversForGrid.mapNotNull { decodeCover(it, softwareOnly = true) }
+                        grid = composeCoverGrid(bitmaps)
+                        if (grid != null) writeGridToDisk(context, path, contentSig, grid)
+                    }
+                    if (grid != null) bitmapCache.put(cacheKey, grid)
+                    mainHandler.post {
                         if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
-                            if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                            if (grid != null) bookImage.setImageBitmap(grid)
                             else bookImage.setImageResource(defaultImage)
                         }
                     }
                 }
-            } else if (collection.coverArt != null && collection.coverArt.isNotEmpty()) {
-                val coverData = collection.coverArt
-                val cacheKey = "collection_${collection.path}"
+                return
+            }
+
+            // SINGLE style (or too few covers for a grid): one cover. Prefer the entity's
+            // own coverArt; fall back to the first available grid cover.
+            val single = collection.coverArt?.takeIf { it.isNotEmpty() }?.let { CoverRef.Bytes(it) }
+                ?: gridCovers.firstOrNull()
+            if (single != null) {
+                val cacheKey = "single_${collection.path}_${single.key.hashCode()}"
                 bitmapCache.get(cacheKey)?.let {
                     bookImage.setImageBitmap(it)
                     return
                 }
                 ioExecutor.execute {
-                    val bitmap = decodeSampledBitmapFromBytes(coverData)
+                    val bitmap = decodeCover(single)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
-                    (itemView.context as? android.app.Activity)?.runOnUiThread {
+                    mainHandler.post {
                         if ((itemView.tag as? CollectionEntity)?.path == collection.path) {
                             if (bitmap != null) bookImage.setImageBitmap(bitmap)
                             else bookImage.setImageResource(defaultImage)
@@ -739,6 +978,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
                 }
                 is HomeItem.EbookItem -> (item.ebook.progressPercent * 100).toInt()
+                is HomeItem.CollectionItem -> 0
             }
             applyProgressIndicator(progressValue)
 
@@ -754,6 +994,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                     bookProgress?.visibility = View.VISIBLE
                     bookProgress?.progress = (item.ebook.progressPercent * 100).toInt()
                 }
+                is HomeItem.CollectionItem -> { /* collection progress updated via collectionProgress map */ }
             }
         }
 
@@ -822,6 +1063,7 @@ class CollectionDiffCallback(
         val newCol = newList[newItemPosition]
         return oldCol.name == newCol.name &&
                 oldCol.bookCount == newCol.bookCount &&
-                (oldCol.coverArt?.size ?: 0) == (newCol.coverArt?.size ?: 0)
+                (oldCol.coverArt?.size ?: 0) == (newCol.coverArt?.size ?: 0) &&
+                oldCol.gridCovers == newCol.gridCovers
     }
 }

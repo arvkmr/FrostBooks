@@ -6,13 +6,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.asFlow
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
+import android.content.Context
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
+import com.krossreg.frostbooksplayer.core.CollectionCovers
+import com.krossreg.frostbooksplayer.core.CoverRef
+import com.krossreg.frostbooksplayer.core.FileDeleter
+import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
+import com.krossreg.frostbooksplayer.core.NaturalOrder
+import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -21,14 +33,24 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
 import java.util.Locale
 
-class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() {
+@HiltViewModel
+class BookShelfViewModel @Inject constructor(
+    private val repository: AudioRepository,
+    private val audioBookPlayer: AudioBookPlayer,
+    private val ttsPlayer: TtsPlayer,
+    @ApplicationContext private val appContext: Context
+) : ViewModel() {
 
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
+
+    /** True while a library scan is parsing/writing — drives the sync progress bar. */
+    val isScanning: LiveData<Boolean> = ScanState.isScanning.asLiveData()
 
     /**
      * Per-collection completion percent (0..100), averaged across every item the collection
@@ -50,6 +72,33 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             .flowOn(Dispatchers.Default)
             .asLiveData()
 
+    /**
+     * collectionId -> up to 4 book covers, for rendering collection tiles as a grid.
+     * Recomputed only when the set of books/covers/collections changes (cheap structural
+     * signature), not on every playback progress tick.
+     */
+    val collectionCovers: LiveData<Map<Long, List<CoverRef>>> =
+        combine(repository.books.asFlow(), repository.getAllEbooks(), repository.allCollections.asFlow()) { books, ebooks, collections ->
+            Pair(coverSignature(books, ebooks, collections), Triple(books, ebooks, collections))
+        }
+            .distinctUntilChanged { a, b -> a.first == b.first }
+            .flowMap { (_, data) ->
+                val (books, ebooks, collections) = data
+                val audioCovers = books.map {
+                    it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL)
+                }
+                val ebookCovers = ebooks.map {
+                    it.collectionId to (it.coverPath.takeIf { p -> p.isNotEmpty() }
+                        ?.let { CoverRef.Path(it) })
+                }
+                CollectionCovers.gather(
+                    audioCovers + ebookCovers,
+                    collections.map { it.id to it.parentCollectionId }
+                )
+            }
+            .flowOn(Dispatchers.Default)
+            .asLiveData()
+
     private val _currentViewMode = MutableLiveData<ViewMode>(ViewMode.ROOT)
     val currentViewMode: LiveData<ViewMode> = _currentViewMode
     
@@ -65,6 +114,98 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     private var currentSearchQuery: String = ""
     private var currentSortOrder: SortOrder = SortOrder.DATE_ADDED
 
+    // Internal state, merged into filteredItems by emitMergedItems()
+    private var currentBooks: List<HomeItem> = emptyList()
+    private var currentSubCollections: List<CollectionEntity> = emptyList()
+
+    // ── Selection Mode State ──────────────────────────────────────────────
+    private val _isSelectionMode = MutableLiveData(false)
+    val isSelectionMode: LiveData<Boolean> = _isSelectionMode
+
+    private val _selectedBookIds = MutableLiveData<Set<Long>>(emptySet())
+    val selectedBookIds: LiveData<Set<Long>> = _selectedBookIds
+
+    val allCollectionsForSelection: LiveData<List<CollectionEntity>> = repository.allCollections
+
+    // ── Selection Mode Methods ────────────────────────────────────────────
+
+    fun toggleSelectionMode() {
+        val newMode = !(_isSelectionMode.value ?: false)
+        _isSelectionMode.value = newMode
+        if (!newMode) {
+            _selectedBookIds.value = emptySet()
+        }
+    }
+
+    fun exitSelectionMode() {
+        _isSelectionMode.value = false
+        _selectedBookIds.value = emptySet()
+    }
+
+    fun toggleBookSelection(audioBookId: Long) {
+        val current = _selectedBookIds.value?.toMutableSet() ?: mutableSetOf()
+        if (current.contains(audioBookId)) current.remove(audioBookId) else current.add(audioBookId)
+        _selectedBookIds.value = current
+    }
+
+    // ── Collection Management Methods ─────────────────────────────────────
+
+    fun createNewCollection(name: String, selectedBookIds: Set<Long>, onComplete: () -> Unit) {
+        viewModelScope.launch {
+            val newCollectionId = repository.insertCollection(CollectionEntity(
+                name = name,
+                path = "user_collection://${System.currentTimeMillis()}",
+                isUserCreated = true
+            ))
+            repository.updateCollection(
+                repository.getCollectionById(newCollectionId)?.copy(path = "user_collection://$newCollectionId")
+                    ?: return@launch
+            )
+            repository.batchUpdateBooksCollectionId(selectedBookIds.toList(), newCollectionId)
+            repository.getCollectionById(newCollectionId)?.let {
+                repository.updateCollection(it.copy(bookCount = selectedBookIds.size))
+            }
+            exitSelectionMode()
+            refreshData()
+            organizeFilesIfEnabled()
+            onComplete()
+        }
+    }
+
+    fun addBooksToCollection(collectionId: Long, selectedBookIds: Set<Long>, onComplete: () -> Unit) {
+        viewModelScope.launch {
+            repository.batchUpdateBooksCollectionId(selectedBookIds.toList(), collectionId)
+            repository.getCollectionById(collectionId)?.let {
+                repository.updateCollection(it.copy(
+                    bookCount = it.bookCount + selectedBookIds.size,
+                    isUserCreated = true
+                ))
+            }
+            exitSelectionMode()
+            refreshData()
+            organizeFilesIfEnabled()
+            onComplete()
+        }
+    }
+
+    fun deleteUserCollection(collection: CollectionEntity) {
+        viewModelScope.launch {
+            val allIds = repository.getAllSubCollectionIds(collection.id)
+            repository.spillBooksFromCollections(allIds)
+            allIds.forEach { id ->
+                val col = repository.getCollectionById(id)
+                if (col != null) {
+                    if (!col.isUserCreated && col.path.isSafLibraryPath()) {
+                        repository.suppressAutoCollectionPath(col.path)
+                    }
+                    repository.deleteCollection(col)
+                }
+            }
+            refreshData()
+            organizeFilesIfEnabled()
+        }
+    }
+
     enum class SortOrder {
         NAME, DATE_ADDED
     }
@@ -77,23 +218,15 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                 if (!currentTrail.isNullOrEmpty()) {
                     val currentCollection = currentTrail.last()
                     val books = repository.getBooksInCollection(currentCollection.id)
-                    _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) })
-                    
-                    // Trigger sub-collections filtering if search is active
-                    if (currentSearchQuery.isNotBlank()) {
-                        subCollectionsLiveData?.value?.let { collections ->
-                            _filteredCollections.value = applyCollectionFilter(collections)
-                        }
-                    }
+                    currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
+                    emitMergedItems()
                 }
             } else {
-                // In ROOT mode
-                rootLevelBooks.value?.let {
-                    _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(it).map { HomeItem.AudioBookItem(it) })
-                }
-                rootCollections.value?.let {
-                    _filteredCollections.value = applyCollectionFilter(it)
-                }
+                // ROOT mode — use sync reads to avoid stale LiveData values.
+                val books = repository.getRootLevelBooksSync()
+                currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
+                currentSubCollections = repository.getRootCollectionsSync()
+                emitMergedItems()
             }
         }
     }
@@ -112,14 +245,20 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         var result = items
         if (currentSearchQuery.isNotBlank()) {
             val query = currentSearchQuery.lowercase(Locale.getDefault())
-            result = result.filter { 
-                it.name.lowercase(Locale.getDefault()).contains(query) || 
-                it.author.lowercase(Locale.getDefault()).contains(query) 
+            result = result.filter {
+                it.name.lowercase(Locale.getDefault()).contains(query) ||
+                it.author.lowercase(Locale.getDefault()).contains(query)
             }
         }
 
         result = when (currentSortOrder) {
-            SortOrder.NAME -> result.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            SortOrder.NAME -> {
+                val collections = result.filterIsInstance<HomeItem.CollectionItem>()
+                    .sortedWith(compareBy(NaturalOrder.comparator) { it.name })
+                val books = result.filter { it !is HomeItem.CollectionItem }
+                    .sortedWith(compareBy(NaturalOrder.comparator) { it.name })
+                collections + books
+            }
             SortOrder.DATE_ADDED -> result.sortedByDescending { it.addedOn }
         }
 
@@ -132,12 +271,83 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         return collections.filter { it.name.lowercase(Locale.getDefault()).contains(query) }
     }
 
+    private suspend fun emitMergedItems() {
+        val directMaxAddedOn = repository.getMaxAddedOnPerCollection()
+        val collections = repository.getAllCollectionsSync()
+        val lastAddedOnMap = computeCollectionLastAddedOn(directMaxAddedOn, collections)
+        val collectionItems = currentSubCollections.map { col ->
+            HomeItem.CollectionItem(col, lastAddedOnMap[col.id] ?: 0L)
+        }
+        _filteredItems.value = applyFilterAndSort(currentBooks + collectionItems)
+    }
+
     fun deleteItem(item: HomeItem) {
         viewModelScope.launch {
             when (item) {
                 is HomeItem.AudioBookItem -> repository.excludeAudioBook(item.book.audioBookId)
                 is HomeItem.EbookItem -> repository.updateEbook(item.ebook.copy(isExcluded = true))
+                is HomeItem.CollectionItem -> { /* collections are not deletable from this view */ }
             }
+            refreshData()
+        }
+    }
+
+    /**
+     * Permanently delete the item's underlying files from the device (via SAF), then remove it
+     * from the library. [fileUris] are the distinct document-URI strings to delete — passed in by
+     * the fragment, which already gathered them from the item to show in the confirmation dialog.
+     */
+    fun deleteItemWithFiles(item: HomeItem, fileUris: List<String>) {
+        viewModelScope.launch {
+            // Detach from the player first so it stops reading files that are about to be deleted.
+            when (item) {
+                is HomeItem.AudioBookItem -> audioBookPlayer.ejectIfCurrent(item.book.audioBookId)
+                is HomeItem.EbookItem -> ttsPlayer.stopIfCurrent(item.ebook.id)
+                is HomeItem.CollectionItem -> { /* collections are not deletable from this view */ }
+            }
+            if (fileUris.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    FileDeleter.deleteDocuments(appContext, fileUris)
+                }
+            }
+            when (item) {
+                is HomeItem.AudioBookItem -> {
+                    val bookAndFiles = repository.getAudioBookById(item.book.audioBookId)
+                    if (bookAndFiles != null) {
+                        repository.deleteAudioFile(bookAndFiles.book.audioBookId.toString())
+                        repository.deleteAudioBook(bookAndFiles.book)
+                    }
+                }
+                is HomeItem.EbookItem -> {
+                    FileDeleter.deleteLocalFile(item.ebook.coverPath)
+                    repository.deleteEbook(item.ebook)
+                }
+                is HomeItem.CollectionItem -> { /* collections are not deletable from this view */ }
+            }
+            refreshData()
+        }
+    }
+
+    /** Toggle the favorite (isLiked) flag for the given audiobook. */
+    fun toggleFavorite(item: HomeItem.AudioBookItem) {
+        viewModelScope.launch {
+            repository.updateAudioBookLikedStatus(item.book.audioBookId, !item.book.isLiked)
+            refreshData()
+        }
+    }
+
+    /** Toggle the completed (isFinished) flag for the given audiobook. */
+    fun toggleCompleted(item: HomeItem.AudioBookItem) {
+        viewModelScope.launch {
+            repository.updateBookFinishedStatus(item.book.audioBookId, !item.book.isFinished)
+            refreshData()
+        }
+    }
+
+    /** Reset all listening progress (elapsed time, resume index, finished status). */
+    fun clearProgress(item: HomeItem.AudioBookItem) {
+        viewModelScope.launch {
+            repository.clearAudiobookProgress(item.book.audioBookId)
             refreshData()
         }
     }
@@ -150,6 +360,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     private var subCollectionsObserver: androidx.lifecycle.Observer<List<CollectionEntity>>? = null
     
     fun navigateToCollection(collection: CollectionEntity) {
+        exitSelectionMode()
         viewModelScope.launch {
             // Remove old observer if exists
             subCollectionsLiveData?.let { liveData ->
@@ -157,14 +368,15 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                     liveData.removeObserver(observer)
                 }
             }
-            
+
             _currentViewMode.value = ViewMode.COLLECTION
             val currentTrail = _breadcrumbTrail.value ?: emptyList()
             _breadcrumbTrail.value = currentTrail + collection
-            
+
             val books = repository.getBooksInCollection(collection.id)
-            _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) })
-            
+            currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
+            emitMergedItems()
+
             // Update collection if needed
             if (collection.coverArt == null || collection.coverArt.isEmpty()) {
                 if (books.isNotEmpty()) {
@@ -184,10 +396,11 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
                     }
                 }
             }
-            
+
             subCollectionsLiveData = repository.getCollectionsInCollection(collection.id)
             subCollectionsObserver = androidx.lifecycle.Observer { collections ->
-                _filteredCollections.value = applyCollectionFilter(collections)
+                currentSubCollections = applyCollectionFilter(collections)
+                viewModelScope.launch { emitMergedItems() }
             }
             subCollectionsLiveData?.observeForever(subCollectionsObserver!!)
         }
@@ -203,16 +416,17 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     }
     
     fun navigateBack() {
+        exitSelectionMode()
         viewModelScope.launch {
             val currentTrail = _breadcrumbTrail.value ?: return@launch
             if (currentTrail.isEmpty()) {
                 navigateToRoot()
                 return@launch
             }
-            
+
             val newTrail = currentTrail.dropLast(1)
             _breadcrumbTrail.value = newTrail
-            
+
             // Remove old observer
             subCollectionsLiveData?.let { liveData ->
                 subCollectionsObserver?.let { observer ->
@@ -221,18 +435,20 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
             }
             subCollectionsLiveData = null
             subCollectionsObserver = null
-            
+
             if (newTrail.isEmpty()) {
                 navigateToRoot()
             } else {
                 val parentCollection = newTrail.last()
                 _currentViewMode.value = ViewMode.COLLECTION
                 val books = repository.getBooksInCollection(parentCollection.id)
-                _filteredItems.value = applyFilterAndSort(getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) })
-                
+                currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
+                emitMergedItems()
+
                 subCollectionsLiveData = repository.getCollectionsInCollection(parentCollection.id)
                 subCollectionsObserver = androidx.lifecycle.Observer { collections ->
-                    _filteredCollections.value = collections
+                    currentSubCollections = collections
+                    viewModelScope.launch { emitMergedItems() }
                 }
                 subCollectionsLiveData?.observeForever(subCollectionsObserver!!)
             }
@@ -240,6 +456,7 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
     }
     
     fun navigateToRoot() {
+        exitSelectionMode()
         // Remove old observer
         subCollectionsLiveData?.let { liveData ->
             subCollectionsObserver?.let { observer ->
@@ -270,6 +487,43 @@ class BookShelfViewModel(private val repository: AudioRepository) : ViewModel() 
         // nested collections, so we recompute at most this often rather than on every DB tick.
         private const val PROGRESS_REFRESH_INTERVAL_MS = 30_000L
     }
+
+    private fun organizeFilesIfEnabled() {
+        val prefs = appContext.getSharedPreferences(
+            appContext.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        )
+        if (prefs.getBoolean(appContext.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+            LibraryOrganizerService.start(appContext)
+        }
+    }
+}
+
+/**
+ * Cheap structural fingerprint of (book -> collection, cover size) and the collection tree.
+ * Unchanged across playback progress ticks (which don't touch covers or membership), so it lets
+ * the covers flow skip recomputation until something cover-relevant actually changes.
+ */
+private fun coverSignature(
+    books: List<AudioBookAndFiles>,
+    ebooks: List<EbookEntity>,
+    collections: List<CollectionEntity>
+): Int {
+    var h = 1
+    for (b in books) {
+        h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
+        h = 31 * h + b.book.image.size
+        h = 31 * h + b.book.imageURL.hashCode()
+    }
+    for (e in ebooks) {
+        h = 31 * h + (e.collectionId?.hashCode() ?: 0)
+        h = 31 * h + e.coverPath.hashCode()
+    }
+    for (c in collections) {
+        h = 31 * h + c.id.hashCode()
+        h = 31 * h + (c.parentCollectionId?.hashCode() ?: 0)
+    }
+    return h
 }
 
 /**
@@ -339,6 +593,40 @@ private fun computeCollectionProgress(
 }
 
 /**
+ * For every collection, compute the most recent [AudioBookEntity.addedOn] among all audiobooks
+ * contained anywhere in that collection (directly or recursively through nested sub-collections).
+ *
+ * @param directMaxAddedOn pre-computed map of collectionId -> max addedOn for direct membership
+ * @param collections the full collection tree
+ */
+private fun computeCollectionLastAddedOn(
+    directMaxAddedOn: Map<Long, Long>,
+    collections: List<CollectionEntity>
+): Map<Long, Long> {
+    val childrenOf = HashMap<Long, MutableList<Long>>()
+    for (c in collections) {
+        val parent = c.parentCollectionId ?: continue
+        childrenOf.getOrPut(parent) { mutableListOf() }.add(c.id)
+    }
+
+    val result = HashMap<Long, Long>()
+    val visiting = HashSet<Long>()
+
+    fun compute(id: Long): Long {
+        result[id]?.let { return it }
+        if (!visiting.add(id)) return 0L
+        var max = directMaxAddedOn[id] ?: 0L
+        childrenOf[id]?.forEach { childId -> max = maxOf(max, compute(childId)) }
+        visiting.remove(id)
+        result[id] = max
+        return max
+    }
+
+    for (c in collections) compute(c.id)
+    return result
+}
+
+/**
  * Emits the first upstream value immediately, then at most one value per [periodMillis] window,
  * always preferring the most recent value seen within that window (leading + trailing edge).
  */
@@ -377,6 +665,9 @@ sealed class ViewMode {
     object ROOT : ViewMode()
     object COLLECTION : ViewMode()
 }
+
+private fun String.isSafLibraryPath(): Boolean =
+    startsWith("content://")
 
 // Extension function to convert entity to domain model
 fun com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles.toAudioBook(): com.krossreg.frostbooksplayer.core.AudioBook {

@@ -1,0 +1,50 @@
+package com.krossreg.frostbooksplayer.core.db
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+
+/** Durable desired remote state. One row per local book lets later events replace stale work. */
+@Entity(tableName = "storygraph_sync_state")
+data class StoryGraphSyncState(
+    @PrimaryKey val localKey: String,
+    val localType: String,
+    val localId: Long,
+    val title: String,
+    val author: String,
+    val storyGraphBookId: String? = null,
+    val desiredStatus: String,
+    val syncedStatus: String? = null,
+    val finishedOnEpochDay: Long? = null,
+    val occurredAt: Long,
+    val attemptCount: Int = 0,
+    val lastError: String? = null,
+    val authenticationRequired: Boolean = false
+)
+
+@Dao
+interface StoryGraphSyncDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(state: StoryGraphSyncState)
+
+    @Query("SELECT * FROM storygraph_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 ORDER BY occurredAt")
+    suspend fun pending(): List<StoryGraphSyncState>
+
+    @Query("SELECT * FROM storygraph_sync_state WHERE localKey = :localKey LIMIT 1")
+    suspend fun get(localKey: String): StoryGraphSyncState?
+
+    @Query("UPDATE storygraph_sync_state SET authenticationRequired = 1, lastError = :message WHERE desiredStatus != IFNULL(syncedStatus, '')")
+    suspend fun requireAuthentication(message: String)
+
+    @Query("UPDATE storygraph_sync_state SET authenticationRequired = 0, lastError = NULL")
+    suspend fun clearAuthenticationRequirement()
+
+    @Query("SELECT COUNT(*) FROM storygraph_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '')")
+    suspend fun pendingCount(): Int
+
+    @Query("SELECT lastError FROM storygraph_sync_state WHERE lastError IS NOT NULL ORDER BY occurredAt DESC LIMIT 1")
+    suspend fun latestError(): String?
+}

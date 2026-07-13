@@ -8,7 +8,10 @@ interface EbookDao {
     @Query("SELECT * FROM ebooks WHERE isExcluded = 0 ORDER BY addedOn DESC")
     fun getAllEbooks(): Flow<List<EbookEntity>>
 
-    @Query("SELECT * FROM ebooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > 0 ORDER BY lastActivity DESC LIMIT 1")
+    // "Engaged" = lastActivity moved past addedOn (an ebook defaults lastActivity to
+    // addedOn, so `> 0` would wrongly count a never-opened ebook). Matches the audiobook
+    // query and HomeViewModel.mostRecent so the widget and Home agree on the last item.
+    @Query("SELECT * FROM ebooks WHERE isExcluded = 0 AND isFinished = 0 AND lastActivity > addedOn ORDER BY lastActivity DESC LIMIT 1")
     suspend fun getMostRecentlyActiveEbook(): EbookEntity?
 
     @Query("SELECT * FROM ebooks WHERE collectionId = :collectionId AND isExcluded = 0")
@@ -32,6 +35,15 @@ interface EbookDao {
     @Query("UPDATE ebooks SET lastActivity = :timestamp WHERE id = :id")
     suspend fun updateLastActivity(id: Int, timestamp: Long)
 
+    @Query("UPDATE ebooks SET isLiked = :isLiked WHERE id = :id")
+    suspend fun updateLikedStatus(id: Int, isLiked: Boolean)
+
+    @Query("UPDATE ebooks SET isFinished = :isFinished WHERE id = :id")
+    suspend fun updateFinishedStatus(id: Int, isFinished: Boolean)
+
+    @Query("UPDATE ebooks SET progressPercent = 0, lastReadPosition = 0, lastReadChapter = 0, isFinished = 0 WHERE id = :id")
+    suspend fun clearProgress(id: Int)
+
     @Query("UPDATE ebooks SET isExcluded = 1 WHERE id = :id")
     suspend fun excludeEbook(id: Int)
 
@@ -40,4 +52,10 @@ interface EbookDao {
     
     @Query("DELETE FROM ebooks")
     suspend fun deleteAllEbooks()
+
+    @Query("UPDATE ebooks SET collectionId = :collectionId WHERE id IN (:ebookIds)")
+    suspend fun batchUpdateCollectionId(collectionId: Long?, ebookIds: List<Int>)
+
+    @Query("UPDATE ebooks SET collectionId = NULL WHERE collectionId IN (:collectionIds)")
+    suspend fun spillEbooksFromCollections(collectionIds: List<Long>)
 }

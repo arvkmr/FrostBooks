@@ -1,81 +1,98 @@
 package com.krossreg.frostbooksplayer.core
 
-import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.os.Build
+import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
+import com.krossreg.frostbooksplayer.core.audio.ArtworkLoader
+import com.krossreg.frostbooksplayer.core.audio.AudioFocusManager
+import com.krossreg.frostbooksplayer.core.audio.ProgressStore
+import com.krossreg.frostbooksplayer.core.audio.SleepTimer
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
+import com.krossreg.frostbooksplayer.R
+import com.vmichalak.sonoscontroller.SonosDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import androidx.core.content.edit
-import com.krossreg.frostbooksplayer.utils.ImageUtils
-import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 class AudioBookPlayer(
     private val mContext: Context,
     private val bookmarkDao: BookmarkDao? = null,
     private val audioFileDao: AudioFileDao? = null,
-    private val audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null
+    internal val audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao? = null,
+    @Volatile private var readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null
 ) {
 
+    companion object {
+        // Shared tag for all Cast hand-off logging so it can be grepped in one go.
+        private const val CAST_TAG = "CASTDBG"
+        private const val PREF_SKIP_SILENCE = "skip_silence"
+        private const val PREF_SKIP_SILENCE_MINIMUM_SECONDS = "skip_silence_minimum_seconds"
+        private const val PREF_AUTO_REWIND = "auto_rewind"
+        private const val DEFAULT_SKIP_SILENCE_MINIMUM_SECONDS = 2
+        private const val MIN_SKIP_SILENCE_MINIMUM_SECONDS = 1
+        private const val MAX_SKIP_SILENCE_MINIMUM_SECONDS = 10
+    }
+
+    // ── Player infrastructure ────────────────────────────────────────────
     private lateinit var mPlayer: MixingAudioPlayer
     private lateinit var mExoAudioPlayer: ExoAudioPlayer
     private var mCastMixingAudioPlayer: CastMixingAudioPlayer? = null
-    
-    private val playerThread = android.os.HandlerThread("ExoPlayerThread").apply { start() }
-
-    private var mLastUpdate = 0f
-    private var mVolume = 1f
-    private var mTransientVolume = 1f
-    private var mResumePlaybackOnAudioFocusGain = false
-    private var mState = State.READY_TO_PLAY
-    private var mLastPersistTimeMs = 0L
-
-    private val mAudioManager = mContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val mPlayHistory = ArrayList<AudioFile>()
+    private var mSonosMixingAudioPlayer: SonosMixingAudioPlayer? = null
+    private val playerThread = HandlerThread("ExoPlayerThread").apply { start() }
     private val ioScope = CoroutineScope(Dispatchers.IO)
 
-    private val mStateListeners = java.util.concurrent.CopyOnWriteArrayList<StateListener>()
-    private val mPlayListeners = java.util.concurrent.CopyOnWriteArrayList<PlayListener>()
+    // ── Collaborators ────────────────────────────────────────────────────
+    private val progressStore = ProgressStore(audioFileDao, audiobookDao, ioScope)
+    private val sleepTimer = SleepTimer(
+        scope = ioScope,
+        onTimerExpired = {
+            pause()
+            // Restore full volume so the next playback isn't silent after a fade-out.
+            mSleepFadeFactor = 1f
+            applyVolume()
+        },
+        onFadeVolume = { factor ->
+            mSleepFadeFactor = factor
+            applyVolume()
+        },
+    )
+    private val focusManager = AudioFocusManager(
+        context = mContext,
+        onAudioFocusLoss = { pause() },
+        onAudioFocusGain = { play() },
+        onVolumeChange = { applyVolume() }
+    )
+    private val artworkLoader = ArtworkLoader(ioScope) { artWork = it }
+
+    // ── State & listeners ────────────────────────────────────────────────
+    private var mVolume = 1f
+    private var skipSilenceEnabled = mContext
+        .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        .getBoolean(PREF_SKIP_SILENCE, false)
+    private var skipSilenceMinimumDurationSeconds = mContext
+        .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        .getInt(PREF_SKIP_SILENCE_MINIMUM_SECONDS, DEFAULT_SKIP_SILENCE_MINIMUM_SECONDS)
+        .coerceIn(MIN_SKIP_SILENCE_MINIMUM_SECONDS, MAX_SKIP_SILENCE_MINIMUM_SECONDS)
+    private var autoRewindEnabled = mContext
+        .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        .getBoolean(PREF_AUTO_REWIND, true)
+    private var pausedAtElapsedRealtime: Long? = null
+    // Sleep-timer fade multiplier, applied on top of mVolume and audio-focus ducking.
+    private var mSleepFadeFactor = 1f
+    private var mState = State.READY_TO_PLAY
+    private val mPlayHistory = ArrayList<AudioFile>()
+    private val mStateListeners = CopyOnWriteArrayList<StateListener>()
+    private val mPlayListeners = CopyOnWriteArrayList<PlayListener>()
     private var mNotificationDataListener: NotificationDataListener? = null
 
     var artWork: Bitmap? = null
-
-    private val afChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pause()
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                mTransientVolume = 0.2f
-                mPlayer.volume = mVolume * mTransientVolume
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                mTransientVolume = 0.2f
-                mPlayer.volume = mVolume * mTransientVolume
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                mTransientVolume = 1.0f
-                mPlayer.volume = mVolume * mTransientVolume
-                if (mResumePlaybackOnAudioFocusGain) {
-                    play()
-                }
-            }
-        }
-    }
 
     val currentPlay: AudioFile?
         get() = mPlayer.currentPlay
@@ -93,9 +110,6 @@ class AudioBookPlayer(
             return calculateTotalDuration(book)
         }
 
-    private val focusLock = Any()
-    private var focusRequest: AudioFocusRequest? = null
-
     val playHistory: ArrayList<AudioFile>
         get() = mPlayHistory
 
@@ -103,57 +117,44 @@ class AudioBookPlayer(
         get() = mState
         set(value) {
             mState = value
-            for (listener in mStateListeners) {
-                listener.onStateChanged(value)
-            }
+            for (listener in mStateListeners) listener.onStateChanged(value)
         }
 
-    var activeBook: AudioBook? = null
+    // Backing field for activeBook — allows restoreActiveBook() to set it
+    // without bumping lastActivity (cold-start state recovery isn't a user action).
+    @Volatile
+    private var _activeBook: AudioBook? = null
+
+    var activeBook: AudioBook?
+        get() = _activeBook
         set(value) {
-            val start = System.currentTimeMillis()
-            android.util.Log.d("PERF", "AudioBookPlayer.activeBook setter starting")
-            field = value
-            // Automatically update artWork when the book changes
+            _activeBook = value
             value?.let { book ->
-                ioScope.launch {
-                    // Ensure file list is sorted by index in background
-                    book.audioFileList.sortBy { it.index }
-                    
-                    val decodedArt: Bitmap? = try {
-                        if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
-                            BitmapFactory.decodeByteArray(book.albumArt, 0, book.albumArt!!.size)
-                        } else if (book.albumArtURL.isNotEmpty() && !book.albumArtURL.startsWith("http")) {
-                            ImageUtils.decodeSampledBitmapFromFile(book.albumArtURL, 800, 800)
-                        } else {
-                            null
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("MINI", "Error in activeBook artwork decoding", e)
-                        null
-                    }
-                    
-                    withContext(Dispatchers.Main) {
-                        artWork = decodedArt
-                        // Notification update is gated by chapter change in Service, but we might 
-                        // want to force it if artwork loaded late? 
-                        // Service listens to state changes.
-                    }
-                }
-                
-                // Persist as last played book
-                val sharedPref = mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
-                sharedPref.edit {
-                    putLong("last_book_id", book.audioBookId) 
-                }
-                android.util.Log.d("MINI", "activeBook set: ${book.name}, ID: ${book.audioBookId} saved to prefs")
+                book.audioFileList.sortBy { it.index }
+                artworkLoader.load(book)
             } ?: run {
                 artWork = null
             }
-            android.util.Log.d("PERF", "AudioBookPlayer.activeBook setter finished in ${System.currentTimeMillis() - start}ms")
         }
 
-    private var mStopAtEndOfChapter = false
+    /**
+     * Sets [activeBook] for cold-start state recovery **without** bumping
+     * [lastActivity]. Restoring a previously-playing book isn't a new user
+     * action — it must not overwrite the [lastActivity] of a book or ebook
+     * the user opened more recently.
+     */
+    fun restoreActiveBook(book: AudioBook) {
+        _activeBook = book
+        book.audioFileList.sortBy { it.index }
+        artworkLoader.load(book)
+    }
 
+    /** The player may be created by a widget/service before Hilt builds the app graph. */
+    fun attachReadingActivitySyncCoordinator(coordinator: ReadingActivitySyncCoordinator) {
+        readingActivitySyncCoordinator = coordinator
+    }
+
+    // ── Event listener bridge ────────────────────────────────────────────
     private val mixingAudioPlayerEventListener = object : MixingAudioPlayer.EventListener {
         override fun onPlayItemReadyForPlayback(play: AudioFile) {}
         override fun onPlayItemBeganPlayback(play: AudioFile) {
@@ -161,37 +162,28 @@ class AudioBookPlayer(
                 val index = book.audioFileList.indexOfFirst { it.path == play.path && it.startTimeMs == play.startTimeMs }
                 if (index != -1) {
                     book.currentIndex = index
-                    persistBookIndex(book.audioBookId, index)
-                    markPreviousChaptersComplete(book.audioBookId, index)
-                    persistProgress(play, play.elapsedSeconds, force = true)
+                    progressStore.persistBookIndex(book.audioBookId, index)
+                    progressStore.markPreviousChaptersComplete(book, index)
+                    progressStore.persistProgress(play, play.elapsedSeconds, force = true)
                 }
             }
-            for (listener in mPlayListeners) {
-                listener.onBookStarted(play, activeBook!!)
-            }
+            for (listener in mPlayListeners) listener.onBookStarted(play, activeBook!!)
+            activeBook?.let { readingActivitySyncCoordinator?.recordStarted(it) }
         }
         override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
             if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
-                // Mark this chapter as finished in-memory and DB
                 play.elapsedSeconds = play.durationinSecs
-                persistProgress(play, play.durationinSecs, force = true)
+                progressStore.persistProgress(play, play.durationinSecs, force = true)
 
                 activeBook?.let { book ->
-                    val allFinished = book.audioFileList.all { it.elapsedSeconds >= it.durationinSecs - 2 && it.durationinSecs > 0 }
-                    if (allFinished) {
+                    if (ChapterMath.allChaptersFinished(book.audioFileList)) {
                         book.isFinished = true
-                        audiobookDao?.let { dao ->
-                            ioScope.launch {
-                                dao.updateFinishedStatus(book.audioBookId, true)
-                            }
-                        }
+                        progressStore.updateFinishedStatus(book.audioBookId, true)
+                        readingActivitySyncCoordinator?.recordFinished(book)
                     }
                 }
 
-                if (mStopAtEndOfChapter) {
-                    mStopAtEndOfChapter = false
-                    pause()
-                }
+                if (sleepTimer.consumeEndOfChapterFlag()) pause()
             }
         }
         override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {}
@@ -200,283 +192,408 @@ class AudioBookPlayer(
             val book = activeBook ?: return
             val totalElapsed = calculateTotalElapsed(book, play, elapsedTime)
             val totalDuration = calculateTotalDuration(book)
-            
             for (listener in mPlayListeners) {
                 listener.onProgressUpdate(play, book, elapsedTime, duration, totalElapsed, totalDuration)
             }
-            persistProgress(play, elapsedTime)
+            progressStore.persistProgress(play, elapsedTime)
         }
         override fun onPlayerStateChanged(playerState: State) {
             state = playerState
         }
     }
 
-    fun addStateListener(listener: StateListener) {
-        mStateListeners.addIfAbsent(listener)
-    }
-
-    fun removeStateListener(listener: StateListener) {
-        mStateListeners.remove(listener)
-    }
-
-    fun addPlayListener(listener: PlayListener) {
-        mPlayListeners.addIfAbsent(listener)
-    }
-
-    fun removePlayListener(listener: PlayListener) {
-        mPlayListeners.remove(listener)
-    }
-
-    internal fun setNotificationDataListener(listener: NotificationDataListener) {
-        mNotificationDataListener = listener
-    }
-
-    fun getCurrentPlayer(): MixingAudioPlayer = mPlayer
-
+    // ── Init ─────────────────────────────────────────────────────────────
     init {
-        mExoAudioPlayer = ExoAudioPlayer(mContext, mixingAudioPlayerEventListener, playerThread.looper)
+        mExoAudioPlayer = ExoAudioPlayer(
+            mContext,
+            mixingAudioPlayerEventListener,
+            playerThread.looper,
+            skipSilenceMinimumDurationSeconds,
+        )
+        mExoAudioPlayer.setSkipSilenceEnabled(skipSilenceEnabled)
         mPlayer = mExoAudioPlayer
 
-        // Initialize CastContext asynchronously to avoid main-thread blocking on startup
-        ioScope.launch {
-            try {
-                val castContext = CastContext.getSharedInstance(mContext)
-                withContext(Dispatchers.Main) {
-                    mCastMixingAudioPlayer = CastMixingAudioPlayer(mContext, castContext, playerThread.looper)
-                    mCastMixingAudioPlayer?.mEventListener = mixingAudioPlayerEventListener
-                    
-                    castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
-                        override fun onSessionStarted(session: CastSession, sessionId: String) {
-                            switchToCastPlayer()
-                        }
-                        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
-                            switchToCastPlayer()
-                        }
-                        override fun onSessionEnded(session: CastSession, error: Int) {
-                            switchToDefaultPlayer()
-                        }
-                        override fun onSessionStarting(session: CastSession) {}
-                        override fun onSessionStartFailed(session: CastSession, error: Int) {}
-                        override fun onSessionEnding(session: CastSession) {}
-                        override fun onSessionResuming(session: CastSession, sessionId: String) {}
-                        override fun onSessionResumeFailed(session: CastSession, error: Int) {}
-                        override fun onSessionSuspended(session: CastSession, reason: Int) {}
-                    }, CastSession::class.java)
-                }
-            } catch (e: Exception) {
-                // Cast might not be available or Play Services missing
+        // CastContext.getSharedInstance() MUST run on the main thread (it throws
+        // off-main), so set Cast up there rather than on an IO coroutine.
+        android.os.Handler(android.os.Looper.getMainLooper()).post { ensureCastInitialized() }
+    }
+
+    // ── Cast initialization ──────────────────────────────────────────────
+    @Volatile private var castInitialized = false
+
+    private val castSessionListener = object : SessionManagerListener<CastSession> {
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            Log.d(CAST_TAG, "onSessionStarted id=$sessionId"); switchToCastPlayer()
+        }
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            Log.d(CAST_TAG, "onSessionResumed wasSuspended=$wasSuspended"); switchToCastPlayer()
+        }
+        override fun onSessionEnded(session: CastSession, error: Int) {
+            Log.d(CAST_TAG, "onSessionEnded error=$error"); switchToDefaultPlayer()
+        }
+        override fun onSessionStarting(session: CastSession) { Log.d(CAST_TAG, "onSessionStarting") }
+        override fun onSessionStartFailed(session: CastSession, error: Int) { Log.w(CAST_TAG, "onSessionStartFailed error=$error") }
+        override fun onSessionEnding(session: CastSession) { Log.d(CAST_TAG, "onSessionEnding") }
+        override fun onSessionResuming(session: CastSession, sessionId: String) { Log.d(CAST_TAG, "onSessionResuming") }
+        override fun onSessionResumeFailed(session: CastSession, error: Int) { Log.w(CAST_TAG, "onSessionResumeFailed error=$error") }
+        override fun onSessionSuspended(session: CastSession, reason: Int) { Log.d(CAST_TAG, "onSessionSuspended reason=$reason") }
+    }
+
+    /**
+     * Idempotently initialize CastContext, the [CastMixingAudioPlayer] wrapper, and
+     * the [SessionManagerListener]. **Must be called on the main thread** — the
+     * underlying `CastContext.getSharedInstance()` throws off-main, which previously
+     * happened silently (it was on an IO coroutine), so the session listener never
+     * registered and `onSessionStarted` never fired. Call this before any Cast
+     * session can start (app init, opening the device dialog, and before selecting
+     * a route).
+     */
+    fun ensureCastInitialized() {
+        if (castInitialized) return
+        try {
+            val castContext = CastContext.getSharedInstance(mContext)
+            if (mCastMixingAudioPlayer == null) {
+                mCastMixingAudioPlayer = com.krossreg.frostbooksplayer.core.CastMixingAudioPlayer(
+                    mContext, castContext, playerThread.looper
+                ).also { it.mEventListener = mixingAudioPlayerEventListener }
             }
+            castContext.sessionManager.addSessionManagerListener(castSessionListener, CastSession::class.java)
+            castInitialized = true
+            Log.d(CAST_TAG, "Cast initialized + session listener registered")
+        } catch (e: Exception) {
+            Log.w(CAST_TAG, "ensureCastInitialized failed", e)
         }
     }
 
+    // ── Listener management ──────────────────────────────────────────────
+    fun addStateListener(listener: StateListener) { mStateListeners.addIfAbsent(listener) }
+    fun removeStateListener(listener: StateListener) { mStateListeners.remove(listener) }
+    fun addPlayListener(listener: PlayListener) { mPlayListeners.addIfAbsent(listener) }
+    fun removePlayListener(listener: PlayListener) { mPlayListeners.remove(listener) }
+    internal fun setNotificationDataListener(listener: NotificationDataListener) { mNotificationDataListener = listener }
+    fun getCurrentPlayer(): MixingAudioPlayer = mPlayer
+
+    // ── Cast switching ───────────────────────────────────────────────────
     private fun switchToCastPlayer() {
-        val castMixingPlayer = mCastMixingAudioPlayer ?: return
-        
+        val castMixingPlayer = mCastMixingAudioPlayer
+        if (castMixingPlayer == null) { Log.w(CAST_TAG, "switchToCastPlayer: cast player not ready"); return }
+        if (mPlayer === castMixingPlayer) { Log.d(CAST_TAG, "switchToCastPlayer: already handed off"); return }
+        Log.d(CAST_TAG, "switchToCastPlayer: handing off (activeBook=${activeBook?.name})")
+        // Audio plays on the remote device, so phone audio-focus changes (calls,
+        // notifications, other apps) must not pause/duck it. Release any focus the
+        // local player held and ignore focus for the rest of the cast session.
+        focusManager.disableAudioFocus = true
+        focusManager.abandonFocus()
+        // Ensure the embedded LAN media server is running so the Chromecast has a
+        // URL to fetch (it can't read the phone's local content:// files). Guarded
+        // so a service-start hiccup can never abort the Cast hand-off itself.
+        try { com.krossreg.frostbooksplayer.PlayerInstance.startService() } catch (_: Exception) {}
+        // One remote at a time: hand off from any active Sonos session.
+        val previousSonos = mSonosMixingAudioPlayer
+        val currentFile = mPlayer.currentPlay
+        val currentPos = mPlayer.currentPlayTime
+        val isPlaying = mPlayer.state == State.PLAYING
+        activeBook?.let { book ->
+            val index = currentFile?.let { f -> book.audioFileList.indexOfFirst { it.id == f.id } } ?: 0
+            castMixingPlayer.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
+            mPlayer.pause()
+            mPlayer = castMixingPlayer
+            if (isPlaying) mPlayer.play()
+        }
+        previousSonos?.let { it.destroy(); mSonosMixingAudioPlayer = null }
+    }
+
+    /**
+     * Hand off to a Cast session that is *already* connected. The normal path relies
+     * on [SessionManagerListener.onSessionStarted] firing when a route is selected,
+     * but that doesn't happen when:
+     *  - the target route is already the selected route (MediaRouter ignores the
+     *    `selectRoute()` call — "Ignoring attempt to select selected route"), or
+     *  - a saved session resumed at startup before our listener finished registering.
+     * In both cases the user tapping the device should still start casting, so attach
+     * to the live session directly.
+     *
+     * @return true if a connected Cast session was found and playback handed off.
+     */
+    fun attachToCurrentCastSession(): Boolean {
+        return try {
+            ensureCastInitialized() // guarantees the session listener is registered
+            val session = CastContext.getSharedInstance(mContext)
+                .sessionManager.currentCastSession
+            Log.d(CAST_TAG, "attachToCurrentCastSession: session=$session connected=${session?.isConnected}")
+            if (session != null && session.isConnected) {
+                Log.d(CAST_TAG, "Attaching to existing Cast session")
+                switchToCastPlayer()
+                true
+            } else {
+                Log.d(CAST_TAG, "No connected Cast session to attach to")
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(CAST_TAG, "attachToCurrentCastSession failed", e)
+            false
+        }
+    }
+
+    // ── Sonos switching ──────────────────────────────────────────────────
+    /**
+     * Hand the active book off to a Sonos speaker. The local Player UI then acts
+     * as a remote: all transport commands route through [SonosMixingAudioPlayer]
+     * and the UI reflects the speaker's polled state. Mirrors [switchToCastPlayer].
+     */
+    fun switchToSonosPlayer(device: SonosDevice) {
+        val book = activeBook ?: return
+        // Audio plays on the Sonos speaker, so phone audio-focus changes (calls,
+        // notifications, other apps) must not pause/duck it. Release any focus the
+        // local player held and ignore focus for the rest of the Sonos session.
+        focusManager.disableAudioFocus = true
+        focusManager.abandonFocus()
+        // One remote at a time: end any active Cast session.
+        try {
+            val castContext = CastContext.getSharedInstance(mContext)
+            if (castContext.sessionManager.currentCastSession != null) {
+                castContext.sessionManager.endCurrentSession(true)
+            }
+        } catch (_: Exception) {}
+
+        // Ensure the embedded LAN media server is running so Sonos has a URL to fetch.
+        com.krossreg.frostbooksplayer.PlayerInstance.startService()
+
         val currentFile = mPlayer.currentPlay
         val currentPos = mPlayer.currentPlayTime
         val isPlaying = mPlayer.state == State.PLAYING
 
-        Log.d("AudioBookPlayer", "Switching to Cast. Current Pos: $currentPos, Playing: $isPlaying")
-
-        activeBook?.let { book ->
-            val index = currentFile?.let { file -> book.audioFileList.indexOfFirst { it.id == file.id } } ?: 0
-            val startIndex = if (index != -1) index else 0
-            
-            castMixingPlayer.setMediaItems(book.audioFileList, startIndex, (currentPos * 1000).toLong())
-            
-            // Switch the player instance
-            mPlayer.pause()
-            mPlayer = castMixingPlayer
-            
-            if (isPlaying) mPlayer.play()
+        val sonos = SonosMixingAudioPlayer(mContext, device, playerThread.looper).also {
+            it.mEventListener = mixingAudioPlayerEventListener
+            it.onConnectionLost = { switchBackFromSonos() }
         }
+        mSonosMixingAudioPlayer = sonos
+
+        val index = currentFile?.let { f -> book.audioFileList.indexOfFirst { it.id == f.id } } ?: 0
+        sonos.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
+        mPlayer.pause()
+        mPlayer = sonos
+        if (isPlaying) mPlayer.play()
     }
 
-    fun setPlayer(player: MixingAudioPlayer) {
-        mPlayer = player
+    /** Stop casting to Sonos and resume locally at the same file/position. */
+    fun switchBackFromSonos() {
+        val sonos = mSonosMixingAudioPlayer ?: run { mPlayer = mExoAudioPlayer; return }
+        val currentFile = sonos.currentPlay
+        val currentPos = sonos.currentPlayTime
+        val wasPlaying = sonos.state == State.PLAYING
+
+        sonos.pause()
+        sonos.destroy()
+        mSonosMixingAudioPlayer = null
+
+        // Back on local audio — restore normal audio-focus handling.
+        focusManager.disableAudioFocus = false
+        mPlayer = mExoAudioPlayer
+        activeBook?.let { book ->
+            if (currentFile != null) {
+                val index = book.audioFileList.indexOfFirst { it.id == currentFile.id }
+                mExoAudioPlayer.seekToFile(if (index != -1) index else 0)
+                mExoAudioPlayer.seekTo(currentPos)
+            }
+        }
+        if (wasPlaying) play()
     }
 
+    fun isCastingToSonos(): Boolean = mSonosMixingAudioPlayer != null
+
+    fun setPlayer(player: MixingAudioPlayer) { mPlayer = player }
     fun switchToDefaultPlayer() {
+        // Back on local audio — restore normal audio-focus handling.
+        focusManager.disableAudioFocus = false
         mPlayer = mExoAudioPlayer
     }
 
+    // ── Playback control ─────────────────────────────────────────────────
     fun seek(totalSeconds: Float) {
         val book = activeBook ?: return
-        var remaining = totalSeconds
-        for (i in book.audioFileList.indices) {
-            val file = book.audioFileList[i]
-            if (remaining < file.durationinSecs) {
-                playTrack(i, remaining)
-                return
-            }
-            remaining -= file.durationinSecs
+        val result = ChapterMath.seekToChapter(book.audioFileList, totalSeconds) ?: return
+        playTrack(result.first, result.second)
+    }
+
+    fun play(files: List<AudioFile>) { mPlayer.addAudioAssets(files); play() }
+    fun play(book: AudioBook) {
+        if (activeBook?.audioBookId == book.audioBookId) { play(); return }
+        setBook(book); play()
+    }
+
+    fun play() {
+        val book = activeBook ?: return
+        if (mState == State.PLAYING && pausedAtElapsedRealtime == null) {
+            mPlayer.play()
+            return
         }
-        // If it's beyond the last chapter, just go to the end of the last one
-        if (book.audioFileList.isNotEmpty()) {
-            val lastIndex = book.audioFileList.size - 1
-            playTrack(lastIndex, book.audioFileList[lastIndex].durationinSecs)
+        if (focusManager.disableAudioFocus || focusManager.requestFocus()) {
+            pausedAtElapsedRealtime?.let { pausedAt ->
+                if (autoRewindEnabled) {
+                    val pausedFor = SystemClock.elapsedRealtime() - pausedAt
+                    seekCurrentBookBy(-AutoRewind.secondsForPause(pausedFor))
+                }
+            }
+            pausedAtElapsedRealtime = null
+            // Bump last-activity the moment playback actually starts so this book
+            // immediately becomes the "currently listening" item on Home — otherwise
+            // a recently-read ebook can keep winning the lastActivity comparison.
+            // Timestamp captured at call-site so DB ordering matches user-action ordering.
+            val now = System.currentTimeMillis()
+            audiobookDao?.let { dao ->
+                ioScope.launch { dao.updateLastActivity(book.audioBookId, now) }
+            }
+            mPlayer.play()
         }
     }
 
-    fun play(files: List<AudioFile>) {
-        mPlayer.addAudioAssets(files)
-        play()
+    fun pause() {
+        if (pausedAtElapsedRealtime == null &&
+            (mState == State.PLAYING || mState == State.STALLED ||
+                mPlayer.state == State.PLAYING || mPlayer.state == State.STALLED)
+        ) {
+            pausedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        }
+        focusManager.abandonFocus()
+        val f = mPlayer.currentPlay
+        val t = mPlayer.currentPlayTime
+        if (f != null) progressStore.persistProgress(f, t, force = true)
+        mPlayer.pause()
+    }
+
+    fun stop() {
+        pausedAtElapsedRealtime = null
+        val f = mPlayer.currentPlay
+        val t = mPlayer.currentPlayTime
+        if (f != null) progressStore.persistProgress(f, t, force = true)
+        mPlayer.pause()
+        state = State.READY_TO_PLAY
+    }
+
+    /**
+     * If [audioBookId] is the book currently loaded, stop playback and detach it. Used when a book
+     * is being deleted from the device: it halts the player and empties the queue so it can't keep
+     * streaming — or have [ProgressStore] re-persist progress to — files that are about to vanish.
+     * No-op when a different book (or nothing) is loaded.
+     */
+    fun ejectIfCurrent(audioBookId: Long) {
+        if (activeBook?.audioBookId != audioBookId) return
+        focusManager.abandonFocus()
+        pausedAtElapsedRealtime = null
+        mPlayer.pause()
+        mPlayer.flushAndIncludeCurrent(true)
+        activeBook = null
+        state = State.READY_TO_PLAY
+    }
+
+    fun destroyInstance() {
+        pausedAtElapsedRealtime = null
+        val f = mPlayer.currentPlay
+        val t = mPlayer.currentPlayTime
+        if (f != null) progressStore.persistProgress(f, t, force = true)
+        mPlayer.destroy()
+        playerThread.quitSafely()
     }
 
     fun setBook(book: AudioBook) {
-        android.util.Log.d("MINI", "setBook: ${book.name}, index: ${book.currentIndex}")
-        if (activeBook?.audioBookId == book.audioBookId) {
-            android.util.Log.d("MINI", "setBook: same book, skipping reload")
-            return
-        }
+        if (activeBook?.audioBookId == book.audioBookId) return
+        pausedAtElapsedRealtime = null
         activeBook = book
-        // Stamp lastActivity immediately so the home screen's lastPlayed LiveData returns this
-        // book right away, before the first onProgressUpdate (which also writes lastActivity).
-        // Without this, the DB still shows the previous book as most-recent until playback begins.
+        // Starting a finished book again means a fresh listen: clear the finished
+        // flag and rewind progress to the start (in memory + DB) so it shows up in
+        // "currently listening" and doesn't resume parked at the very end.
+        if (book.isFinished) progressStore.resetBookProgress(book)
+        // Bump lastActivity — user actively selected this book, so it should
+        // become the "currently listening" item. Timestamp captured at call-site.
+        val now = System.currentTimeMillis()
         audiobookDao?.let { dao ->
-            ioScope.launch { dao.updateLastActivity(book.audioBookId, System.currentTimeMillis()) }
+            ioScope.launch { dao.updateLastActivity(book.audioBookId, now) }
         }
         mPlayer.flushAndIncludeCurrent(true)
 
         var index = book.currentIndex.coerceIn(0, book.audioFileList.size - 1)
         var position = book.audioFileList.getOrNull(index)?.elapsedSeconds ?: 0f
-        
-        android.util.Log.d("MINI", "setBook: Target index: $index, position: $position")
-
-        val currentFileDuration = book.audioFileList.getOrNull(index)?.durationinSecs ?: 0f
-        if (position >= currentFileDuration - 2f && currentFileDuration > 0) {
-            if (index < book.audioFileList.size - 1) {
-                index++
-                position = 0f
-                android.util.Log.d("MINI", "setBook: Advancing to next chapter")
-            }
+        val dur = book.audioFileList.getOrNull(index)?.durationinSecs ?: 0f
+        if (position >= dur - 2f && dur > 0 && index < book.audioFileList.size - 1) {
+            index++; position = 0f
         }
-
-        // Push the ENTIRE book to the native playlist
         mPlayer.addAudioAssets(book.audioFileList)
-
-        // Jump to the correct track
         mPlayer.seekToFile(index)
-        if (position >= 0) {
-            android.util.Log.d("MINI", "setBook: Seeking to $position")
-            mPlayer.seekTo(position)
-        }
-        // state = State.READY_TO_PLAY // Removed to avoid overriding engine state
-    }
-
-    fun play(book: AudioBook) {
-        if (activeBook?.audioBookId == book.audioBookId) {
-            play()
-            return
-        }
-        
-        setBook(book)
-        play()
-    }
-
-    fun play() {
-        android.util.Log.d("MINI", "play() called, current state: $mState")
-        if (activeBook == null) return
-
-        // FIX: Prevent the short-circuit. If we are already playing, ensure the
-        // underlying MixingAudioPlayer starts the newly queued chapter/track.
-        if (mState == State.PLAYING) {
-            android.util.Log.d("MINI", "Already in PLAYING state, enforcing engine play")
-            mPlayer.play()
-            return
-        }
-
-        if (disableAudioFocus) {
-            mPlayer.play()
-        } else {
-            val playbackAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(playbackAttributes)
-                .setAcceptsDelayedFocusGain(true)
-                .setOnAudioFocusChangeListener(afChangeListener)
-                .build()
-            focusRequest?.let {
-                val res = mAudioManager.requestAudioFocus(it)
-                synchronized(focusLock) {
-                    when (res) {
-                        AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> mPlayer.play()
-                        AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> mResumePlaybackOnAudioFocusGain = true
-                    }
-                }
-            }
-        }
+        if (position >= 0) mPlayer.seekTo(position)
     }
 
     fun seekCurrentBookBy(seconds: Float) {
-        val currentPosition = mPlayer.currentPlayTime
-        mPlayer.seekTo(currentPosition + seconds)
-    }
+        val book = activeBook
+        val current = mPlayer.currentPlay
+        val newRelative = mPlayer.currentPlayTime + seconds
 
-    fun skip() {
-        mPlayer.skip()
+        // Rewinding past the start of the current chapter should roll back into the
+        // previous chapter (important for M4B, where every chapter shares one physical
+        // file — a raw negative seek would play prior-chapter audio while the chapter
+        // pointer stayed stuck on the current one).
+        if (book != null && current != null && newRelative < 0f) {
+            val index = book.audioFileList.indexOfFirst {
+                it.path == current.path && it.startTimeMs == current.startTimeMs
+            }
+            if (index > 0) {
+                val prev = book.audioFileList[index - 1]
+                val target = (prev.durationinSecs + newRelative).coerceAtLeast(0f)
+                mPlayer.seekToFile(index - 1)
+                mPlayer.seekTo(target)
+            } else {
+                mPlayer.seekTo(0f)
+            }
+            return
+        }
+        mPlayer.seekTo(newRelative)
     }
-
+    fun skip() { mPlayer.skip() }
     fun previous() {
         val book = activeBook ?: return
-        val currentFile = mPlayer.currentPlay ?: return
-        val index = book.audioFileList.indexOfFirst { it.path == currentFile.path && it.startTimeMs == currentFile.startTimeMs }
-        if (index > 0) {
-            playTrack(index - 1)
-        } else {
-            mPlayer.seekTo(0f)
-        }
+        val f = mPlayer.currentPlay ?: return
+        val index = book.audioFileList.indexOfFirst { it.path == f.path && it.startTimeMs == f.startTimeMs }
+        if (index > 0) playTrack(index - 1) else mPlayer.seekTo(0f)
     }
 
     fun resume(file: AudioFile, position: Float) {
         val book = activeBook ?: return
         val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
-        if (index != -1) {
-            playTrack(index, position)
-        } else {
-            mPlayer.flushAndIncludeCurrent(true)
-            mPlayer.addAudioAsset(file)
-            mPlayer.seekTo(position)
-            play()
-        }
+        if (index != -1) { playTrack(index, position) }
+        else { mPlayer.flushAndIncludeCurrent(true); mPlayer.addAudioAsset(file); mPlayer.seekTo(position); play() }
     }
 
     fun resumeRestored(file: AudioFile, position: Float) {
         val book = activeBook ?: return
         val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
-
-        mPlayer.pause() // Explicitly pause engine
+        pausedAtElapsedRealtime = null
+        mPlayer.pause()
         mPlayer.flushAndIncludeCurrent(true)
-        // Push the ENTIRE book to the native playlist
         mPlayer.addAudioAssets(book.audioFileList)
-
-        if (index != -1) {
-            mPlayer.seekToFile(index)
-        }
-        if (position > 0) {
-            mPlayer.seekTo(position)
-        } else {
-            mPlayer.seekTo(0f)
-        }
+        if (index != -1) mPlayer.seekToFile(index)
+        if (position > 0) mPlayer.seekTo(position) else mPlayer.seekTo(0f)
         state = State.PAUSED
     }
 
     fun playTrack(index: Int, position: Float = 0f) {
         val book = activeBook ?: return
         if (index < 0 || index >= book.audioFileList.size) return
-
-        // NO MORE FLUSH! Simply jump to the index within the native ExoPlayer list.
-        // This makes skips and manual chapter selections instantaneous.
         mPlayer.seekToFile(index)
-        if (position > 0) {
-            mPlayer.seekTo(position)
-        } else {
-            mPlayer.seekTo(0f) // Start at the beginning of the chapter
-        }
+        if (position > 0) mPlayer.seekTo(position) else mPlayer.seekTo(0f)
         play()
     }
+
+    fun resumeFromBookmark(bookmark: Bookmark) {
+        val book = activeBook ?: return
+        val file = if (bookmark.chapterIndex in book.audioFileList.indices) {
+            val candidate = book.audioFileList[bookmark.chapterIndex]
+            if (candidate.path == bookmark.audioFileId) candidate else null
+        } else null
+            ?: book.audioFileList.find { it.path == bookmark.audioFileId }
+        file?.let { resume(it, bookmark.timestamp) }
+    }
+
+    // ── Getters ──────────────────────────────────────────────────────────
     fun getCurrentBook() = activeBook
     fun getCurrentFile() = mPlayer.currentPlay
     fun getCurrentPosition() = mPlayer.currentPlayTime
@@ -484,162 +601,93 @@ class AudioBookPlayer(
     fun isPlaying() = mState == State.PLAYING
     fun isPaused() = mState == State.PAUSED
     fun getPlaybackSpeed() = mPlayer.playbackRate
-    fun setPlaybackSpeed(speed: Float) {
-        mPlayer.playbackRate = speed
+    fun setPlaybackSpeed(speed: Float) { mPlayer.playbackRate = speed }
+    fun isAutoRewindEnabled(): Boolean = autoRewindEnabled
+
+    fun setAutoRewindEnabled(enabled: Boolean) {
+        autoRewindEnabled = enabled
+        mContext.getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_AUTO_REWIND, enabled)
+            .apply()
     }
 
-    fun pause() {
-        mResumePlaybackOnAudioFocusGain = false
-        if (Build.VERSION.SDK_INT >= 26) {
-            focusRequest?.let { mAudioManager.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            mAudioManager.abandonAudioFocus(afChangeListener)
-        }
-        val currentFile = mPlayer.currentPlay
-        val currentTime = mPlayer.currentPlayTime
-        if (currentFile != null) {
-            persistProgress(currentFile, currentTime, force = true)
-        }
-        mPlayer.pause()
+    fun isSkipSilenceEnabled(): Boolean = skipSilenceEnabled
+
+    /**
+     * Persists the user's preference and updates the local ExoPlayer immediately.
+     * Cast and Sonos own their remote audio pipelines, so the preference takes effect
+     * the next time local audiobook playback is active.
+     */
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        skipSilenceEnabled = enabled
+        mContext.getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_SKIP_SILENCE, enabled)
+            .apply()
+        mExoAudioPlayer.setSkipSilenceEnabled(enabled)
     }
 
-    fun stop() {
-        val currentFile = mPlayer.currentPlay
-        val currentTime = mPlayer.currentPlayTime
-        if (currentFile != null) {
-            persistProgress(currentFile, currentTime, force = true)
-        }
-        mPlayer.pause()
-        state = State.READY_TO_PLAY
+    fun getSkipSilenceMinimumDurationSeconds(): Int = skipSilenceMinimumDurationSeconds
+
+    fun setSkipSilenceMinimumDurationSeconds(seconds: Int) {
+        val clampedSeconds = seconds.coerceIn(
+            MIN_SKIP_SILENCE_MINIMUM_SECONDS,
+            MAX_SKIP_SILENCE_MINIMUM_SECONDS,
+        )
+        if (skipSilenceMinimumDurationSeconds == clampedSeconds) return
+
+        skipSilenceMinimumDurationSeconds = clampedSeconds
+        mContext.getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit()
+            .putInt(PREF_SKIP_SILENCE_MINIMUM_SECONDS, clampedSeconds)
+            .apply()
+        mExoAudioPlayer.setMinimumSilenceDurationSeconds(clampedSeconds)
+    }
+    fun setVolume(volume: Float) {
+        mVolume = volume
+        applyVolume()
     }
 
-    fun destroyInstance() {
-        val currentFile = mPlayer.currentPlay
-        val currentTime = mPlayer.currentPlayTime
-        if (currentFile != null) {
-            persistProgress(currentFile, currentTime, force = true)
-        }
-        mPlayer.destroy()
-        playerThread.quitSafely()
+    /** Effective volume = user volume × audio-focus ducking × sleep-timer fade. */
+    private fun applyVolume() {
+        mPlayer.volume = mVolume * focusManager.transients() * mSleepFadeFactor
     }
 
-    private var mSleepTimerJob: Job? = null
+    fun calculateTotalDuration(book: AudioBook): Float =
+        ChapterMath.calculateTotalDuration(book.audioFileList)
+
+    fun calculateTotalElapsed(book: AudioBook, currentFile: AudioFile, chapterElapsed: Float): Float =
+        ChapterMath.calculateTotalElapsed(book.audioFileList, currentFile, chapterElapsed)
+
+    // ── Sleep timer (delegate) ───────────────────────────────────────────
     fun setSleepTimer(minutes: Int) {
-        mStopAtEndOfChapter = false
-        mSleepTimerJob?.cancel()
-        mSleepTimerJob = ioScope.launch {
-            delay(minutes * 60 * 1000L)
-            withContext(Dispatchers.Main) {
-                pause()
-            }
-        }
+        resetSleepFade()
+        sleepTimer.setTimer(minutes, sleepTimerFadeEnabled())
     }
 
     fun setSleepTimerEndOfChapter() {
-        mSleepTimerJob?.cancel()
-        mStopAtEndOfChapter = true
+        resetSleepFade()
+        sleepTimer.setEndOfChapter()
     }
 
     fun cancelSleepTimer() {
-        mSleepTimerJob?.cancel()
-        mStopAtEndOfChapter = false
+        sleepTimer.cancel()
+        resetSleepFade()
     }
 
-    private fun persistBookIndex(bookId: Long, index: Int) {
-        audiobookDao?.let { dao ->
-            ioScope.launch {
-                dao.getAudioBookSync(bookId)?.book?.let {
-                    it.currentIndex = index
-                    dao.update(it)
-                }
-            }
-        }
+    /** Remaining millis on a fixed-duration sleep timer, or null when none is armed. */
+    val sleepTimerRemainingMillis: Long? get() = sleepTimer.remainingMillis
+    val isSleepTimerActive: Boolean get() = sleepTimer.isActive
+    val isSleepTimerEndOfChapter: Boolean get() = sleepTimer.isEndOfChapter
+
+    private fun resetSleepFade() {
+        mSleepFadeFactor = 1f
+        applyVolume()
     }
 
-    private fun persistProgress(file: AudioFile, elapsedTime: Float, force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - mLastPersistTimeMs < 5000) {
-            return
-        }
-        mLastPersistTimeMs = now
+    private fun sleepTimerFadeEnabled(): Boolean =
+        mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
+            .getBoolean("sleep_timer_fade", true)
 
-        audioFileDao?.let { dao ->
-            ioScope.launch {
-                dao.updateProgress(file.audioBookId, file.path, file.startTimeMs, elapsedTime)
-                audiobookDao?.updateLastActivity(file.audioBookId, System.currentTimeMillis())
-            }
-        }
-    }
-
-    fun setVolume(volume: Float) {
-        mVolume = volume
-        mPlayer.volume = mVolume * mTransientVolume
-    }
-
-    fun calculateTotalDuration(book: AudioBook): Float {
-        return book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-    }
-
-    fun calculateTotalElapsed(book: AudioBook, currentFile: AudioFile, chapterElapsed: Float): Float {
-        val index = book.audioFileList.indexOfFirst { it.path == currentFile.path && it.startTimeMs == currentFile.startTimeMs }
-        if (index == -1) return chapterElapsed
-
-        var total = 0f
-        for (i in 0 until index) {
-            total += book.audioFileList[i].durationinSecs
-        }
-        total += chapterElapsed
-        return total
-    }
-
-    private fun markPreviousChaptersComplete(bookId: Long, currentIndex: Int) {
-        val book = activeBook ?: return
-        if (book.audioBookId != bookId) return
-
-        // Update in-memory state immediately for UI consistency
-        for (i in 0 until currentIndex) {
-            book.audioFileList.getOrNull(i)?.let { file ->
-                file.elapsedSeconds = file.durationinSecs
-            }
-        }
-
-        audioFileDao?.let { dao ->
-            ioScope.launch {
-                val updatedEntities = mutableListOf<com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity>()
-                val fileEntities = dao.getAudioFilesSync(bookId.toString()).sortedBy { it.index }
-
-                for (i in 0 until currentIndex) {
-                    val entity = fileEntities.find { it.index == i } ?: continue
-                    if (entity.elapsedSeconds < entity.durationInSecs) {
-                        entity.elapsedSeconds = entity.durationInSecs
-                        updatedEntities.add(entity)
-                    }
-                }
-                if (updatedEntities.isNotEmpty()) {
-                    dao.updateAll(updatedEntities)
-                }
-            }
-        }
-    }
-
-    fun resumeFromBookmark(bookmark: Bookmark) {
-        val book = activeBook ?: return
-        
-        // Use chapterIndex first for precision (especially with multi-chapter single files)
-        val file = if (bookmark.chapterIndex >= 0 && bookmark.chapterIndex < book.audioFileList.size) {
-            val candidate = book.audioFileList[bookmark.chapterIndex]
-            if (candidate.path == bookmark.audioFileId) candidate else null
-        } else {
-            null
-        } ?: book.audioFileList.find { it.path == bookmark.audioFileId }
-
-        file?.let {
-            resume(it, bookmark.timestamp)
-        }
-    }
-
-    companion object {
-        var disableAudioFocus: Boolean = false
-    }
 }

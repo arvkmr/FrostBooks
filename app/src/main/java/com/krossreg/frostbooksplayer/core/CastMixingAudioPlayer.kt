@@ -27,15 +27,21 @@ class CastMixingAudioPlayer(
     }
 
     private lateinit var castPlayer: CastPlayer
-    private val mainHandler = Handler(playerLooper)
-    private val callbackHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val callbackHandler = mainHandler
     
-    private var mCachedPositionMs: Long = 0
-    private var mCachedDurationMs: Long = 0
+    @Volatile private var mCachedPositionMs: Long = 0
+    @Volatile private var mCachedDurationMs: Long = 0
+    @Volatile private var mCachedVolume: Float = 1f
+    @Volatile private var mCachedSpeed: Float = 1f
+    @Volatile private var mCachedCurrentIndex: Int = 0
     
     override var volume: Float
-        get() = if (::castPlayer.isInitialized) castPlayer.volume else 1f
-        set(value) { mainHandler.post { castPlayer.volume = value } }
+        get() = mCachedVolume
+        set(value) { 
+            mCachedVolume = value
+            mainHandler.post { castPlayer.volume = value } 
+        }
 
     override var state: State = State.READY_TO_PLAY
     
@@ -65,31 +71,44 @@ class CastMixingAudioPlayer(
         }
         
     override val currentPlay: AudioFile?
-        get() = if (::castPlayer.isInitialized) mTrackList.getOrNull(castPlayer.currentMediaItemIndex) else null
+        get() = mTrackList.getOrNull(mCachedCurrentIndex)
         
     override val currentPlayDuration: Float
         get() = currentPlay?.durationinSecs ?: (mCachedDurationMs.toFloat() / 1000f)
         
     override var playbackRate: Float
-        get() = if (::castPlayer.isInitialized) castPlayer.playbackParameters.speed else 1f
-        set(value) { mainHandler.post { castPlayer.setPlaybackSpeed(value) } }
+        get() = mCachedSpeed
+        set(value) { 
+            mCachedSpeed = value
+            mainHandler.post { castPlayer.setPlaybackSpeed(value) } 
+        }
 
     override var mEventListener: MixingAudioPlayer.EventListener? = null
     
-    private val mTrackList = mutableListOf<AudioFile>()
+    private val mTrackList = java.util.concurrent.CopyOnWriteArrayList<AudioFile>()
     private var isPlayingReported = false
 
     init {
-        val latch = java.util.concurrent.CountDownLatch(1)
-        mainHandler.post {
+        val constructAction = {
             castPlayer = CastPlayer(castContext)
             castPlayer.addListener(this)
-            latch.countDown()
         }
-        try {
-            latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
-        } catch (e: InterruptedException) {
-            Log.e(TAG, "CastPlayer initialization timed out", e)
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            constructAction()
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                constructAction()
+                latch.countDown()
+            }
+            try {
+                if (!latch.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    Log.e(TAG, "CastPlayer initialization timed out")
+                }
+            } catch (e: InterruptedException) {
+                Log.e(TAG, "CastPlayer initialization interrupted", e)
+            }
         }
         startProgressUpdates()
     }
@@ -177,19 +196,46 @@ class CastMixingAudioPlayer(
     }
 
     private fun convertToMediaItem(file: AudioFile): MediaItem {
+        // The Chromecast is a separate device on the LAN and cannot read the
+        // phone's local content:// / file URIs, so stream each chapter's physical
+        // file over the embedded HTTP server — exactly as SonosMixingAudioPlayer
+        // does. Without this the receiver enters "casting mode" but can never load
+        // the media, so audio stays on the phone.
+        // Resolve the HTTP URL without blocking — this runs on the CastPlayer's own
+        // looper, and stalling it during session setup wedges the hand-off (the
+        // receiver never finishes entering cast mode). The LAN server is started in
+        // AudioBookPlayer.switchToCastPlayer and is normally already up during
+        // playback; if it isn't ready yet we fall back to the local path.
+        val server = PlayerInstance.mediaCastServer
+        val httpUrl = server?.getFileUrl(file.path, file.index)?.takeIf { it.isNotEmpty() }
+        if (httpUrl == null) {
+            Log.w(TAG, "Cast media server not ready for ${file.name} — using local path (may not play)")
+        }
+        val mediaUri = httpUrl ?: file.path
+        val artUri = server?.getArtUrl(file.audioBookId)?.takeIf { it.isNotEmpty() }
+
         val metadata = MediaMetadata.Builder()
             .setTitle(file.name)
             .setArtist(file.artist)
             .setAlbumTitle(file.album)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+            .apply { artUri?.let { setArtworkUri(Uri.parse(it)) } }
             .build()
 
         return MediaItem.Builder()
-            .setUri(Uri.parse(file.path))
+            .setUri(Uri.parse(mediaUri))
             .setMediaId(file.id.toString())
+            .setMimeType(mimeTypeFor(file.path))
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    /** MIME the receiver should use, matching the extension [MediaCastServer]
+     *  encodes into the served URL. */
+    private fun mimeTypeFor(path: String): String = when {
+        path.endsWith(".mp3", true) -> "audio/mpeg"
+        else -> "audio/mp4" // .m4b / .m4a / .mp4 and content URIs without an extension
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -228,6 +274,9 @@ class CastMixingAudioPlayer(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         isPlayingReported = false
+        if (::castPlayer.isInitialized) {
+            mCachedCurrentIndex = castPlayer.currentMediaItemIndex
+        }
         val current = currentPlay
         if (current != null) {
             targetPosition = 0f
@@ -270,39 +319,45 @@ class CastMixingAudioPlayer(
                     mainHandler.postDelayed(this, 500)
                     return
                 }
-                val current = currentPlay
-                if (current != null && (state == State.PLAYING || state == State.STALLED)) {
-                    mCachedPositionMs = castPlayer.currentPosition
-                    mCachedDurationMs = castPlayer.duration
+                if (::castPlayer.isInitialized) {
+                    mCachedCurrentIndex = castPlayer.currentMediaItemIndex
+                    mCachedVolume = castPlayer.volume
+                    mCachedSpeed = castPlayer.playbackParameters.speed
                     
-                    val rawPos = mCachedPositionMs
-                    val relativePos = (rawPos - current.startTimeMs) / 1000f
-                    val duration = current.durationinSecs
-                    
-                    // Check for Chapter Overflow (Virtual End of Chapter)
-                    if (relativePos >= duration - 0.1f) {
-                        Log.d(TAG, "Chapter '${current.name}' finished (overflow detected).")
+                    val current = currentPlay
+                    if (current != null && (state == State.PLAYING || state == State.STALLED)) {
+                        mCachedPositionMs = castPlayer.currentPosition
+                        mCachedDurationMs = castPlayer.duration
                         
-                        // Stop reporting progress for this item
-                        callbackHandler.post {
-                            mEventListener?.onProgressUpdate(current, duration, duration)
-                        }
+                        val rawPos = mCachedPositionMs
+                        val relativePos = (rawPos - current.startTimeMs) / 1000f
+                        val duration = current.durationinSecs
                         
-                        // Force transition to next chapter if available
-                        if (castPlayer.hasNextMediaItem()) {
-                            Log.d(TAG, "Transitioning to next media item automatically.")
-                            castPlayer.seekToNext()
-                        } else {
-                            Log.d(TAG, "No more chapters, marking as completed.")
-                            state = State.COMPLETED
+                        // Check for Chapter Overflow (Virtual End of Chapter)
+                        if (relativePos >= duration - 0.1f) {
+                            Log.d(TAG, "Chapter '${current.name}' finished (overflow detected).")
+                            
+                            // Stop reporting progress for this item
                             callbackHandler.post {
-                                mEventListener?.onPlayerStateChanged(state)
-                                mEventListener?.onPlayItemFinishedPlayback(current, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                                mEventListener?.onProgressUpdate(current, duration, duration)
                             }
-                        }
-                    } else {
-                        callbackHandler.post {
-                            mEventListener?.onProgressUpdate(current, currentPlayTime, duration)
+                            
+                            // Force transition to next chapter if available
+                            if (castPlayer.hasNextMediaItem()) {
+                                Log.d(TAG, "Transitioning to next media item automatically.")
+                                castPlayer.seekToNext()
+                            } else {
+                                Log.d(TAG, "No more chapters, marking as completed.")
+                                state = State.COMPLETED
+                                callbackHandler.post {
+                                    mEventListener?.onPlayerStateChanged(state)
+                                    mEventListener?.onPlayItemFinishedPlayback(current, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                                }
+                            }
+                        } else {
+                            callbackHandler.post {
+                                mEventListener?.onProgressUpdate(current, currentPlayTime, duration)
+                            }
                         }
                     }
                 }

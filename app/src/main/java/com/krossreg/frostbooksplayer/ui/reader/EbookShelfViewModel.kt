@@ -1,14 +1,30 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
+import android.content.Context
 import androidx.lifecycle.*
+import com.krossreg.frostbooksplayer.core.FileDeleter
+import com.krossreg.frostbooksplayer.core.NaturalOrder
+import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import javax.inject.Inject
 
-class EbookShelfViewModel(private val ebookDao: EbookDao) : ViewModel() {
+@HiltViewModel
+class EbookShelfViewModel @Inject constructor(
+    private val ebookDao: EbookDao,
+    private val repository: AudioRepository,
+    private val ttsPlayer: TtsPlayer,
+    @ApplicationContext private val appContext: Context
+) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
     private val _sortOrder = MutableStateFlow(SortOrder.DATE_ADDED)
@@ -31,7 +47,7 @@ class EbookShelfViewModel(private val ebookDao: EbookDao) : ViewModel() {
             }
         }
         when (sort) {
-            SortOrder.NAME -> filtered.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            SortOrder.NAME -> filtered.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
             SortOrder.DATE_ADDED -> filtered.sortedByDescending { it.addedOn }
         }
     }.asLiveData()
@@ -50,19 +66,46 @@ class EbookShelfViewModel(private val ebookDao: EbookDao) : ViewModel() {
         }
     }
 
+    /**
+     * Permanently delete the ebook's file from the device (via SAF) plus its extracted cover, then
+     * remove it from the library.
+     */
+    fun deleteEbookWithFiles(ebook: EbookEntity) {
+        viewModelScope.launch {
+            // Stop narration first so TTS isn't left reading a file that's about to be deleted.
+            ttsPlayer.stopIfCurrent(ebook.id)
+            withContext(Dispatchers.IO) {
+                FileDeleter.deleteDocuments(appContext, listOf(ebook.path))
+                FileDeleter.deleteLocalFile(ebook.coverPath)
+            }
+            ebookDao.excludeEbook(ebook.id)
+        }
+    }
+
     fun updateEbook(ebook: EbookEntity) {
         viewModelScope.launch {
             ebookDao.updateEbook(ebook)
         }
     }
-}
 
-class EbookShelfViewModelFactory(private val ebookDao: EbookDao) : ViewModelProvider.Factory {
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        if (modelClass.isAssignableFrom(EbookShelfViewModel::class.java)) {
-            return EbookShelfViewModel(ebookDao) as T
+    /** Toggle the favorite (isLiked) flag for the given ebook. */
+    fun toggleFavorite(ebook: EbookEntity) {
+        viewModelScope.launch {
+            ebookDao.updateLikedStatus(ebook.id, !ebook.isLiked)
         }
-        throw IllegalArgumentException("Unknown ViewModel class")
+    }
+
+    /** Toggle the completed (isFinished) flag for the given ebook. */
+    fun toggleCompleted(ebook: EbookEntity) {
+        viewModelScope.launch {
+            repository.updateEbookFinishedStatus(ebook, !ebook.isFinished)
+        }
+    }
+
+    /** Reset all reading progress (percent, position, chapter, finished status). */
+    fun clearProgress(ebook: EbookEntity) {
+        viewModelScope.launch {
+            ebookDao.clearProgress(ebook.id)
+        }
     }
 }

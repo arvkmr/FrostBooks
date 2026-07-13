@@ -38,6 +38,9 @@ interface AudioFileDao {
     @Query("UPDATE audiofiles SET elapsedSeconds = durationInSecs WHERE audioBookId = :bookId")
     suspend fun markAllChaptersComplete(bookId: Long)
 
+    @Query("UPDATE audiofiles SET elapsedSeconds = 0 WHERE audioBookId = :bookId")
+    suspend fun resetAllChapters(bookId: Long)
+
     @Query("DELETE FROM audiofiles")
     suspend fun deleteAllFiles()
 

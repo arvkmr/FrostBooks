@@ -26,43 +26,72 @@ import java.io.File
 import kotlin.math.floor
 
 
-class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val repository: AudioRepository) {
-
-    private val ioScope = CoroutineScope(Dispatchers.IO)
+class LibraryBuilderSAF(
+    private val rootUri: Uri,
+    private val context: android.content.Context,
+    private val repository: AudioRepository
+) {
     private val TAG = "KROSS_SCAN"
     private var mTotalItemsScanned = 0
     private val mMediaInfoCache = mutableMapOf<String, MediaInfo>()
 
-    init {
-        mMediaInfoCache.clear()
-        ioScope.launch {
-            try {
-                Log.d(TAG, "Starting library scan for URI: $rootUri")
-                dumpDirData(rootUri, context)
-                Log.d(TAG, "Scan call finished (async operations may continue)")
-            } catch (e: SecurityException) {
-                Log.e(TAG, "Permission denied for URI: $rootUri", e)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error scanning library", e)
-            }
-        }
+    /**
+     * Fire-and-forget scan on [Dispatchers.IO]. Retained for call-site compatibility
+     * where the caller does not need to await the result.
+     */
+    fun scanAsync() {
+        CoroutineScope(Dispatchers.IO).launch { scan() }
     }
 
-    private suspend fun dumpDirData(uri: Uri?, context: Context) {
-        if (uri == null) return
-        
+    /**
+     * Run the library scan synchronously on the calling thread.
+     * Call from a background coroutine/dispatcher (e.g. Dispatchers.IO).
+     */
+    suspend fun scan(): Int {
+        mMediaInfoCache.clear()
+        ScanState.start()
+        var added = 0
+        try {
+            Log.d(TAG, "Starting library scan for URI: $rootUri")
+            added = dumpDirData(rootUri, context)
+            Log.d(TAG, "Scan call finished, added $added book(s)")
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied for URI: $rootUri", e)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error scanning library", e)
+        } finally {
+            // Report how many books were added, then release the scan flag so
+            // the UI progress bar drops even when the scan ends via an exception.
+            ScanState.reportResult(added)
+            ScanState.stop()
+        }
+        return added
+    }
+
+    private suspend fun dumpDirData(uri: Uri?, context: Context): Int {
+        if (uri == null) return 0
+
         val treeId = try {
             DocumentsContract.getTreeDocumentId(uri)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get tree ID from $uri", e)
-            return
+            return 0
         }
 
         Log.d(TAG, "Root Tree ID: $treeId")
-        scanDirectory(uri, context, treeId, null, isRoot = true)
+        val sharedPrefs = context.getSharedPreferences(
+            context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        )
+        // Reconcile any previous move before scanning. Otherwise a stale source URI
+        // would be re-imported as a new book and the old record pruned, losing its
+        // listening progress before the organizer gets a chance to repair it.
+        if (sharedPrefs.getBoolean(context.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+            LibraryOrganizerService.reconcile(context, repository)
+        }
+        val added = scanDirectory(uri, context, treeId, null, isRoot = true)
         
         // Remove missing books/collections if setting is enabled
-        val sharedPrefs = context.getSharedPreferences(context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
         if (sharedPrefs.getBoolean("remove_missing", true)) {
             removeMissingItems(context)
         }
@@ -72,6 +101,10 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
         
         // Final database dump
         logDatabaseContents()
+        if (sharedPrefs.getBoolean(context.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+            LibraryOrganizerService.start(context.applicationContext)
+        }
+        return added
     }
 
     private suspend fun removeMissingItems(context: Context) {
@@ -122,8 +155,12 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
 
             val collectionUri = Uri.parse(collection.path)
             if (!documentExists(context, collectionUri)) {
-                Log.d(TAG, "  - Removing missing collection: ${collection.name} (Path: ${collection.path})")
-                repository.deleteCollection(collection)
+                if (collection.isUserCreated) {
+                    Log.d(TAG, "  - Preserving user collection with missing source: ${collection.name} (Path: ${collection.path})")
+                } else {
+                    Log.d(TAG, "  - Removing missing collection: ${collection.name} (Path: ${collection.path})")
+                    repository.deleteCollection(collection)
+                }
             }
         }
     }
@@ -175,8 +212,13 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             }
 
             if (totalBooks == 0) {
-                Log.d(TAG, "  - Removing empty collection: ${collection.name} (id: ${collection.id})")
-                repository.deleteCollection(collection)
+                if (collection.isUserCreated) {
+                    Log.d(TAG, "  - Preserving empty user collection: ${collection.name}")
+                    repository.updateCollection(collection.copy(bookCount = 0))
+                } else {
+                    Log.d(TAG, "  - Removing empty collection: ${collection.name} (id: ${collection.id})")
+                    repository.deleteCollection(collection)
+                }
                 continue
             }
             
@@ -381,7 +423,8 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
     }
 
 
-    private suspend fun scanDirectory(baseUri: Uri, context: Context, docId: String, parentCollectionId: Long?, isRoot: Boolean = false) {
+    private suspend fun scanDirectory(baseUri: Uri, context: Context, docId: String, parentCollectionId: Long?, isRoot: Boolean = false): Int {
+        var added = 0
         val dirName = getDirName(context, baseUri, docId)
         Log.d(TAG, "Scanning: $dirName (id: $docId, parent: $parentCollectionId, isRoot: $isRoot)")
         
@@ -423,26 +466,73 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             closeQuietly(c)
         }
 
-        // Sort audio files alphabetically by name
-        audioFiles.sortBy { it.name.lowercase() }
+        // Sort audio files in natural (human) order by name
+        audioFiles.sortWith(compareBy(NaturalOrder.comparator) { it.name })
 
         val audioNames = audioFiles.map { it.name }
         val audioUris = audioFiles.map { DocumentsContract.buildDocumentUriUsingTree(baseUri, it.docId) }
+
+        // ── Fast path: skip expensive metadata extraction for already-known books ──
+        // On re-scan, classifyFolder() would call getMediaInfo() (MediaMetadataRetriever +
+        // MetadataRetriever + chapter extraction) for many files, only for addBook() to
+        // immediately return false because the book already exists in the DB.  We short-
+        // circuit that by checking the DB first — a Room query is ~1 ms vs ~100-500 ms
+        // per getMediaInfo() call.
+
+        // Fast path A: folder itself maps to an existing book (previously classified as BOOK)
+        val folderSource = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId).toString()
+        val existingFolderBook = repository.getAudioBookBySourceSync(folderSource)
+        if (existingFolderBook != null) {
+            Log.d(TAG, "  - Book '$dirName' already in database, fast-skipping metadata extraction")
+            if (!existingFolderBook.book.isExcluded &&
+                existingFolderBook.book.collectionId == null) {
+                existingFolderBook.book.collectionId = parentCollectionId
+                repository.updateAudioBook(existingFolderBook.book)
+            }
+            mTotalItemsScanned++
+            for ((subDocId, _) in subDirs) {
+                added += scanDirectory(baseUri, context, subDocId, parentCollectionId, false)
+            }
+            return added
+        }
+
+        // Fast path B: every audio file is already known as a standalone book (COLLECTION path)
+        val allFilesKnown = audioFiles.isNotEmpty() && audioFiles.all { file ->
+            val fileSource = DocumentsContract.buildDocumentUriUsingTree(baseUri, file.docId).toString()
+            repository.getAudioBookBySourceSync(fileSource) != null
+        }
+        if (allFilesKnown) {
+            Log.d(TAG, "  - All ${audioFiles.size} files already in database, fast-skipping metadata extraction for '$dirName'")
+            var collId = parentCollectionId
+            if (!isRoot) {
+                collId = getOrCreateCollection(context, baseUri, docId, parentCollectionId)
+                mTotalItemsScanned++
+            }
+            for (file in audioFiles) {
+                addBook(baseUri, context, file.docId,
+                    file.name.substringBeforeLast("."), listOf(file), collId, isSingleFile = true)
+                mTotalItemsScanned++
+            }
+            for ((subDocId, _) in subDirs) {
+                added += scanDirectory(baseUri, context, subDocId, collId, false)
+            }
+            return added
+        }
 
         val folderType = classifyFolder(context, audioNames, audioUris)
         Log.d(TAG, "  - Folder '$dirName': subDirs=${subDirs.size}, audioFiles=${audioFiles.size}, type=$folderType")
 
         if (folderType == FolderType.BOOK) {
             Log.d(TAG, "  - Treating '$dirName' as a BOOK")
-            addBook(baseUri, context, docId, dirName, audioFiles, parentCollectionId)
+            if (addBook(baseUri, context, docId, dirName, audioFiles, parentCollectionId)) added++
             mTotalItemsScanned++
-            
+
             // Still scan subdirectories for books inside books or multi-disc folders
             for ((subDocId, subName) in subDirs) {
                 Log.d(TAG, "    - Scanning sub-item of book '$dirName': $subName")
-                scanDirectory(baseUri, context, subDocId, parentCollectionId, false)
+                added += scanDirectory(baseUri, context, subDocId, parentCollectionId, false)
             }
-            return
+            return added
         }
 
         // It's a COLLECTION or EMPTY.
@@ -460,33 +550,40 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             for (file in audioFiles) {
                 Log.d(TAG, "    - Adding standalone book from collection: ${file.name}")
                 // For standalone books in a collection, we use the file itself as the book source
-                addBook(baseUri, context, file.docId, file.name.substringBeforeLast("."), listOf(file), currentCollectionId, isSingleFile = true)
+                if (addBook(baseUri, context, file.docId, file.name.substringBeforeLast("."), listOf(file), currentCollectionId, isSingleFile = true)) added++
                 mTotalItemsScanned++
             }
         }
 
         for ((subDocId, subName) in subDirs) {
-            scanDirectory(baseUri, context, subDocId, currentCollectionId, false)
+            added += scanDirectory(baseUri, context, subDocId, currentCollectionId, false)
         }
-        
+
         if (!hasAudioInThisFolder && !hasSubDirs) {
             Log.d(TAG, "  - Skipping leaf folder with no content: $dirName")
         }
+        return added
     }
 
-    private suspend fun getOrCreateCollection(context: Context, baseUri: Uri, docId: String, parentCollectionId: Long?): Long {
+    private suspend fun getOrCreateCollection(context: Context, baseUri: Uri, docId: String, parentCollectionId: Long?): Long? {
         val path = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId).toString()
         val dirName = getDirName(context, baseUri, docId)
         
         val existing = repository.getCollectionByPathSync(path)
         if (existing != null) {
+            repository.clearAutoCollectionSuppression(path)
             Log.d(TAG, "    - Collection '$dirName' exists (id: ${existing.id})")
-            if (existing.parentCollectionId != parentCollectionId) {
+            if (!existing.isUserCreated && existing.parentCollectionId != parentCollectionId) {
                 Log.d(TAG, "    - Updating parent ID for '$dirName' from ${existing.parentCollectionId} to $parentCollectionId")
                 val updated = existing.copy(parentCollectionId = parentCollectionId)
                 repository.updateCollection(updated)
             }
             return existing.id
+        }
+
+        if (repository.isAutoCollectionPathSuppressed(path)) {
+            Log.d(TAG, "    - Auto collection '$dirName' was deleted by the user; scanning contents without recreating it")
+            return null
         }
         
         val newId = repository.insertCollection(CollectionEntity(
@@ -785,7 +882,7 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
         filesToProcess: List<FileData>,
         parentCollectionId: Long? = null,
         isSingleFile: Boolean = false
-    ) {
+    ): Boolean {
         // If it's a folder book, use the children URI of the folder.
         // If it's a single file book, use the document URI of the file.
         val sourceUri = if (isSingleFile) {
@@ -795,23 +892,25 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
         }
         val source = sourceUri.toString()
         val audioBookId = java.util.UUID.nameUUIDFromBytes(source.toByteArray()).mostSignificantBits and Long.MAX_VALUE
-        
+
+        // Books already in the DB are skipped entirely — no metadata retrieval,
+        // no chapter extraction, no album-art extraction — so re-scans are fast.
         val existingBook = repository.getAudioBookBySourceSync(source)
         if (existingBook != null) {
             if (existingBook.book.isExcluded) {
                 Log.d(TAG, "    - Book '$displayName' is excluded, skipping.")
-                return
+                return false
             }
             Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $displayName")
-            if (existingBook.book.collectionId != parentCollectionId) {
-                Log.d(TAG, "    - Updating book '$displayName' collectionId to $parentCollectionId")
+            if (existingBook.book.collectionId == null) {
+                Log.d(TAG, "    - Assigning new book '$displayName' to collection $parentCollectionId")
                 existingBook.book.collectionId = parentCollectionId
                 repository.updateAudioBook(existingBook.book)
             }
-            return
+            return false
         }
 
-        if (filesToProcess.isEmpty()) return
+        if (filesToProcess.isEmpty()) return false
 
         var bookTitle = displayName
         var bookAuthor = ""
@@ -900,6 +999,7 @@ class LibraryBuilderSAF(private val rootUri: Uri, context:Context, private val r
             isLiked = false, addedOn = System.currentTimeMillis(), isFinished = false
         ))
         Log.d(TAG, "    - Successfully added book: $bookTitle (files: ${filesToProcess.size})")
+        return true
     }
 
     private fun isDirectory(mimeType: String?): Boolean {

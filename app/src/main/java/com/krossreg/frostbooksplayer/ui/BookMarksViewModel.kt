@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.Bookmark
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.BookmarkEntity
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
-class BookmarksViewModel(private val repository: AudioRepository) : ViewModel() {
+@HiltViewModel
+class BookmarksViewModel @Inject constructor(private val repository: AudioRepository) : ViewModel() {
     
     val bookmarks: LiveData<List<BookmarkEntity>> = repository.getAllBookmarks()
     

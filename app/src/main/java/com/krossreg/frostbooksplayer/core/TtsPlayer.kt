@@ -148,9 +148,20 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         }
     }
 
+    /**
+     * If [ebookId] is the ebook currently loaded for narration, stop the TTS player and detach it.
+     * Used when an ebook is deleted from the device so narration doesn't keep reading a file that
+     * is about to vanish. No-op when a different ebook (or none) is loaded.
+     */
+    fun stopIfCurrent(ebookId: Int) {
+        if (currentEbook?.id != ebookId) return
+        stop()
+        currentEbook = null
+    }
+
     fun setEbook(ebook: EbookEntity) {
         if (currentEbook?.id == ebook.id && artworkData != null && !isCasting) return
-        
+
         currentEbook = ebook
         
         // Resolve artwork asynchronously.

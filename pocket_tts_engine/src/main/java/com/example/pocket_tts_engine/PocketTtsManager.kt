@@ -3,6 +3,7 @@ package com.example.pocket_tts_engine
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Build
 import android.util.Log
@@ -131,11 +132,42 @@ class PocketTtsManager private constructor(context: Context) {
     private var isEngineReady = false
 
     fun isInitialized(): Boolean = isInitialized
-    
+    fun isEngineReady(): Boolean = isEngineReady
+
     private val synthesisGeneration = AtomicInteger(0)
 
     @Volatile private var totalBytesWritten = 0L
     private val sentenceMetadataQueue = java.util.concurrent.ConcurrentLinkedQueue<SentenceMetadata>()
+
+    // Reused across polls to avoid per-tick allocation.
+    private val audioTimestamp = AudioTimestamp()
+
+    /**
+     * The frame actually being rendered at the speaker right now.
+     *
+     * [AudioTrack.getPlaybackHeadPosition] counts frames the mixer has consumed
+     * from the track buffer, which runs AHEAD of acoustic output by the
+     * device's output-pipeline latency (DSP buffering, and especially large on
+     * Bluetooth/cast). Driving the highlight off it makes the highlight lead
+     * the audio by several short sentences. [AudioTrack.getTimestamp] reports
+     * the frame presented at the output at a known time; we interpolate from
+     * there to "now" for an accurate, latency-compensated position. Both use
+     * the same per-track frame clock (zeroed on flush), so callers can subtract
+     * the narration baseline either way. Falls back to the head position when a
+     * timestamp isn't available yet (e.g. just after start, or unsupported).
+     */
+    private fun presentedFrame(track: AudioTrack): Long {
+        return try {
+            if (track.getTimestamp(audioTimestamp)) {
+                val elapsedNs = (System.nanoTime() - audioTimestamp.nanoTime).coerceAtLeast(0L)
+                audioTimestamp.framePosition + elapsedNs * SAMPLE_RATE / 1_000_000_000L
+            } else {
+                track.playbackHeadPosition.toLong()
+            }
+        } catch (e: Exception) {
+            track.playbackHeadPosition.toLong()
+        }
+    }
     private var trackingJob: Job? = null
     private val activeProducers = AtomicInteger(0)
     private val activeSynthesisJobs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
@@ -165,6 +197,8 @@ class PocketTtsManager private constructor(context: Context) {
 
     @Volatile private var isNarrating = false
     @Volatile private var isPaused = false
+    /** Keeps the playback consumer alive while the reader loads another chapter. */
+    @Volatile private var keepChannelOpen = false
     @Volatile private var currentTemperature: Float = 0.7f
     @Volatile private var currentLsdSteps: Int = 1
 
@@ -428,11 +462,24 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         isNarrating = true
+        keepChannelOpen = false
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisGeneration.incrementAndGet()
 
         synthesisChannel = Channel(QUEUE_DEPTH)
+        // Rebuild the AudioTrack for each fresh narration so its frame counter
+        // starts cleanly at zero. startPlaybackJobs() captures a per-narration
+        // baseline frame and the tracking loop reads playback position relative
+        // to it; on a REUSED track, flush()/stop() zeroing that counter is
+        // device-/timing-dependent, and getTimestamp() can momentarily report
+        // the PREVIOUS narration's leftover frame while the baseline read ~0 (or
+        // the reverse). The two then land on different clocks, the head is
+        // mis-estimated, and the first sentences fire in a burst — the highlight
+        // leads the audio by a few sentences (intermittently). A brand-new track
+        // removes the ambiguity: baseline and every read share one zero-based
+        // clock, so the highlight tracks the audio from the very first sentence.
+        setupAudioTrack()
         startPlaybackJobs()
         enqueue(text, temperature, lsdSteps, 0)
     }
@@ -440,16 +487,27 @@ class PocketTtsManager private constructor(context: Context) {
     /**
      * Narrate a list of pre-split sentences. Avoids re-chunking on the main thread.
      */
-    fun narrate(sentences: List<String>, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+    fun narrate(
+        sentences: List<String>,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1,
+        keepChannelOpen: Boolean = false
+    ) {
         stop()
         if (!isInitialized) return
 
         isNarrating = true
+        this.keepChannelOpen = keepChannelOpen
         notifyPlaybackStateChanged(true)
         activeProducers.set(0)
         synthesisGeneration.incrementAndGet()
 
         synthesisChannel = Channel(QUEUE_DEPTH)
+        // Fresh track per narration — see the rationale in narrate(text): a
+        // brand-new AudioTrack guarantees a zero-based frame counter so the
+        // baseline and the getTimestamp()/playbackHeadPosition reads share one
+        // clock, preventing the intermittent start-time highlight burst.
+        setupAudioTrack()
         startPlaybackJobs()
         enqueue(sentences, temperature, lsdSteps)
     }
@@ -539,7 +597,7 @@ class PocketTtsManager private constructor(context: Context) {
                 Log.w(TAG, "Synthesis producer ended: ${e.message}")
             } finally {
                 activeSynthesisJobs.remove(currentJob)
-                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                if (activeProducers.decrementAndGet() == 0 && isNarrating && !keepChannelOpen) {
                     try {
                         synthesisChannel.close()
                     } catch (_: Throwable) {
@@ -553,7 +611,12 @@ class PocketTtsManager private constructor(context: Context) {
      * Enqueue a list of pre-split sentences.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun enqueue(sentences: List<String>, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+    fun enqueue(
+        sentences: List<String>,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1,
+        keepChannelOpen: Boolean = false
+    ) {
         if (!isInitialized) return
         currentTemperature = temperature
         currentLsdSteps = lsdSteps
@@ -561,9 +624,11 @@ class PocketTtsManager private constructor(context: Context) {
         Log.d(TAG, "enqueue called with ${sentences.size} sentences. isNarrating=$isNarrating")
 
         if (!isNarrating || synthesisChannel.isClosedForSend) {
-            narrate(sentences, temperature, lsdSteps)
+            narrate(sentences, temperature, lsdSteps, keepChannelOpen)
             return
         }
+
+        if (keepChannelOpen) this.keepChannelOpen = true
 
         activeProducers.incrementAndGet()
         val generation = synthesisGeneration.get()
@@ -581,7 +646,7 @@ class PocketTtsManager private constructor(context: Context) {
                 Log.w(TAG, "Synthesis producer ended: ${e.message}")
             } finally {
                 activeSynthesisJobs.remove(currentJob)
-                if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+                if (activeProducers.decrementAndGet() == 0 && isNarrating && !this@PocketTtsManager.keepChannelOpen) {
                     try {
                         synthesisChannel.close()
                     } catch (_: Throwable) {
@@ -591,253 +656,32 @@ class PocketTtsManager private constructor(context: Context) {
         }
     }
 
+    private fun stripUnspokenCharacters(text: String): String =
+        TtsTextProcessor.stripUnspokenCharacters(text)
 
-    // Text pre-processing
-    // ---- URLs (TTS reads them character by character; usually best to drop) ---
-    private val URL_REGEX = Regex("""\b(?:https?://|www\.)\S+""", RegexOption.IGNORE_CASE)
+    private fun preprocessText(text: String): String =
+        TtsTextProcessor.preprocessText(text)
 
-    // ---- Markdown structures: strip the syntax, keep the visible text --------
-    private val MD_CODE_FENCE   = Regex("""```[\s\S]*?```""")
-    private val MD_INLINE_CODE  = Regex("""`([^`\n]+)`""")
-    private val MD_LINK         = Regex("""!?\[([^\]]*)\]\([^)]*\)""")          // [text](url) → text
-    private val MD_HEADER       = Regex("""^\s{0,3}#{1,6}\s+""", RegexOption.MULTILINE)
-    private val MD_BLOCKQUOTE   = Regex("""^\s{0,3}>+\s*""",   RegexOption.MULTILINE)
-    private val MD_LIST_MARKER  = Regex("""^\s*(?:[-*+]|\d+\.)\s+""", RegexOption.MULTILINE)
-    private val HORIZONTAL_RULE = Regex("""^\s*[-*=_─━═▬]{3,}\s*$""", RegexOption.MULTILINE)
-
-    // ---- Pause-friendly substitutions ----------------------------------------
-    private val ELLIPSIS   = Regex("""\.{3,}|\u2026""")          // ...  …
-    private val EM_EN_DASH = Regex("""\s*[\u2013\u2014]\s*""")   // –  —
-
-    // ---- The whitelist: anything outside this becomes a space ----------------
-// Kept: letters (any script), digits, whitespace, sentence punctuation,
-// apostrophe (in case this runs before contraction expansion), hyphen.
-    private val NON_SPEAKABLE = Regex("""[^\p{L}\p{N}\s.,!?;:'\-]""")
-
-    // ---- Cleanup -------------------------------------------------------------
-    private val REPEATED_PUNCT     = Regex("""([.,!?;:])[.,!?;:]+""")  // !! → !  ?. → ?
-    private val SPACE_BEFORE_PUNCT = Regex("""\s+([.,!?;:])""")
-    private val MULTIPLE_SPACES    = Regex("""[ \t]+""")
-    private val MULTIPLE_NEWLINES  = Regex("""\n{3,}""")
-
-    private fun stripUnspokenCharacters(text: String): String {
-        if (text.isEmpty()) return text
-
-        var out = text
-
-        // 1. Drop URLs entirely.
-        out = out.replace(URL_REGEX, " ")
-
-        // 2. Strip markdown wrappers, keeping the readable content.
-        out = out.replace(MD_CODE_FENCE, " ")
-        out = out.replace(MD_INLINE_CODE, "$1")
-        out = out.replace(MD_LINK,        "$1")
-        out = out.replace(MD_HEADER,      "")
-        out = out.replace(MD_BLOCKQUOTE,  "")
-        out = out.replace(MD_LIST_MARKER, "")
-        out = out.replace(HORIZONTAL_RULE, "")
-
-        // 3. Turn ellipsis / em-dash into a comma so TTS gets a natural pause
-        //    instead of "dot dot dot" or silence.
-        out = out.replace(ELLIPSIS,   ",")
-        out = out.replace(EM_EN_DASH, ", ")
-
-        // 4. Whitelist filter — strips $, #, *, +, =, (, ), {, }, [, ], <, >,
-        //    |, \, /, ~, ^, &, @, %, box-drawing, geometric shapes, emoji, etc.
-        out = out.replace(NON_SPEAKABLE, " ")
-
-        // 5. Tidy up.
-        out = out.replace(REPEATED_PUNCT,     "$1")
-        out = out.replace(SPACE_BEFORE_PUNCT, "$1")
-        out = out.replace(MULTIPLE_SPACES,    " ")
-        out = out.replace(MULTIPLE_NEWLINES,  "\n\n")
-
-        return out.trim()
-    }
-    // ---- Lookup tables -------------------------------------------------------
-
-    private val APOSTROPHE_VARIANTS = "[\u2018\u2019\u02BC\u0060]".toRegex()
-
-    // Adverbs that can sit between the auxiliary and the participle,
-// e.g. "he'd never been", "she's just left".
-    private val PERFECT_ADVERBS = setOf(
-        "never", "already", "just", "ever", "always", "still",
-        "barely", "hardly", "scarcely", "often", "sometimes",
-        "recently", "finally", "actually", "really", "probably",
-        "definitely", "certainly", "almost", "nearly"
-    )
-
-    // Common irregular past participles. Regular "-ed" forms are detected by suffix.
-    private val PAST_PARTICIPLES = setOf(
-        "been", "gone", "done", "seen", "taken", "made", "said", "had",
-        "got", "gotten", "come", "become", "given", "found", "known",
-        "thought", "told", "left", "felt", "brought", "kept", "held",
-        "written", "eaten", "broken", "chosen", "spoken", "driven",
-        "ridden", "fallen", "risen", "forgotten", "hidden", "stolen",
-        "shown", "drawn", "flown", "grown", "thrown", "blown", "worn",
-        "sworn", "torn", "born", "beaten", "bitten", "lost", "met",
-        "paid", "sat", "stood", "won", "begun", "run", "sung", "swum",
-        "rung", "drunk", "sunk", "caught", "taught", "bought", "sought",
-        "fought", "built", "spent", "sent", "lent", "meant", "dealt",
-        "slept", "swept", "wept", "crept", "spread", "shed", "fled",
-        "led", "bled", "bred", "fed", "put", "set", "let", "cut", "hit",
-        "hurt", "cost", "shut", "burst", "read", "heard", "lit",
-        "swung", "stuck", "struck", "dug", "hung", "sold",
-        "understood", "withstood", "forgiven", "forbidden"
-    )
-
-    private val WH_WORDS    = setOf("who", "what", "where", "when", "why", "how", "which")
-    private val PRONOUNS_D  = setOf("i", "you", "he", "she", "it", "we", "they", "that", "there")
-    private val PRONOUNS_S  = setOf("he", "she", "it", "that", "there", "here", "this")
-    private val SUBJECT_PRONOUNS = setOf("he", "she", "it", "i", "you", "we", "they")
-
-    // Unambiguous contractions (no context needed). Values are the canonical
-// expansions; case is reapplied later.
-    private val UNAMBIGUOUS_CONTRACTIONS = mapOf(
-        // 'm
-        "i'm" to "I am",
-        "it's" to "its",
-        // 're
-        "we're" to "we are", "you're" to "you are", "they're" to "they are",
-        "who're" to "who are", "what're" to "what are", "where're" to "where are",
-        "there're" to "there are", "how're" to "how are",
-        // 've
-        "i've" to "I have", "we've" to "we have", "you've" to "you have",
-        "they've" to "they have", "who've" to "who have", "what've" to "what have",
-        "where've" to "where have", "there've" to "there have",
-        "would've" to "would have", "could've" to "could have",
-        "should've" to "should have", "might've" to "might have",
-        "must've" to "must have",
-        // 'll
-        "i'll" to "I will", "we'll" to "we will", "you'll" to "you will",
-        "he'll" to "he will", "she'll" to "she will", "it'll" to "it will",
-        "they'll" to "they will", "who'll" to "who will",
-        "what'll" to "what will", "that'll" to "that will",
-        "there'll" to "there will",
-        // n't
-        "can't" to "cannot", "don't" to "do not", "doesn't" to "does not",
-        "didn't" to "did not", "won't" to "will not", "wouldn't" to "would not",
-        "shouldn't" to "should not", "couldn't" to "could not",
-        "isn't" to "is not", "aren't" to "are not", "wasn't" to "was not",
-        "weren't" to "were not", "hasn't" to "has not", "haven't" to "have not",
-        "hadn't" to "had not", "mustn't" to "must not", "shan't" to "shall not",
-        "mightn't" to "might not", "needn't" to "need not",
-        "oughtn't" to "ought not", "daren't" to "dare not",
-        "ain't" to "is not", // colloquial; pick the most common reading
-        // misc
-        "let's" to "lets", "y'all" to "you all",
-        "ma'am" to "maam", "o'clock" to "o clock"
-    )
-
-    private val UNAMBIGUOUS_REGEX = Regex(
-        "\\b(${UNAMBIGUOUS_CONTRACTIONS.keys.joinToString("|") { Regex.escape(it) }})\\b",
-        RegexOption.IGNORE_CASE
-    )
-
-    // 'd / 's with a lookahead capturing up to two following words.
-// The lookahead is wrapped in (?:...)? so it's optional at end-of-input.
-    private val APOSTROPHE_D_REGEX = Regex(
-        """\b(\w+)'d\b(?:(?=\s+(\w+)(?:\s+(\w+))?))?""",
-        RegexOption.IGNORE_CASE
-    )
-
-    private val APOSTROPHE_S_REGEX = Regex("""\b(\w+)'s\b""", RegexOption.IGNORE_CASE)
-
-    private val POSSESSIVE_S_APOSTROPHE = Regex("""([A-Za-z])s'\b""")
-    private val POSSESSIVE_APOSTROPHE_S = Regex("""([A-Za-z])'s\b""")
-
-// ---- Helpers -------------------------------------------------------------
-
-    private fun looksLikePastParticiple(word: String): Boolean {
-        if (word.isBlank()) return false
-        val w = word.lowercase()
-        return w in PAST_PARTICIPLES || (w.length > 2 && w.endsWith("ed"))
-    }
-
-    /** Reapply the casing of [original] (the matched contraction) to [replacement]. */
-    private fun applyCase(original: String, replacement: String): String {
-        val letters = original.filter { it.isLetter() }
-        if (letters.isEmpty()) return replacement
-        return when {
-            letters.length > 1 && letters.all { it.isUpperCase() } -> replacement.uppercase()
-            original.first { it.isLetter() }.isUpperCase() ->
-                replacement.replaceFirstChar { it.uppercase() }
-            else -> replacement
-        }
-    }
-
-// ---- Main ---------------------------------------------------------------
-
-    private fun preprocessText(text: String): String {
-        if (text.isEmpty()) return text
-
-        // 0. Normalize apostrophes to standard ones for contraction matching
-        val normalized = text.replace("[\u2018\u2019\u0060]".toRegex(), "'")
-
-        // 1. Expand unambiguous contractions.
-        var out = UNAMBIGUOUS_REGEX.replace(normalized) { m ->
-            val expansion = UNAMBIGUOUS_CONTRACTIONS[m.value.lowercase()] ?: m.value
-            applyCase(m.value, expansion)
-        }
-
-        // 2. Resolve 'd → would / had / did using next-word context.
-        out = APOSTROPHE_D_REGEX.replace(out) { m ->
-            val word = m.groupValues[1]
-            val key  = word.lowercase()
-            val w1   = m.groupValues.getOrNull(2)?.lowercase().orEmpty()
-            val w2   = m.groupValues.getOrNull(3)?.lowercase().orEmpty()
-            val effectiveNext = if (w1 in PERFECT_ADVERBS) w2 else w1
-
-            val resolved = when {
-                w1 == "better"             -> "$word had"      // "I'd better go"
-                w1 == "rather"             -> "$word would"    // "I'd rather not"
-                key in WH_WORDS            ->
-                    if (looksLikePastParticiple(effectiveNext)) "$word had"
-                    else "$word did"                           // "Where'd you go?"
-                key in PRONOUNS_D          ->
-                    if (looksLikePastParticiple(effectiveNext)) "$word had"
-                    else "$word would"
-                else                       -> "${word}d"       // unknown: drop apostrophe
-            }
-            applyCase(m.value, resolved)
-        }
-
-        // 3. Resolve 's → is / has / possessive using next-word context.
-        out = APOSTROPHE_S_REGEX.replace(out) { m ->
-            val word = m.groupValues[1]
-            val key  = word.lowercase()
-            val w1   = m.groupValues.getOrNull(2)?.lowercase().orEmpty()
-            val w2   = m.groupValues.getOrNull(3)?.lowercase().orEmpty()
-            // For "Where's he gone?" — skip past the pronoun to find the participle.
-            val effectiveNext = when {
-                w1 in PERFECT_ADVERBS                                -> w2
-                key in WH_WORDS && w1 in SUBJECT_PRONOUNS            -> w2
-                else                                                 -> w1
-            }
-            val resolved = when {
-                looksLikePastParticiple(effectiveNext)               -> "$word has"
-                effectiveNext == "got" || effectiveNext == "gotten"  -> "$word has"
-                key in PRONOUNS_S || key in WH_WORDS                 -> "${word}s"
-                // Possessive on a noun: drop apostrophe. If the word already
-                // ends in 's' (e.g. "James's", "boss's"), don't double it up.
-                word.endsWith("s", ignoreCase = true)                -> word
-                else                                                 -> "${word}s"
-            }
-            applyCase(m.value, resolved)
-        }
-
-        // 4. Mop up plural possessives and any remaining 's possessives.
-        out = out.replace(POSSESSIVE_S_APOSTROPHE, "$1s")
-        out = out.replace(POSSESSIVE_APOSTROPHE_S, "$1s")
-
-        // 5. Strip any leftover stray apostrophes (e.g. "rock 'n' roll").
-        return out.replace("'", "")
-    }
+    private fun chunkText(text: String): List<String> =
+        TtsTextProcessor.chunkText(text)
 
     private fun startPlaybackJobs() {
         // Tracks the metadata for the sentence currently being streamed in, so
         // continuation chunks can extend its endFrame in place.
         var pendingMetadata: SentenceMetadata? = null
+
+        // Per-sentence startFrame/endFrame are relative to THIS narration
+        // (totalBytesWritten was reset to 0 by stop()). The AudioTrack's
+        // playbackHeadPosition, however, is an absolute counter on the shared,
+        // long-lived track that is NOT reliably reset to zero between
+        // narrations — flush()/stop() resetting it is device- and
+        // timing-dependent. When it isn't reset, the head starts at a large
+        // leftover value while the new sentences start near 0, so the tracking
+        // loop classifies the first sentences as "already played", fires their
+        // onSentenceStarted in a burst, and the UI highlight jumps far ahead
+        // and desyncs (intermittently). Capture the head once here, before any
+        // new audio is written, and make all tracking math relative to it.
+        val frameBaseline = audioTrack?.let { presentedFrame(it) } ?: 0L
 
         // Playback consumer
         playbackJob = playbackScope.launch {
@@ -880,7 +724,7 @@ class PocketTtsManager private constructor(context: Context) {
                             delay(100)
                             continue
                         }
-                        val head = audioTrack?.playbackHeadPosition?.toLong() ?: 0L
+                        val head = (audioTrack?.let { presentedFrame(it) } ?: 0L) - frameBaseline
                         if (head * 2 >= bytesQueued) break
                         delay(100)
                     }
@@ -905,9 +749,7 @@ class PocketTtsManager private constructor(context: Context) {
                     delay(100)
                     continue
                 }
-                val head = try {
-                    audioTrack?.playbackHeadPosition?.toLong() ?: 0L
-                } catch (e: Exception) { 0L }
+                val head = (audioTrack?.let { presentedFrame(it) } ?: 0L) - frameBaseline
 
                 // 1. Notify start for any sentence that has reached its startFrame
                 //    but hasn't been notified yet.
@@ -948,43 +790,6 @@ class PocketTtsManager private constructor(context: Context) {
      * Optimization: If a chunk has fewer than 5 words, it's merged with the next one
      * to ensure stable TTS prosody and reduce synthesis overhead.
      */
-    private fun chunkText(text: String): List<String> {
-        val sentenceRegex = "(?<=[.!?\\u3002\\uff01\\uff1f;:])\\s+".toRegex()
-        val rawChunks = text.split(sentenceRegex).filter { it.isNotBlank() }
-
-        if (rawChunks.isEmpty()) return emptyList()
-
-        val stableChunks = mutableListOf<String>()
-        var currentBuffer = ""
-
-        rawChunks.forEach { chunk ->
-            if (currentBuffer.isEmpty()) {
-                currentBuffer = chunk
-            } else {
-                currentBuffer += " $chunk"
-            }
-
-            // Check word count of the current accumulated buffer
-            val wordCount = currentBuffer.trim().split("\\s+".toRegex()).size
-            if (wordCount >= 5) {
-                stableChunks.add(currentBuffer)
-                currentBuffer = ""
-            }
-        }
-        
-        // Add remaining buffer if any
-        if (currentBuffer.isNotEmpty()) {
-            if (stableChunks.isNotEmpty()) {
-                // Append to last chunk if it's very short
-                val lastIdx = stableChunks.size - 1
-                stableChunks[lastIdx] = stableChunks[lastIdx] + " " + currentBuffer
-            } else {
-                stableChunks.add(currentBuffer)
-            }
-        }
-
-        return stableChunks
-    }
 
     /**
      * Stop the current narration session.
@@ -998,6 +803,7 @@ class PocketTtsManager private constructor(context: Context) {
         val wasNarrating = isNarrating
         isNarrating = false
         isPaused = false
+        keepChannelOpen = false
         activeProducers.set(0)
         
         if (wasNarrating) notifyPlaybackStateChanged(false)
@@ -1064,10 +870,10 @@ class PocketTtsManager private constructor(context: Context) {
 
     }
 
-    suspend fun cloneVoiceBatch(wavPath: String, voiceBaseName: String, listener: CloneListener) = synthesisMutex.withLock {
+    suspend fun cloneVoiceBatch(wavPath: String, voiceBaseName: String, listener: CloneListener): Boolean = synthesisMutex.withLock {
         if (!isEngineReady) {
             Log.e(TAG, "cloneVoiceBatch: engine not initialised")
-            return@withLock
+            return@withLock false
         }
 
         val voicesDir = File(appContext.filesDir, "pocket_tts/voices")
@@ -1075,12 +881,13 @@ class PocketTtsManager private constructor(context: Context) {
 
         Log.i(TAG, "Starting nativeCloneVoiceBatch for $voiceBaseName")
         val success = nativeCloneVoiceBatch(wavPath, voicesDir.absolutePath, voiceBaseName, listener)
-        
+
         if (success) {
             isInitialized = true
         } else {
             Log.e(TAG, "nativeCloneVoiceBatch failed")
         }
+        success
     }
 
     fun pause() {
@@ -1108,7 +915,18 @@ class PocketTtsManager private constructor(context: Context) {
      * Releases the hold on the synthesis channel after a seamless switch.
      */
     fun finalizeSeamlessSwitch() {
-        if (activeProducers.decrementAndGet() == 0 && isNarrating) {
+        if (activeProducers.decrementAndGet() == 0 && isNarrating && !keepChannelOpen) {
+            try { synthesisChannel.close() } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Marks an open-ended reader stream as complete. Playback continues until all
+     * synthesized audio has drained, then the normal completion callback fires.
+     */
+    fun finishNarration() {
+        keepChannelOpen = false
+        if (activeProducers.get() == 0 && isNarrating) {
             try { synthesisChannel.close() } catch (_: Throwable) {}
         }
     }

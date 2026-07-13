@@ -6,12 +6,20 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
-import com.krossreg.frostbooksplayer.utils.ImageUtils
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessorChain
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.common.Player
-
-import java.util.LinkedList
+import com.krossreg.frostbooksplayer.utils.ImageUtils
+import java.nio.ByteBuffer
 
 
 class ExoAudioPlayer
@@ -23,7 +31,7 @@ class ExoAudioPlayer
  * @param context Context provided to ExoPlayer instances
  * @param looper Looper to be used
  */
-(context: Context, looper: Looper) : MixingAudioPlayer {
+(context: Context, looper: Looper, minimumSilenceDurationSeconds: Int = DEFAULT_MINIMUM_SILENCE_DURATION_SECONDS) : MixingAudioPlayer {
 
     private var bPaused: Boolean = true
 
@@ -52,11 +60,40 @@ class ExoAudioPlayer
             }
         }
 
+    /**
+     * Enables Media3's audio-sink silence skipper for local audiobook playback.
+     * This must run on the player looper, just like every other ExoPlayer mutation.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        if (!enThread { setSkipSilenceEnabled(enabled) }) {
+            mPlayer.player.setSkipSilenceEnabled(enabled)
+        }
+    }
+
+    /**
+     * Updates the minimum duration that qualifies as silence without replacing the
+     * ExoPlayer instance that is also used by the media session.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun setMinimumSilenceDurationSeconds(seconds: Int) {
+        if (!enThread { setMinimumSilenceDurationSeconds(seconds) }) {
+            silenceProcessorChain.setMinimumSilenceDurationUs(seconds.coerceAtLeast(1) * MICROS_PER_SECOND)
+            if (mPlayer.player.skipSilenceEnabled) {
+                // Media3 drains and flushes its audio pipeline whenever this setting
+                // changes. Reapply the enabled state so the new processor is used.
+                mPlayer.player.setSkipSilenceEnabled(false)
+                mPlayer.player.setSkipSilenceEnabled(true)
+            }
+        }
+    }
+
     constructor(
         context: Context,
         listener: MixingAudioPlayer.EventListener,
-        looper: Looper
-    ) : this(context, looper) {
+        looper: Looper,
+        minimumSilenceDurationSeconds: Int = DEFAULT_MINIMUM_SILENCE_DURATION_SECONDS,
+    ) : this(context, looper, minimumSilenceDurationSeconds) {
         mEventListener = listener
     }
 
@@ -77,6 +114,10 @@ class ExoAudioPlayer
 
     // Maps a file path to its actual ExoPlayer Window/MediaItem Index
     private val mPathToWindowIndex = mutableMapOf<String, Int>()
+
+    private val silenceProcessorChain = ConfigurableSilenceSkippingAudioProcessorChain(
+        minimumSilenceDurationSeconds.coerceAtLeast(1) * MICROS_PER_SECOND
+    )
 
     private var mContext: Context? = null
 
@@ -124,10 +165,22 @@ class ExoAudioPlayer
             }
 
             mediaItem?.mediaId?.let { path ->
-                // When moving to a NEW physical file (e.g. next MP3), load its first chapter
-                val newPlay = mTrackList.firstOrNull { it.path == path }
-                if (newPlay != null) {
-                    mPlayer.play = newPlay
+                // Only resolve when no chapter is set (e.g. initial play) or on natural
+                // auto-advance. When seekToFile has already set mPlayer.play (the common
+                // case for seeks and skips), trust that explicit assignment — resolving
+                // by currentPosition while the seek is still in-flight can pick the wrong
+                // chapter for multi-chapter M4B files.
+                if (mPlayer.play == null || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    val candidates = mTrackList.filter { it.path == path }
+                    val newPlay = if (candidates.size > 1) {
+                        val currentPos = mPlayer.player.currentPosition
+                        candidates.lastOrNull { currentPos >= it.startTimeMs } ?: candidates.first()
+                    } else {
+                        candidates.firstOrNull()
+                    }
+                    if (newPlay != null) {
+                        mPlayer.play = newPlay
+                    }
                 }
             }
         }
@@ -143,6 +196,11 @@ class ExoAudioPlayer
 
                 if (this@ExoAudioPlayer.state != State.PLAYING && !bPaused) {
                     updateToState(State.PLAYING)
+                } else if (bPaused && this@ExoAudioPlayer.state != State.PAUSED) {
+                    // After a paused prepare (e.g. resumeRestored) the state lands at
+                    // STALLED from the BUFFERING transition. Move to PAUSED so the UI
+                    // does not show indeterminate seek bars.
+                    updateToState(State.PAUSED)
                 }
 
                 val primaryPlay = mPlayer.play
@@ -319,7 +377,9 @@ class ExoAudioPlayer
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createSimpleExoPlayer(looper: Looper): ExoPlayer {
+        val renderersFactory = SilenceSkippingRenderersFactory(mContext!!, silenceProcessorChain)
         val player = ExoPlayer.Builder(mContext!!)
+            .setRenderersFactory(renderersFactory)
             .setLooper(looper)
             .setSeekBackIncrementMs(30000)
             .setSeekForwardIncrementMs(30000)
@@ -545,6 +605,8 @@ class ExoAudioPlayer
     }
 
     companion object {
+        private const val DEFAULT_MINIMUM_SILENCE_DURATION_SECONDS = 2
+        private const val MICROS_PER_SECOND = 1_000_000L
         private const val UPDATE_MESSAGE = 1
         private const val CANCEL_MESSAGE = 2
         private const val UPDATE_INTERVAL = 500
@@ -570,4 +632,134 @@ class ExoAudioPlayer
             return "** unknown state **"
         }
     }
+}
+
+/**
+ * A Media3 audio processor chain whose silence duration can change while the
+ * player is running. Changing the duration is applied at Media3's next drained
+ * audio-pipeline boundary, so playback and the active MediaSession stay intact.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class ConfigurableSilenceSkippingAudioProcessorChain(
+    initialMinimumSilenceDurationUs: Long,
+) : AudioProcessorChain {
+
+    private val silenceProcessor = ConfigurableSilenceSkippingAudioProcessor(
+        initialMinimumSilenceDurationUs
+    )
+    private val sonicProcessor = SonicAudioProcessor()
+    private val processors = arrayOf<AudioProcessor>(silenceProcessor, sonicProcessor)
+
+    fun setMinimumSilenceDurationUs(minimumSilenceDurationUs: Long) {
+        silenceProcessor.setMinimumSilenceDurationUs(minimumSilenceDurationUs)
+    }
+
+    override fun getAudioProcessors(): Array<AudioProcessor> = processors
+
+    override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters {
+        sonicProcessor.setSpeed(playbackParameters.speed)
+        sonicProcessor.setPitch(playbackParameters.pitch)
+        return playbackParameters
+    }
+
+    override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean {
+        silenceProcessor.setEnabled(skipSilenceEnabled)
+        return skipSilenceEnabled
+    }
+
+    override fun getMediaDuration(playoutDuration: Long): Long =
+        if (sonicProcessor.isActive) sonicProcessor.getMediaDuration(playoutDuration) else playoutDuration
+
+    override fun getSkippedOutputFrameCount(): Long = silenceProcessor.skippedFrames
+}
+
+/**
+ * Delegates to Media3's processor while swapping in a fresh instance only once
+ * the audio sink has drained the old one. Media3 requires that boundary before
+ * changing silence-processing parameters.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class ConfigurableSilenceSkippingAudioProcessor(
+    initialMinimumSilenceDurationUs: Long,
+) : AudioProcessor {
+
+    private var requestedMinimumSilenceDurationUs = initialMinimumSilenceDurationUs
+    private var appliedMinimumSilenceDurationUs = initialMinimumSilenceDurationUs
+    private var inputFormat: AudioProcessor.AudioFormat? = null
+    private var delegate = createProcessor(initialMinimumSilenceDurationUs)
+
+    val skippedFrames: Long
+        get() = delegate.skippedFrames
+
+    fun setMinimumSilenceDurationUs(minimumSilenceDurationUs: Long) {
+        requestedMinimumSilenceDurationUs = minimumSilenceDurationUs
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        if (requestedMinimumSilenceDurationUs != appliedMinimumSilenceDurationUs) {
+            delegate.reset()
+            delegate = createProcessor(requestedMinimumSilenceDurationUs)
+            inputFormat?.let { delegate.configure(it) }
+            appliedMinimumSilenceDurationUs = requestedMinimumSilenceDurationUs
+        }
+        delegate.setEnabled(enabled)
+    }
+
+    override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        inputFormat = inputAudioFormat
+        return delegate.configure(inputAudioFormat)
+    }
+
+    override fun isActive(): Boolean = delegate.isActive
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        delegate.queueInput(inputBuffer)
+    }
+
+    override fun queueEndOfStream() {
+        delegate.queueEndOfStream()
+    }
+
+    override fun getOutput(): ByteBuffer = delegate.output
+
+    override fun isEnded(): Boolean = delegate.isEnded
+
+    @Suppress("DEPRECATION")
+    override fun flush() {
+        delegate.flush()
+    }
+
+    override fun flush(streamMetadata: AudioProcessor.StreamMetadata) {
+        delegate.flush(streamMetadata)
+    }
+
+    override fun reset() {
+        inputFormat = null
+        delegate.reset()
+    }
+
+    private fun createProcessor(minimumSilenceDurationUs: Long) = SilenceSkippingAudioProcessor(
+        minimumSilenceDurationUs,
+        SilenceSkippingAudioProcessor.DEFAULT_SILENCE_RETENTION_RATIO,
+        SilenceSkippingAudioProcessor.DEFAULT_MAX_SILENCE_TO_KEEP_DURATION_US,
+        SilenceSkippingAudioProcessor.DEFAULT_MIN_VOLUME_TO_KEEP_PERCENTAGE,
+        SilenceSkippingAudioProcessor.DEFAULT_SILENCE_THRESHOLD_LEVEL,
+    )
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private class SilenceSkippingRenderersFactory(
+    context: Context,
+    private val audioProcessorChain: AudioProcessorChain,
+) : DefaultRenderersFactory(context) {
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParameters: Boolean,
+    ): AudioSink = DefaultAudioSink.Builder(context)
+        .setAudioProcessorChain(audioProcessorChain)
+        .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+        .build()
 }

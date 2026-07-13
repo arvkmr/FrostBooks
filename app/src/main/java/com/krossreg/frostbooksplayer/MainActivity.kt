@@ -5,6 +5,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +19,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AudioFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,13 +27,21 @@ import kotlinx.coroutines.withContext
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.ui.toAudioBook
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.asLiveData
+import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.utils.ImageUtils
+import com.krossreg.frostbooksplayer.widget.PlayerGlanceWidget
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -46,12 +56,16 @@ import java.io.File
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 
+@AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
-    lateinit var database: AudioDatabase
-        private set
+    @Inject lateinit var database: AudioDatabase
+    @Inject lateinit var repository: AudioRepository
+    @Inject lateinit var audioBookPlayer: AudioBookPlayer
 
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
@@ -66,6 +80,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniPlayerAuthor: TextView
     private lateinit var miniPlayBtn: ImageButton
     private lateinit var miniRewindBtn: ImageButton
+
+    // App-wide scan progress bar (see ScanState).
+    private lateinit var scanProgress: com.google.android.material.progressindicator.LinearProgressIndicator
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -96,15 +113,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        database = AudioDatabase.getDatabase(this)
-        PlayerInstance.initialize(
-            applicationContext,
-            database.getBookmarkDao(),
-            database.getAudioFileDao(),
-            database.getAudioBookDao()
-        )
-
         super.onCreate(savedInstanceState)
+
+        // Touch the injected player to trigger eager Hilt initialization (CLAUDE.md constraint).
+        // This ensures PlayerInstance is populated before any fragment or service asks for it.
+        audioBookPlayer
 
         // Check if this is the first launch and walkthrough hasn't been completed
         if (WalkthroughActivity.isFirstLaunch(this)) {
@@ -117,6 +130,10 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
+        setupWindowInsets()
+        applySystemBarIconColors()
+        setupScanProgress()
+
         // Initialize PocketTTS with user preferences
         lifecycleScope.launch {
             val ttsManager = PocketTtsManager.getInstance(applicationContext)
@@ -125,79 +142,65 @@ class MainActivity : AppCompatActivity() {
             val ttsPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
             val language = PocketTtsLanguage.fromCode(languageCode)
-            val baseVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+            val baseVoice = PremiumEntitlementManager.get(applicationContext).sanitizeSavedVoice(ttsPrefs)
             val voice = getSpeedAwareVoiceName(applicationContext, baseVoice)
 
             ttsManager.start(language, voice)
         }
-        
-        val repository = AudioRepository(
-            database.getAudioBookDao(),
-            database.getAudioFileDao(),
-            database.getBookmarkDao(),
-            database.getCollectionDao(),
-            database.getEbookDao()
-        )
-
-        // Clean up duplicates and rescan on startup
-        lifecycleScope.launch {
-            removeDuplicateBooks(repository)
-        }
 
         setupGlobalMiniPlayer()
 
-        // Check if there was a last playing book and resume it
-        val lastBookId = sharedPref.getLong("last_book_id", -1L)
-        android.util.Log.d("MINI", "Restoring last book ID: $lastBookId")
-        
         lifecycleScope.launch {
-            val repository = AudioRepository(
-                database.getAudioBookDao(),
-                database.getAudioFileDao(),
-                database.getBookmarkDao(),
-                database.getCollectionDao(),
-                database.getEbookDao()
-            )
-
-            val allBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
-            android.util.Log.d("MINI", "Restoration: DB has ${allBooks.size} books")
-
-            val bookAndFiles = if (lastBookId != -1L) {
-                withContext(Dispatchers.IO) { database.getAudioBookDao().getAudioBookSync(lastBookId) }
-            } else {
-                android.util.Log.d("MINI", "No last_book_id found, trying to find most recent book from DB")
-                allBooks.filter { !it.book.isFinished && it.book.lastActivity > 0 }
-                    .maxByOrNull { it.book.lastActivity }
+            // Only restore on a genuine cold start. PlayerInstance is a process-wide
+            // singleton that outlives the Activity, so on a recreate — changing the
+            // theme (SettingsFragment calls recreate()) or reopening from the widget
+            // while the process is still alive — the player is already loaded, possibly
+            // mid-playback. Re-running resumeRestored() would pause it and reseek to the
+            // stale saved position, which is the bug where playback stops when opening
+            // from the widget or switching themes. If a book is already active, just
+            // sync the mini-player to the live state and bail.
+            if (audioBookPlayer.activeBook != null) {
+                updateMiniPlayerUI(audioBookPlayer.getCurrentBook(), audioBookPlayer.state)
+                return@launch
             }
 
-            val mostRecentEbook = withContext(Dispatchers.IO) {
-                database.getEbookDao().getMostRecentlyActiveEbook()
+            // Restore the most-recently-active unfinished audiobook using the same
+            // DB query the Home card and Widget use — a single source of truth that
+            // already filters isFinished=0, isExcluded=0, and lastActivity>addedOn.
+            val bookAndFiles = withContext(Dispatchers.IO) {
+                database.getAudioBookDao().getMostRecentlyActiveBook()?.let { entity ->
+                    database.getAudioBookDao().getAudioBookSync(entity.audioBookId)
+                }
             }
-            val ebookLastActivity = mostRecentEbook?.lastActivity ?: 0L
-            val audiobookLastActivity = bookAndFiles?.book?.lastActivity ?: 0L
 
-            if (bookAndFiles != null && audiobookLastActivity >= ebookLastActivity) {
+            if (bookAndFiles != null) {
                 val book = bookAndFiles.toAudioBook()
-                val player = PlayerInstance.getInstance()
-                player.activeBook = book
-
-                // Resume at last file and position
-                val lastFileIndex = book.currentIndex
-                if (lastFileIndex in book.audioFileList.indices) {
-                    val lastFile = book.audioFileList[lastFileIndex]
-                    player.resumeRestored(lastFile, lastFile.elapsedSeconds)
-                    android.util.Log.d("MINI", "Restored book: ${book.name} at index $lastFileIndex, pos ${lastFile.elapsedSeconds}")
-                    updateMiniPlayerUI(book, State.PAUSED)
-                } else if (book.audioFileList.isNotEmpty()) {
-                    player.resumeRestored(book.audioFileList[0], book.audioFileList[0].elapsedSeconds)
-                    android.util.Log.d("MINI", "Restored book: ${book.name} at start")
+                audioBookPlayer.restoreActiveBook(book)
+                val index = book.currentIndex.takeIf { it in book.audioFileList.indices } ?: 0
+                book.audioFileList.getOrNull(index)?.let { file ->
+                    audioBookPlayer.resumeRestored(file, file.elapsedSeconds)
+                    android.util.Log.d("MINI", "Restored book: ${book.name} at index $index, pos ${file.elapsedSeconds}")
                     updateMiniPlayerUI(book, State.PAUSED)
                 }
-            } else if (bookAndFiles != null) {
-                android.util.Log.d("MINI", "Skipping audiobook restore — ebook was more recently active")
             } else {
-                android.util.Log.d("MINI", "No book to restore found in DB")
+                android.util.Log.d("MINI", "No unfinished book to restore")
             }
+        }
+
+        // Align the mini-player's "last item is an ebook" flag with the same
+        // lastActivity-based decision the widget and Home card use, so all three agree
+        // on the last-opened item (the SharedPref value read in onCreate is just a
+        // flash-free starting guess). The paused audiobook restore above never moves
+        // lastActivity, so it can't flip this.
+        lifecycleScope.launch {
+            val recentBook = withContext(Dispatchers.IO) { database.getAudioBookDao().getMostRecentlyActiveBook() }
+            val recentEbook = withContext(Dispatchers.IO) { database.getEbookDao().getMostRecentlyActiveEbook() }
+            setLastItemIsEbook(
+                when {
+                    recentBook != null && recentEbook != null -> recentEbook.lastActivity > recentBook.lastActivity
+                    else -> recentEbook != null
+                }
+            )
         }
 
         // SAF (Storage Access Framework) doesn't require READ/WRITE_EXTERNAL_STORAGE permissions
@@ -207,6 +210,37 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+
+        handleWidgetOpenIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetOpenIntent(intent)
+    }
+
+    /**
+     * Handles the player widget's "open to resume" tap (the cold case, when the
+     * player isn't loaded in-process). Audiobooks open the full player screen;
+     * ebooks just bring the app to the foreground (the TTS reader is opened from
+     * Home, since it needs the specific ebook to resume narration).
+     */
+    private fun handleWidgetOpenIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER, false) != true) return
+        // Consume the flag so a config-change recreate doesn't re-navigate.
+        intent.removeExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER)
+        if (intent.getBooleanExtra(PlayerGlanceWidget.EXTRA_OPEN_PLAYER_EBOOK, false)) return
+
+        window.decorView.post {
+            try {
+                val navHostFragment =
+                    supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+                navHostFragment?.navController?.navigate(R.id.navigation_player)
+            } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Widget open-player navigation failed", e)
             }
         }
     }
@@ -223,38 +257,35 @@ class MainActivity : AppCompatActivity() {
 
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
-        val repository = AudioRepository(database.getAudioBookDao(), database.getAudioFileDao(), database.getBookmarkDao(), database.getCollectionDao(), database.getEbookDao())
-        
+
         // First check if database already has books - if so, library is already loaded
         lifecycleScope.launch {
-            val existingBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
-            if (existingBooks.isNotEmpty()) {
-                android.util.Log.d("MainActivity", "Database already has ${existingBooks.size} books, library is loaded")
+            val bookCount = withContext(Dispatchers.IO) { repository.getBookCount() }
+            if (bookCount > 0) {
+                android.util.Log.d("MainActivity", "Database already has $bookCount books, library is loaded")
                 libraryLoaded = true
                 return@launch
             }
-            
+
             // Database is empty, try to load from stored URI
             if (!baseUri.isNullOrEmpty()) {
                 val base: Uri = Uri.parse(baseUri)
                 android.util.Log.d("MainActivity", "Checking library URI: $baseUri")
-                
+
                 // Check if we still have persisted permission to access this URI
-                // Compare URI strings for reliable matching
-                val hasPermission = contentResolver.persistedUriPermissions.any { 
-                    it.uri.toString() == base.toString() && (it.isReadPermission || it.isWritePermission) 
+                val hasPermission = contentResolver.persistedUriPermissions.any {
+                    it.uri.toString() == base.toString() && (it.isReadPermission || it.isWritePermission)
                 }
-                
+
                 android.util.Log.d("MainActivity", "Has permission: $hasPermission")
                 android.util.Log.d("MainActivity", "Persisted permissions count: ${contentResolver.persistedUriPermissions.size}")
-                
+
                 if (hasPermission) {
                     try {
                         android.util.Log.d("MainActivity", "Loading library from persisted URI")
-                        LibraryBuilderSAF(base, applicationContext, repository)
+                        LibraryBuilderSAF(base, applicationContext, repository).scanAsync()
                         libraryLoaded = true
                     } catch (e: Exception) {
-                        // Any exception means we can't load the library
                         android.util.Log.e("MainActivity", "Failed to load library from persisted URI", e)
                     }
                 } else {
@@ -263,7 +294,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 android.util.Log.d("MainActivity", "No library URI found in shared preferences")
             }
-            
+
             // If library still not loaded, show file picker
             if (!libraryLoaded) {
                 android.util.Log.d("MainActivity", "Showing file picker for library selection")
@@ -289,11 +320,8 @@ class MainActivity : AppCompatActivity() {
         if (duplicates.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 for (duplicate in duplicates) {
+                    repository.deleteAudioFile(duplicate.book.audioBookId.toString())
                     repository.deleteAudioBook(duplicate.book)
-                    val files = repository.getAudioFilesFor(duplicate.book.audioBookId.toString())
-                    for (file in files) {
-                        repository.deleteAudioFile(file.path)
-                    }
                 }
             }
         }
@@ -313,10 +341,10 @@ class MainActivity : AppCompatActivity() {
             .removeSuffix("_fast")
             .removeSuffix("_brisk")
             .removeSuffix("_normal")
-            
+
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         val suffixedName = "$cleanBaseName$suffix.safetensors"
-        
+
         return if (File(voicesDir, suffixedName).exists()) {
             suffixedName
         } else {
@@ -338,25 +366,109 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK) {
             val uri = result.data?.data
             if (uri != null) {
-                val database = AudioDatabase.getDatabase(this)
-                val repository = AudioRepository(
-                    database.getAudioBookDao(),
-                    database.getAudioFileDao(),
-                    database.getBookmarkDao(),
-                    database.getCollectionDao(),
-                    database.getEbookDao()
-                )
-
                 val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 contentResolver.takePersistableUriPermission(uri, takeFlags)
 
                 val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                 sharedPref.edit { putString(getString(R.string.pref_key_books_directory), uri.toString()) }
-                
+
                 android.util.Log.d("MainActivity", "Library selected and persisted: $uri")
-                LibraryBuilderSAF(uri, applicationContext, repository)
+                LibraryBuilderSAF(uri, applicationContext, repository).scanAsync()
                 libraryLoaded = true
+            }
+        }
+    }
+
+    /**
+     * True while the full-bleed ebook reader is the current destination. The reader
+     * hides the status bar and draws its themed background edge-to-edge, so it must
+     * not receive the status-bar top inset other destinations get — otherwise a blank
+     * strip shows where the status bar was. Toggled from the destination listener.
+     */
+    private var readerIsActive = false
+
+    /**
+     * Applies system-bar insets so content isn't drawn under the status bar or the
+     * navigation (back/home) bar (the app targets SDK 36, where edge-to-edge is
+     * enforced). This replaces the old fixed 32dp top margin on the nav host.
+     *
+     * Insets are returned unconsumed so child fragments (e.g. the reader) still
+     * receive them for their own handling.
+     */
+    private fun setupWindowInsets() {
+        val container = findViewById<View>(R.id.container)
+        val navHost = findViewById<View>(R.id.nav_host_fragment)
+        val navView = findViewById<View>(R.id.nav_view)
+
+        // Capture the layout-defined paddings as the base so the listener is idempotent.
+        val containerBaseLeft = container.paddingLeft
+        val containerBaseRight = container.paddingRight
+        val navHostBaseTop = navHost.paddingTop
+        val navViewBaseBottom = navView.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            // Side insets (landscape gesture/nav bars, cutouts) for the whole screen.
+            container.updatePadding(
+                left = containerBaseLeft + bars.left,
+                right = containerBaseRight + bars.right
+            )
+            // Status bar: push fragment content below it — except the reader, which
+            // draws edge-to-edge behind the (hidden) status bar.
+            navHost.updatePadding(top = if (readerIsActive) 0 else navHostBaseTop + bars.top)
+            // Navigation bar: lift the bottom-nav icons above the back/home buttons
+            // while the bar's background keeps drawing edge-to-edge behind them.
+            navView.updatePadding(bottom = navViewBaseBottom + bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(container)
+    }
+
+    /**
+     * Matches the system-bar icon/text color to the active theme. The bars are
+     * transparent (edge-to-edge), so the default light (white) icons disappear
+     * against the light theme's pale background. Request dark icons in light/E-ink
+     * mode and light icons in dark mode.
+     */
+    private fun applySystemBarIconColors() {
+        val isNight = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isNight
+            isAppearanceLightNavigationBars = !isNight
+        }
+    }
+
+    /**
+     * Bind the single app-wide scan progress bar to [ScanState]: it shows for
+     * the real duration of any scan, and when a scan finishes we post a
+     * "N books added" snackbar (or a "Scan complete" toast when nothing was
+     * added).
+     */
+    private fun setupScanProgress() {
+        scanProgress = findViewById(R.id.scan_progress)
+        ViewCompat.setOnApplyWindowInsetsListener(scanProgress) { view, insets ->
+            val topInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            (view.layoutParams as? android.widget.RelativeLayout.LayoutParams)?.topMargin = topInset
+            view.layoutParams = view.layoutParams
+            insets
+        }
+        ScanState.isScanning.asLiveData().observe(this) { scanning ->
+            if (scanning) scanProgress.show() else scanProgress.hide()
+        }
+        ScanState.scanResults.asLiveData().observe(this) { added ->
+            if (added == null) return@observe
+            if (added > 0) {
+                val msg = if (added == 1) "1 book added" else "$added books added"
+                com.google.android.material.snackbar.Snackbar
+                    .make(findViewById(R.id.container), msg, com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                    .show()
+                lifecycleScope.launch { removeDuplicateBooks(repository) }
+            } else {
+                android.widget.Toast.makeText(this, "Scan complete", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -370,7 +482,7 @@ class MainActivity : AppCompatActivity() {
         miniPlayBtn = findViewById(R.id.miniPlayBtn)
         miniRewindBtn = findViewById(R.id.miniRewindBtn)
 
-        val player = PlayerInstance.getInstance()
+        val player = audioBookPlayer
 
         miniPlayBtn.setOnClickListener {
             if (player.isPlaying()) {
@@ -401,14 +513,19 @@ class MainActivity : AppCompatActivity() {
                 totalDuration: Float
             ) {}
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
-                lastItemIsEbook = false
-                getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                    .edit { putBoolean("last_item_is_ebook", false) }
+                // Don't mark the audiobook as the "last opened" item here: this also
+                // fires for the *paused* restore at startup (ExoPlayer reports a book
+                // as "began playback" on STATE_READY even while paused). The marking is
+                // done from the PLAYING state below, which the restore never reaches.
                 runOnUiThread { updateMiniPlayerUI(book, player.state) }
             }
         }
 
         stateListener = StateListener { state ->
+            // Playback genuinely starting makes the audiobook the most-recently-opened
+            // item, so the mini-player should win over an ebook. The startup restore
+            // stays PAUSED and never triggers this.
+            if (state == State.PLAYING) setLastItemIsEbook(false)
             runOnUiThread { updateMiniPlayerUI(player.getCurrentBook(), state) }
         }
 
@@ -431,9 +548,7 @@ class MainActivity : AppCompatActivity() {
 
         navController.addOnDestinationChangedListener { controller, destination, _ ->
             if (destination.id == R.id.navigation_ebook_reader) {
-                lastItemIsEbook = true
-                getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                    .edit { putBoolean("last_item_is_ebook", true) }
+                setLastItemIsEbook(true)
             }
             val playerInBackStack = destination.id != R.id.navigation_player && try {
                 controller.getBackStackEntry(R.id.navigation_player)
@@ -446,6 +561,14 @@ class MainActivity : AppCompatActivity() {
                 || destination.id == R.id.navigation_player
                 || playerInBackStack) View.GONE else View.VISIBLE
 
+            // Let the reader draw edge-to-edge behind the status bar; re-apply insets
+            // so the nav host's top padding updates for the new destination.
+            val readerActiveNow = destination.id == R.id.navigation_ebook_reader
+            if (readerActiveNow != readerIsActive) {
+                readerIsActive = readerActiveNow
+                findViewById<View>(R.id.container)?.let { ViewCompat.requestApplyInsets(it) }
+            }
+
             // Manually highlight Bookshelf tab when in Tracks view (only when not reached from player)
             if (destination.id == R.id.navigation_tracks && !playerInBackStack) {
                 navView.menu.findItem(R.id.navigation_bookshelf)?.isChecked = true
@@ -453,8 +576,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Records whether the most-recently-opened item is an ebook (vs an audiobook) —
+     * the single signal that hides/shows the audiobook-only mini-player, kept in sync
+     * with the lastActivity-based choice the widget and Home card make. Updated only on
+     * genuine opens (entering the reader, or playback actually starting), never by the
+     * paused audiobook restore at startup.
+     */
+    private fun setLastItemIsEbook(value: Boolean) {
+        if (lastItemIsEbook == value) return
+        lastItemIsEbook = value
+        getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit { putBoolean("last_item_is_ebook", value) }
+        runOnUiThread { updateMiniPlayerVisibility() }
+    }
+
     private fun updateMiniPlayerVisibility(destinationId: Int? = null) {
-        val player = PlayerInstance.getInstance()
+        val player = audioBookPlayer
         val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
         val navController = navHostFragment?.navController
         val currentId = destinationId ?: navController?.currentDestination?.id
@@ -470,12 +608,12 @@ class MainActivity : AppCompatActivity() {
         val isReaderFragment = currentId == R.id.navigation_ebook_reader
         val activeBook = player.activeBook
         val shouldShow = !isPlayerFragment && !isReaderFragment && !playerInBackStack && activeBook != null && !lastItemIsEbook
-        
+
         android.util.Log.d("MINI", "VisibilityCheck: shouldShow=$shouldShow, currentId=$currentId, hasBook=${activeBook != null}, bookName=${activeBook?.name}")
-        
+
         miniPlayerContainer.visibility = if (shouldShow) View.VISIBLE else View.GONE
         miniPlayerRoot.visibility = if (shouldShow) View.VISIBLE else View.GONE
-        
+
         if (shouldShow) {
             miniPlayerContainer.requestLayout()
             miniPlayerRoot.requestLayout()
@@ -487,7 +625,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateMiniPlayerUI(book: AudioBook?, state: State) {
         android.util.Log.d("MINI", "updateUI: book=${book?.name}, state=$state")
-        
+
         if (book == null) {
             updateMiniPlayerVisibility()
             return
@@ -545,7 +683,7 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
             val currentFragment = navHostFragment?.childFragmentManager?.fragments?.firstOrNull { it.isVisible }
-            
+
             if (currentFragment is com.krossreg.frostbooksplayer.ui.reader.EbookReaderFragment) {
                 if (currentFragment.handleVolumeKeys(keyCode)) {
                     return true
@@ -557,14 +695,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        val player = PlayerInstance.getInstance()
+        val player = audioBookPlayer
         updateMiniPlayerUI(player.getCurrentBook(), player.state)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
-        stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
+        playerListener?.let { audioBookPlayer.removePlayListener(it) }
+        stateListener?.let { audioBookPlayer.removeStateListener(it) }
     }
 
     private fun selectFolderForResult() {

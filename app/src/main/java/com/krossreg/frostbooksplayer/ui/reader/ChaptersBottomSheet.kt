@@ -96,7 +96,7 @@ class ChaptersBottomSheet : BottomSheetDialogFragment() {
             holder.titleText.text = chapter.title
             
             if (position == currentIndex) {
-                holder.titleText.setTextColor(holder.itemView.context.getColor(R.color.colorPrimary100))
+                holder.titleText.setTextColor(holder.itemView.context.getColor(R.color.colorAccentGold))
             } else {
                 holder.titleText.setTextColor(holder.itemView.context.getColor(R.color.colorNeutral100))
             }

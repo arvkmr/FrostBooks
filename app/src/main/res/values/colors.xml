@@ -1,30 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <color name="color_play">#FAFAFF</color>
-    <color name="color_blue">#0030DC</color>
+    <!-- FrostBooks palette -->
+    <color name="colorAppBackground">#FAFAFF</color>
+    <color name="colorSurfacePrimary">#FFFFFF</color>
+    <color name="colorSurfaceElevated">#F2F4FD</color>
+    <color name="colorNavSurface">#F2F4FD</color>
+    <color name="colorMiniPlayerSurface">#E6EBFC</color>
+    <color name="colorDivider">#1ACCD6F8</color>
+    <color name="colorTextPrimary">#0F1E53</color>
+    <color name="colorTextSecondary">#5F6E9C</color>
+    <color name="colorTextTertiary">#7A86A6</color>
+    <color name="colorAccentGold">#B8842F</color>
+    <color name="colorAccentBlue">#0030DC</color>
 
-    <color name="colorBG_light">#FAFAFF</color>
+    <color name="color_play">#FAFAFF</color>
+    <color name="color_blue">@color/colorAccentBlue</color>
+
+    <color name="colorBG_light">@color/colorAppBackground</color>
     <color name="colorBG_dark">#000000</color>
-    <color name="colorPrimary5">#F2F4FD</color>
-    <color name="colorPrimary10">#E6EBFC</color>
-    <color name="colorPrimary15">#E5EBFB</color>
+    <color name="colorPrimary5">@color/colorSurfaceElevated</color>
+    <color name="colorPrimary10">@color/colorSurfacePrimary</color>
+    <color name="colorPrimary15">@color/colorMiniPlayerSurface</color>
     <color name="colorPrimary20">#CCD6F8</color>
     <color name="colorPrimary30">#B3C2F5</color>
     <color name="colorPrimary40">#99ACF1</color>
-    <color name="colorPrimary80">#0030DC</color>
-    <color name="colorPrimary100">#0030DC</color>
+    <color name="colorPrimary80">@color/colorAccentGold</color>
+    <color name="colorPrimary100">@color/colorAccentBlue</color>
 
 
-    <color name="colorPrimary_nav_selected">#0030DC</color>
+    <color name="colorPrimary_nav_selected">@color/colorAccentBlue</color>
     <color name="colorPrimary_nav_default">#55638C</color>
 
     <color name="colorNeutral5">#F0F3FF</color>
     <color name="colorNeutral10">#DFE8FF</color>
     <color name="colorNeutral40">#AEBBDA</color>
-    <color name="colorNeutral60">#5F6E9C</color>
+    <color name="colorNeutral60">@color/colorTextSecondary</color>
     <color name="colorNeutral80">#273565</color>
-    <color name="colorNeutral100">#0F1E53</color>
+    <color name="colorNeutral100">@color/colorTextPrimary</color>
 
     <!-- Themed Tints -->
     <color name="icon_tint">@color/colorNeutral100</color>

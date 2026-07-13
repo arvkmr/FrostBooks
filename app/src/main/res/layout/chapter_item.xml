@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?attr/selectableItemBackground"
-    android:paddingTop="16dp">
+    android:paddingTop="18dp">
 
 
     <ImageView
@@ -37,6 +37,7 @@
         android:maxLines="2"
         android:text="Chapter 1"
         android:textAppearance="@style/TextStyleH2"
+        android:textColor="@color/colorTextPrimary"
         android:textSize="18sp"
         app:layout_constraintBottom_toBottomOf="@+id/playBtn"
         app:layout_constraintEnd_toStartOf="@+id/barrier"
@@ -50,7 +51,7 @@
         android:layout_marginEnd="24dp"
         android:text="80 %"
         android:textAppearance="@style/TextStyleH4"
-        android:textColor="@color/colorNeutral80"
+        android:textColor="@color/colorTextSecondary"
         app:layout_constraintBottom_toTopOf="@+id/timeLeft"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="@+id/playBtn"
@@ -62,7 +63,7 @@
         android:layout_height="wrap_content"
         android:text="14 mins left"
         android:textAppearance="@style/TextStyleLight"
-        android:textColor="@color/colorNeutral60"
+        android:textColor="@color/colorTextTertiary"
         app:layout_constraintBottom_toBottomOf="@+id/playBtn"
         app:layout_constraintEnd_toEndOf="@+id/percCompleted"
         app:layout_constraintTop_toBottomOf="@+id/percCompleted" />
@@ -76,8 +77,8 @@
         android:layout_height="4dp"
         android:layout_marginTop="16dp"
 
-        android:progressBackgroundTint="#D1D9E6"
-        android:progressTint="#0030DC"
+        android:progressBackgroundTint="@color/colorDivider"
+        android:progressTint="@color/colorAccentGold"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/playBtn" />
 

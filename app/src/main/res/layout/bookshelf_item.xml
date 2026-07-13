@@ -32,21 +32,36 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@android:color/transparent"
-        android:paddingBottom="10dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="14dp"
         android:layout_marginEnd="8dp"
         android:clickable="true"
         android:focusable="true">
 
-        <ImageView
+        <CheckBox
+            android:id="@+id/selection_check"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:clickable="false"
+            android:focusable="false"
+            android:buttonTint="@color/colorAccentGold"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent"
+            android:layout_marginStart="12dp" />
+
+        <com.google.android.material.imageview.ShapeableImageView
             android:id="@+id/audioImg"
-            android:layout_width="60dp"
-            android:scaleType="centerInside"
-            android:layout_height="60dp"
+            android:layout_width="64dp"
+            android:scaleType="centerCrop"
+            android:layout_height="64dp"
             app:srcCompat="@drawable/book_default"
             android:layout_marginTop="10dp"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             android:layout_marginStart="35dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover"
             />
 
 
@@ -62,6 +77,7 @@
             android:textSize="18sp"
             android:layout_marginStart="25dp"
             android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorTextPrimary"
             android:maxLines="2"
             android:ellipsize="end"
             />
@@ -78,6 +94,7 @@
             android:textSize="15sp"
             android:layout_marginStart="26dp"
             android:textAppearance="@style/TextStyleLight"
+            android:textColor="@color/colorTextSecondary"
             android:maxLines="1"
             android:ellipsize="end"
             />
@@ -97,8 +114,9 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 app:indicatorSize="28dp"
+                app:indicatorInset="1dp"
                 app:trackThickness="2dp"
-                app:indicatorColor="@color/colorPrimary100"
+                app:indicatorColor="@color/colorAccentGold"
                 app:trackColor="@color/colorPrimary20"
                 app:showAnimationBehavior="none"
                 app:hideAnimationBehavior="none"
@@ -107,13 +125,24 @@
 
             <ImageView
                 android:id="@+id/itemCheck"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
                 android:layout_gravity="center"
                 android:src="@drawable/ic_check"
-                app:tint="@color/color_blue"
-                android:visibility="gone"
+                app:tint="@color/colorAccentGold"
+                android:visibility="visible"
                 /></FrameLayout>
+
+        <View
+            android:id="@+id/disabled_overlay"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone"
+            android:background="#40FFFFFF"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -122,7 +151,7 @@
         android:id="@+id/playlistEnd"
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/colorNeutral40"
+        android:background="@color/colorDivider"
         android:layout_gravity="bottom"
         android:layout_marginStart="35dp"
         />
