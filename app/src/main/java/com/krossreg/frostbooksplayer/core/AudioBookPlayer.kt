@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.core
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
@@ -33,6 +34,7 @@ class AudioBookPlayer(
         private const val CAST_TAG = "CASTDBG"
         private const val PREF_SKIP_SILENCE = "skip_silence"
         private const val PREF_SKIP_SILENCE_MINIMUM_SECONDS = "skip_silence_minimum_seconds"
+        private const val PREF_AUTO_REWIND = "auto_rewind"
         private const val DEFAULT_SKIP_SILENCE_MINIMUM_SECONDS = 2
         private const val MIN_SKIP_SILENCE_MINIMUM_SECONDS = 1
         private const val MAX_SKIP_SILENCE_MINIMUM_SECONDS = 10
@@ -78,6 +80,10 @@ class AudioBookPlayer(
         .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         .getInt(PREF_SKIP_SILENCE_MINIMUM_SECONDS, DEFAULT_SKIP_SILENCE_MINIMUM_SECONDS)
         .coerceIn(MIN_SKIP_SILENCE_MINIMUM_SECONDS, MAX_SKIP_SILENCE_MINIMUM_SECONDS)
+    private var autoRewindEnabled = mContext
+        .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        .getBoolean(PREF_AUTO_REWIND, true)
+    private var pausedAtElapsedRealtime: Long? = null
     // Sleep-timer fade multiplier, applied on top of mVolume and audio-focus ducking.
     private var mSleepFadeFactor = 1f
     private var mState = State.READY_TO_PLAY
@@ -418,8 +424,18 @@ class AudioBookPlayer(
 
     fun play() {
         val book = activeBook ?: return
-        if (mState == State.PLAYING) { mPlayer.play(); return }
+        if (mState == State.PLAYING && pausedAtElapsedRealtime == null) {
+            mPlayer.play()
+            return
+        }
         if (focusManager.disableAudioFocus || focusManager.requestFocus()) {
+            pausedAtElapsedRealtime?.let { pausedAt ->
+                if (autoRewindEnabled) {
+                    val pausedFor = SystemClock.elapsedRealtime() - pausedAt
+                    seekCurrentBookBy(-AutoRewind.secondsForPause(pausedFor))
+                }
+            }
+            pausedAtElapsedRealtime = null
             // Bump last-activity the moment playback actually starts so this book
             // immediately becomes the "currently listening" item on Home — otherwise
             // a recently-read ebook can keep winning the lastActivity comparison.
@@ -433,6 +449,12 @@ class AudioBookPlayer(
     }
 
     fun pause() {
+        if (pausedAtElapsedRealtime == null &&
+            (mState == State.PLAYING || mState == State.STALLED ||
+                mPlayer.state == State.PLAYING || mPlayer.state == State.STALLED)
+        ) {
+            pausedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        }
         focusManager.abandonFocus()
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
@@ -441,6 +463,7 @@ class AudioBookPlayer(
     }
 
     fun stop() {
+        pausedAtElapsedRealtime = null
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
         if (f != null) progressStore.persistProgress(f, t, force = true)
@@ -457,6 +480,7 @@ class AudioBookPlayer(
     fun ejectIfCurrent(audioBookId: Long) {
         if (activeBook?.audioBookId != audioBookId) return
         focusManager.abandonFocus()
+        pausedAtElapsedRealtime = null
         mPlayer.pause()
         mPlayer.flushAndIncludeCurrent(true)
         activeBook = null
@@ -464,6 +488,7 @@ class AudioBookPlayer(
     }
 
     fun destroyInstance() {
+        pausedAtElapsedRealtime = null
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
         if (f != null) progressStore.persistProgress(f, t, force = true)
@@ -473,6 +498,7 @@ class AudioBookPlayer(
 
     fun setBook(book: AudioBook) {
         if (activeBook?.audioBookId == book.audioBookId) return
+        pausedAtElapsedRealtime = null
         activeBook = book
         // Starting a finished book again means a fresh listen: clear the finished
         // flag and rewind progress to the start (in memory + DB) so it shows up in
@@ -540,6 +566,7 @@ class AudioBookPlayer(
     fun resumeRestored(file: AudioFile, position: Float) {
         val book = activeBook ?: return
         val index = book.audioFileList.indexOfFirst { it.path == file.path && it.startTimeMs == file.startTimeMs }
+        pausedAtElapsedRealtime = null
         mPlayer.pause()
         mPlayer.flushAndIncludeCurrent(true)
         mPlayer.addAudioAssets(book.audioFileList)
@@ -575,6 +602,16 @@ class AudioBookPlayer(
     fun isPaused() = mState == State.PAUSED
     fun getPlaybackSpeed() = mPlayer.playbackRate
     fun setPlaybackSpeed(speed: Float) { mPlayer.playbackRate = speed }
+    fun isAutoRewindEnabled(): Boolean = autoRewindEnabled
+
+    fun setAutoRewindEnabled(enabled: Boolean) {
+        autoRewindEnabled = enabled
+        mContext.getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_AUTO_REWIND, enabled)
+            .apply()
+    }
+
     fun isSkipSilenceEnabled(): Boolean = skipSilenceEnabled
 
     /**

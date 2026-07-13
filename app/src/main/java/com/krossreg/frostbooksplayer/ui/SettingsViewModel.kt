@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.widget.WidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
@@ -45,7 +46,8 @@ class SettingsViewModel @Inject constructor(
         _folderPath.value = sharedPreferences.getString("books_directory", "Not selected") ?: "Not selected"
         _ebooksFolderPath.value = sharedPreferences.getString("ebooks_directory", "Not selected") ?: "Not selected"
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
-        _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba") ?: "alba"
+        _ttsVoice.value = sharedPreferences.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
+            ?: VoiceCatalog.DEFAULT_VOICE_NAME
         _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }
 
@@ -67,7 +69,8 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshTtsSettings() {
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
-        _ttsVoice.value = sharedPreferences.getString("tts_voice", "alba") ?: "alba"
+        _ttsVoice.value = sharedPreferences.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
+            ?: VoiceCatalog.DEFAULT_VOICE_NAME
         _ttsLanguage.value = sharedPreferences.getString("tts_language", "en") ?: "en"
     }
 

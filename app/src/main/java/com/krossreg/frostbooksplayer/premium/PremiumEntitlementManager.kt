@@ -48,10 +48,12 @@ class PremiumEntitlementManager private constructor(context: Context) {
     }
 
     /** Unknown entitlement is deliberately restricted to the free defaults. */
-    fun allowedVoiceName(name: String): String = if (isPremium || VoiceCatalog.isFreeVoice(name)) name else "alba"
+    fun allowedVoiceName(name: String): String =
+        if (isPremium || VoiceCatalog.isFreeVoice(name)) name else VoiceCatalog.DEFAULT_VOICE_NAME
 
     fun sanitizeSavedVoice(preferences: SharedPreferences): String {
-        val saved = preferences.getString("tts_voice", "alba") ?: "alba"
+        val saved = preferences.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
+            ?: VoiceCatalog.DEFAULT_VOICE_NAME
         return allowedVoiceName(saved).also { allowed ->
             if (allowed != saved) preferences.edit { putString("tts_voice", allowed) }
         }

@@ -54,10 +54,17 @@ class SleepTimer(
             delay(totalMs - fadeWindowMs)
             if (fadeMs > 0) {
                 val stepMs = fadeMs / FADE_STEPS
+                var appliedFactor = 1f
                 for (step in 1..FADE_STEPS) {
                     delay(stepMs)
-                    val factor = (1f - step.toFloat() / FADE_STEPS).coerceIn(0f, 1f)
-                    withContext(Dispatchers.Main) { onFadeVolume(factor) }
+                    appliedFactor = (1f - step.toFloat() / FADE_STEPS).coerceIn(0f, 1f)
+                    withContext(Dispatchers.Main) { onFadeVolume(appliedFactor) }
+                }
+                // Keep expiry safe even if the number of ramp steps changes later:
+                // pausing is forbidden while the last requested ExoPlayer volume is
+                // still above the audible tail threshold.
+                if (appliedFactor > MAX_VOLUME_BEFORE_EXPIRY) {
+                    withContext(Dispatchers.Main) { onFadeVolume(MAX_VOLUME_BEFORE_EXPIRY) }
                 }
                 // The volume update is forwarded to ExoPlayer's own looper. Give it
                 // a moment to apply and render the final 0-volume frame before
@@ -90,5 +97,6 @@ class SleepTimer(
         private const val FADE_DURATION_MS = 30_000L
         private const val FADE_STEPS = 30
         private const val SILENCE_SETTLE_MS = 500L
+        private const val MAX_VOLUME_BEFORE_EXPIRY = 0.1f
     }
 }

@@ -85,22 +85,6 @@
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/label_last_scanned"
-                android:layout_marginTop="8dp"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <TextView
-                android:id="@+id/last_scanned"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Apr 19, 2024 at 23:35"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100" />
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -451,6 +435,39 @@
                     android:layout_centerVertical="true" />
             </RelativeLayout>
 
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp">
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentStart="true"
+                    android:layout_toStartOf="@+id/switch_auto_rewind"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_auto_rewind"
+                        android:textAppearance="@style/TextStyleH3"
+                        android:textColor="@color/colorNeutral100" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/desc_auto_rewind"
+                        android:textAppearance="@style/TextStyleLight"
+                        android:textColor="@color/colorNeutral60" />
+                </LinearLayout>
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switch_auto_rewind"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:layout_centerVertical="true"
+                    app:thumbTint="@color/color_blue"
+                    app:trackTint="@color/colorNeutral60" />
+            </RelativeLayout>
+
             <!-- READ ALOUD SECTION -->
             <TextView
                 android:layout_width="wrap_content"
@@ -714,6 +731,22 @@
                 android:text="Debug: enable Premium"
                 android:textColor="@color/colorNeutral100"
                 android:visibility="gone" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_clone_voice"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="8dp"
+                android:text="@string/desc_clone_voice"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
 
             <Button
                 android:id="@+id/btn_clone_voice"

@@ -2,6 +2,8 @@ package com.krossreg.frostbooksplayer.core.voice
 
 object VoiceCatalog {
 
+    const val DEFAULT_VOICE_NAME = "anna"
+
     private const val TTS_VOICES_BASE = "https://huggingface.co/kyutai/tts-voices/resolve/main"
     private const val POCKET_TTS_BASE = "https://huggingface.co/kyutai/pocket-tts/resolve/add_lang_not_documented"
 

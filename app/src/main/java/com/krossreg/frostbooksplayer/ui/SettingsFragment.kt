@@ -325,7 +325,7 @@ class SettingsFragment : Fragment() {
 
     private fun showVoicePickerDialog() {
         val languageCode = viewModel.ttsLanguage.value ?: "en"
-        val currentVoice = viewModel.ttsVoice.value ?: "alba"
+        val currentVoice = viewModel.ttsVoice.value ?: VoiceCatalog.DEFAULT_VOICE_NAME
 
         VoicePickerDialog.show(
             context = requireContext(),
@@ -695,6 +695,7 @@ class SettingsFragment : Fragment() {
         val sliderSkipSilenceMinimumDuration: Slider = view.findViewById(R.id.slider_skip_silence_minimum_duration)
         val textSkipSilenceMinimumDuration: TextView = view.findViewById(R.id.skip_silence_minimum_duration_val)
         val switchFadeOut: SwitchMaterial = view.findViewById(R.id.switch_fade_out)
+        val switchAutoRewind: SwitchMaterial = view.findViewById(R.id.switch_auto_rewind)
 
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
@@ -749,6 +750,11 @@ class SettingsFragment : Fragment() {
         switchFadeOut.isChecked = sharedPrefs.getBoolean("sleep_timer_fade", true)
         switchFadeOut.setOnCheckedChangeListener { _, isChecked ->
             sharedPrefs.edit { putBoolean("sleep_timer_fade", isChecked) }
+        }
+
+        switchAutoRewind.isChecked = audioBookPlayer.isAutoRewindEnabled()
+        switchAutoRewind.setOnCheckedChangeListener { _, isChecked ->
+            audioBookPlayer.setAutoRewindEnabled(isChecked)
         }
     }
 

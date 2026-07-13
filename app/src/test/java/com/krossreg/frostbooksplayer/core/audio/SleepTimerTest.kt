@@ -34,9 +34,13 @@ class SleepTimerTest {
     fun `fade waits at zero volume before expiry`() = runTest {
         val fadeFactors = mutableListOf<Float>()
         var expired = false
+        var factorAtExpiry = 1f
         val timer = SleepTimer(
             scope = this,
-            onTimerExpired = { expired = true },
+            onTimerExpired = {
+                factorAtExpiry = fadeFactors.lastOrNull() ?: 1f
+                expired = true
+            },
             onFadeVolume = fadeFactors::add,
         )
 
@@ -53,5 +57,6 @@ class SleepTimerTest {
         advanceTimeBy(500L)
         runCurrent()
         assertTrue(expired)
+        assertTrue(factorAtExpiry <= 0.1f)
     }
 }

@@ -98,6 +98,9 @@
     <string name="tts_download_progress_file">Downloading %s - %s (%d%%)</string>
     <string name="tts_download_error">Error downloading %s: %s</string>
     <string name="tts_all_downloaded">All languages downloaded successfully!</string>
+    <string name="tts_prepare_anna_voice">Prepare Anna voice</string>
+    <string name="tts_preparing_anna_voice">Preparing Anna voice speeds…</string>
+    <string name="tts_anna_generation_failed">Models downloaded, but Anna’s voice speeds could not be prepared. Tap Prepare Anna voice to retry.</string>
     <string name="tts_select_at_least_one">Please select at least one language.</string>
     <string name="recently_added">Recently Added</string>
     <string name="my_favourites">My Favourites</string>
@@ -137,7 +140,6 @@
     <string name="section_library">LIBRARY</string>
     <string name="label_folder">Folder</string>
     <string name="label_books">Books</string>
-    <string name="label_last_scanned">Last scanned</string>
     <string name="btn_sync_library">Sync Library</string>
     <string name="btn_change_folder">Change Folder</string>
     <string name="label_remove_missing">Remove missing books</string>
@@ -176,6 +178,8 @@
     <string name="label_skip_silence">Skip silence</string>
     <string name="desc_skip_silence">Automatically skip silent parts of the audio</string>
     <string name="label_skip_silence_minimum_duration">Skip only silences longer than</string>
+    <string name="label_auto_rewind">Auto rewind</string>
+    <string name="desc_auto_rewind">Rewind by 2–15 seconds when playback resumes, based on how long it was paused</string>
     <string name="label_fade_out">Sleep timer fade out</string>
     <string name="desc_fade_out">Gradually lower volume before the sleep timer pauses</string>
 
@@ -189,8 +193,9 @@
     <string name="desc_tts_voice">Select the voice for AI narration.</string>
     <string name="no_voice_selected">No voice selected</string>
     <string name="btn_choose_voice">Choose</string>
-    <string name="btn_clone_voice">TTS Voice cloning </string>
-    <string name="desc_clone_voice">Create a custom AI voice by providing a short audio sample (15s Max).</string>
+    <string name="label_clone_voice">TTS voice cloning</string>
+    <string name="btn_clone_voice">Clone a voice</string>
+    <string name="desc_clone_voice">Create a custom AI voice from an audio sample of up to 15 seconds.</string>
     <string name="clone_voice_source_title">Clone Voice</string>
     <string name="clone_voice_from_wav_option">From a WAV file</string>
     <string name="clone_voice_from_audiobook_option">From an audiobook</string>

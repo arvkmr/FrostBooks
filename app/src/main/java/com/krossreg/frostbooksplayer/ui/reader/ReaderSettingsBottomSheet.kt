@@ -126,7 +126,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                 ttsPrefs.edit { putString("tts_speed", speed) }
                 
                 // If a voice is already selected, restart it with the new speed
-                val currentVoice = ttsPrefs.getString("tts_voice", "alba") ?: "alba"
+                val currentVoice = ttsPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
+                    ?: VoiceCatalog.DEFAULT_VOICE_NAME
                 updateTtsVoice(currentVoice, ttsPrefs, view.findViewById(R.id.progress_reader_voice_load))
             }
         }

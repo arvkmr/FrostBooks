@@ -14,6 +14,7 @@ import java.io.File
 class VoiceManager(private val context: Context) {
 
     private val voicesDir = File(context.filesDir, "pocket_tts/voices")
+    private val speedVariantSuffixes = listOf("_normal", "_brisk", "_fast", "_very_fast")
 
     /** Returns true if at least one safetensors variant exists for this voice. */
     fun isSafetensorsGenerated(voice: Voice): Boolean {
@@ -22,12 +23,18 @@ class VoiceManager(private val context: Context) {
 
     /** Lists safetensors files that exist for [voice] (any speed variant). */
     fun getExistingSafetensors(voice: Voice): List<File> {
-        val speeds = listOf("_normal", "_brisk", "_fast", "_very_fast", "")
+        val speeds = speedVariantSuffixes + ""
         return speeds.mapNotNull { suffix ->
             val f = File(voicesDir, "${voice.name}$suffix.safetensors")
             if (f.exists() && f.length() > 0) f else null
         }
     }
+
+    /** True only when every reader speed has a non-empty generated embedding. */
+    fun areAllSpeedVariantsGenerated(voice: Voice): Boolean =
+        speedVariantSuffixes.all { suffix ->
+            File(voicesDir, "${voice.name}$suffix.safetensors").let { it.exists() && it.length() > 0 }
+        }
 
     /** Returns the WAV file for [voice] if it has been downloaded. */
     fun getWavFile(voice: Voice): File? {
