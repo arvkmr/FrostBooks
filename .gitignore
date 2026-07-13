@@ -20,3 +20,5 @@ src/main/cpp/ort/
 /.artifacts
 /.idea
 /.idea
+/.claude
+/.codex
