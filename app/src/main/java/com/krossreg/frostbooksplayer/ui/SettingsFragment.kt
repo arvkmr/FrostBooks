@@ -14,6 +14,9 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.BuildConfig
+import com.krossreg.frostbooksplayer.core.CoverArtBackfill
+import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import androidx.appcompat.app.AppCompatDelegate
 import android.content.Context
@@ -180,9 +183,38 @@ class SettingsFragment : Fragment() {
         setupPlaybackSection(view)
         setupTtsSection(view)
         setupAppearanceSection(view)
+        setupDebugSection(view)
         setupResetButton(view)
         
         observeViewModel(view)
+    }
+
+    private fun setupDebugSection(view: View) {
+        val rebuildButton = view.findViewById<Button>(R.id.btn_debug_rebuild_covers)
+        rebuildButton.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        rebuildButton.setOnClickListener {
+            rebuildButton.isEnabled = false
+            rebuildButton.text = getString(R.string.debug_rebuilding_covers)
+            lifecycleScope.launch {
+                val result = CoverArtBackfill.run(
+                    requireContext().applicationContext,
+                    AudioDatabase.getDatabase(requireContext()),
+                    overwrite = true,
+                )
+                if (!isAdded) return@launch
+                rebuildButton.isEnabled = true
+                rebuildButton.text = getString(R.string.debug_rebuild_covers)
+                Toast.makeText(
+                    requireContext(),
+                    getString(
+                        R.string.debug_rebuild_covers_result,
+                        result.regenerated,
+                        result.skipped,
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     private fun setupPremiumSection(view: View) {
@@ -665,7 +697,12 @@ class SettingsFragment : Fragment() {
         if (connected) lifecycleScope.launch {
             val error = goodreadsSyncCoordinator.latestError()
             if (error != null && view.isAttachedToWindow) {
-                view.findViewById<TextView>(R.id.goodreads_status).text = "Reconnect Goodreads: $error"
+                val prefix = if (goodreadsSyncCoordinator.isAuthenticationRequired()) {
+                    getString(R.string.goodreads_status_reconnect)
+                } else {
+                    getString(R.string.goodreads_status_sync_error)
+                }
+                view.findViewById<TextView>(R.id.goodreads_status).text = "$prefix: $error"
             }
         }
     }

@@ -29,6 +29,7 @@ import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.utils.ImageUtils
+import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -856,13 +857,30 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             ioExecutor.execute {
                 val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
                 val artData = coverApi.getImageBytes(query, false)
-                val bitmap = if (artData != null) decodeSampledBitmapFromBytes(artData) else null
+                val squareCover = artData?.let { data ->
+                    val directory = File(context.filesDir, "square_covers")
+                    val destination = File(
+                        directory,
+                        "audiobook_${book.audioBookId}_${SquareCoverArt.FILE_VERSION}.jpg",
+                    )
+                    val sourceArchive = File(
+                        File(context.filesDir, "cover_sources"),
+                        "audiobook_${book.audioBookId}.original",
+                    )
+                    SquareCoverArt.generateIfNeeded(data, destination, sourceArchive)
+                }
+                val persistedArt = squareCover?.bytes ?: artData
+                val bitmap = if (persistedArt != null) decodeSampledBitmapFromBytes(persistedArt) else null
                 if (bitmap != null) {
                     bitmapCache.put(cacheKey, bitmap)
                     repository?.let { repo ->
                         CoroutineScope(Dispatchers.IO).launch {
                             try {
-                                repo.updateBookImage(book.audioBookId, artData!!, "")
+                                repo.updateBookImage(
+                                    book.audioBookId,
+                                    persistedArt!!,
+                                    squareCover?.file?.absolutePath.orEmpty(),
+                                )
                             } catch (e: Exception) {
                                 Log.e("AudioRecyclerAdapter", "Error saving cover to DB", e)
                             }

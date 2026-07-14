@@ -128,8 +128,9 @@ class PocketTtsManager private constructor(context: Context) {
         notifyNarrationComplete()
     }
 
-    private var isInitialized = false
-    private var isEngineReady = false
+    @Volatile private var isInitialized = false
+    @Volatile private var isEngineReady = false
+    @Volatile private var isStarting = false
 
     fun isInitialized(): Boolean = isInitialized
     fun isEngineReady(): Boolean = isEngineReady
@@ -262,8 +263,9 @@ class PocketTtsManager private constructor(context: Context) {
         voiceName: String? = null,
         providersOverride: Array<String>? = null
     ) {
-        if (isInitialized) {
-            return
+        synchronized(this) {
+            if (isInitialized || isStarting) return
+            isStarting = true
         }
 
         val modelsDir = File(appContext.filesDir, "pocket_tts/models/${language.modelPath}")
@@ -275,7 +277,11 @@ class PocketTtsManager private constructor(context: Context) {
         }
 
         synthesisScope.launch {
-            initializeEngine(language, voiceName, providersOverride)
+            try {
+                initializeEngine(language, voiceName, providersOverride)
+            } finally {
+                isStarting = false
+            }
         }
     }
 
@@ -333,6 +339,7 @@ class PocketTtsManager private constructor(context: Context) {
         stop()
         isInitialized = false
         isEngineReady = false
+        isStarting = false
         start(language, voiceName, providersOverride)
     }
 
@@ -966,6 +973,7 @@ class PocketTtsManager private constructor(context: Context) {
         releaseEngine()
         isInitialized = false
         isEngineReady = false
+        isStarting = false
 
         synthesisScope.cancel()
         playbackScope.cancel()

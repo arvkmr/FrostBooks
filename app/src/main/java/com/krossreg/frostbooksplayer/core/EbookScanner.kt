@@ -14,6 +14,7 @@ import me.ag2s.epublib.domain.MediaTypes
 import me.ag2s.epublib.domain.Resource
 import me.ag2s.epublib.epub.EpubReader
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.flow.firstOrNull
 import java.io.File
 
@@ -281,6 +282,17 @@ class EbookScanner(
                 ?: ".jpg"
             val stableKey = Integer.toUnsignedString(sourcePath.hashCode(), 16)
             val coverFile = File(coverDir, "ebook_$stableKey$extension")
+            val squareFile = File(
+                coverDir,
+                "ebook_${stableKey}_${SquareCoverArt.FILE_VERSION}.jpg",
+            )
+            val sourceArchive = File(
+                File(context.filesDir, "cover_sources"),
+                "ebook_$stableKey.original",
+            )
+            SquareCoverArt.generateIfNeeded(resource.data, squareFile, sourceArchive)?.let {
+                return it.file.absolutePath
+            }
             coverFile.outputStream().use { it.write(resource.data) }
             coverFile.absolutePath
         } catch (e: Exception) {

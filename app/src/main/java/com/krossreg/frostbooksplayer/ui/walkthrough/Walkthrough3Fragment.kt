@@ -14,16 +14,12 @@ import android.widget.Toast
 import androidx.core.content.edit
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.example.pocket_tts_engine.CloneListener
 import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
-import com.krossreg.frostbooksplayer.core.voice.VoiceManager
-import kotlinx.coroutines.Dispatchers
+import com.krossreg.frostbooksplayer.core.voice.TtsSetupWorker
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class Walkthrough3Fragment : Fragment() {
 
@@ -31,7 +27,6 @@ class Walkthrough3Fragment : Fragment() {
     private lateinit var statusText: TextView
     private lateinit var finishBtn: Button
     private lateinit var assetManager: PocketTtsAssetManager
-    private lateinit var voiceManager: VoiceManager
     private lateinit var languagesList: LinearLayout
     private lateinit var defaultLanguageContainer: LinearLayout
     private lateinit var defaultLanguageSpinner: Spinner
@@ -39,6 +34,7 @@ class Walkthrough3Fragment : Fragment() {
     private val selectedLanguages = mutableSetOf<PocketTtsLanguage>()
     private val downloadedLanguages = mutableSetOf<PocketTtsLanguage>()
     private val languageCheckboxes = mutableListOf<CheckBox>()
+    private var setupInProgress = false
 
     companion object {
         private const val PREFS_NAME = "walkthrough_prefs"
@@ -53,7 +49,6 @@ class Walkthrough3Fragment : Fragment() {
         val view = inflater.inflate(R.layout.walkthrough_3, container, false)
 
         assetManager = PocketTtsAssetManager(requireContext())
-        voiceManager = VoiceManager(requireContext())
 
         val appPrefs = requireContext().getSharedPreferences(
             getString(R.string.preferences_open_books),
@@ -72,6 +67,7 @@ class Walkthrough3Fragment : Fragment() {
 
         setupLanguageList()
         updateDownloadButton()
+        updateCompletionUi()
 
         downloadBtn.setOnClickListener {
             if (selectedLanguages.isEmpty()) {
@@ -83,6 +79,7 @@ class Walkthrough3Fragment : Fragment() {
 
         finishBtn.setOnClickListener {
             saveDefaultLanguage()
+            TtsSetupWorker.enqueue(requireContext())
             (activity as? WalkthroughActivity)?.finishWalkthrough()
         }
 
@@ -91,6 +88,8 @@ class Walkthrough3Fragment : Fragment() {
 
     private fun setupLanguageList() {
         languageCheckboxes.clear()
+        selectedLanguages.clear()
+        downloadedLanguages.clear()
         languagesList.removeAllViews()
 
         val prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -120,6 +119,7 @@ class Walkthrough3Fragment : Fragment() {
                         selectedLanguages.remove(language)
                     }
                     updateDownloadButton()
+                    updateCompletionUi()
                 }
 
                 // English is the fresh-install default because Anna is the default
@@ -172,16 +172,14 @@ class Walkthrough3Fragment : Fragment() {
 
     private fun updateDownloadButton() {
         val pendingDownloads = selectedLanguages - downloadedLanguages
-        val annaNeedsPreparation = PocketTtsLanguage.ENGLISH in selectedLanguages &&
-            !areAnnaSpeedVariantsReady()
-        if (pendingDownloads.isEmpty() && !annaNeedsPreparation) {
-            downloadBtn.text = getString(R.string.tts_models_ready)
+        if (selectedLanguages.isEmpty()) {
+            downloadBtn.text = getString(R.string.download_tts_models)
             downloadBtn.isEnabled = false
             downloadBtn.alpha = 0.6f
         } else if (pendingDownloads.isEmpty()) {
-            downloadBtn.text = getString(R.string.tts_prepare_anna_voice)
-            downloadBtn.isEnabled = true
-            downloadBtn.alpha = 1.0f
+            downloadBtn.text = getString(R.string.tts_models_ready)
+            downloadBtn.isEnabled = false
+            downloadBtn.alpha = 0.6f
         } else {
             downloadBtn.text = getString(R.string.download_languages_count, pendingDownloads.size)
             downloadBtn.isEnabled = true
@@ -190,19 +188,21 @@ class Walkthrough3Fragment : Fragment() {
     }
 
     private fun startTtsDownload() {
-        val languagesToDownload = (selectedLanguages - downloadedLanguages).toList()
-        val shouldPrepareAnna = PocketTtsLanguage.ENGLISH in selectedLanguages &&
-            !areAnnaSpeedVariantsReady()
-        if (languagesToDownload.isEmpty() && !shouldPrepareAnna) return
+        if (setupInProgress) return
 
+        val languagesToDownload = (selectedLanguages - downloadedLanguages).toList()
+        if (languagesToDownload.isEmpty()) return
+
+        setupInProgress = true
         downloadBtn.isEnabled = false
         downloadBtn.alpha = 0.6f
-        finishBtn.isEnabled = false
-        finishBtn.alpha = 0.6f
+        updateCompletionUi()
         statusText.visibility = View.VISIBLE
         statusText.text = getString(R.string.tts_starting_download)
 
         lifecycleScope.launch {
+            var setupFailed = false
+
             for (language in languagesToDownload) {
                 val langName = language.name.lowercase().replaceFirstChar { it.uppercase() }
 
@@ -221,115 +221,68 @@ class Walkthrough3Fragment : Fragment() {
                             modelsFailed = true
                             activity?.runOnUiThread {
                                 statusText.text = getString(R.string.tts_download_error, language.name, e.message ?: "")
-                                downloadBtn.isEnabled = true
-                                downloadBtn.alpha = 1.0f
                             }
                         }
                     })
                 } catch (e: Exception) {
                     activity?.runOnUiThread {
                         statusText.text = getString(R.string.tts_download_error, language.name, e.message ?: "")
-                        downloadBtn.isEnabled = true
-                        downloadBtn.alpha = 1.0f
                     }
+                    setupFailed = true
                     break
                 }
 
-                if (modelsFailed) break
+                if (modelsFailed) {
+                    setupFailed = true
+                    break
+                }
 
                 // Phase 2: Download voice WAV files for this language
                 statusText.text = getString(R.string.tts_downloading_voices, langName)
-                assetManager.downloadVoiceWavs(language, false, object : PocketTtsAssetManager.ProgressListener {
+                // English has free onboarding voices. Languages whose catalog has no
+                // free voice still need their single seed voice downloaded so the
+                // selected language can reach a runnable state; entitlement remains
+                // enforced when the user selects or generates a premium voice.
+                val needsCatalogSeedVoice = VoiceCatalog.byLanguage(language.code).none { !it.isPremium }
+                assetManager.downloadVoiceWavs(language, needsCatalogSeedVoice, object : PocketTtsAssetManager.ProgressListener {
                     override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
                         activity?.runOnUiThread {
                             statusText.text = getString(R.string.tts_download_progress_file, langName, fileName, progress)
                         }
                     }
                     override fun onAllCompleted() {
-                        if (assetManager.areAssetsDownloaded(language)) {
-                            downloadedLanguages.add(language)
-                        }
                     }
                     override fun onError(fileName: String, e: Exception) {
-                        // Voice WAVs are non-critical; continue
                         android.util.Log.w("Walkthrough3", "Voice WAV download failed: $fileName", e)
                     }
                 })
+
+                if (assetManager.areAssetsDownloaded(language)) {
+                    downloadedLanguages.add(language)
+                } else {
+                    setupFailed = true
+                    statusText.text = getString(R.string.tts_download_incomplete, langName)
+                    break
+                }
             }
 
-            val annaPrepared = if (PocketTtsLanguage.ENGLISH in selectedLanguages) {
-                prepareAnnaSpeedVariants()
-            } else {
-                true
-            }
-
-            // All downloads complete
-            activity?.runOnUiThread {
-                statusText.text = if (annaPrepared) {
+            setupInProgress = false
+            refreshDownloadedLanguages()
+            statusText.text = if (!setupFailed && isTtsSetupReady()) {
                     getString(R.string.tts_all_downloaded)
                 } else {
-                    getString(R.string.tts_anna_generation_failed)
+                    getString(R.string.tts_setup_incomplete)
                 }
+            if (downloadedLanguages.isNotEmpty()) {
                 setupDefaultLanguageSpinner()
                 defaultLanguageContainer.visibility = View.VISIBLE
-                finishBtn.isEnabled = true
-                finishBtn.alpha = 1.0f
-                updateDownloadButton()
-                updateLanguageStatuses()
+            } else {
+                defaultLanguageContainer.visibility = View.GONE
             }
+            updateDownloadButton()
+            updateLanguageStatuses()
+            updateCompletionUi()
         }
-    }
-
-    private fun areAnnaSpeedVariantsReady(): Boolean {
-        val anna = VoiceCatalog[VoiceCatalog.DEFAULT_VOICE_NAME] ?: return false
-        return voiceManager.areAllSpeedVariantsGenerated(anna)
-    }
-
-    /** Generates Anna's normal, brisk, fast, and turbo embeddings before onboarding ends. */
-    private suspend fun prepareAnnaSpeedVariants(): Boolean {
-        val anna = VoiceCatalog[VoiceCatalog.DEFAULT_VOICE_NAME] ?: return false
-        if (voiceManager.areAllSpeedVariantsGenerated(anna)) return true
-        if (!assetManager.areAssetsDownloaded(PocketTtsLanguage.ENGLISH)) {
-            return false
-        }
-
-        if (!voiceManager.isWavDownloaded(anna)) {
-            activity?.runOnUiThread {
-                statusText.text = getString(R.string.tts_downloading_voices_short)
-            }
-            // A previous bulk download may have succeeded for Alba but failed only
-            // for Anna. Retry missing free WAVs before retrying variant generation.
-            assetManager.downloadVoiceWavs(PocketTtsLanguage.ENGLISH, false)
-            if (!voiceManager.isWavDownloaded(anna)) return false
-        }
-
-        val appContext = requireContext().applicationContext
-        val tts = PocketTtsManager.getInstance(appContext)
-        withContext(Dispatchers.IO) {
-            // The engine needs one seed embedding in internal storage to boot before
-            // it can derive the four optimized variants from Anna's downloaded WAV.
-            tts.copyAssetsToInternalStorage()
-        }
-        activity?.runOnUiThread {
-            statusText.text = getString(R.string.tts_preparing_anna_voice)
-        }
-
-        val generated = voiceManager.generateSafetensors(
-            anna,
-            PocketTtsLanguage.ENGLISH,
-            object : CloneListener {
-                override fun onProgress(message: String) {
-                    activity?.runOnUiThread { statusText.text = message }
-                }
-            },
-        )
-        val allVariantsReady = generated && voiceManager.areAllSpeedVariantsGenerated(anna)
-        if (allVariantsReady) {
-            // Generation boots the engine with an arbitrary seed voice. Load Anna's
-            // normal variant now so MainActivity inherits the correct walkthrough default.
-            tts.switchVoice("${VoiceCatalog.DEFAULT_VOICE_NAME}_normal.safetensors")
-        }
-        return allVariantsReady
     }
 
     private fun updateLanguageStatuses() {
@@ -344,6 +297,20 @@ class Walkthrough3Fragment : Fragment() {
                 checkbox.isEnabled = false
             }
         }
+    }
+
+    private fun refreshDownloadedLanguages() {
+        downloadedLanguages.clear()
+        downloadedLanguages.addAll(PocketTtsLanguage.entries.filter(assetManager::areAssetsDownloaded))
+    }
+
+    private fun isTtsSetupReady(): Boolean {
+        if (setupInProgress || selectedLanguages.isEmpty()) return false
+        return selectedLanguages.all(assetManager::areAssetsDownloaded)
+    }
+
+    private fun updateCompletionUi() {
+        finishBtn.visibility = if (isTtsSetupReady()) View.VISIBLE else View.GONE
     }
 
     private fun saveDefaultLanguage() {

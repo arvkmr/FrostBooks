@@ -138,6 +138,7 @@
             android:textAppearance="@style/TextStyleH3"
             android:textColor="@color/colorBG_light"
             android:textSize="18sp"
+            android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/default_language_container"

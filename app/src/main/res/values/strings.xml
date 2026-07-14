@@ -98,9 +98,8 @@
     <string name="tts_download_progress_file">Downloading %s - %s (%d%%)</string>
     <string name="tts_download_error">Error downloading %s: %s</string>
     <string name="tts_all_downloaded">All languages downloaded successfully!</string>
-    <string name="tts_prepare_anna_voice">Prepare Anna voice</string>
-    <string name="tts_preparing_anna_voice">Preparing Anna voice speeds…</string>
-    <string name="tts_anna_generation_failed">Models downloaded, but Anna’s voice speeds could not be prepared. Tap Prepare Anna voice to retry.</string>
+    <string name="tts_download_incomplete">The %s download did not finish. Tap Download Selected to retry.</string>
+    <string name="tts_setup_incomplete">Setup did not finish. Tap Download Selected to retry.</string>
     <string name="tts_select_at_least_one">Please select at least one language.</string>
     <string name="recently_added">Recently Added</string>
     <string name="my_favourites">My Favourites</string>
@@ -168,6 +167,8 @@
     <string name="section_goodreads">GOODREADS</string>
     <string name="goodreads_status_disconnected">Not connected</string>
     <string name="goodreads_status_connected">Connected — syncs reading activity automatically</string>
+    <string name="goodreads_status_reconnect">Reconnect Goodreads</string>
+    <string name="goodreads_status_sync_error">Goodreads sync error</string>
     <string name="goodreads_connect">Connect Goodreads</string>
     <string name="goodreads_disconnect">Disconnect</string>
     <string name="goodreads_retry">Retry sync</string>
@@ -272,5 +273,10 @@
     <string name="tts_delete_voice_message">Are you sure you want to delete \'%s\'?</string>
     <string name="btn_delete">Delete</string>
     <string name="select_books_collection">Select books to add to a collection</string>
+
+    <!-- Debug tools -->
+    <string name="debug_rebuild_covers">Debug: rebuild all square covers</string>
+    <string name="debug_rebuilding_covers">Rebuilding square covers…</string>
+    <string name="debug_rebuild_covers_result">Rebuilt %1$d covers; skipped %2$d without a recoverable non-square source.</string>
 
 </resources>

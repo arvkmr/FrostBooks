@@ -2,7 +2,10 @@ package com.krossreg.frostbooksplayer.goodreads
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.jsoup.Jsoup
+import java.time.LocalDate
 
 class GoodreadsMatcherTest {
     @Test
@@ -61,5 +64,58 @@ class GoodreadsMatcherTest {
         """.trimIndent())
         assertEquals(listOf("222"), results.map { it.id })
         assertEquals("222", GoodreadsMatcher.best(results, "Real Book", "Author")?.id)
+    }
+
+    @Test
+    fun `read date parser skips unrelated review form and fills legacy date selects`() {
+        val document = Jsoup.parse("""
+            <form action="/review/list"><input name="search[query]"></form>
+            <form action="/review/update/42">
+              <select name="review[read_at(2i)]"><option value="07">July</option></select>
+              <select name="review[read_at(3i)]"><option value="14">14</option></select>
+              <select name="review[read_at(1i)]"><option value="2026">2026</option></select>
+            </form>
+        """.trimIndent())
+
+        val form = GoodreadsReadDateForm.find(document)!!
+        assertEquals("/review/update/42", form.attr("action"))
+        assertTrue(GoodreadsReadDateForm.apply(form, LocalDate.of(2026, 7, 14)))
+        assertEquals("07", form.selectFirst("[name='review[read_at(2i)]']")?.`val`())
+        assertEquals("14", form.selectFirst("[name='review[read_at(3i)]']")?.`val`())
+        assertEquals("2026", form.selectFirst("[name='review[read_at(1i)]']")?.`val`())
+    }
+
+    @Test
+    fun `read date parser fills modern finished date input without changing start date`() {
+        val document = Jsoup.parse("""
+            <form id="editReviewForm" action="/review/update/42">
+              <input type="date" name="review[date_started]" value="2026-07-01">
+              <input type="date" name="review[finished_at]">
+            </form>
+        """.trimIndent())
+
+        val form = GoodreadsReadDateForm.find(document)!!
+        assertTrue(GoodreadsReadDateForm.apply(form, LocalDate.of(2026, 7, 14)))
+        assertEquals("2026-07-01", form.selectFirst("[name='review[date_started]']")?.`val`())
+        assertEquals("2026-07-14", form.selectFirst("[name='review[finished_at]']")?.`val`())
+    }
+
+    @Test
+    fun `read date parser supplies legacy date parameters when current review form omits controls`() {
+        val document = Jsoup.parse("""
+            <form action="/search"><input name="q"></form>
+            <form action="/review/update/244468686">
+              <input name="authenticity_token" value="secret">
+              <textarea name="review[review]"></textarea>
+              <input type="hidden" name="review[spoiler_flag]" value="0">
+              <input type="checkbox" name="review[spoiler_flag]" value="1">
+            </form>
+        """.trimIndent())
+
+        val form = GoodreadsReadDateForm.find(document)!!
+        assertTrue(GoodreadsReadDateForm.apply(form, LocalDate.of(2026, 7, 10)))
+        assertEquals("2026", form.selectFirst("[name='review[read_at(1i)]']")?.`val`())
+        assertEquals("7", form.selectFirst("[name='review[read_at(2i)]']")?.`val`())
+        assertEquals("10", form.selectFirst("[name='review[read_at(3i)]']")?.`val`())
     }
 }

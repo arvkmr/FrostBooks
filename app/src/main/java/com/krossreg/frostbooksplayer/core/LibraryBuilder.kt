@@ -12,6 +12,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
 import com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.await
@@ -244,8 +245,25 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
                         imagesDir.mkdirs()
                         val imageFile = File(imagesDir, "$audioBookId.jpg")
                         try {
-                            imageFile.writeBytes(artwork)
-                            bookImageUrl = imageFile.absolutePath
+                            val squareFile = File(
+                                imagesDir,
+                                "${audioBookId}_${SquareCoverArt.FILE_VERSION}.jpg",
+                            )
+                            val sourceArchive = File(
+                                File(context.filesDir, "cover_sources"),
+                                "audiobook_$audioBookId.original",
+                            )
+                            val generated = SquareCoverArt.generateIfNeeded(
+                                artwork,
+                                squareFile,
+                                sourceArchive,
+                            )
+                            if (generated != null) {
+                                bookImageUrl = generated.file.absolutePath
+                            } else {
+                                imageFile.writeBytes(artwork)
+                                bookImageUrl = imageFile.absolutePath
+                            }
                         } catch (e: Exception) {
                             Log.e("LibraryBuilder", "Failed to write artwork", e)
                         }

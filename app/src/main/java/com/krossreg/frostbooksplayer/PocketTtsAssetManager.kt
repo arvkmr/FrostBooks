@@ -162,6 +162,8 @@ class PocketTtsAssetManager(private val context: Context) {
     }
 
     private fun downloadFile(urlStr: String, destFile: File, progressCallback: (Int) -> Unit) {
+        val partialFile = File(destFile.parentFile, "${destFile.name}.part")
+        partialFile.delete()
         val url = URL(urlStr)
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
@@ -176,7 +178,7 @@ class PocketTtsAssetManager(private val context: Context) {
             val contentLength = connection.contentLength.toLong()
 
             connection.inputStream.use { input ->
-                FileOutputStream(destFile).use { output ->
+                FileOutputStream(partialFile).use { output ->
                     val buffer = ByteArray(8192)
                     var bytesRead: Int
                     var totalBytesRead = 0L
@@ -190,7 +192,17 @@ class PocketTtsAssetManager(private val context: Context) {
                     }
                 }
             }
+            if (partialFile.length() <= 0L) {
+                throw Exception("Downloaded file was empty")
+            }
+            if (destFile.exists() && !destFile.delete()) {
+                throw Exception("Could not replace ${destFile.name}")
+            }
+            if (!partialFile.renameTo(destFile)) {
+                throw Exception("Could not save ${destFile.name}")
+            }
         } finally {
+            partialFile.delete()
             connection.disconnect()
         }
     }

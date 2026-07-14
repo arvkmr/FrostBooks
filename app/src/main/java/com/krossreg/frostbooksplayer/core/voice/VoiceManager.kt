@@ -96,7 +96,8 @@ class VoiceManager(private val context: Context) {
 
     /**
      * Boots the engine with [language] models and any available voice.
-     * Blocks until the engine is ready or a timeout (10s) is reached.
+     * Blocks until the ONNX engine is ready or a timeout is reached. Loading the
+     * models can take considerably longer than ten seconds on lower-end devices.
      */
     private suspend fun ensureEngineReady(
         tts: PocketTtsManager,
@@ -111,7 +112,7 @@ class VoiceManager(private val context: Context) {
         tts.start(language, fallbackVoice)
 
         var timeout = 0
-        while (!tts.isInitialized() && timeout < 100) {
+        while (!tts.isEngineReady() && timeout < 1_200) {
             delay(100)
             timeout++
         }

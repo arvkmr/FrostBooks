@@ -187,6 +187,118 @@ internal object GoodreadsSearchResultParser {
     }
 }
 
+/** Finds and updates Goodreads' review completion-date controls across old and new form layouts. */
+internal object GoodreadsReadDateForm {
+    fun find(document: org.jsoup.nodes.Document): Element? {
+        val forms = document.select("form")
+        return forms.firstOrNull { completionFields(it).isNotEmpty() }
+            ?: forms.firstOrNull {
+                val identity = "${it.id()} ${it.className()} ${it.attr("action")}".lowercase()
+                identity.contains("reviewform") || identity.contains("editreview") ||
+                    identity.contains("/review/update")
+            }
+    }
+
+    fun apply(form: Element, date: LocalDate): Boolean {
+        val fields = completionFields(form)
+        if (fields.isEmpty()) {
+            // Goodreads removed the visible read-date controls from the current
+            // /review/edit page, but the authenticated Rails update action remains.
+            // Supply the same multi-parameter date values used by the former form.
+            if (!form.attr("action").contains("/review/update/")) return false
+            appendHidden(form, "review[read_at(1i)]", date.year.toString())
+            appendHidden(form, "review[read_at(2i)]", date.monthValue.toString())
+            appendHidden(form, "review[read_at(3i)]", date.dayOfMonth.toString())
+            return true
+        }
+
+        var directDateWasSet = false
+        var yearWasSet = false
+        var monthWasSet = false
+        var dayWasSet = false
+        fields.forEach { field ->
+            val component = dateComponent(field)
+            when (component) {
+                DateComponent.YEAR -> { setOptionOrValue(field, date.year.toString()); yearWasSet = true }
+                DateComponent.MONTH -> { setOptionOrValue(field, date.monthValue.toString()); monthWasSet = true }
+                DateComponent.DAY -> { setOptionOrValue(field, date.dayOfMonth.toString()); dayWasSet = true }
+                null -> if (field.tagName() == "input" && field.attr("type").lowercase() !in setOf("hidden", "submit", "button")) {
+                    val value = if (field.attr("type").equals("date", ignoreCase = true)) date.toString()
+                    else "%02d/%02d/%04d".format(Locale.US, date.monthValue, date.dayOfMonth, date.year)
+                    field.`val`(value)
+                    directDateWasSet = true
+                }
+            }
+        }
+        return directDateWasSet || yearWasSet && monthWasSet && dayWasSet
+    }
+
+    fun diagnostic(document: org.jsoup.nodes.Document): String = document.select("form").mapIndexed { index, form ->
+        val action = form.attr("action").substringBefore('?').ifBlank { "none" }.take(80)
+        val fields = form.select("input[name], select[name], textarea[name]")
+            .map { it.attr("name") }
+            .filterNot { it.contains("token", ignoreCase = true) }
+            .take(18)
+            .joinToString(",")
+        "form$index(action=$action fields=$fields)"
+    }.joinToString("; ").take(900)
+
+    private fun completionFields(form: Element): List<Element> = form
+        .select("input[name], select[name], textarea[name], input[id], select[id], textarea[id]")
+        .filter(::isCompletionField)
+
+    private fun isCompletionField(field: Element): Boolean {
+        val semantic = semantic(field)
+        if (START_MARKERS.any(semantic::contains)) return false
+        return COMPLETION_MARKERS.any(semantic::contains) ||
+            Regex("(?:date.*(?:read|finish|complete)|(?:read|finish|complete).*date|end.*date)").containsMatchIn(semantic)
+    }
+
+    private fun dateComponent(field: Element): DateComponent? {
+        val name = field.attr("name").lowercase()
+        Regex("\\(([123])i\\)").find(name)?.groupValues?.get(1)?.let {
+            return when (it) { "1" -> DateComponent.YEAR; "2" -> DateComponent.MONTH; else -> DateComponent.DAY }
+        }
+        val semantic = semantic(field)
+        return when {
+            Regex("(?:^|[^a-z])year(?:[^a-z]|$)").containsMatchIn(semantic) -> DateComponent.YEAR
+            Regex("(?:^|[^a-z])month(?:[^a-z]|$)").containsMatchIn(semantic) -> DateComponent.MONTH
+            Regex("(?:^|[^a-z])day(?:[^a-z]|$)").containsMatchIn(semantic) -> DateComponent.DAY
+            else -> null
+        }
+    }
+
+    private fun semantic(field: Element): String {
+        val id = field.id()
+        val label = if (id.isBlank()) "" else field.ownerDocument()?.selectFirst("label[for=\"${id.cssQuoted()}\"]")?.text().orEmpty()
+        return listOf(field.attr("name"), id, field.attr("aria-label"), field.attr("placeholder"), label)
+            .joinToString(" ").lowercase().replace(Regex("[_\\-\\[\\]]+"), " ")
+    }
+
+    private fun setOptionOrValue(field: Element, value: String) {
+        if (field.tagName() != "select") {
+            field.`val`(value)
+            return
+        }
+        val numeric = value.toIntOrNull()
+        val option = field.select("option").firstOrNull {
+            it.attr("value") == value || it.text().trim() == value ||
+                numeric != null && (it.attr("value").toIntOrNull() == numeric || it.text().trim().toIntOrNull() == numeric)
+        }
+        field.`val`(option?.attr("value") ?: value)
+    }
+
+    private fun appendHidden(form: Element, name: String, value: String) {
+        form.appendElement("input").attr("type", "hidden").attr("name", name).attr("value", value)
+    }
+
+    private fun String.cssQuoted(): String = replace("\\", "\\\\").replace("\"", "\\\"")
+
+    private enum class DateComponent { YEAR, MONTH, DAY }
+    private val COMPLETION_MARKERS = listOf("read at", "date read", "read date", "date finished", "finished at", "finish date", "completed at", "completion date", "end date")
+    private val START_MARKERS = listOf("started at", "date started", "start date")
+}
+
 sealed interface GoodreadsResult {
     data class Success(val bookId: String) : GoodreadsResult
     data class AuthenticationRequired(val message: String) : GoodreadsResult
@@ -223,14 +335,20 @@ class GoodreadsClient(private val session: GoodreadsSession) {
             val bookId = state.goodreadsBookId ?: findBestBook(state.title, state.author, cookie)
                 ?: return GoodreadsResult.PermanentFailure("No Goodreads match found")
             val status = GoodreadsStatus.valueOf(state.desiredStatus)
-            submitShelf(bookId, status)
+            val resumeDateOnly = status == GoodreadsStatus.READ && state.lastError?.startsWith(READ_DATE_ERROR_PREFIX) == true
+            if (resumeDateOnly) {
+                Log.i(TAG, "resume read-date only key=${state.localKey} book=$bookId")
+                session.debug("Client resume date-only: key=${state.localKey}, book=$bookId")
+            } else {
+                submitShelf(bookId, status)
+            }
             if (status == GoodreadsStatus.READ) {
                 try { submitReadDate(bookId, state.finishedOnEpochDay ?: LocalDate.now().toEpochDay(), cookie) }
                 catch (e: AuthenticationException) { throw e }
                 catch (e: Exception) {
                     val diagnostic = exceptionDiagnostic(e)
                     session.debug("Read-date update failed: book=$bookId, $diagnostic")
-                    return GoodreadsResult.Retryable("Goodreads read date was not updated: $diagnostic")
+                    return GoodreadsResult.Retryable("$READ_DATE_ERROR_PREFIX: $diagnostic")
                 }
             }
             Log.i(TAG, "sync success key=${state.localKey} book=$bookId status=${status.shelf}")
@@ -293,22 +411,17 @@ class GoodreadsClient(private val session: GoodreadsSession) {
             throw java.io.IOException("Goodreads did not expose the read-date editor")
         }
         val (_, editPage) = request(editLink.attr("href"), cookie)
-        val form = Jsoup.parse(editPage).select("form").firstOrNull { it.attr("action").contains("review") } ?: run {
+        val document = Jsoup.parse(editPage)
+        val form = GoodreadsReadDateForm.find(document) ?: run {
             Log.d(TAG, "read-date form not found book=$bookId")
+            Log.w(TAG, "read-date forms book=$bookId ${GoodreadsReadDateForm.diagnostic(document)}")
             throw java.io.IOException("Goodreads read-date form was not found")
         }
         val date = LocalDate.ofEpochDay(epochDay)
-        val dateField = form.selectFirst("[name*=read_at], [name*=date_read]") ?: run {
+        if (!GoodreadsReadDateForm.apply(form, date)) {
             Log.d(TAG, "read-date input not found book=$bookId")
+            Log.w(TAG, "read-date inputs book=$bookId ${GoodreadsReadDateForm.diagnostic(document)}")
             throw java.io.IOException("Goodreads read-date input was not found")
-        }
-        when {
-            dateField.tagName() == "input" && dateField.attr("type") == "date" -> dateField.`val`(date.toString())
-            else -> {
-                setFirstValue(form, setOf("review[read_at(1i)]", "review[date_read(1i)]"), date.year.toString())
-                setFirstValue(form, setOf("review[read_at(2i)]", "review[date_read(2i)]"), date.monthValue.toString())
-                setFirstValue(form, setOf("review[read_at(3i)]", "review[date_read(3i)]"), date.dayOfMonth.toString())
-            }
         }
         submitForm(form, cookie)
         Log.d(TAG, "read-date submitted book=$bookId date=$date")
@@ -316,12 +429,15 @@ class GoodreadsClient(private val session: GoodreadsSession) {
         return true
     }
 
-    private fun setFirstValue(form: Element, names: Set<String>, value: String) {
-        form.select("input[name], select[name], textarea[name]").firstOrNull { it.attr("name") in names }?.`val`(value)
-    }
-
     private suspend fun submitForm(form: Element, cookie: String) {
-        val body = form.select("input[name], select[name], textarea[name]").associate { it.attr("name") to it.`val`() }.toMutableMap()
+        val body = form.select("input[name], select[name], textarea[name]")
+            .filter { field ->
+                val type = field.attr("type").lowercase()
+                type !in setOf("submit", "button", "image", "file") &&
+                    (type !in setOf("checkbox", "radio") || field.hasAttr("checked"))
+            }
+            .associate { it.attr("name") to it.`val`() }
+            .toMutableMap()
         Log.d(TAG, "submit form action=${form.attr("action").substringBefore('?')} fields=${body.keys.filterNot { it.contains("token", true) }}")
         request(form.attr("action"), cookie, "POST", body)
     }
@@ -341,7 +457,10 @@ class GoodreadsClient(private val session: GoodreadsSession) {
         return "${error.javaClass.simpleName}${detail?.let { ": $it" } ?: " (no detail)"}"
     }
     private class AuthenticationException : Exception()
-    private companion object { const val TAG = "GoodreadsClient" }
+    private companion object {
+        const val TAG = "GoodreadsClient"
+        const val READ_DATE_ERROR_PREFIX = "Goodreads read date was not updated"
+    }
 }
 
 /**
@@ -400,18 +519,47 @@ private class GoodreadsWebTransport(private val session: GoodreadsSession) {
                 chooseShelf = { attempt ->
                     evaluate("""
                         (() => {
-                          const option = document.querySelector('button[aria-label="${targetLabel.jsQuoted()}"]');
-                          if (!option) return 'missing';
+                          const target = '${targetLabel.jsQuoted()}'.trim().toLowerCase();
+                          const dialog = document.querySelector('[role="dialog"], dialog, .ReactModal__Content');
+                          const root = dialog || document;
+                          const controls = [...root.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"], label')];
+                          const labelFor = (control) => [
+                            control.getAttribute('aria-label'),
+                            control.getAttribute('title'),
+                            control.innerText,
+                            control.textContent
+                          ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim();
+                          const hasExactLabel = (control) => [
+                            control.getAttribute('aria-label'),
+                            control.getAttribute('title'),
+                            control.innerText,
+                            control.textContent
+                          ].some(value => (value || '').replace(/\\s+/g, ' ').trim().toLowerCase() === target);
+                          // Goodreads has used both aria-label="Read" and a button whose
+                          // visible child text is simply "Read". Prefer an exact accessible
+                          // label, then an exact visible label within the open shelf dialog.
+                          const option = controls.find(control =>
+                            (control.getAttribute('aria-label') || '').trim().toLowerCase() === target
+                          ) || controls.find(hasExactLabel);
+                          if (!option) {
+                            const available = controls.map(labelFor).filter(Boolean).slice(0, 16).join(' | ');
+                            return available ? 'missing:' + available : 'missing';
+                          }
                           option.click();
-                          return 'clicked';
+                          return 'clicked:' + labelFor(option);
                         })()
                     """.trimIndent()) { result ->
-                        when (result) {
-                            "clicked" -> {
-                                session.debug("Shelf UI option clicked: $targetLabel")
+                        when {
+                            result.startsWith("clicked:") -> {
+                                val selected = result.removePrefix("clicked:")
+                                Log.i(TRANSPORT_TAG, "shelf dialog selected target=$targetLabel control=$selected")
+                                session.debug("Shelf UI option clicked: target=$targetLabel, control=$selected")
                                 retry(VERIFY_DELAY_MS) { verifyShelf(0) }
                             }
                             else -> if (attempt >= DIALOG_ATTEMPTS) {
+                                val available = result.removePrefix("missing:").ifBlank { "none" }
+                                Log.w(TRANSPORT_TAG, "shelf dialog missing target=$targetLabel available=$available")
+                                session.debug("Shelf UI option missing: target=$targetLabel, available=$available")
                                 complete(java.io.IOException("Goodreads shelf option '$targetLabel' was not found in the dialog"))
                             } else retry(DIALOG_DELAY_MS) { chooseShelf(attempt + 1) }
                         }
@@ -460,6 +608,7 @@ private class GoodreadsWebTransport(private val session: GoodreadsSession) {
             suspendCancellableCoroutine { continuation ->
                 val webView = createWebView()
                 var completed = false
+                var captureInFlight = false
                 var challengeAttempts = 0
                 val handler = Handler(Looper.getMainLooper())
 
@@ -477,8 +626,11 @@ private class GoodreadsWebTransport(private val session: GoodreadsSession) {
                 }
 
                 fun capturePage() {
-                    if (completed) return
+                    if (completed || captureInFlight) return
+                    captureInFlight = true
                     webView.evaluateJavascript("document.documentElement.outerHTML") { rawHtml ->
+                        if (completed) return@evaluateJavascript
+                        captureInFlight = false
                         val html = runCatching { JSONTokener(rawHtml).nextValue() as String }.getOrDefault("")
                         if (isWafChallenge(html) && challengeAttempts++ < MAX_WAF_RETRIES) {
                             Log.d(TRANSPORT_TAG, "WAF challenge attempt=$challengeAttempts url=${webView.url?.substringBefore('?')}")
@@ -487,9 +639,10 @@ private class GoodreadsWebTransport(private val session: GoodreadsSession) {
                         } else if (isWafChallenge(html)) {
                             complete(Result.failure(java.io.IOException("Goodreads security challenge did not complete")))
                         } else {
-                            Log.d(TRANSPORT_TAG, "web page captured url=${webView.url?.substringBefore('?')} htmlChars=${html.length}")
-                            session.debug("WebView page captured: url=${webView.url?.substringBefore('?')}, htmlChars=${html.length}")
-                            complete(Result.success((webView.url ?: url) to html))
+                            val finalUrl = webView.url ?: url
+                            Log.d(TRANSPORT_TAG, "web page captured url=${finalUrl.substringBefore('?')} htmlChars=${html.length}")
+                            session.debug("WebView page captured: url=${finalUrl.substringBefore('?')}, htmlChars=${html.length}")
+                            complete(Result.success(finalUrl to html))
                         }
                     }
                 }
@@ -578,6 +731,7 @@ class GoodreadsSyncCoordinator(
 
     fun isConnected() = premium.isPremium && session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
+    suspend fun isAuthenticationRequired(): Boolean = syncDao.isAuthenticationRequired()
     fun disconnect() { session.debug("Disconnected; cancelling worker"); session.disconnect(); WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
     suspend fun connected() { if (!premium.isPremium) return; session.debug("Connected; enqueueing active books"); session.connect(); syncDao.clearAuthenticationRequirement(); enqueueCurrentBooks(); schedule() }
     fun retry() {
