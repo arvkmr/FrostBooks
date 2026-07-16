@@ -16,6 +16,7 @@ import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
+import com.google.android.material.tabs.TabLayout
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.voice.Voice
@@ -64,6 +65,21 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         val ttsPrefs = requireContext().getSharedPreferences(
             requireContext().getString(R.string.preferences_open_books), Context.MODE_PRIVATE
         )
+
+        val readerSettingsContent = view.findViewById<View>(R.id.reader_settings_content)
+        val readAloudContent = view.findViewById<View>(R.id.read_aloud_content)
+        view.findViewById<TabLayout>(R.id.reader_settings_tabs)
+            .addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+                override fun onTabSelected(tab: TabLayout.Tab) {
+                    val showReaderSettings = tab.position == READER_SETTINGS_TAB
+                    readerSettingsContent.visibility = if (showReaderSettings) View.VISIBLE else View.GONE
+                    readAloudContent.visibility = if (showReaderSettings) View.GONE else View.VISIBLE
+                }
+
+                override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+
+                override fun onTabReselected(tab: TabLayout.Tab) = Unit
+            })
 
         // Font Size
         val sliderFontSize = view.findViewById<Slider>(R.id.slider_font_size)
@@ -277,5 +293,9 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                 updateTtsVoice(voice.name, ttsPrefs, view?.findViewById(R.id.progress_reader_voice_load))
             }
         )
+    }
+
+    private companion object {
+        const val READER_SETTINGS_TAB = 0
     }
 }

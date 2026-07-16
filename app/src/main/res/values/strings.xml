@@ -190,6 +190,8 @@
     <string name="desc_fade_out">Gradually lower volume before the sleep timer pauses</string>
 
     <string name="section_tts">READ ALOUD (TTS)</string>
+    <string name="tab_reader_settings">Reader Settings</string>
+    <string name="tab_read_aloud_tts">Read Aloud (TTS)</string>
     <string name="label_tts_temperature">TTS Temperature</string>
     <string name="desc_tts_temperature">Controls the randomness of the AI voice. Higher values are more expressive but can be unstable.</string>
     <string name="label_tts_language">TTS Language</string>
