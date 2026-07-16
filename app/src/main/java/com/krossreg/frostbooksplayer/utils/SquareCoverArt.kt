@@ -16,18 +16,17 @@ import kotlin.math.roundToInt
 /**
  * Builds square artwork without cropping or distorting the actual cover.
  *
- * A gradient derived from the source's dominant colors provides a full-bleed backdrop,
- * while the original, aspect-ratio-preserving artwork remains visually dominant.
+ * A strongly blurred copy of the source provides a full-bleed backdrop, while the
+ * original, aspect-ratio-preserving artwork remains crisp in the foreground.
  */
 object SquareCoverArt {
     const val FILE_VERSION = "square_v1"
 
     private const val MAX_OUTPUT_SIZE = 1024
     private const val JPEG_QUALITY = 92
-    private const val PALETTE_SAMPLE_SIZE = 64
-    private const val GRADIENT_BITMAP_SIZE = 64
-    private const val COLOR_BUCKET_BITS = 5
-    private const val COLOR_BUCKET_COUNT = 1 shl (COLOR_BUCKET_BITS * 3)
+    private const val BLUR_BITMAP_SIZE = 96
+    private const val BLUR_RADIUS = 14
+    private const val BLUR_PASSES = 3
 
     data class GeneratedCover(
         val file: File,
@@ -124,13 +123,11 @@ object SquareCoverArt {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val fullBounds = Rect(0, 0, outputSize, outputSize)
 
-        val sample = samplePixels(source)
-        val palette = quadrantDominantColors(sample.pixels, sample.width, sample.height)
-        val gradient = createQuadrantGradient(palette)
+        val backdrop = createBlurredBackdrop(source)
         try {
-            canvas.drawBitmap(gradient, null, fullBounds, paint)
+            canvas.drawBitmap(backdrop, null, fullBounds, paint)
         } finally {
-            gradient.recycle()
+            backdrop.recycle()
         }
 
         val foregroundBounds = foregroundBounds(source.width, source.height, outputSize)
@@ -139,141 +136,125 @@ object SquareCoverArt {
         return output
     }
 
-    private data class PixelSample(
-        val pixels: IntArray,
-        val width: Int,
-        val height: Int,
-    )
+    private fun createBlurredBackdrop(source: Bitmap): Bitmap {
+        val backdrop = Bitmap.createBitmap(
+            BLUR_BITMAP_SIZE,
+            BLUR_BITMAP_SIZE,
+            Bitmap.Config.ARGB_8888,
+        )
+        val canvas = Canvas(backdrop)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            source,
+            null,
+            Rect(0, 0, BLUR_BITMAP_SIZE, BLUR_BITMAP_SIZE),
+            paint,
+        )
 
-    private fun samplePixels(source: Bitmap): PixelSample {
-        val columns = min(source.width, PALETTE_SAMPLE_SIZE)
-        val rows = min(source.height, PALETTE_SAMPLE_SIZE)
-        val pixels = IntArray(columns * rows)
-        var index = 0
-        for (row in 0 until rows) {
-            val y = ((row + 0.5f) * source.height / rows).toInt()
-                .coerceIn(0, source.height - 1)
-            for (column in 0 until columns) {
-                val x = ((column + 0.5f) * source.width / columns).toInt()
-                    .coerceIn(0, source.width - 1)
-                pixels[index++] = source.getPixel(x, y)
-            }
-        }
-        return PixelSample(pixels, columns, rows)
+        val pixels = IntArray(BLUR_BITMAP_SIZE * BLUR_BITMAP_SIZE)
+        backdrop.getPixels(
+            pixels,
+            0,
+            BLUR_BITMAP_SIZE,
+            0,
+            0,
+            BLUR_BITMAP_SIZE,
+            BLUR_BITMAP_SIZE,
+        )
+        val blurred = blurPixels(
+            pixels,
+            BLUR_BITMAP_SIZE,
+            BLUR_BITMAP_SIZE,
+            BLUR_RADIUS,
+            BLUR_PASSES,
+        )
+        backdrop.setPixels(
+            blurred,
+            0,
+            BLUR_BITMAP_SIZE,
+            0,
+            0,
+            BLUR_BITMAP_SIZE,
+            BLUR_BITMAP_SIZE,
+        )
+        return backdrop
     }
 
-    /** Returns dominant colors ordered top-left, top-right, bottom-left, bottom-right. */
-    internal fun quadrantDominantColors(
+    internal fun blurPixels(
         pixels: IntArray,
         width: Int,
         height: Int,
+        radius: Int,
+        passes: Int,
     ): IntArray {
         require(width > 0 && height > 0 && pixels.size == width * height)
-        val quadrantPixels = Array(4) { IntArray(pixels.size) }
-        val quadrantSizes = IntArray(4)
-        pixels.forEachIndexed { index, color ->
-            val x = index % width
-            val y = index / width
-            val quadrant = when {
-                y * 2 < height && x * 2 < width -> 0
-                y * 2 < height -> 1
-                x * 2 < width -> 2
-                else -> 3
-            }
-            quadrantPixels[quadrant][quadrantSizes[quadrant]++] = color
-        }
+        if (radius <= 0 || passes <= 0) return pixels.copyOf()
 
-        val fallback = dominantColor(pixels) ?: Color.DKGRAY
-        return IntArray(4) { quadrant ->
-            dominantColor(quadrantPixels[quadrant].copyOf(quadrantSizes[quadrant])) ?: fallback
+        val current = pixels.copyOf()
+        val temporary = IntArray(pixels.size)
+        repeat(passes) {
+            blurHorizontal(current, temporary, width, height, radius)
+            blurVertical(temporary, current, width, height, radius)
+        }
+        return current
+    }
+
+    private fun blurHorizontal(
+        input: IntArray,
+        output: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+    ) {
+        val window = radius * 2 + 1
+        for (y in 0 until height) {
+            var red = 0
+            var green = 0
+            var blue = 0
+            for (offset in -radius..radius) {
+                val color = input[y * width + offset.coerceIn(0, width - 1)]
+                red += Color.red(color)
+                green += Color.green(color)
+                blue += Color.blue(color)
+            }
+            for (x in 0 until width) {
+                output[y * width + x] = Color.rgb(red / window, green / window, blue / window)
+                val removed = input[y * width + (x - radius).coerceIn(0, width - 1)]
+                val added = input[y * width + (x + radius + 1).coerceIn(0, width - 1)]
+                red += Color.red(added) - Color.red(removed)
+                green += Color.green(added) - Color.green(removed)
+                blue += Color.blue(added) - Color.blue(removed)
+            }
         }
     }
 
-    private fun dominantColor(pixels: IntArray): Int? {
-        val counts = IntArray(COLOR_BUCKET_COUNT)
-        val redSums = IntArray(COLOR_BUCKET_COUNT)
-        val greenSums = IntArray(COLOR_BUCKET_COUNT)
-        val blueSums = IntArray(COLOR_BUCKET_COUNT)
-
-        pixels.forEach { color ->
-            if (Color.alpha(color) < 128) return@forEach
-            val red = Color.red(color)
-            val green = Color.green(color)
-            val blue = Color.blue(color)
-            val bucket = ((red shr 3) shl 10) or ((green shr 3) shl 5) or (blue shr 3)
-            counts[bucket]++
-            redSums[bucket] += red
-            greenSums[bucket] += green
-            blueSums[bucket] += blue
-        }
-
-        var primaryBucket = -1
-        var bestScore = Long.MIN_VALUE
-        counts.indices.forEach { bucket ->
-            val count = counts[bucket]
-            if (count == 0) return@forEach
-            val candidate = averageColor(bucket, counts, redSums, greenSums, blueSums)
-            val maximum = max(Color.red(candidate), max(Color.green(candidate), Color.blue(candidate)))
-            val minimum = min(Color.red(candidate), min(Color.green(candidate), Color.blue(candidate)))
-            val saturation = if (maximum == 0) 0 else (maximum - minimum) * 255 / maximum
-
-            // Frequency keeps the color representative; saturation and brightness keep
-            // large black/gray regions from swallowing the cover's recognizable palette.
-            val score = count.toLong() * (32 + saturation) * (64 + maximum)
-            if (score > bestScore) {
-                bestScore = score
-                primaryBucket = bucket
+    private fun blurVertical(
+        input: IntArray,
+        output: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+    ) {
+        val window = radius * 2 + 1
+        for (x in 0 until width) {
+            var red = 0
+            var green = 0
+            var blue = 0
+            for (offset in -radius..radius) {
+                val color = input[offset.coerceIn(0, height - 1) * width + x]
+                red += Color.red(color)
+                green += Color.green(color)
+                blue += Color.blue(color)
+            }
+            for (y in 0 until height) {
+                output[y * width + x] = Color.rgb(red / window, green / window, blue / window)
+                val removed = input[(y - radius).coerceIn(0, height - 1) * width + x]
+                val added = input[(y + radius + 1).coerceIn(0, height - 1) * width + x]
+                red += Color.red(added) - Color.red(removed)
+                green += Color.green(added) - Color.green(removed)
+                blue += Color.blue(added) - Color.blue(removed)
             }
         }
-        if (primaryBucket < 0) return null
-        return averageColor(
-            primaryBucket,
-            counts,
-            redSums,
-            greenSums,
-            blueSums,
-        )
-    }
-
-    private fun createQuadrantGradient(colors: IntArray): Bitmap {
-        val pixels = IntArray(GRADIENT_BITMAP_SIZE * GRADIENT_BITMAP_SIZE)
-        for (y in 0 until GRADIENT_BITMAP_SIZE) {
-            val vertical = y.toFloat() / (GRADIENT_BITMAP_SIZE - 1)
-            val left = interpolateColor(colors[0], colors[2], vertical)
-            val right = interpolateColor(colors[1], colors[3], vertical)
-            for (x in 0 until GRADIENT_BITMAP_SIZE) {
-                val horizontal = x.toFloat() / (GRADIENT_BITMAP_SIZE - 1)
-                pixels[y * GRADIENT_BITMAP_SIZE + x] =
-                    interpolateColor(left, right, horizontal)
-            }
-        }
-        return Bitmap.createBitmap(
-            pixels,
-            GRADIENT_BITMAP_SIZE,
-            GRADIENT_BITMAP_SIZE,
-            Bitmap.Config.ARGB_8888,
-        )
-    }
-
-    private fun interpolateColor(start: Int, end: Int, amount: Float): Int = Color.rgb(
-        (Color.red(start) + (Color.red(end) - Color.red(start)) * amount).roundToInt(),
-        (Color.green(start) + (Color.green(end) - Color.green(start)) * amount).roundToInt(),
-        (Color.blue(start) + (Color.blue(end) - Color.blue(start)) * amount).roundToInt(),
-    )
-
-    private fun averageColor(
-        bucket: Int,
-        counts: IntArray,
-        redSums: IntArray,
-        greenSums: IntArray,
-        blueSums: IntArray,
-    ): Int {
-        val count = counts[bucket].coerceAtLeast(1)
-        return Color.rgb(
-            redSums[bucket] / count,
-            greenSums[bucket] / count,
-            blueSums[bucket] / count,
-        )
     }
 
     internal fun foregroundBounds(sourceWidth: Int, sourceHeight: Int, outputSize: Int): Rect {

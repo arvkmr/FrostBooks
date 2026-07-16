@@ -163,6 +163,7 @@
     <string name="storygraph_connect">Connect StoryGraph</string>
     <string name="storygraph_disconnect">Disconnect</string>
     <string name="storygraph_retry">Retry sync</string>
+    <string name="storygraph_status_reconnect">Reconnect StoryGraph</string>
     <string name="sync_logs">Logs</string>
     <string name="sync_logs_clear">Clear</string>
     <string name="sync_logs_close">Close</string>
@@ -172,7 +173,6 @@
     <string name="goodreads_status_disconnected">Not connected</string>
     <string name="goodreads_status_connected">Connected — syncs reading activity automatically</string>
     <string name="goodreads_status_reconnect">Reconnect Goodreads</string>
-    <string name="goodreads_status_sync_error">Goodreads sync error</string>
     <string name="goodreads_connect">Connect Goodreads</string>
     <string name="goodreads_disconnect">Disconnect</string>
     <string name="goodreads_retry">Retry sync</string>

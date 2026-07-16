@@ -725,9 +725,8 @@ class SettingsFragment : Fragment() {
         view.findViewById<Button>(R.id.btn_storygraph_retry).visibility = if (connected) View.VISIBLE else View.GONE
         if (connected) {
             lifecycleScope.launch {
-                val error = storyGraphSyncCoordinator.latestError()
-                if (error != null && view.isAttachedToWindow) {
-                    view.findViewById<TextView>(R.id.storygraph_status).text = "Reconnect StoryGraph: $error"
+                if (storyGraphSyncCoordinator.isAuthenticationRequired() && view.isAttachedToWindow) {
+                    view.findViewById<TextView>(R.id.storygraph_status).setText(R.string.storygraph_status_reconnect)
                 }
             }
         }
@@ -749,14 +748,8 @@ class SettingsFragment : Fragment() {
         view.findViewById<Button>(R.id.btn_goodreads_disconnect).visibility = if (connected) View.VISIBLE else View.GONE
         view.findViewById<Button>(R.id.btn_goodreads_retry).visibility = if (connected) View.VISIBLE else View.GONE
         if (connected) lifecycleScope.launch {
-            val error = goodreadsSyncCoordinator.latestError()
-            if (error != null && view.isAttachedToWindow) {
-                val prefix = if (goodreadsSyncCoordinator.isAuthenticationRequired()) {
-                    getString(R.string.goodreads_status_reconnect)
-                } else {
-                    getString(R.string.goodreads_status_sync_error)
-                }
-                view.findViewById<TextView>(R.id.goodreads_status).text = "$prefix: $error"
+            if (goodreadsSyncCoordinator.isAuthenticationRequired() && view.isAttachedToWindow) {
+                view.findViewById<TextView>(R.id.goodreads_status).setText(R.string.goodreads_status_reconnect)
             }
         }
     }

@@ -330,6 +330,7 @@ class StoryGraphSyncCoordinator(
 
     fun isConnected() = premium.isPremium && session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
+    suspend fun isAuthenticationRequired(): Boolean = syncDao.isAuthenticationRequired()
     fun disconnect() {
         ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "DISCONNECTED")
         session.disconnect()

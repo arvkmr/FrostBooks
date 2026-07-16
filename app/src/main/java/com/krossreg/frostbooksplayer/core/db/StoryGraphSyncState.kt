@@ -53,4 +53,7 @@ interface StoryGraphSyncDao {
 
     @Query("SELECT lastError FROM storygraph_sync_state WHERE lastError IS NOT NULL ORDER BY occurredAt DESC LIMIT 1")
     suspend fun latestError(): String?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM storygraph_sync_state WHERE authenticationRequired = 1)")
+    suspend fun isAuthenticationRequired(): Boolean
 }

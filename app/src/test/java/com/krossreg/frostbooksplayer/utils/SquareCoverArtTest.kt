@@ -60,40 +60,17 @@ class SquareCoverArtTest {
     }
 
     @Test
-    fun `palette selects one dominant color from each image quadrant`() {
-        val red = Color.rgb(220, 30, 20)
-        val green = Color.rgb(30, 210, 40)
-        val blue = Color.rgb(20, 60, 210)
-        val yellow = Color.rgb(220, 200, 20)
-        val pixels = intArrayOf(
-            red, red, green, green,
-            red, Color.TRANSPARENT, green, green,
-            blue, blue, yellow, yellow,
-            blue, blue, yellow, yellow,
-        )
+    fun `strong blur spreads detail while preserving overall color`() {
+        val black = Color.BLACK
+        val white = Color.WHITE
+        val pixels = IntArray(9 * 9) { black }.apply { this[4 * 9 + 4] = white }
 
-        val palette = SquareCoverArt.quadrantDominantColors(pixels, 4, 4)
+        val blurred = SquareCoverArt.blurPixels(pixels, 9, 9, radius = 2, passes = 3)
 
-        assertTrue(Color.red(palette[0]) > 180)
-        assertTrue(Color.green(palette[1]) > 170)
-        assertTrue(Color.blue(palette[2]) > 170)
-        assertTrue(Color.red(palette[3]) > 180 && Color.green(palette[3]) > 160)
-    }
-
-    @Test
-    fun `chromatic quadrant color is not swallowed by a larger black area`() {
-        val black = Color.rgb(5, 5, 5)
-        val red = Color.rgb(220, 25, 20)
-        val pixels = intArrayOf(
-            black, red, black, red,
-            black, black, black, black,
-            black, red, black, red,
-            black, black, black, black,
-        )
-
-        val palette = SquareCoverArt.quadrantDominantColors(pixels, 4, 4)
-
-        palette.forEach { assertTrue(Color.red(it) > 180) }
+        val center = Color.red(blurred[4 * 9 + 4])
+        val neighbor = Color.red(blurred[4 * 9 + 3])
+        assertTrue(center in 1..254)
+        assertTrue(neighbor > 0)
     }
 
     private fun Bitmap.toJpeg(): ByteArray = ByteArrayOutputStream().use { output ->
