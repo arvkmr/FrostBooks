@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.viewmodels
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData

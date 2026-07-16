@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.viewmodels
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -7,6 +7,7 @@ import androidx.lifecycle.asFlow
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import android.content.Context
+import androidx.lifecycle.Observer
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.CollectionCovers
@@ -34,7 +35,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.lifecycle.ViewModelProvider
+import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.ui.HomeItem
 import java.io.File
 import java.util.Locale
 
@@ -357,7 +360,7 @@ class BookShelfViewModel @Inject constructor(
     }
     
     private var subCollectionsLiveData: LiveData<List<CollectionEntity>>? = null
-    private var subCollectionsObserver: androidx.lifecycle.Observer<List<CollectionEntity>>? = null
+    private var subCollectionsObserver: Observer<List<CollectionEntity>>? = null
     
     fun navigateToCollection(collection: CollectionEntity) {
         exitSelectionMode()
@@ -398,7 +401,7 @@ class BookShelfViewModel @Inject constructor(
             }
 
             subCollectionsLiveData = repository.getCollectionsInCollection(collection.id)
-            subCollectionsObserver = androidx.lifecycle.Observer { collections ->
+            subCollectionsObserver = Observer { collections ->
                 currentSubCollections = applyCollectionFilter(collections)
                 viewModelScope.launch { emitMergedItems() }
             }
@@ -446,7 +449,7 @@ class BookShelfViewModel @Inject constructor(
                 emitMergedItems()
 
                 subCollectionsLiveData = repository.getCollectionsInCollection(parentCollection.id)
-                subCollectionsObserver = androidx.lifecycle.Observer { collections ->
+                subCollectionsObserver = Observer { collections ->
                     currentSubCollections = collections
                     viewModelScope.launch { emitMergedItems() }
                 }
@@ -490,10 +493,10 @@ class BookShelfViewModel @Inject constructor(
 
     private fun organizeFilesIfEnabled() {
         val prefs = appContext.getSharedPreferences(
-            appContext.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books),
+            appContext.getString(R.string.preferences_open_books),
             Context.MODE_PRIVATE
         )
-        if (prefs.getBoolean(appContext.getString(com.krossreg.frostbooksplayer.R.string.pref_key_organize_files_by_collection), false)) {
+        if (prefs.getBoolean(appContext.getString(R.string.pref_key_organize_files_by_collection), false)) {
             LibraryOrganizerService.start(appContext)
         }
     }
@@ -670,7 +673,7 @@ private fun String.isSafLibraryPath(): Boolean =
     startsWith("content://")
 
 // Extension function to convert entity to domain model
-fun com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles.toAudioBook(): com.krossreg.frostbooksplayer.core.AudioBook {
+fun AudioBookAndFiles.toAudioBook(): AudioBook {
     val audioBook = AudioBook()
     audioBook.audioBookId = book.audioBookId
     audioBook.name = book.name
@@ -689,7 +692,7 @@ fun com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles.toAudioBook(): com.k
     
     val sortedFiles = bookFiles.sortedBy { it.index ?: 0 }
     sortedFiles.forEach { fileEntity ->
-        val audioFile = com.krossreg.frostbooksplayer.core.AudioFile(
+        val audioFile = AudioFile(
             id = fileEntity.id.toLong(),
             index = fileEntity.index ?: 0,
             path = fileEntity.path,

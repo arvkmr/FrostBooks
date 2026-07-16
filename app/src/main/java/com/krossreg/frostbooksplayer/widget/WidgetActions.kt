@@ -11,7 +11,7 @@ import androidx.glance.appwidget.state.updateAppWidgetState
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
-import com.krossreg.frostbooksplayer.ui.toAudioBook
+import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

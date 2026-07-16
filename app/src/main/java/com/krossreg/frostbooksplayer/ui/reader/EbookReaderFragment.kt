@@ -49,15 +49,16 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
+import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.InputStream
 
 @AndroidEntryPoint
@@ -67,7 +68,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private val viewModel: EbookReaderViewModel by viewModels()
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
-    private var highestEnqueuedChapter: Int = -1
+    private var ttsStartJob: Job? = null
 
     // Queue of sentences currently in TTS engine's queue, in playback order.
     // Sentence locations are chapter-local, so prepending a chapter can never
@@ -104,7 +105,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             if (playWhenReady) {
                 if (!isTtsPlaying) startTts()
             } else {
-                if (isTtsPlaying) stopTts()
+                if (isTtsPlaying || ttsStartJob?.isActive == true) stopTts()
             }
         }
 
@@ -141,7 +142,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         // Re-attach to TTS if it's already playing in the background
         ttsManager = PocketTtsManager.getInstance(requireContext())
-        if (ttsManager?.isNarrating() == true) {
+        val ttsPlayer = PlayerInstance.getTtsPlayer()
+        if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
             isTtsPlaying = ttsManager?.isPlaying() ?: false
             playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
             attachTtsListener()
@@ -249,10 +251,13 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         viewModel.newParagraphs.observe(viewLifecycleOwner) { event ->
             if (isTtsPlaying && event != null) {
-                if (event.sentences.isNotEmpty() && event.chapterIndex > highestEnqueuedChapter) {
+                val ttsPlayer = PlayerInstance.getTtsPlayer()
+                if (
+                    event.sentences.isNotEmpty() &&
+                    ttsPlayer.claimReaderNarrationChapter(ebookId, event.chapterIndex)
+                ) {
                     Log.d("EbookReaderFrag", "Enqueuing new chapter ${event.chapterIndex}. Sentences: ${event.sentences.size}")
-                    highestEnqueuedChapter = event.chapterIndex
-                    
+
                     val sharedPrefs = requireContext().getSharedPreferences(
                         getString(R.string.preferences_open_books),
                         Context.MODE_PRIVATE
@@ -268,7 +273,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                         keepChannelOpen = true
                     )
                 } else {
-                    Log.d("EbookReaderFrag", "Skipping enqueue for chapter ${event.chapterIndex} (already enqueued up to $highestEnqueuedChapter)")
+                    Log.d("EbookReaderFrag", "Skipping chapter ${event.chapterIndex}; it is empty, already queued, or belongs to another narration session")
                 }
 
                 finishNarrationAtLastChapter(event.chapterIndex)
@@ -748,7 +753,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
     }
 
-    private fun toggleTts() { if (isTtsPlaying) stopTts() else startTts() }
+    private fun toggleTts() {
+        if (isTtsPlaying || ttsStartJob?.isActive == true) stopTts() else startTts()
+    }
 
     private fun finishNarrationAtLastChapter(chapterIndex: Int) {
         val lastChapterIndex = viewModel.chapters.value?.lastIndex ?: return
@@ -759,16 +766,53 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     @OptIn(UnstableApi::class)
     private fun startTts() {
+        if (isTtsPlaying || ttsStartJob?.isActive == true) return
+
         val context = requireContext()
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-
-        if (ttsManager == null) ttsManager = PocketTtsManager.getInstance(context)
-
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val baseVoice = com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager.get(context).sanitizeSavedVoice(sharedPrefs)
-        val voice = getSpeedAwareVoiceName(context, baseVoice)
-        ttsManager?.start(PocketTtsLanguage.fromCode(languageCode), voice)
+        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
+        val language = PocketTtsLanguage.fromCode(languageCode)
+
+        ttsStartJob = viewLifecycleOwner.lifecycleScope.launch {
+            val preparing = Snackbar.make(requireView(), "Preparing AI narration", Snackbar.LENGTH_INDEFINITE)
+            preparing.show()
+            try {
+                val voice = VoiceManager(context.applicationContext)
+                    .resolveSpeedVariant(baseVoice, speed, language)
+                if (voice == null) {
+                    Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                val tts = ttsManager ?: PocketTtsManager.getInstance(context).also { ttsManager = it }
+                if (tts.isInitialized() && tts.isEngineReady()) {
+                    tts.switchVoice(voice)
+                } else {
+                    tts.restart(language, voice)
+                    var timeout = 0
+                    while (!tts.isInitialized() && timeout < 1_200) {
+                        delay(100)
+                        timeout++
+                    }
+                }
+
+                if (!tts.isInitialized()) {
+                    Toast.makeText(context, "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                beginTtsNarration(sharedPrefs)
+            } finally {
+                preparing.dismiss()
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun beginTtsNarration(sharedPrefs: android.content.SharedPreferences) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val paragraphs = viewModel.paragraphs.value ?: return
         if (paragraphs.isEmpty()) return
@@ -776,11 +820,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val startIndex = getTtsStartIndex()
         val sentencesToNarrate = paragraphs.subList(startIndex, paragraphs.size)
         
-        // Only treat chapters actually handed to the engine as enqueued. The UI
-        // may have rendered a chapter while its sentence split is still pending.
-        highestEnqueuedChapter = sentencesToNarrate.maxOfOrNull { it.chapterIndex } ?: -1
-        Log.d("EbookReaderFrag", "startTts: enqueuing up to chapter $highestEnqueuedChapter")
-
         // Seed the queue with exactly the sentences we hand to the engine, in order.
         ttsSentenceQueue.clear()
         ttsSentenceQueue.addAll(sentencesToNarrate)
@@ -793,6 +832,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         playTtsButton.setImageResource(R.drawable.ic_pause)
         
         val ttsPlayer = PlayerInstance.getTtsPlayer()
+        val initiallyQueuedChapters = sentencesToNarrate.mapTo(mutableSetOf()) { it.chapterIndex }
+        ttsPlayer.beginReaderNarration(ebookId, initiallyQueuedChapters)
+        Log.d("EbookReaderFrag", "startTts: queued chapters ${initiallyQueuedChapters.sorted()}")
 
         // setEbook must run before castSentences so currentMediaItem.mediaMetadata
         // (used as the per-sentence cast metadata) reflects the active ebook.
@@ -809,7 +851,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 lsdSteps,
                 keepChannelOpen = true
             )
-            finishNarrationAtLastChapter(highestEnqueuedChapter)
+            initiallyQueuedChapters.maxOrNull()?.let(::finishNarrationAtLastChapter)
         }
 
         viewModel.ebook.value?.let {
@@ -970,8 +1012,13 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     @OptIn(UnstableApi::class)
     private fun stopTts() {
+        ttsStartJob?.cancel()
+        ttsStartJob = null
         ttsManager?.stop()
-        PlayerInstance.getTtsPlayer().stop()
+        PlayerInstance.getTtsPlayer().let { ttsPlayer ->
+            ttsPlayer.endReaderNarration(ebookId)
+            ttsPlayer.stop()
+        }
         isTtsPlaying = false
         ttsSentenceQueue.clear()
         pendingTtsHighlight = null
@@ -988,11 +1035,18 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             Context.MODE_PRIVATE
         )
         val baseVoice = com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager.get(requireContext()).sanitizeSavedVoice(sharedPrefs)
-        val voice = getSpeedAwareVoiceName(requireContext(), baseVoice)
+        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
+        val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
         lifecycleScope.launch {
+            val voice = VoiceManager(requireContext().applicationContext).resolveSpeedVariant(
+                baseVoice,
+                speed,
+                PocketTtsLanguage.fromCode(languageCode)
+            ) ?: return@launch
+
             // 1. Prevent engine from closing channel while we swap
             tts.prepareForSeamlessSwitch()
 
@@ -1018,31 +1072,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
             // 6. Release the hold
             tts.finalizeSeamlessSwitch()
-        }
-    }
-
-    private fun getSpeedAwareVoiceName(context: Context, baseVoiceName: String): String {
-        val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
-        val suffix = when (speed) {
-            "fast" -> "_fast"
-            "brisk" -> "_brisk"
-            "turbo" -> "_very_fast"
-            else -> "_normal"
-        }
-        val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
-            .removeSuffix("_very_fast")
-            .removeSuffix("_fast")
-            .removeSuffix("_brisk")
-            .removeSuffix("_normal")
-            
-        val voicesDir = File(context.filesDir, "pocket_tts/voices")
-        val suffixedName = "$cleanBaseName$suffix.safetensors"
-        
-        return if (File(voicesDir, suffixedName).exists()) {
-            suffixedName
-        } else {
-            "$cleanBaseName.safetensors"
         }
     }
 
@@ -1219,6 +1248,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     @OptIn(UnstableApi::class)
     override fun onDestroyView() {
+        ttsStartJob?.cancel()
+        ttsStartJob = null
         super.onDestroyView()
         PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)
         ttsManager?.setListener(null)

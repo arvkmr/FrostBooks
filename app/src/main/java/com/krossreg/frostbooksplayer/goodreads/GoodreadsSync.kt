@@ -19,6 +19,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.ReadingSyncLog
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
@@ -49,6 +50,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private const val MAX_SYNC_ATTEMPTS = 5
 
 enum class GoodreadsStatus(val shelf: String) { READING("currently-reading"), READ("read") }
 
@@ -335,7 +338,7 @@ class GoodreadsClient(private val session: GoodreadsSession) {
             val bookId = state.goodreadsBookId ?: findBestBook(state.title, state.author, cookie)
                 ?: return GoodreadsResult.PermanentFailure("No Goodreads match found")
             val status = GoodreadsStatus.valueOf(state.desiredStatus)
-            val resumeDateOnly = status == GoodreadsStatus.READ && state.lastError?.startsWith(READ_DATE_ERROR_PREFIX) == true
+            val resumeDateOnly = status == GoodreadsStatus.READ && state.lastError?.contains(READ_DATE_ERROR_PREFIX) == true
             if (resumeDateOnly) {
                 Log.i(TAG, "resume read-date only key=${state.localKey} book=$bookId")
                 session.debug("Client resume date-only: key=${state.localKey}, book=$bookId")
@@ -732,13 +735,30 @@ class GoodreadsSyncCoordinator(
     fun isConnected() = premium.isPremium && session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
     suspend fun isAuthenticationRequired(): Boolean = syncDao.isAuthenticationRequired()
-    fun disconnect() { session.debug("Disconnected; cancelling worker"); session.disconnect(); WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
-    suspend fun connected() { if (!premium.isPremium) return; session.debug("Connected; enqueueing active books"); session.connect(); syncDao.clearAuthenticationRequirement(); enqueueCurrentBooks(); schedule() }
+    fun disconnect() {
+        session.debug("Disconnected; cancelling worker")
+        ReadingSyncLog.append(context, ReadingSyncLog.Provider.GOODREADS, "DISCONNECTED")
+        session.disconnect()
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+    }
+    suspend fun connected() {
+        if (!premium.isPremium) return
+        session.debug("Connected; enqueueing active books")
+        session.connect()
+        ReadingSyncLog.append(context, ReadingSyncLog.Provider.GOODREADS, "CONNECTED")
+        syncDao.clearAuthenticationRequirement()
+        enqueueCurrentBooks()
+        schedule()
+    }
     fun retry() {
         if (premium.isPremium && session.enabled) {
             session.debug("Manual retry requested; replacing existing worker")
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-            schedule(ExistingWorkPolicy.REPLACE)
+            ReadingSyncLog.append(context, ReadingSyncLog.Provider.GOODREADS, "RETRY REQUESTED")
+            scope.launch {
+                syncDao.retryExhausted(MAX_SYNC_ATTEMPTS)
+                WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+                schedule(ExistingWorkPolicy.REPLACE)
+            }
         } else session.debug("Manual retry ignored: Goodreads disconnected")
     }
 
@@ -757,8 +777,22 @@ class GoodreadsSyncCoordinator(
     }
     private suspend fun recordNow(key: String, type: String, id: Long, title: String, author: String, status: GoodreadsStatus, finishedOn: LocalDate? = null) {
         val old = syncDao.get(key)
+        val sameAction = old?.desiredStatus == status.name
         val synced = if (status == GoodreadsStatus.READ && old?.desiredStatus == GoodreadsStatus.READING.name) null else old?.syncedStatus
-        syncDao.upsert(GoodreadsSyncState(key, type, id, title, author, old?.goodreadsBookId, status.name, synced, finishedOn?.toEpochDay(), System.currentTimeMillis(), old?.attemptCount ?: 0, null, false))
+        val newState = GoodreadsSyncState(
+            key, type, id, title, author, old?.goodreadsBookId, status.name, synced,
+            finishedOn?.toEpochDay(), System.currentTimeMillis(),
+            if (sameAction) old?.attemptCount ?: 0 else 0,
+            if (sameAction) old?.lastError else null,
+            if (sameAction) old?.authenticationRequired ?: false else false
+        )
+        syncDao.upsert(newState)
+        if (newState.desiredStatus != newState.syncedStatus && newState.attemptCount < MAX_SYNC_ATTEMPTS) {
+            ReadingSyncLog.append(
+                context, ReadingSyncLog.Provider.GOODREADS, "QUEUED", title, author, status.name,
+                finishedOn?.let { "Finish date: $it" }
+            )
+        }
     }
     private fun schedule(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
         if (!premium.isPremium) return
@@ -774,18 +808,56 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
         val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(applicationContext)
         val dao = db.getGoodreadsSyncDao(); val session = GoodreadsSession(applicationContext)
         if (!PremiumEntitlementManager.get(applicationContext).isPremium || !session.enabled) { session.debug("Worker skipped: Premium required or Goodreads disconnected"); Log.d(WORKER_TAG, "worker skipped: Premium required or Goodreads disconnected"); return Result.success() }
-        val processed = dao.pending().associateBy { it.localKey }
+        dao.newlyExhausted(MAX_SYNC_ATTEMPTS).forEach { state ->
+            val error = stoppedError(state.lastError)
+            dao.upsert(state.copy(lastError = error))
+            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+        }
+        val processed = dao.pending(MAX_SYNC_ATTEMPTS).associateBy { it.localKey }
         Log.i(WORKER_TAG, "worker start pending=${processed.size}")
         session.debug("Worker start: pending=${processed.size}")
-        for (state in processed.values) when (val result = GoodreadsClient(session).sync(state)) {
-            is GoodreadsResult.Success -> { session.debug("Worker success: key=${state.localKey}, book=${result.bookId}"); Log.i(WORKER_TAG, "success key=${state.localKey} book=${result.bookId}"); dao.upsert(state.copy(goodreadsBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false)) }
-            is GoodreadsResult.AuthenticationRequired -> { session.debug("Worker auth required: key=${state.localKey}, ${result.message}"); Log.w(WORKER_TAG, "auth required key=${state.localKey}: ${result.message}"); dao.requireAuthentication(result.message); return Result.success() }
-            is GoodreadsResult.Retryable -> { session.debug("Worker retry: key=${state.localKey}, attempt=${state.attemptCount + 1}, ${result.message}"); Log.e(WORKER_TAG, "retry key=${state.localKey} attempt=${state.attemptCount + 1}: ${result.message}"); dao.upsert(state.copy(attemptCount = state.attemptCount + 1, lastError = result.message)); return Result.retry() }
-            is GoodreadsResult.PermanentFailure -> { session.debug("Worker permanent failure: key=${state.localKey}, ${result.message}"); Log.w(WORKER_TAG, "permanent failure key=${state.localKey}: ${result.message}"); dao.upsert(state.copy(attemptCount = state.attemptCount + 1, lastError = result.message)) }
+        for (state in processed.values) {
+            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "SYNCING", state.title, state.author, state.desiredStatus)
+            when (val result = GoodreadsClient(session).sync(state)) {
+                is GoodreadsResult.Success -> {
+                    session.debug("Worker success: key=${state.localKey}, book=${result.bookId}")
+                    Log.i(WORKER_TAG, "success key=${state.localKey} book=${result.bookId}")
+                    dao.upsert(state.copy(goodreadsBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false))
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "MARKED", state.title, state.author, state.desiredStatus, "Goodreads book: ${result.bookId}")
+                }
+                is GoodreadsResult.AuthenticationRequired -> {
+                    session.debug("Worker auth required: key=${state.localKey}, ${result.message}")
+                    Log.w(WORKER_TAG, "auth required key=${state.localKey}: ${result.message}")
+                    dao.requireAuthentication(result.message)
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "FAILED", state.title, state.author, state.desiredStatus, "Reconnect required: ${result.message}")
+                    return Result.success()
+                }
+                is GoodreadsResult.Retryable -> {
+                    val attempts = state.attemptCount + 1
+                    session.debug("Worker retry: key=${state.localKey}, attempt=$attempts, ${result.message}")
+                    Log.e(WORKER_TAG, "retry key=${state.localKey} attempt=$attempts: ${result.message}")
+                    if (attempts >= MAX_SYNC_ATTEMPTS) {
+                        val error = stoppedError(result.message)
+                        dao.upsert(state.copy(attemptCount = attempts, lastError = error))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+                    } else {
+                        dao.upsert(state.copy(attemptCount = attempts, lastError = result.message))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "FAILED", state.title, state.author, state.desiredStatus, "Attempt $attempts of $MAX_SYNC_ATTEMPTS: ${result.message}")
+                        return Result.retry()
+                    }
+                }
+                is GoodreadsResult.PermanentFailure -> {
+                    session.debug("Worker permanent failure: key=${state.localKey}, ${result.message}")
+                    Log.w(WORKER_TAG, "permanent failure key=${state.localKey}: ${result.message}")
+                    val error = stoppedError("Permanent failure: ${result.message}")
+                    dao.upsert(state.copy(attemptCount = MAX_SYNC_ATTEMPTS, lastError = error))
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+                }
+            }
         }
         // Playback can enqueue a newer event after the initial query. Ask WorkManager
         // for another pass so it cannot be stranded behind this successful worker run.
-        val hasNewPending = dao.pending().any { latest ->
+        val hasNewPending = dao.pending(MAX_SYNC_ATTEMPTS).any { latest ->
             val before = processed[latest.localKey]
             before == null || before.desiredStatus != latest.desiredStatus || before.occurredAt != latest.occurredAt
         }
@@ -793,6 +865,9 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
         Log.d(WORKER_TAG, "worker completed")
         return Result.success()
     }
+
+    private fun stoppedError(reason: String?): String =
+        "Stopped after $MAX_SYNC_ATTEMPTS attempts: ${reason?.removePrefix("Stopped after $MAX_SYNC_ATTEMPTS attempts: ") ?: "Unknown sync error"}"
 
     private companion object { const val WORKER_TAG = "GoodreadsWorker" }
 }

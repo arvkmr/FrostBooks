@@ -1,30 +1,40 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.fragments
 
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.widget.PopupMenu
+import androidx.appcompat.widget.SearchView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.navigation.fragment.findNavController
+import androidx.recyclerview.widget.DefaultItemAnimator
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.navigation.fragment.findNavController
-import com.krossreg.frostbooksplayer.PlayerInstance
-import com.krossreg.frostbooksplayer.R
-import androidx.appcompat.widget.SearchView
-import androidx.appcompat.widget.PopupMenu
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.db.CollectionEntity
-import android.net.Uri
-import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
-import android.content.Context
-import android.view.MotionEvent
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
+import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
+import com.krossreg.frostbooksplayer.ui.viewmodels.BookShelfViewModel
+import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.SelectionActionsBottomSheet
+import com.krossreg.frostbooksplayer.ui.viewmodels.ViewMode
+import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener, AudioRecyclerAdapter.OnItemLongClickListener, SelectionActionsBottomSheet.SelectionActionsListener {
@@ -34,13 +44,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     private val viewModel: BookShelfViewModel by viewModels()
-    @javax.inject.Inject lateinit var repository: com.krossreg.frostbooksplayer.core.db.AudioRepository
+    @Inject lateinit var repository: AudioRepository
     private lateinit var adapter: AudioRecyclerAdapter
-    
+
     private var backButton: ImageButton? = null
     private var btnSort: ImageButton? = null
     private var btnSelect: ImageButton? = null
-    private var fabSelectionActions: com.google.android.material.floatingactionbutton.FloatingActionButton? = null
+    private var fabSelectionActions: FloatingActionButton? = null
     private var selectionCount: TextView? = null
     private var breadcrumbTrail: TextView? = null
     private var bookshelfTitle: TextView? = null
@@ -49,7 +59,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private var btnSearch: ImageButton? = null
     private var swipeRefresh: SwipeRefreshLayout? = null
     private var currentItems: List<HomeItem> = emptyList()
-    
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
@@ -59,7 +69,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        
+
         backButton = view.findViewById(R.id.back_button)
         btnSort = view.findViewById(R.id.btn_sort)
         btnSelect = view.findViewById(R.id.btn_select)
@@ -99,12 +109,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // progress updates. The DefaultItemAnimator cross-fades items on every
             // DiffUtil change event, which fires each time elapsed time is persisted
             // (~every 5 s). Add/remove/move animations are preserved.
-            recyclerView?.itemAnimator = object : androidx.recyclerview.widget.DefaultItemAnimator() {
+            recyclerView?.itemAnimator = object : DefaultItemAnimator() {
                 override fun animateChange(
                     oldHolder: RecyclerView.ViewHolder,
                     newHolder: RecyclerView.ViewHolder,
-                    from: RecyclerView.ItemAnimator.ItemHolderInfo,
-                    to: RecyclerView.ItemAnimator.ItemHolderInfo
+                    from: ItemHolderInfo,
+                    to: ItemHolderInfo
                 ): Boolean {
                     dispatchChangeFinished(oldHolder, true)
                     if (newHolder !== oldHolder) dispatchChangeFinished(newHolder, false)
@@ -118,7 +128,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             adapter.addOnDeleteClickListener(this)
             adapter.addOnCollectionClickListener(this)
             adapter.addOnLongClickListener(this)
-            
+
             // Stop fling on first touch to allow immediate click
             recyclerView?.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
                 override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
@@ -132,21 +142,21 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             setupSearch()
             setupSort()
             setupSwipeRefresh()
-            
+
             backButton?.setOnClickListener {
                 onBackClicked()
             }
-            
+
             // Observe view mode changes
             viewModel.currentViewMode.observe(viewLifecycleOwner) { viewMode ->
                 updateUIForViewMode(viewMode)
             }
-            
+
             // Observe breadcrumb trail
             viewModel.breadcrumbTrail.observe(viewLifecycleOwner) { trail ->
                 updateBreadcrumbUI(trail)
             }
-            
+
             // Observe filtered items
             viewModel.filteredItems.observe(viewLifecycleOwner) { items ->
                 if (items != null) {
@@ -154,14 +164,14 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                     applyItemsToAdapter()
                 }
             }
-            
+
             // Observe root collections — trigger refresh when they change
             viewModel.rootCollections.observe(viewLifecycleOwner) {
                 if (viewModel.currentViewMode.value == ViewMode.ROOT) {
                     viewModel.refreshData()
                 }
             }
-            
+
             // Observe books from ViewModel
             viewModel.rootLevelBooks.observe(viewLifecycleOwner) {
                 viewModel.refreshData()
@@ -300,7 +310,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             val popup = PopupMenu(requireContext(), it)
             popup.menu.add(0, 1, 0, "Sort by Name")
             popup.menu.add(0, 2, 1, "Sort by Date Added")
-            
+
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> {
@@ -344,7 +354,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
     private fun updateLayoutManager(isGrid: Boolean) {
         recyclerView?.layoutManager = if (isGrid) {
-            androidx.recyclerview.widget.GridLayoutManager(context, 3)
+            GridLayoutManager(context, 3)
         } else {
             LinearLayoutManager(context)
         }
@@ -364,7 +374,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             }
         }
     }
-    
+
     private fun updateBreadcrumbUI(trail: List<CollectionEntity>) {
         if (trail.isEmpty()) {
             backButton?.visibility = View.GONE
@@ -378,7 +388,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             bookshelfTitle?.text = "Collection"
         }
     }
-    
+
     fun onBackClicked() {
         if (viewModel.isSelectionMode.value == true) {
             viewModel.exitSelectionMode()
@@ -388,7 +398,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             viewModel.navigateBack()
         }
     }
-    
+
     override fun onItemClick(item: HomeItem) {
         when (item) {
             is HomeItem.AudioBookItem -> {
@@ -410,7 +420,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             is HomeItem.CollectionItem -> { /* handled by onCollectionClick */ }
         }
     }
-    
+
     override fun onCollectionClick(collection: CollectionEntity, position: Int) {
         viewModel.navigateToCollection(collection)
     }
@@ -441,7 +451,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         labels.add("Delete")
         actions.add { onDeleteClick(item) }
 
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+        MaterialAlertDialogBuilder(requireContext())
             .setTitle(item.name)
             .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
             .show()
@@ -460,12 +470,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private fun showSelectionActionsSheet() {
         val selectedIds = viewModel.selectedBookIds.value ?: return
         if (selectedIds.isEmpty()) return
-        val sheet = SelectionActionsBottomSheet.newInstance(selectedIds)
+        val sheet = SelectionActionsBottomSheet.Companion.newInstance(selectedIds)
         sheet.show(childFragmentManager, "SelectionActionsBottomSheet")
     }
 
     private fun showCreateCollectionDialog(selectedBookIds: Set<Long>) {
-        val input = android.widget.EditText(requireContext()).apply {
+        val input = EditText(requireContext()).apply {
             hint = getString(R.string.create_collection_hint)
         }
         MaterialAlertDialogBuilder(requireContext())

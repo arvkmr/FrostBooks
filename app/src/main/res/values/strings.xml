@@ -163,6 +163,10 @@
     <string name="storygraph_connect">Connect StoryGraph</string>
     <string name="storygraph_disconnect">Disconnect</string>
     <string name="storygraph_retry">Retry sync</string>
+    <string name="sync_logs">Logs</string>
+    <string name="sync_logs_clear">Clear</string>
+    <string name="sync_logs_close">Close</string>
+    <string name="storygraph_logs_title">StoryGraph sync logs</string>
     <string name="storygraph_description">Track all your reading data on StoryGraph. FrostBooks uses your StoryGraph browser session and never sees your credentials.</string>
     <string name="section_goodreads">GOODREADS</string>
     <string name="goodreads_status_disconnected">Not connected</string>
@@ -172,6 +176,7 @@
     <string name="goodreads_connect">Connect Goodreads</string>
     <string name="goodreads_disconnect">Disconnect</string>
     <string name="goodreads_retry">Retry sync</string>
+    <string name="goodreads_logs_title">Goodreads sync logs</string>
     <string name="goodreads_description">Track all your reading data on Goodreads. FrostBooks uses your Goodreads browser session and never sees your credentials.</string>
     <string name="label_skip_forward">Skip forward</string>
     <string name="label_skip_backward">Skip backward</string>

@@ -1,13 +1,18 @@
 package com.krossreg.frostbooksplayer.core.voice
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.example.pocket_tts_engine.CloneListener
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.PocketTtsAssetManager
+import com.krossreg.frostbooksplayer.cloning.AudioSegmentExtractor
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -40,7 +45,7 @@ class VoiceManager(private val context: Context) {
     fun getWavFile(voice: Voice): File? {
         val langDir = File(voicesDir, voice.languageCode)
         val f = File(langDir, voice.wavFileName)
-        return if (f.exists() && f.length() > 0) f else null
+        return if (f.isFile && f.length() > 0) f else null
     }
 
     /** True if the WAV for [voice] has been downloaded. */
@@ -56,10 +61,7 @@ class VoiceManager(private val context: Context) {
         }
     }
 
-    /**
-     * Generates safetensors (all 4 speed variants) from the downloaded WAV.
-     * The engine must be initialized with the correct language models first.
-     */
+    /** Generates all four speed variants from a downloaded catalog voice source. */
     suspend fun generateSafetensors(
         voice: Voice,
         language: PocketTtsLanguage,
@@ -69,6 +71,102 @@ class VoiceManager(private val context: Context) {
             Log.w(TAG, "Premium voice generation blocked for ${voice.name}")
             return@withContext false
         }
+        val sourceFile = getWavFile(voice)?.let { ensurePcmWav(it, voice.name) }
+        if (sourceFile == null) {
+            Log.e(TAG, "Voice source not downloaded for ${voice.name}")
+            return@withContext false
+        }
+
+        generateSafetensors(sourceFile, voice.name, language, listener)
+    }
+
+    /**
+     * Resolves the requested speed file, generating a catalog or custom voice's
+     * speed variants the first time one is needed. Concurrent callers share one
+     * generation pass so reader startup and settings preview cannot race.
+     */
+    suspend fun resolveSpeedVariant(
+        voiceName: String,
+        speed: String,
+        language: PocketTtsLanguage,
+        listener: CloneListener = NO_OP_CLONE_LISTENER
+    ): String? = withContext(Dispatchers.IO) {
+        requestedVariant(voiceName, speed)?.let { return@withContext it }
+
+        generationMutex.withLock {
+            requestedVariant(voiceName, speed)?.let { return@withLock it }
+
+            val baseName = VoiceSpeedVariants.baseName(voiceName)
+            val catalogVoice = VoiceCatalog[baseName]
+            if (catalogVoice?.isPremium == true &&
+                !PremiumEntitlementManager.get(context).isPremium
+            ) {
+                Log.w(TAG, "Premium voice generation blocked for $baseName")
+                return@withLock bestExistingVariant(voiceName, speed)
+            }
+
+            val downloadedSource = when (catalogVoice) {
+                null -> findCustomVoiceSource(baseName)
+                else -> getWavFile(catalogVoice)
+                    ?: PocketTtsAssetManager(context).downloadVoiceSource(catalogVoice)
+            }
+            val wavSource = downloadedSource?.let { ensurePcmWav(it, baseName) }
+
+            if (wavSource == null) {
+                Log.e(TAG, "No usable source audio for $baseName")
+                return@withLock bestExistingVariant(voiceName, speed)
+            }
+
+            Log.i(TAG, "Generating missing speed variants for $baseName")
+            generateSafetensors(wavSource, baseName, language, listener)
+            bestExistingVariant(voiceName, speed)
+        }
+    }
+
+    fun isSpeedVariantAvailable(voiceName: String, speed: String): Boolean =
+        File(voicesDir, VoiceSpeedVariants.fileName(voiceName, speed))
+            .let { it.isFile && it.length() > 0 }
+
+    private fun requestedVariant(voiceName: String, speed: String): String? {
+        val fileName = VoiceSpeedVariants.fileName(voiceName, speed)
+        return fileName.takeIf {
+            File(voicesDir, fileName).let { file -> file.isFile && file.length() > 0 }
+        }
+    }
+
+    private fun bestExistingVariant(voiceName: String, speed: String): String? =
+        VoiceSpeedVariants.fallbackFileNames(voiceName, speed).firstOrNull { fileName ->
+            File(voicesDir, fileName).let { it.isFile && it.length() > 0 }
+        }
+
+    private fun findCustomVoiceSource(baseName: String): File? =
+        listOf("wav", "WAV").asSequence()
+            .map { extension -> File(voicesDir, "$baseName.$extension") }
+            .firstOrNull { it.isFile && it.length() > 0 }
+
+    private fun ensurePcmWav(sourceFile: File, baseName: String): File? {
+        if (sourceFile.extension.equals("wav", ignoreCase = true)) return sourceFile
+
+        val convertedFile = File(sourceFile.parentFile, "$baseName.wav")
+        if (convertedFile.isFile && convertedFile.length() > 0) return convertedFile
+
+        val convertedPath = AudioSegmentExtractor.extractSegment(
+            context = context,
+            uri = Uri.fromFile(sourceFile),
+            startSeconds = 0f,
+            durationSeconds = 60f,
+            outputDir = requireNotNull(sourceFile.parentFile),
+            outputFileName = convertedFile.name
+        )
+        return convertedPath?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
+    }
+
+    private suspend fun generateSafetensors(
+        wavFile: File,
+        voiceBaseName: String,
+        language: PocketTtsLanguage,
+        listener: CloneListener
+    ): Boolean {
         val tts = PocketTtsManager.getInstance(context)
 
         // Ensure engine is alive with the right language. If the engine hasn't
@@ -81,17 +179,11 @@ class VoiceManager(private val context: Context) {
 
         if (!tts.isEngineReady()) {
             Log.e(TAG, "Cannot clone — engine not ready for ${language.code}")
-            return@withContext false
+            return false
         }
 
-        val wavFile = getWavFile(voice)
-        if (wavFile == null) {
-            Log.e(TAG, "WAV not downloaded for ${voice.name}")
-            return@withContext false
-        }
-
-        Log.i(TAG, "Cloning ${voice.name} from ${wavFile.absolutePath}")
-        tts.cloneVoiceBatch(wavFile.absolutePath, voice.name, listener)
+        Log.i(TAG, "Cloning $voiceBaseName from ${wavFile.absolutePath}")
+        return tts.cloneVoiceBatch(wavFile.absolutePath, voiceBaseName, listener)
     }
 
     /**
@@ -141,5 +233,9 @@ class VoiceManager(private val context: Context) {
 
     companion object {
         private const val TAG = "VoiceManager"
+        private val generationMutex = Mutex()
+        private val NO_OP_CLONE_LISTENER = object : CloneListener {
+            override fun onProgress(message: String) = Unit
+        }
     }
 }

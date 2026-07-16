@@ -1,78 +1,91 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.fragments
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.asLiveData
+import androidx.lifecycle.lifecycleScope
+import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
-import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.BuildConfig
+import com.krossreg.frostbooksplayer.PocketTtsAssetManager
+import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.CoverArtBackfill
-import com.krossreg.frostbooksplayer.core.db.AudioDatabase
-import com.krossreg.frostbooksplayer.core.db.AudioRepository
-import androidx.appcompat.app.AppCompatDelegate
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.result.contract.ActivityResultContracts
+import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
-import com.krossreg.frostbooksplayer.core.EbookScanner
+import com.krossreg.frostbooksplayer.core.ReadingSyncLog
 import com.krossreg.frostbooksplayer.core.ScanState
-import com.krossreg.frostbooksplayer.core.AudioBookPlayer
-
-import com.example.pocket_tts_engine.PocketTtsManager
-import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.krossreg.frostbooksplayer.PocketTtsAssetManager
-import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
+import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
-import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.asLiveData
-import java.io.File
-import android.widget.Toast
-import javax.inject.Inject
-import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
-import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsLoginActivity
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
+import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
+import com.krossreg.frostbooksplayer.ui.SettingsViewModel
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
 
     private val viewModel: SettingsViewModel by viewModels()
-    @Inject lateinit var repository: AudioRepository
-    @Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
-    @Inject lateinit var storyGraphSyncCoordinator: StoryGraphSyncCoordinator
-    @Inject lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
-    @Inject lateinit var audioBookPlayer: AudioBookPlayer
+    @Inject
+    lateinit var repository: AudioRepository
+    @Inject
+    lateinit var ebookDao: EbookDao
+    @Inject
+    lateinit var storyGraphSyncCoordinator: StoryGraphSyncCoordinator
+    @Inject
+    lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
+    @Inject
+    lateinit var audioBookPlayer: AudioBookPlayer
     private lateinit var assetManager: PocketTtsAssetManager
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
-    
+
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
             val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             requireContext().contentResolver.takePersistableUriPermission(it, takeFlags)
-            
+
             viewModel.setFolderPath(it.toString())
             LibraryBuilderSAF(it, requireContext().applicationContext, repository).scanAsync()
         }
@@ -96,7 +109,7 @@ class SettingsFragment : Fragment() {
     }
 
     private val storyGraphLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
+        if (result.resultCode == Activity.RESULT_OK) {
             lifecycleScope.launch {
                 storyGraphSyncCoordinator.connected()
                 updateStoryGraphUi(requireView())
@@ -109,7 +122,7 @@ class SettingsFragment : Fragment() {
     }
 
     private val goodreadsLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
+        if (result.resultCode == Activity.RESULT_OK) {
             lifecycleScope.launch {
                 goodreadsSyncCoordinator.connected()
                 updateGoodreadsUi(requireView())
@@ -127,20 +140,20 @@ class SettingsFragment : Fragment() {
         val context = requireContext()
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         if (!voicesDir.exists()) voicesDir.mkdirs()
-        
+
         val fileName = getFileName(uri) ?: "cloned_voice.wav"
         val destFile = File(voicesDir, fileName)
-        
+
         context.contentResolver.openInputStream(uri)?.use { input ->
             destFile.outputStream().use { output ->
                 input.copyTo(output)
             }
         }
-        
-        val ttsManager = PocketTtsManager.getInstance(context)
+
+        val ttsManager = PocketTtsManager.Companion.getInstance(context)
         lifecycleScope.launch {
             ttsManager.cloneVoice(fileName)
-            
+
             // Update voice list if needed, or just set it as current
             val voiceName = if (fileName.endsWith(".wav")) fileName.substring(0, fileName.length - 4) + ".safetensors" else fileName + ".safetensors"
             viewModel.setTtsVoice(voiceName)
@@ -152,7 +165,7 @@ class SettingsFragment : Fragment() {
         val cursor = requireContext().contentResolver.query(uri, null, null, null, null)
         cursor?.use {
             if (it.moveToFirst()) {
-                val index = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (index != -1) name = it.getString(index)
             }
         }
@@ -172,7 +185,7 @@ class SettingsFragment : Fragment() {
 
         assetManager = PocketTtsAssetManager(requireContext())
         voiceManager = VoiceManager(requireContext())
-        premium = PremiumEntitlementManager.get(requireContext())
+        premium = PremiumEntitlementManager.Companion.get(requireContext())
         premium.refresh()
 
         setupPremiumSection(view)
@@ -185,7 +198,7 @@ class SettingsFragment : Fragment() {
         setupAppearanceSection(view)
         setupDebugSection(view)
         setupResetButton(view)
-        
+
         observeViewModel(view)
     }
 
@@ -198,7 +211,7 @@ class SettingsFragment : Fragment() {
             lifecycleScope.launch {
                 val result = CoverArtBackfill.run(
                     requireContext().applicationContext,
-                    AudioDatabase.getDatabase(requireContext()),
+                    AudioDatabase.Companion.getDatabase(requireContext()),
                     overwrite = true,
                 )
                 if (!isAdded) return@launch
@@ -253,7 +266,7 @@ class SettingsFragment : Fragment() {
     private fun observeViewModel(view: View) {
         val folderPathText: TextView = view.findViewById(R.id.folder_path)
         val bookCountText: TextView = view.findViewById(R.id.book_count)
-        
+
         viewModel.folderPath.observe(viewLifecycleOwner) { path ->
             folderPathText.text = if (path.startsWith("content://")) {
                 Uri.parse(path).lastPathSegment ?: "Audiobooks"
@@ -261,7 +274,7 @@ class SettingsFragment : Fragment() {
                 path
             }
         }
-        
+
         viewModel.bookCount.observe(viewLifecycleOwner) { count ->
             bookCountText.text = count.toString()
         }
@@ -298,7 +311,7 @@ class SettingsFragment : Fragment() {
 
         val currentLanguageText: TextView = view.findViewById(R.id.text_current_language)
         viewModel.ttsLanguage.observe(viewLifecycleOwner) { code ->
-            val language = PocketTtsLanguage.fromCode(code)
+            val language = PocketTtsLanguage.Companion.fromCode(code)
             currentLanguageText.text = language.name.lowercase().replaceFirstChar { it.uppercase() }
         }
     }
@@ -306,7 +319,7 @@ class SettingsFragment : Fragment() {
     private fun voiceDisplayText(name: String): String {
         val voice = VoiceCatalog[name]
         return if (voice != null) "${voice.displayName}  ·  ${voice.region}"
-        else Voice.nameToDisplay(name)
+        else Voice.Companion.nameToDisplay(name)
     }
 
     private fun setupTtsSection(view: View) {
@@ -349,7 +362,7 @@ class SettingsFragment : Fragment() {
         }
         dialogView.findViewById<View>(R.id.clone_from_audiobook).setOnClickListener {
             dialog.dismiss()
-            startActivity(AudiobookVoiceSourceActivity.createIntent(requireContext()))
+            startActivity(AudiobookVoiceSourceActivity.Companion.createIntent(requireContext()))
         }
 
         dialog.show()
@@ -401,7 +414,7 @@ class SettingsFragment : Fragment() {
 
     private fun downloadLanguageAssets(language: PocketTtsLanguage) {
         val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_download_progress, null)
-        val progressBar = dialogView.findViewById<com.google.android.material.progressindicator.LinearProgressIndicator>(R.id.download_progress)
+        val progressBar = dialogView.findViewById<LinearProgressIndicator>(R.id.download_progress)
         val statusText = dialogView.findViewById<TextView>(R.id.download_status)
         val fileInfoText = dialogView.findViewById<TextView>(R.id.file_info)
 
@@ -473,15 +486,15 @@ class SettingsFragment : Fragment() {
                 }
 
                 override fun onError(fileName: String, e: Exception) {
-                    android.util.Log.w("SettingsFragment", "Voice WAV download failed: $fileName", e)
+                    Log.w("SettingsFragment", "Voice WAV download failed: $fileName", e)
                     onAllCompleted()
                 }
             })
         }
     }
 
-    private fun testVoice(voice: com.krossreg.frostbooksplayer.core.voice.Voice) {
-        val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
+    private fun testVoice(voice: Voice) {
+        val language = PocketTtsLanguage.Companion.fromCode(viewModel.ttsLanguage.value ?: "en")
         if (!assetManager.areAssetsDownloaded(language)) {
             AlertDialog.Builder(requireContext())
                 .setTitle(R.string.tts_assets_missing_title)
@@ -495,21 +508,17 @@ class SettingsFragment : Fragment() {
         voiceLoadProgress.visibility = View.VISIBLE
 
         lifecycleScope.launch {
-            val ttsManager = PocketTtsManager.getInstance(requireContext())
+            val ttsManager = PocketTtsManager.Companion.getInstance(requireContext())
             val temp = viewModel.ttsTemperature.value ?: 0.7f
 
             val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
-            val suffix = when (speed) {
-                "fast" -> "_fast"
-                "brisk" -> "_brisk"
-                "turbo" -> "_very_fast"
-                else -> "_normal"
+            val fullVoiceName = voiceManager.resolveSpeedVariant(voice.name, speed, language)
+            if (fullVoiceName == null) {
+                voiceLoadProgress.visibility = View.GONE
+                Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                return@launch
             }
-
-            val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-            val suffixedName = "${voice.name}$suffix.safetensors"
-            val fullVoiceName = if (File(voicesDir, suffixedName).exists()) suffixedName else "${voice.name}.safetensors"
 
             withContext(Dispatchers.Default) {
                 ttsManager.restart(language, fullVoiceName, null)
@@ -577,7 +586,7 @@ class SettingsFragment : Fragment() {
                 putBoolean(getString(R.string.pref_key_organize_files_by_collection), isChecked)
             }
             if (isChecked) {
-                LibraryOrganizerService.start(requireContext().applicationContext)
+                LibraryOrganizerService.Companion.start(requireContext().applicationContext)
             }
         }
     }
@@ -586,7 +595,7 @@ class SettingsFragment : Fragment() {
         val btnSyncEbooks: Button = view.findViewById(R.id.btn_sync_ebooks)
         val progressEbooks: View = view.findViewById(R.id.progress_sync_ebooks)
         val btnChangeEbooksFolder: Button = view.findViewById(R.id.btn_change_ebooks_folder)
-        
+
         val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
 
         btnSyncEbooks.setOnClickListener {
@@ -595,10 +604,15 @@ class SettingsFragment : Fragment() {
                 btnSyncEbooks.isEnabled = false
 
                 lifecycleScope.launch(Dispatchers.IO) {
-                    val added = EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao).scan()
+                    val added = EbookScanner(
+                        Uri.parse(path),
+                        requireContext().applicationContext,
+                        ebookDao
+                    ).scan()
                     withContext(Dispatchers.Main) {
                         btnSyncEbooks.isEnabled = true
-                        val msg = if (added > 0) "Ebook sync: $added added" else "Ebook sync complete"
+                        val msg =
+                            if (added > 0) "Ebook sync: $added added" else "Ebook sync complete"
                         Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -614,8 +628,16 @@ class SettingsFragment : Fragment() {
         val connect = view.findViewById<Button>(R.id.btn_storygraph_connect)
         val disconnect = view.findViewById<Button>(R.id.btn_storygraph_disconnect)
         val retry = view.findViewById<Button>(R.id.btn_storygraph_retry)
+        view.findViewById<Button>(R.id.btn_storygraph_logs).setOnClickListener {
+            showSyncLogs(ReadingSyncLog.Provider.STORYGRAPH, R.string.storygraph_logs_title)
+        }
         connect.setOnClickListener {
-            if (premium.isPremium) storyGraphLogin.launch(Intent(requireContext(), StoryGraphLoginActivity::class.java))
+            if (premium.isPremium) storyGraphLogin.launch(
+                Intent(
+                    requireContext(),
+                    StoryGraphLoginActivity::class.java
+                )
+            )
             else premium.showPaywall(requireActivity(), "StoryGraph sync")
         }
         disconnect.setOnClickListener {
@@ -634,8 +656,16 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupGoodreadsSection(view: View) {
+        view.findViewById<Button>(R.id.btn_goodreads_logs).setOnClickListener {
+            showSyncLogs(ReadingSyncLog.Provider.GOODREADS, R.string.goodreads_logs_title)
+        }
         view.findViewById<Button>(R.id.btn_goodreads_connect).setOnClickListener {
-            if (premium.isPremium) goodreadsLogin.launch(Intent(requireContext(), GoodreadsLoginActivity::class.java))
+            if (premium.isPremium) goodreadsLogin.launch(
+                Intent(
+                    requireContext(),
+                    GoodreadsLoginActivity::class.java
+                )
+            )
             else premium.showPaywall(requireActivity(), "Goodreads sync")
         }
         view.findViewById<Button>(R.id.btn_goodreads_disconnect).setOnClickListener {
@@ -652,6 +682,30 @@ class SettingsFragment : Fragment() {
             view.postDelayed({ if (view.isAttachedToWindow) updateGoodreadsUi(view) }, 1_000)
         }
         updateGoodreadsUi(view)
+    }
+
+    private fun showSyncLogs(provider: ReadingSyncLog.Provider, titleRes: Int) {
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+        val console = TextView(context).apply {
+            text = ReadingSyncLog.read(context, provider)
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding((16 * density).toInt(), (12 * density).toInt(), (16 * density).toInt(), (12 * density).toInt())
+            minHeight = (320 * density).toInt()
+        }
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            addView(console, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(context)
+            .setTitle(titleRes)
+            .setView(scroll)
+            .setNeutralButton(R.string.sync_logs_clear) { _, _ -> ReadingSyncLog.clear(context, provider) }
+            .setPositiveButton(R.string.sync_logs_close, null)
+            .show()
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun updateStoryGraphUi(view: View) {
@@ -830,7 +884,7 @@ class SettingsFragment : Fragment() {
                     else -> "system"
                 }
                 sharedPrefs.edit { putString("app_theme", selectedTheme) }
-                
+
                 val currentNightMode = AppCompatDelegate.getDefaultNightMode()
                 val newNightMode = when (selectedTheme) {
                     "light" -> AppCompatDelegate.MODE_NIGHT_NO

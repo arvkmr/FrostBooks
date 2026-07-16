@@ -4,25 +4,19 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.example.pocket_tts_engine.CloneListener
-import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Shared voice picker dialog used by both [com.krossreg.frostbooksplayer.ui.SettingsFragment]
+ * Shared voice picker dialog used by both [com.krossreg.frostbooksplayer.ui.fragments.SettingsFragment]
  * and [com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet].
  *
  * Shows voices for [languageCode] grouped by gender, with region sub-labels.
- * On first selection, generates safetensors from the downloaded WAV via [voiceManager].
+ * Speed-specific embeddings are prepared by the playback path only when needed.
  */
 object VoicePickerDialog {
 
@@ -40,7 +34,6 @@ object VoicePickerDialog {
         onPremiumRequired: () -> Unit,
         onVoiceSelected: (Voice) -> Unit
     ) {
-        val language = PocketTtsLanguage.fromCode(languageCode)
         val catalogVoices = VoiceCatalog.byLanguage(languageCode)
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         val customVoices = VoiceCatalog.findCustomVoices(voicesDir)
@@ -86,13 +79,9 @@ object VoicePickerDialog {
                 if (voice.isPremium && !isPremium) {
                     dialog.dismiss()
                     onPremiumRequired()
-                } else if (voice.gender == Gender.UNKNOWN || voiceManager.isSafetensorsGenerated(voice)) {
-                    // Custom voices already have safetensors; catalog voices may need generation.
-                    dialog.dismiss()
-                    onVoiceSelected(voice)
                 } else {
                     dialog.dismiss()
-                    showGenerationProgress(context, scope, voice, language, voiceManager, onVoiceSelected)
+                    onVoiceSelected(voice)
                 }
             },
             onDelete = { voice ->
@@ -111,54 +100,6 @@ object VoicePickerDialog {
 
         recyclerView.adapter = adapter
         dialog.show()
-    }
-
-    private fun showGenerationProgress(
-        context: android.content.Context,
-        scope: LifecycleCoroutineScope,
-        voice: Voice,
-        language: PocketTtsLanguage,
-        voiceManager: VoiceManager,
-        onComplete: (Voice) -> Unit
-    ) {
-        val progressView = LayoutInflater.from(context).inflate(R.layout.dialog_download_progress, null)
-        val progressBar = progressView.findViewById<com.google.android.material.progressindicator.LinearProgressIndicator>(R.id.download_progress)
-        val statusText = progressView.findViewById<TextView>(R.id.download_status)
-        val fileInfoText = progressView.findViewById<TextView>(R.id.file_info)
-
-        progressBar.isIndeterminate = true
-        statusText.text = context.getString(R.string.tts_generating_voice)
-        fileInfoText.text = voice.displayName
-
-        val progressDialog = AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.tts_generating_voice_title))
-            .setView(progressView)
-            .setCancelable(false)
-            .create()
-
-        progressDialog.show()
-
-        scope.launch {
-            val success = voiceManager.generateSafetensors(voice, language, object : CloneListener {
-                override fun onProgress(message: String) {
-                    context.getString(R.string.tts_generating_voice) // unused, native progress is via message
-                }
-            })
-
-            withContext(Dispatchers.Main) {
-                progressDialog.dismiss()
-                if (success) {
-                    // Check if any safetensors were generated (at least _normal)
-                    if (voiceManager.isSafetensorsGenerated(voice)) {
-                        onComplete(voice)
-                    } else {
-                        Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
     }
 
     private class VoiceAdapter(

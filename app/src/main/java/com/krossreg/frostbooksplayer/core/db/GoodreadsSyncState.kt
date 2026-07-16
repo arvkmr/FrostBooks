@@ -30,8 +30,14 @@ interface GoodreadsSyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: GoodreadsSyncState)
 
-    @Query("SELECT * FROM goodreads_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 ORDER BY occurredAt")
-    suspend fun pending(): List<GoodreadsSyncState>
+    @Query("SELECT * FROM goodreads_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 AND attemptCount < :maxAttempts ORDER BY occurredAt")
+    suspend fun pending(maxAttempts: Int): List<GoodreadsSyncState>
+
+    @Query("SELECT * FROM goodreads_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 AND attemptCount >= :maxAttempts AND IFNULL(lastError, '') NOT LIKE 'Stopped after %'")
+    suspend fun newlyExhausted(maxAttempts: Int): List<GoodreadsSyncState>
+
+    @Query("UPDATE goodreads_sync_state SET attemptCount = 0 WHERE attemptCount >= :maxAttempts AND authenticationRequired = 0")
+    suspend fun retryExhausted(maxAttempts: Int)
 
     @Query("SELECT * FROM goodreads_sync_state WHERE localKey = :localKey LIMIT 1")
     suspend fun get(localKey: String): GoodreadsSyncState?

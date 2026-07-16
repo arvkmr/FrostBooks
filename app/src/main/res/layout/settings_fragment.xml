@@ -817,9 +817,16 @@
                     android:id="@+id/btn_storygraph_retry"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
                     android:text="@string/storygraph_retry"
                     android:textAllCaps="false"
                     android:visibility="gone" />
+                <Button
+                    android:id="@+id/btn_storygraph_logs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/sync_logs"
+                    android:textAllCaps="false" />
             </LinearLayout>
 
             <TextView
@@ -871,9 +878,16 @@
                     android:id="@+id/btn_goodreads_retry"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
                     android:text="@string/goodreads_retry"
                     android:textAllCaps="false"
                     android:visibility="gone" />
+                <Button
+                    android:id="@+id/btn_goodreads_logs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/sync_logs"
+                    android:textAllCaps="false" />
             </LinearLayout>
 
             <!-- Reset All Data Button -->

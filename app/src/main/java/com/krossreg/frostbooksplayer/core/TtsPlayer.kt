@@ -40,6 +40,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private var currentEbook: EbookEntity? = null
     private var mPlayWhenReady = false
     private var artworkData: ByteArray? = null
+    private val readerNarrationQueue = ReaderNarrationQueue()
 
     // Byte-offset timeline for Cast playback. Populated as sentences are
     // synthesized; the progress poller uses elapsed realtime (not
@@ -82,6 +83,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             override fun onSentenceStarted(text: String, originalText: String) {}
 
             override fun onNarrationComplete() {
+                readerNarrationQueue.clear()
                 mPlayWhenReady = false
                 invalidateState()
             }
@@ -190,6 +192,22 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                 }
             }
         }
+    }
+
+    /** Starts chapter de-duplication with the same lifetime as the TTS session. */
+    fun beginReaderNarration(ebookId: Int, chapterIndices: Iterable<Int>) {
+        readerNarrationQueue.begin(ebookId, chapterIndices)
+    }
+
+    fun isReaderNarrationFor(ebookId: Int): Boolean =
+        readerNarrationQueue.isActiveFor(ebookId)
+
+    /** Claims a newly loaded chapter before the reader hands it to the engine. */
+    fun claimReaderNarrationChapter(ebookId: Int, chapterIndex: Int): Boolean =
+        readerNarrationQueue.claim(ebookId, chapterIndex)
+
+    fun endReaderNarration(ebookId: Int) {
+        readerNarrationQueue.clear(ebookId)
     }
 
     private fun updateMediaItem(ebook: EbookEntity) {
@@ -379,6 +397,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     override fun handleStop(): ListenableFuture<*> {
         mPlayWhenReady = false
+        readerNarrationQueue.clear()
         if (isCasting) {
             castPlayer?.stop()
             stopProgressPolling()

@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.navigation.fragment.NavHostFragment
-import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
@@ -34,7 +33,7 @@ import androidx.core.view.updatePadding
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
-import com.krossreg.frostbooksplayer.ui.toAudioBook
+import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
 import com.krossreg.frostbooksplayer.core.ScanState
@@ -43,7 +42,6 @@ import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.widget.PlayerGlanceWidget
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.provider.MediaStore

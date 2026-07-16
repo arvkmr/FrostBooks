@@ -13,7 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
-import com.krossreg.frostbooksplayer.ui.AudioRecyclerAdapter
+import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs

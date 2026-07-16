@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.adapters
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -24,10 +24,15 @@ import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.CircularProgressIndicator
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.CoverApi
 import com.krossreg.frostbooksplayer.core.CoverRef
+import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +49,7 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 
 
-class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer.core.db.AudioRepository? = null) : RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
+class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : RecyclerView.Adapter<AudioRecyclerAdapter.ViewHolder>() {
 
     private val defaultImage = R.drawable.book_default
 
@@ -480,7 +485,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
         var bookImage: ImageView = itemView.findViewById(R.id.audioImg)
         var bookTitle: TextView = itemView.findViewById(R.id.audioTitle)
         var bookAuthor: TextView = itemView.findViewById(R.id.audioAuthor)
-        var bookProgress: com.google.android.material.progressindicator.LinearProgressIndicator? = itemView.findViewById(R.id.bookProgress)
+        var bookProgress: LinearProgressIndicator? = itemView.findViewById(R.id.bookProgress)
         var foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         var deleteBackground: View? = itemView.findViewById(R.id.delete_background)
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
@@ -692,7 +697,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             applyProgressIndicator(pv)
 
             // Selection mode UI
-            val selectionCheck = itemView.findViewById<android.widget.CheckBox>(R.id.selection_check)
+            val selectionCheck = itemView.findViewById<CheckBox>(R.id.selection_check)
             val disabledOverlay = itemView.findViewById<View>(R.id.disabled_overlay)
             if (isSelectionMode) {
                 selectionCheck?.visibility = View.VISIBLE
@@ -806,8 +811,8 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             }
         }
 
-        private fun bindEbook(ebook: com.krossreg.frostbooksplayer.core.db.EbookEntity, defaultImage: Int, showProgress: Boolean) {
-            val previousEbook = itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity
+        private fun bindEbook(ebook: EbookEntity, defaultImage: Int, showProgress: Boolean) {
+            val previousEbook = itemView.tag as? EbookEntity
             itemView.tag = ebook
 
             if (previousEbook?.id != ebook.id) {
@@ -842,7 +847,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
                 val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                 if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
                 mainHandler.post {
-                    if ((itemView.tag as? com.krossreg.frostbooksplayer.core.db.EbookEntity)?.id == ebook.id) {
+                    if ((itemView.tag as? EbookEntity)?.id == ebook.id) {
                         if (bitmap != null) bookImage.setImageBitmap(bitmap)
                         else bookImage.setImageResource(defaultImage)
                     }
@@ -855,7 +860,7 @@ class AudioRecyclerAdapter(private val repository: com.krossreg.frostbooksplayer
             val query = "${book.name} ${book.author}"
             val cacheKey = "book_${book.audioBookId}"
             ioExecutor.execute {
-                val coverApi = com.krossreg.frostbooksplayer.core.CoverApi(context)
+                val coverApi = CoverApi(context)
                 val artData = coverApi.getImageBytes(query, false)
                 val squareCover = artData?.let { data ->
                     val directory = File(context.filesDir, "square_covers")

@@ -16,6 +16,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.ReadingSyncLog
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
@@ -36,6 +37,8 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+
+private const val MAX_SYNC_ATTEMPTS = 5
 
 enum class StoryGraphStatus(val wireValue: String) { READING("currently-reading"), READ("read") }
 
@@ -327,15 +330,28 @@ class StoryGraphSyncCoordinator(
 
     fun isConnected() = premium.isPremium && session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
-    fun disconnect() { session.disconnect(); WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
+    fun disconnect() {
+        ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "DISCONNECTED")
+        session.disconnect()
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+    }
     suspend fun connected() {
         if (!premium.isPremium) return
         session.connect()
+        ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "CONNECTED")
         syncDao.clearAuthenticationRequirement()
         enqueueCurrentBooks()
         schedule()
     }
-    fun retry() { if (premium.isPremium && session.enabled) schedule() }
+    fun retry() {
+        if (premium.isPremium && session.enabled) {
+            ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "RETRY REQUESTED")
+            scope.launch {
+                syncDao.retryExhausted(MAX_SYNC_ATTEMPTS)
+                schedule()
+            }
+        }
+    }
 
     fun recordStarted(book: AudioBook) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READING)
     fun recordFinished(book: AudioBook, finishedOn: LocalDate = LocalDate.now()) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READ, finishedOn)
@@ -369,10 +385,24 @@ class StoryGraphSyncCoordinator(
         finishedOn: LocalDate? = null
     ) {
         val old = syncDao.get(key)
+        val sameAction = old?.desiredStatus == status.name
         // A reread transitions through READING. Clear a previous READ acknowledgement so
         // the subsequent completion creates another StoryGraph read instance.
         val syncedStatus = if (status == StoryGraphStatus.READ && old?.desiredStatus == StoryGraphStatus.READING.name) null else old?.syncedStatus
-        syncDao.upsert(StoryGraphSyncState(key, type, id, title, author, old?.storyGraphBookId, status.name, syncedStatus, finishedOn?.toEpochDay(), System.currentTimeMillis(), old?.attemptCount ?: 0, null, false))
+        val newState = StoryGraphSyncState(
+            key, type, id, title, author, old?.storyGraphBookId, status.name, syncedStatus,
+            finishedOn?.toEpochDay(), System.currentTimeMillis(),
+            if (sameAction) old?.attemptCount ?: 0 else 0,
+            if (sameAction) old?.lastError else null,
+            if (sameAction) old?.authenticationRequired ?: false else false
+        )
+        syncDao.upsert(newState)
+        if (newState.desiredStatus != newState.syncedStatus && newState.attemptCount < MAX_SYNC_ATTEMPTS) {
+            ReadingSyncLog.append(
+                context, ReadingSyncLog.Provider.STORYGRAPH, "QUEUED", title, author, status.name,
+                finishedOn?.let { "Finish date: $it" }
+            )
+        }
     }
 
     private fun schedule() {
@@ -394,24 +424,55 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
         val session = StoryGraphSession(applicationContext)
         if (!PremiumEntitlementManager.get(applicationContext).isPremium || !session.enabled) return Result.success()
         val client = StoryGraphClient(session)
-        val processed = dao.pending().associateBy { it.localKey }
+        dao.newlyExhausted(MAX_SYNC_ATTEMPTS).forEach { state ->
+            val error = stoppedError(state.lastError)
+            dao.upsert(state.copy(lastError = error))
+            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+        }
+        val processed = dao.pending(MAX_SYNC_ATTEMPTS).associateBy { it.localKey }
         for (state in processed.values) {
+            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "SYNCING", state.title, state.author, state.desiredStatus)
             when (val result = client.sync(state)) {
-                is StoryGraphResult.Success -> dao.upsert(state.copy(storyGraphBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false))
-                is StoryGraphResult.AuthenticationRequired -> { dao.requireAuthentication(result.message); return Result.success() }
-                is StoryGraphResult.Retryable -> { dao.upsert(state.copy(attemptCount = state.attemptCount + 1, lastError = result.message)); return Result.retry() }
-                is StoryGraphResult.PermanentFailure -> dao.upsert(state.copy(attemptCount = state.attemptCount + 1, lastError = result.message))
+                is StoryGraphResult.Success -> {
+                    dao.upsert(state.copy(storyGraphBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false))
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "MARKED", state.title, state.author, state.desiredStatus, "StoryGraph book: ${result.bookId}")
+                }
+                is StoryGraphResult.AuthenticationRequired -> {
+                    dao.requireAuthentication(result.message)
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "FAILED", state.title, state.author, state.desiredStatus, "Reconnect required: ${result.message}")
+                    return Result.success()
+                }
+                is StoryGraphResult.Retryable -> {
+                    val attempts = state.attemptCount + 1
+                    if (attempts >= MAX_SYNC_ATTEMPTS) {
+                        val error = stoppedError(result.message)
+                        dao.upsert(state.copy(attemptCount = attempts, lastError = error))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+                    } else {
+                        dao.upsert(state.copy(attemptCount = attempts, lastError = result.message))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "FAILED", state.title, state.author, state.desiredStatus, "Attempt $attempts of $MAX_SYNC_ATTEMPTS: ${result.message}")
+                        return Result.retry()
+                    }
+                }
+                is StoryGraphResult.PermanentFailure -> {
+                    val error = stoppedError("Permanent failure: ${result.message}")
+                    dao.upsert(state.copy(attemptCount = MAX_SYNC_ATTEMPTS, lastError = error))
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+                }
             }
         }
         // A player event can arrive after the initial query while this worker is running.
         // Ask WorkManager for another pass instead of leaving that event stranded.
-        val newPendingWork = dao.pending().any { latest ->
+        val newPendingWork = dao.pending(MAX_SYNC_ATTEMPTS).any { latest ->
             val before = processed[latest.localKey]
             before == null || before.desiredStatus != latest.desiredStatus || before.occurredAt != latest.occurredAt
         }
         if (newPendingWork) return Result.retry()
         return Result.success()
     }
+
+    private fun stoppedError(reason: String?): String =
+        "Stopped after $MAX_SYNC_ATTEMPTS attempts: ${reason?.removePrefix("Stopped after $MAX_SYNC_ATTEMPTS attempts: ") ?: "Unknown sync error"}"
 }
 
 private fun com.krossreg.frostbooksplayer.core.db.AudioBookEntity.toAudioBook(files: List<com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity>): AudioBook =

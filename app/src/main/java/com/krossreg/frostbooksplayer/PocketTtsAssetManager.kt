@@ -3,7 +3,9 @@ package com.krossreg.frostbooksplayer
 import android.content.Context
 import android.util.Log
 import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -120,6 +122,29 @@ class PocketTtsAssetManager(private val context: Context) {
             }
         }
         listener?.onAllCompleted()
+    }
+
+    /** Downloads one catalog voice when it is first selected for narration. */
+    suspend fun downloadVoiceSource(voice: Voice): File? = withContext(Dispatchers.IO) {
+        val langDir = File(context.filesDir, "pocket_tts/voices/${voice.languageCode}")
+        if (!langDir.exists() && !langDir.mkdirs()) {
+            Log.e(TAG, "Could not create voice directory for ${voice.languageCode}")
+            return@withContext null
+        }
+
+        val destFile = File(langDir, voice.wavFileName)
+        if (destFile.isFile && destFile.length() > 0) return@withContext destFile
+
+        try {
+            Log.i(TAG, "Downloading voice source ${voice.wavFileName} on demand")
+            downloadFile(voice.wavUrl, destFile) {}
+            destFile.takeIf { it.isFile && it.length() > 0 }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to download voice source ${voice.wavFileName}", e)
+            null
+        }
     }
 
     /**

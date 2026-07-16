@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.adapters
 
 import android.view.LayoutInflater
 import android.view.View

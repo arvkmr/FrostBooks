@@ -1,62 +1,73 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.app.AlertDialog
-import android.graphics.BitmapFactory
+import android.content.Context
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.text.InputType
+import android.util.Log
 import android.view.LayoutInflater
-import java.io.File
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateInterpolator
+import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.edit
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
-import androidx.navigation.fragment.findNavController
-import androidx.recyclerview.widget.LinearLayoutManager
-import com.krossreg.frostbooksplayer.PlayerInstance
-import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.utils.ImageUtils
-import android.widget.Button
-import android.widget.ProgressBar
+import androidx.lifecycle.lifecycleScope
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
+import androidx.navigation.NavOptions
+import androidx.navigation.fragment.NavHostFragment
+import androidx.navigation.fragment.findNavController
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.gms.cast.CastMediaControlIntent
-import com.krossreg.frostbooksplayer.core.sonos.SonosDiscoveryManager
+import com.google.android.material.slider.Slider
+import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.Bookmark
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
-import com.krossreg.frostbooksplayer.core.Bookmark
+import com.krossreg.frostbooksplayer.core.sonos.SonosDiscoveryManager
+import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarksViewModel
+import com.krossreg.frostbooksplayer.ui.adapters.CastDeviceAdapter
+import com.krossreg.frostbooksplayer.ui.adapters.CastTarget
+import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import dagger.hilt.android.AndroidEntryPoint
-import android.content.Context
-import androidx.core.content.edit
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.krossreg.frostbooksplayer.ui.toAudioBook
+import javax.inject.Inject
 
 /**
- * A simple [Fragment] subclass.
+ * A simple [androidx.fragment.app.Fragment] subclass.
  * Use the [PlayerFragment.newInstance] factory method to
  * create an instance of this fragment.
  */
 @AndroidEntryPoint
 class PlayerFragment : Fragment(), PlayListener, StateListener {
 
-    private lateinit var player: com.krossreg.frostbooksplayer.core.AudioBookPlayer
+    private lateinit var player: AudioBookPlayer
     private val viewModel: BookmarksViewModel by viewModels()
 
     // Keep Google Cast discovery active while the player is visible. The Cast
@@ -74,15 +85,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .build()
     }
     private val castDiscoveryCallback = object : MediaRouter.Callback() {}
-    @javax.inject.Inject lateinit var repository: AudioRepository
+    @Inject lateinit var repository: AudioRepository
     private var isSeeking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val start = System.currentTimeMillis()
-        android.util.Log.d("PERF", "PlayerFragment.onCreate starting")
+        Log.d("PERF", "PlayerFragment.onCreate starting")
         super.onCreate(savedInstanceState)
         player = PlayerInstance.getInstance()
-        android.util.Log.d("PERF", "PlayerFragment.onCreate finished in ${System.currentTimeMillis() - start}ms")
+        Log.d("PERF", "PlayerFragment.onCreate finished in ${System.currentTimeMillis() - start}ms")
     }
 
     override fun onCreateView(
@@ -90,9 +101,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         savedInstanceState: Bundle?
     ): View? {
         val start = System.currentTimeMillis()
-        android.util.Log.d("PERF", "PlayerFragment.onCreateView starting")
+        Log.d("PERF", "PlayerFragment.onCreateView starting")
         val view = inflater.inflate(R.layout.player_fragment, container, false)
-        android.util.Log.d("PERF", "PlayerFragment.onCreateView finished in ${System.currentTimeMillis() - start}ms")
+        Log.d("PERF", "PlayerFragment.onCreateView finished in ${System.currentTimeMillis() - start}ms")
         return view
     }
 
@@ -110,7 +121,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var sleepBtn: ImageButton
     private lateinit var sleepCountdown: TextView
 
-    private val sleepUpdateHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val sleepUpdateHandler = Handler(Looper.getMainLooper())
     private val sleepUpdateRunnable = object : Runnable {
         override fun run() {
             updateSleepTimerButton()
@@ -120,7 +131,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val startOverall = System.currentTimeMillis()
-        android.util.Log.d("PERF", "PlayerFragment.onViewCreated starting")
+        Log.d("PERF", "PlayerFragment.onViewCreated starting")
         super.onViewCreated(view, savedInstanceState)
 
         // ... find views ...
@@ -151,7 +162,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         // Handle bookId argument properly
         val argBookId = arguments?.getLong("bookId", -1L) ?: -1L
-        android.util.Log.d("PERF", "argBookId: $argBookId")
+        Log.d("PERF", "argBookId: $argBookId")
         if (argBookId != -1L) {
             if (player.activeBook?.audioBookId != argBookId) {
                 lifecycleScope.launch {
@@ -159,11 +170,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     val bookAndFiles = withContext(Dispatchers.IO) {
                         repository.getAudioBookById(argBookId)
                     }
-                    android.util.Log.d("PERF", "DB book sync load took ${System.currentTimeMillis() - startBookLoad}ms")
+                    Log.d("PERF", "DB book sync load took ${System.currentTimeMillis() - startBookLoad}ms")
                     if (bookAndFiles != null) {
                         val book = bookAndFiles.toAudioBook()
                         player.activeBook = book
-                        
+
                         val lastFileIndex = book.currentIndex
                         if (lastFileIndex in book.audioFileList.indices) {
                             val lastFile = book.audioFileList[lastFileIndex]
@@ -176,7 +187,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 }
             }
         }
-        
+
         // Setup button click listeners
         stopBtn.setOnClickListener {
             if (player.state == State.PLAYING) {
@@ -223,15 +234,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 }
             }
         })
-        
+
         backBtn.setOnClickListener {
             player.previous()
         }
-        
+
         forwardBtn.setOnClickListener {
             player.skip()
         }
-        
+
         leftRotate.setOnClickListener {
             val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val skipBackward = sharedPref.getInt("skip_backward", 15)
@@ -248,7 +259,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         dotsBtn.setOnClickListener {
             showExtraOptions()
         }
-        
+
         bookmarkBtn.setOnClickListener {
             showBookmarkOptions()
         }
@@ -269,7 +280,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         castBtn.setOnClickListener { showCastDeviceDialog() }
 
         chaptersBtn.setOnClickListener {
-            val navHostFragment = requireActivity().supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? androidx.navigation.fragment.NavHostFragment
+            val navHostFragment = requireActivity().supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
             navHostFragment?.navController?.navigate(R.id.navigation_tracks)
         }
 
@@ -280,12 +291,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 dismissWithAnimation()
             }
         })
-        android.util.Log.d("PERF", "PlayerFragment.onViewCreated overall took ${System.currentTimeMillis() - startOverall}ms")
+        Log.d("PERF", "PlayerFragment.onViewCreated overall took ${System.currentTimeMillis() - startOverall}ms")
     }
 
     override fun onResume() {
         val start = System.currentTimeMillis()
-        android.util.Log.d("PERF", "PlayerFragment.onResume starting")
+        Log.d("PERF", "PlayerFragment.onResume starting")
         super.onResume()
         // Re-register here (not in onCreate): when navigating away and back the
         // fragment's view is recreated but onCreate doesn't re-run, so listeners
@@ -302,7 +313,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY
             )
         } catch (e: Exception) {
-            android.util.Log.w("CASTDBG", "Failed to start cast discovery", e)
+            Log.w("CASTDBG", "Failed to start cast discovery", e)
         }
         // Refresh UI state on resume
         val currentBook = player.getCurrentBook()
@@ -325,15 +336,15 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         // Keep the sleep-timer button's active state and countdown in sync.
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
         sleepUpdateHandler.post(sleepUpdateRunnable)
-        android.util.Log.d("PERF", "PlayerFragment.onResume finished in ${System.currentTimeMillis() - start}ms")
+        Log.d("PERF", "PlayerFragment.onResume finished in ${System.currentTimeMillis() - start}ms")
     }
 
     private fun updateUI(book: AudioBook?, state: State) {
         if (book == null || !::progressBar.isInitialized || !::chapterProgressBar.isInitialized) return
-        
+
         bookTitle.text = book.name
         author.text = book.author
-        
+
         // Update play/pause button based on state
         stopBtn.setImageResource(
             if (state == State.PLAYING) R.drawable.ic_btn_stop else R.drawable.ic_btn_play
@@ -371,7 +382,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     val uri = Uri.parse(albumArtURL)
                     if (albumArtURL.startsWith("content://") || albumArtURL.startsWith("file://")) {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            val source = ImageDecoder.createSource(requireContext().contentResolver, uri)
+                            val source =
+                                ImageDecoder.createSource(requireContext().contentResolver, uri)
                             ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
                                 decoder.setTargetSize(800, 800)
                                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -381,11 +393,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                             MediaStore.Images.Media.getBitmap(requireContext().contentResolver, uri)
                         }
                     } else {
-                        val filePath = if (albumArtURL.startsWith("file://")) albumArtURL.substring(7) else albumArtURL
+                        val filePath =
+                            if (albumArtURL.startsWith("file://")) albumArtURL.substring(7) else albumArtURL
                         ImageUtils.decodeSampledBitmapFromFile(filePath, 800, 800)
                     }
                 }
-                
+
                 if (bitmap != null) {
                     coverImg.setImageBitmap(bitmap)
                 } else {
@@ -435,12 +448,13 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     player.switchToSonosPlayer(target.device)
                     Toast.makeText(ctx, "Casting to ${target.title}", Toast.LENGTH_SHORT).show()
                 }
+
                 is CastTarget.Cast -> {
                     val sameAsSelected = router.selectedRoute.id == target.route.id
-                    android.util.Log.d(
+                    Log.d(
                         "CASTDBG",
                         "Cast tapped: target=${target.route.id} selected=${router.selectedRoute.id} " +
-                            "same=$sameAsSelected connState=${target.route.connectionState}"
+                                "same=$sameAsSelected connState=${target.route.connectionState}"
                     )
                     if (sameAsSelected) {
                         // Route is already selected, so selectRoute() is ignored
@@ -449,15 +463,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                         // directly; if there isn't a usable one, drop the stale
                         // selection so the framework can start a clean session.
                         if (!player.attachToCurrentCastSession()) {
-                            android.util.Log.d("CASTDBG", "No session; unselect + reselect")
+                            Log.d("CASTDBG", "No session; unselect + reselect")
                             router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
                             router.selectRoute(target.route)
                         }
                     } else {
-                        android.util.Log.d("CASTDBG", "selectRoute(target)")
+                        Log.d("CASTDBG", "selectRoute(target)")
                         router.selectRoute(target.route) // onSessionStarted hands off
                     }
                 }
+
                 CastTarget.Disconnect -> player.switchBackFromSonos()
             }
             dialog?.dismiss()
@@ -518,7 +533,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val ctx = context ?: return
         val input = EditText(ctx).apply {
             hint = "192.168.1.50"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            inputType = InputType.TYPE_CLASS_TEXT
         }
         AlertDialog.Builder(ctx)
             .setTitle(R.string.enter_ip_manually)
@@ -540,14 +555,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             return
         }
         val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
-        val slider = dialogView.findViewById<com.google.android.material.slider.Slider>(R.id.slider)
+        val slider = dialogView.findViewById<Slider>(R.id.slider)
         val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
 
         val currentSpeed = player.getPlaybackSpeed()
         slider.valueFrom = 0.5f
         slider.valueTo = 3.0f
         slider.stepSize = 0.05f
-        
+
         val speedStepSize = slider.stepSize
         if (speedStepSize > 0) {
             val steps = Math.round((currentSpeed - slider.valueFrom) / speedStepSize)
@@ -555,7 +570,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         } else {
             slider.value = currentSpeed.coerceIn(0.5f, 3.0f)
         }
-        
+
         valueText.text = String.format("%.2fx", slider.value)
 
         slider.addOnChangeListener { _, value, _ ->
@@ -577,7 +592,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private fun showSleepTimerDialog() {
         val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
-        val slider = dialogView.findViewById<com.google.android.material.slider.Slider>(R.id.slider)
+        val slider = dialogView.findViewById<Slider>(R.id.slider)
         val valueText = dialogView.findViewById<TextView>(R.id.sliderValue)
         val endOfChapterButton = dialogView.findViewById<Button>(R.id.endOfChapterButton)
 
@@ -652,7 +667,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private fun showExtraOptions() {
         val options = arrayOf("View Chapters", "View All Bookmarks", "Mark as Finished", "Go to Library", "Cancel")
-        
+
         AlertDialog.Builder(context)
             .setTitle("Options")
             .setItems(options) { _, which ->
@@ -679,7 +694,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                         }
                     }
                     3 -> {
-                        val navOptions = androidx.navigation.NavOptions.Builder()
+                        val navOptions = NavOptions.Builder()
                             .setLaunchSingleTop(true)
                             .setRestoreState(true)
                             .setPopUpTo(findNavController().graph.startDestinationId, inclusive = false, saveState = true)
@@ -745,7 +760,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private fun showAddBookmarkDialog() {
         val editText = EditText(context)
         editText.hint = "Add a note (optional)"
-        editText.inputType = android.text.InputType.TYPE_CLASS_TEXT
+        editText.inputType = InputType.TYPE_CLASS_TEXT
 
         AlertDialog.Builder(context)
             .setTitle("Add Bookmark")
@@ -771,7 +786,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             chapterIndex = currentBook.audioFileList.indexOf(currentFile)
         )
 
-        viewModel.insertBookmark(Bookmark.toEntity(bookmark))
+        viewModel.insertBookmark(Bookmark.Companion.toEntity(bookmark))
 
         Toast.makeText(
             context,
@@ -794,7 +809,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         root.animate()
             .translationY(root.height.toFloat())
             .setDuration(100)
-            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            .setInterpolator(AccelerateInterpolator(1.5f))
             .withEndAction {
                 if (isAdded) findNavController().popBackStack()
             }
@@ -878,7 +893,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             }
             remaining -= file.durationinSecs
         }
-        
+
         // Fallback for end of book
         book.audioFileList.lastOrNull()?.let { lastFile ->
             chapterProgressBar.max = lastFile.durationinSecs.toInt()
@@ -903,7 +918,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val hours = totalSeconds / 3600
         val minutes = (totalSeconds % 3600) / 60
         val secs = totalSeconds % 60
-        
+
         return if (hours > 0) {
             String.format("%d:%02d:%02d", hours, minutes, secs)
         } else {

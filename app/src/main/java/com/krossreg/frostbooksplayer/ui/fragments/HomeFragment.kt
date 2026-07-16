@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.content.Context
 import android.os.Bundle
@@ -9,7 +9,10 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.asLiveData
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.PlayerInstance
@@ -17,18 +20,21 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
-import com.krossreg.frostbooksplayer.core.StateListener
+import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.core.State
-import androidx.lifecycle.lifecycleScope
+import com.krossreg.frostbooksplayer.core.StateListener
+import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
+import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.viewmodels.HomeSections
+import com.krossreg.frostbooksplayer.ui.viewmodels.HomeViewModel
 import dagger.hilt.android.AndroidEntryPoint
-import java.io.File
-import java.util.concurrent.TimeUnit
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.lifecycle.asLiveData
-import com.krossreg.frostbooksplayer.core.ScanState
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 @AndroidEntryPoint
 class HomeFragment : Fragment() {
@@ -118,7 +124,7 @@ class HomeFragment : Fragment() {
         }
 
         val collectionListener = object : AudioRecyclerAdapter.OnCollectionClickListener {
-            override fun onCollectionClick(collection: com.krossreg.frostbooksplayer.core.db.CollectionEntity, position: Int) {
+            override fun onCollectionClick(collection: CollectionEntity, position: Int) {
                 if (collection.path.startsWith("author://")) {
                     viewModel.selectAuthor(collection.name)
                     positionArrow(authorsExpandedArrow, authorsView, position)
@@ -130,7 +136,7 @@ class HomeFragment : Fragment() {
         }
 
         recentlyAddedView.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
             adapterRecent = AudioRecyclerAdapter()
             adapterRecent!!.addOnClickListener(listener)
@@ -138,7 +144,7 @@ class HomeFragment : Fragment() {
         }
 
         startedView.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
             adapterStarted = AudioRecyclerAdapter()
             adapterStarted!!.setShowProgress(show = true)
@@ -147,7 +153,7 @@ class HomeFragment : Fragment() {
         }
 
         collectionsView.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
             adapterCollections = AudioRecyclerAdapter()
             adapterCollections!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
@@ -156,7 +162,7 @@ class HomeFragment : Fragment() {
         }
 
         authorsView.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
             adapterAuthors = AudioRecyclerAdapter()
             adapterAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
@@ -165,7 +171,7 @@ class HomeFragment : Fragment() {
         }
 
         finishedView.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
             adapterFinished = AudioRecyclerAdapter()
             adapterFinished!!.addOnClickListener(listener)
@@ -188,7 +194,7 @@ class HomeFragment : Fragment() {
         authorsExpandedRecycler = view.findViewById(R.id.authors_expanded_recycler)
 
         collectionsExpandedRecycler.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterExpandedCollections = AudioRecyclerAdapter()
             adapterExpandedCollections!!.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
             adapterExpandedCollections!!.addOnClickListener(listener)
@@ -196,7 +202,7 @@ class HomeFragment : Fragment() {
         }
 
         authorsExpandedRecycler.apply {
-            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             adapterExpandedAuthors = AudioRecyclerAdapter()
             adapterExpandedAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
             adapterExpandedAuthors!!.addOnClickListener(listener)
@@ -464,14 +470,14 @@ class HomeFragment : Fragment() {
         val totalSecs = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
         val elapsedSecs = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
         val remainingSecs = totalSecs - elapsedSecs
-        
+
         val hours = TimeUnit.SECONDS.toHours(remainingSecs.toLong())
         val minutes = TimeUnit.SECONDS.toMinutes(remainingSecs.toLong()) % 60
-        
+
         lenVal.text = if (hours > 0) {
-            String.format(Locale.getDefault(), "%dh %dm left", hours, minutes)
+            String.Companion.format(Locale.getDefault(), "%dh %dm left", hours, minutes)
         } else {
-            String.format(Locale.getDefault(), "%dm left", minutes)
+            String.Companion.format(Locale.getDefault(), "%dm left", minutes)
         }
     }
 
@@ -483,7 +489,7 @@ class HomeFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val bitmap = try {
                 val file = File(coverPath)
-                if (file.exists()) AudioRecyclerAdapter.decodeSampledBitmapFromFile(file, targetSize = 512) else null
+                if (file.exists()) AudioRecyclerAdapter.Companion.decodeSampledBitmapFromFile(file, targetSize = 512) else null
             } catch (e: Exception) { null }
             withContext(Dispatchers.Main) {
                 if (bitmap != null) imageView.setImageBitmap(bitmap)

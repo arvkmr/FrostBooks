@@ -12,7 +12,7 @@
     android:overScrollMode="always"
     android:paddingBottom="28dp"
     android:scrollbars="none"
-    tools:context=".ui.HomeFragment">
+    tools:context=".ui.fragments.HomeFragment">
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"

@@ -1,6 +1,5 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.fragments
 
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
@@ -12,23 +11,23 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.krossreg.frostbooksplayer.PlayerInstance
-import dagger.hilt.android.AndroidEntryPoint
-import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.utils.ImageUtils
 import androidx.fragment.app.viewModels
 import androidx.navigation.NavOptions
 import androidx.navigation.fragment.findNavController
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
-import com.krossreg.frostbooksplayer.ui.ChapterRecyclerAdapter
-import java.io.File
+import com.krossreg.frostbooksplayer.ui.viewmodels.BookTracksViewModel
+import com.krossreg.frostbooksplayer.ui.adapters.ChapterRecyclerAdapter
+import com.krossreg.frostbooksplayer.utils.ImageUtils
+import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class BookTracksFragment : Fragment(), PlayListener, StateListener {
@@ -50,7 +49,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         player = PlayerInstance.getInstance()
         player.addPlayListener(this)
         player.addStateListener(this)
-        
+
         arguments?.let {
             bookId = it.getLong("bookId", -1L)
             authorName = it.getString("author")
@@ -126,7 +125,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                     totalChapTime.visibility = View.GONE
                     chapCompleted.visibility = View.GONE
                     totalCompTime.visibility = View.GONE
-                    
+
                     books.firstOrNull { it.albumArtURL.isNotEmpty() }?.let {
                         loadCover(it.albumArtURL, trackCover)
                     }
@@ -239,9 +238,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 currentBook.audioFileList.find { it.path == file.path && it.startTimeMs == file.startTimeMs }?.let {
                     it.elapsedSeconds = elapsedTime
                 }
-                
+
                 adapter?.notifyDataSetChanged()
-                
+
                 // Also update top overview labels
                 // Use per-chapter elapsedSeconds sum rather than totalElapsedTime,
                 // which can briefly spike when calculateTotalElapsed references a
@@ -249,7 +248,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                 val actualTotalElapsed = currentBook.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
                 val remainingTotal = totalDuration - actualTotalElapsed
                 view?.findViewById<TextView>(R.id.totalCompTime)?.text = "${formatDuration(remainingTotal)} left"
-                
+
                 val completedCount = currentBook.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
                 view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"
             }
@@ -268,9 +267,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                         it.elapsedSeconds = playerFile.elapsedSeconds
                     }
                 }
-                
+
                 adapter?.notifyDataSetChanged()
-                
+
                 // Update the completed count
                 val completedCount = currentBook.audioFileList.count { it.elapsedSeconds >= (it.durationinSecs - 2) && it.durationinSecs > 0 }
                 view?.findViewById<TextView>(R.id.chapCompleted)?.text = "$completedCount Completed"

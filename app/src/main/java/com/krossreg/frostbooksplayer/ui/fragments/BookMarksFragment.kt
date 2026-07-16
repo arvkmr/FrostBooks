@@ -1,9 +1,10 @@
-package com.krossreg.frostbooksplayer.ui
+package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.app.AlertDialog
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -21,9 +22,13 @@ import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.Bookmark
+import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.ui.adapters.BookmarksRecyclerAdapter
+import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarksViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import java.io.File
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class BookmarksFragment : Fragment() {
@@ -33,7 +38,7 @@ class BookmarksFragment : Fragment() {
     }
 
     private val viewModel: BookmarksViewModel by viewModels()
-    @javax.inject.Inject lateinit var repository: com.krossreg.frostbooksplayer.core.db.AudioRepository
+    @Inject lateinit var repository: AudioRepository
     private lateinit var adapter: BookmarksRecyclerAdapter
 
     private lateinit var bookTitle: TextView
@@ -112,7 +117,7 @@ class BookmarksFragment : Fragment() {
         val editText = EditText(requireContext()).apply {
             setText(bookmark.note)
             hint = "Edit note"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            inputType = InputType.TYPE_CLASS_TEXT
         }
 
         AlertDialog.Builder(requireContext())

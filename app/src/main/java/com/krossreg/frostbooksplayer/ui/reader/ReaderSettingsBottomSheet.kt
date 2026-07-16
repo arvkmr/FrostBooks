@@ -10,11 +10,7 @@ import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.checkbox.MaterialCheckBox
-import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.example.pocket_tts_engine.CloneListener
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -31,7 +27,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import androidx.core.content.edit
 
 interface ReaderSettingsListener {
@@ -178,68 +173,6 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         }
     }
 
-    private fun getFullVoiceName(baseName: String, speed: String): String {
-        val suffix = when (speed) {
-            "fast" -> "_fast"
-            "brisk" -> "_brisk"
-            "turbo" -> "_very_fast"
-            else -> "_normal"
-        }
-        val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-        val cleanBaseName = baseName.removeSuffix(".safetensors")
-            .removeSuffix("_very_fast")
-            .removeSuffix("_brisk")
-            .removeSuffix("_fast")
-            .removeSuffix("_normal")
-
-        val suffixedName = "$cleanBaseName$suffix.safetensors"
-        return if (File(voicesDir, suffixedName).exists()) {
-            suffixedName
-        } else {
-            "$cleanBaseName.safetensors"
-        }
-    }
-
-    /**
-     * Returns the best available safetensors filename for [cleanBaseName] at [speed].
-     * If the speed variant is missing but the WAV is available, generates all speed
-     * variants on-demand (blocking), then returns the suffixed name.
-     */
-    private suspend fun resolveSpeedVariant(
-        cleanBaseName: String,
-        suffix: String,
-        language: PocketTtsLanguage
-    ): String {
-        val voicesDir = File(requireContext().filesDir, "pocket_tts/voices")
-        val suffixedName = "$cleanBaseName$suffix.safetensors"
-
-        if (File(voicesDir, suffixedName).exists()) {
-            return suffixedName
-        }
-
-        // Missing speed variant — try to generate all variants from WAV
-        val voice = VoiceCatalog[cleanBaseName]
-        if (voice != null && voiceManager.isWavDownloaded(voice)) {
-            android.util.Log.i("ReaderSettings", "Generating speed variants for ${voice.name}")
-            voiceManager.generateSafetensors(voice, language, object : CloneListener {
-                override fun onProgress(message: String) {}
-            })
-
-            if (File(voicesDir, suffixedName).exists()) {
-                return suffixedName
-            }
-        }
-
-        // Fallback to the base file if generation failed or WAV unavailable
-        val baseName = "$cleanBaseName.safetensors"
-        return if (File(voicesDir, baseName).exists()) baseName else suffixedName
-    }
-
-    private fun speedVariantExists(cleanBaseName: String, suffix: String): Boolean {
-        val f = File(requireContext().filesDir, "pocket_tts/voices/$cleanBaseName$suffix.safetensors")
-        return f.exists() && f.length() > 0
-    }
-
     private fun updateTtsVoice(baseVoiceName: String, ttsPrefs: SharedPreferences, progress: View?) {
         val premium = PremiumEntitlementManager.get(requireContext())
         if (!premium.isPremium && VoiceCatalog.isPremiumVoice(baseVoiceName)) {
@@ -248,16 +181,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         }
         val speed = ttsPrefs.getString("tts_speed", "normal") ?: "normal"
         val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
-            .removeSuffix("_very_fast")
-            .removeSuffix("_brisk")
-            .removeSuffix("_fast")
-            .removeSuffix("_normal")
-        val suffix = when (speed) {
-            "fast" -> "_fast"
-            "brisk" -> "_brisk"
-            "turbo" -> "_very_fast"
-            else -> "_normal"
-        }
+            .removeSuffix("_very_fast").removeSuffix("_brisk")
+            .removeSuffix("_fast").removeSuffix("_normal")
 
         ttsPrefs.edit { putString("tts_voice", cleanBaseName) }
 
@@ -269,9 +194,10 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             val tts = PocketTtsManager.getInstance(requireContext())
             val wasNarrating = tts.isNarrating()
 
-            if (speedVariantExists(cleanBaseName, suffix)) {
+            if (voiceManager.isSpeedVariantAvailable(cleanBaseName, speed)) {
                 // ── Fast path: variant already exists, seamless switch ──
-                val fullVoiceName = "$cleanBaseName$suffix.safetensors"
+                val fullVoiceName = voiceManager.resolveSpeedVariant(cleanBaseName, speed, language)
+                    ?: return@launch
                 if (wasNarrating) {
                     listener?.onVoiceChanged()
                 } else {
@@ -302,7 +228,12 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                     while (tts.isNarrating() && wait < 50) { delay(100); wait++ }
                 }
 
-                val fullVoiceName = resolveSpeedVariant(cleanBaseName, suffix, language)
+                val fullVoiceName = voiceManager.resolveSpeedVariant(cleanBaseName, speed, language)
+                if (fullVoiceName == null) {
+                    progress?.visibility = View.GONE
+                    Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
 
                 withContext(Dispatchers.Default) {
                     tts.restart(language, fullVoiceName)

@@ -46,12 +46,16 @@ object AudioSegmentExtractor {
     ): String? {
         return try {
             val extractor = MediaExtractor()
-            try {
-                context.contentResolver.openTypedAssetFileDescriptor(uri, "audio/*", null)?.use { pfd ->
-                    extractor.setDataSource(pfd.fileDescriptor, pfd.startOffset, pfd.length)
-                } ?: throw IllegalStateException("Could not open audio file")
-            } catch (_: Exception) {
-                extractor.setDataSource(context, uri, null)
+            if (uri.scheme == "file") {
+                extractor.setDataSource(requireNotNull(uri.path))
+            } else {
+                try {
+                    context.contentResolver.openTypedAssetFileDescriptor(uri, "audio/*", null)?.use { pfd ->
+                        extractor.setDataSource(pfd.fileDescriptor, pfd.startOffset, pfd.length)
+                    } ?: throw IllegalStateException("Could not open audio file")
+                } catch (_: Exception) {
+                    extractor.setDataSource(context, uri, null)
+                }
             }
 
             val audioTrackIndex = findAudioTrack(extractor)

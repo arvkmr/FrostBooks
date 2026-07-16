@@ -7,13 +7,13 @@
 
     <fragment
         android:id="@+id/navigation_home"
-        android:name="com.krossreg.frostbooksplayer.ui.HomeFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.fragments.HomeFragment"
         android:label="@string/title_home"
         tools:layout="@layout/home_fragment" />
 
     <fragment
         android:id="@+id/navigation_player"
-        android:name="com.krossreg.frostbooksplayer.ui.PlayerFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.fragments.PlayerFragment"
         android:label="player"
         tools:layout="@layout/player_fragment" >
         <argument
@@ -44,13 +44,13 @@
 
     <fragment
         android:id="@+id/navigation_bookshelf"
-        android:name="com.krossreg.frostbooksplayer.ui.BookShelfFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.fragments.BookShelfFragment"
         android:label="@string/title_dashboard"
         tools:layout="@layout/book_shelf_fragment" />
 
     <fragment
         android:id="@+id/navigation_bookmark"
-        android:name="com.krossreg.frostbooksplayer.ui.BookmarksFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.fragments.BookmarksFragment"
         android:label="Bookmarks"
         tools:layout="@layout/bookmarks_fragment" >
         <argument
@@ -61,13 +61,13 @@
 
     <fragment
         android:id="@+id/navigation_settings"
-        android:name="com.krossreg.frostbooksplayer.ui.SettingsFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.fragments.SettingsFragment"
         android:label="@string/title_settings"
         tools:layout="@layout/home_fragment" />
 
     <fragment
         android:id="@+id/navigation_tracks"
-        android:name="com.krossreg.frostbooksplayer.ui.BookTracksFragment"
+        android:name="com.krossreg.frostbooksplayer.ui.fragments.BookTracksFragment"
         android:label="Tracks"
         tools:layout="@layout/book_tracks" />
 
