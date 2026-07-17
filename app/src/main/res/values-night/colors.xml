@@ -10,6 +10,7 @@
     <color name="colorTextPrimary">#F3F6FF</color>
     <color name="colorTextSecondary">#AAB4CC</color>
     <color name="colorTextTertiary">#76829D</color>
+    <color name="colorHomeCardMetadata">#C3CCE0</color>
     <color name="colorAccentGold">#D6A85C</color>
     <color name="colorAccentBlue">#7EA7FF</color>
     <color name="colorAccentBlue1">#0030DC</color>

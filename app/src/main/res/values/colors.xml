@@ -11,6 +11,7 @@
     <color name="colorTextPrimary">#0F1E53</color>
     <color name="colorTextSecondary">#5F6E9C</color>
     <color name="colorTextTertiary">#7A86A6</color>
+    <color name="colorHomeCardMetadata">#40517F</color>
     <color name="colorAccentGold">#B8842F</color>
     <color name="colorAccentBlue">#0030DC</color>
 

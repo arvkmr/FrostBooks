@@ -138,6 +138,7 @@ class HomeFragment : Fragment() {
         recentlyAddedView.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
+            configureAsHomeCarousel()
             adapterRecent = AudioRecyclerAdapter()
             adapterRecent!!.addOnClickListener(listener)
             adapter = adapterRecent
@@ -146,6 +147,7 @@ class HomeFragment : Fragment() {
         startedView.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
+            configureAsHomeCarousel()
             adapterStarted = AudioRecyclerAdapter()
             adapterStarted!!.setShowProgress(show = true)
             adapterStarted!!.addOnClickListener(listener)
@@ -155,6 +157,7 @@ class HomeFragment : Fragment() {
         collectionsView.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
+            configureAsHomeCarousel()
             adapterCollections = AudioRecyclerAdapter()
             adapterCollections!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
             adapterCollections!!.addOnCollectionClickListener(collectionListener)
@@ -164,6 +167,7 @@ class HomeFragment : Fragment() {
         authorsView.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
+            configureAsHomeCarousel()
             adapterAuthors = AudioRecyclerAdapter()
             adapterAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
             adapterAuthors!!.addOnCollectionClickListener(collectionListener)
@@ -173,6 +177,7 @@ class HomeFragment : Fragment() {
         finishedView.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             itemAnimator = null
+            configureAsHomeCarousel()
             adapterFinished = AudioRecyclerAdapter()
             adapterFinished!!.addOnClickListener(listener)
             adapter = adapterFinished
@@ -195,6 +200,7 @@ class HomeFragment : Fragment() {
 
         collectionsExpandedRecycler.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+            configureAsHomeCarousel()
             adapterExpandedCollections = AudioRecyclerAdapter()
             adapterExpandedCollections!!.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
             adapterExpandedCollections!!.addOnClickListener(listener)
@@ -203,6 +209,7 @@ class HomeFragment : Fragment() {
 
         authorsExpandedRecycler.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+            configureAsHomeCarousel()
             adapterExpandedAuthors = AudioRecyclerAdapter()
             adapterExpandedAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.BOOKS_ONLY)
             adapterExpandedAuthors!!.addOnClickListener(listener)
@@ -334,6 +341,17 @@ class HomeFragment : Fragment() {
         view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
             findNavController().navigate(R.id.navigation_bookshelf)
         }
+    }
+
+    /**
+     * Keep a visible next-card cue while softening the RecyclerView's hard clipping edge.
+     * Android only draws the fade when more content exists in that direction, so short
+     * rows and the end of a carousel remain crisp.
+     */
+    private fun RecyclerView.configureAsHomeCarousel() {
+        isHorizontalFadingEdgeEnabled = true
+        setFadingEdgeLength(resources.getDimensionPixelSize(R.dimen.home_book_row_fade_length))
+        overScrollMode = View.OVER_SCROLL_NEVER
     }
 
     private fun checkEmptyState(s: HomeSections) {

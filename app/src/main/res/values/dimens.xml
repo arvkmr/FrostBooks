@@ -2,4 +2,9 @@
     <!-- Default screen margins, per the Android Design guidelines. -->
     <dimen name="activity_horizontal_margin">16dp</dimen>
     <dimen name="activity_vertical_margin">16dp</dimen>
+
+    <!-- Home carousel cards intentionally leave a small next-card preview. -->
+    <dimen name="home_book_cover_size">120dp</dimen>
+    <dimen name="home_book_card_spacing">24dp</dimen>
+    <dimen name="home_book_row_fade_length">40dp</dimen>
 </resources>
