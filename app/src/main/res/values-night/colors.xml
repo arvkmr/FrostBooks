@@ -11,12 +11,15 @@
     <color name="colorTextSecondary">#AAB4CC</color>
     <color name="colorTextTertiary">#76829D</color>
     <color name="colorHomeCardMetadata">#C3CCE0</color>
+    <color name="colorHomeHeroSurface">#182139</color>
+    <color name="colorHomeHeroScrim">#C7131B31</color>
+    <color name="colorHomeHeroProgressTrack">#46536E</color>
     <color name="colorAccentGold">#D6A85C</color>
     <color name="colorAccentBlue">#7EA7FF</color>
     <color name="colorAccentBlue1">#0030DC</color>
 
     <color name="color_play">@color/colorAccentBlue1</color>
-    <color name="color_blue">@color/colorAccentGold</color>
+    <color name="color_accent">@color/colorAccentGold</color>
     <color name="colorBG_light">@color/colorAppBackground</color>
     <color name="colorBG_dark">@color/colorTextPrimary</color>
     <color name="colorPrimary5">@color/colorAppBackground</color>

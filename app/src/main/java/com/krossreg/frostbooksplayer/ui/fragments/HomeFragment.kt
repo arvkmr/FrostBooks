@@ -1,6 +1,10 @@
 package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -19,10 +23,9 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.ScanState
-import com.krossreg.frostbooksplayer.core.State
-import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.HomeItem
@@ -32,8 +35,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 @AndroidEntryPoint
@@ -49,7 +50,6 @@ class HomeFragment : Fragment() {
     private var adapterExpandedAuthors: AudioRecyclerAdapter? = null
 
     private var playerListener: PlayListener? = null
-    private var stateListener: StateListener? = null
 
     private lateinit var currentlyPlayingContainer: View
     private lateinit var currentlyListeningTitle: View
@@ -59,13 +59,13 @@ class HomeFragment : Fragment() {
     private lateinit var collectionsTitle: View
     private lateinit var authorsTitle: View
     private lateinit var finishedTitle: View
+    private lateinit var currentBackdrop: ImageView
     private lateinit var currentImg: ImageView
     private lateinit var currTitle: TextView
     private lateinit var currAuthor: TextView
-    private lateinit var narrLabel: TextView
-    private lateinit var narrVal: TextView
-    private lateinit var lengthLabel: TextView
-    private lateinit var lenVal: TextView
+    private lateinit var heroNarration: TextView
+    private lateinit var heroProgressSummary: TextView
+
     private lateinit var currentProgress: LinearProgressIndicator
     private lateinit var collectionsExpandedPanel: View
     private lateinit var collectionsExpandedArrow: ImageView
@@ -75,6 +75,7 @@ class HomeFragment : Fragment() {
     private lateinit var authorsExpandedRecycler: RecyclerView
 
     private var displayedItem: HomeItem? = null
+    private var heroCoverKey: String? = null
 
     // "Recently Added" auto-scroll state.
     private var recentlyAddedView: RecyclerView? = null
@@ -94,14 +95,19 @@ class HomeFragment : Fragment() {
         val authorsView = view.findViewById<RecyclerView>(R.id.recycler_authors)
         val finishedView = view.findViewById<RecyclerView>(R.id.recycler_view3)
 
+        currentBackdrop = view.findViewById(R.id.currentBackdrop)
         currentImg = view.findViewById(R.id.currentImg)
         currentProgress = view.findViewById(R.id.currentProgress)
         currTitle = view.findViewById(R.id.currTitle)
         currAuthor = view.findViewById(R.id.currAuthor)
-        narrLabel = view.findViewById(R.id.narr)
-        narrVal = view.findViewById(R.id.narrVal)
-        lengthLabel = view.findViewById(R.id.length)
-        lenVal = view.findViewById(R.id.lenVal)
+        heroNarration = view.findViewById(R.id.heroNarration)
+        heroProgressSummary = view.findViewById(R.id.heroProgressSummary)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            currentBackdrop.setRenderEffect(
+                RenderEffect.createBlurEffect(22f, 22f, Shader.TileMode.CLAMP)
+            )
+        }
 
         val listener = object: AudioRecyclerAdapter.OnItemClickListener {
             override fun onItemClick(item: HomeItem) {
@@ -272,7 +278,7 @@ class HomeFragment : Fragment() {
         // in the background while you read an ebook, and in that case the ebook (engaged
         // more recently) should remain shown.
         viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
-            updateUI(item, PlayerInstance.getInstance().state)
+            updateUI(item)
         }
 
         viewModel.expandedItems.observe(viewLifecycleOwner) { items ->
@@ -311,32 +317,7 @@ class HomeFragment : Fragment() {
 
         setupListeners()
 
-        currentlyPlayingContainer.setOnClickListener {
-            displayedItem?.let { item ->
-                when (item) {
-                    is HomeItem.AudioBookItem -> {
-                        val player = PlayerInstance.getInstance()
-                        // Ensure the player is loaded with this book
-                        if (player.activeBook?.audioBookId != item.book.audioBookId) {
-                            player.setBook(item.book)
-                        }
-                        player.play()
-
-                        val bundle = Bundle().apply {
-                            putLong("bookId", item.book.audioBookId)
-                        }
-                        findNavController().navigate(R.id.navigation_player, bundle)
-                    }
-                    is HomeItem.EbookItem -> {
-                        val bundle = Bundle().apply {
-                            putInt("ebook_id", item.ebook.id)
-                        }
-                        findNavController().navigate(R.id.navigation_ebook_reader, bundle)
-                    }
-                    is HomeItem.CollectionItem -> { }
-                }
-            }
-        }
+        currentlyPlayingContainer.setOnClickListener { openDisplayedItem() }
 
         view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
             findNavController().navigate(R.id.navigation_bookshelf)
@@ -368,7 +349,7 @@ class HomeFragment : Fragment() {
 
         // lastPlayed (most-recently-engaged item) is the single source of truth for
         // the card; it handles both audiobooks and ebooks.
-        viewModel.lastPlayed.value?.let { updateUI(it, PlayerInstance.getInstance().state) }
+        viewModel.lastPlayed.value?.let { updateUI(it) }
     }
 
     /** Apply the user's "single vs grid" cover preference to the collection & author tiles. */
@@ -400,11 +381,7 @@ class HomeFragment : Fragment() {
                     // complete, the parameter briefly reports a position near the
                     // end of the book, causing the progress bar to flicker.
                     // Summing actual elapsedSeconds gives the true, stable position.
-                    val actualTotalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-                    val actualTotalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                    val progress = if (actualTotalDuration > 0) actualTotalElapsed / actualTotalDuration else 0f
-                    currentProgress.progress = (progress * 100).toInt()
-                    updateRemainingTime(book)
+                    updateAudiobookProgress(book, animate = true)
                 }
             }
 
@@ -415,22 +392,17 @@ class HomeFragment : Fragment() {
                 // lastPlayed (play() bumps its lastActivity).
                 val displayed = displayedItem
                 if (displayed is HomeItem.AudioBookItem && displayed.book.audioBookId == book.audioBookId) {
-                    activity?.runOnUiThread { updateUI(HomeItem.AudioBookItem(book), State.PLAYING) }
+                    activity?.runOnUiThread { updateUI(HomeItem.AudioBookItem(book)) }
                 }
             }
         }
 
-        stateListener = object : StateListener {
-            override fun onStateChanged(state: State) {
-                // UI updates based on state if needed
-            }
-        }
 
         PlayerInstance.getInstance().addPlayListener(playerListener!!)
-        PlayerInstance.getInstance().addStateListener(stateListener!!)
+
     }
 
-    private fun updateUI(item: HomeItem?, state: State) {
+    private fun updateUI(item: HomeItem?) {
         if (item == null) {
             displayedItem = null
             currentlyListeningTitle.visibility = View.GONE
@@ -442,77 +414,116 @@ class HomeFragment : Fragment() {
         displayedItem = item
         currTitle.text = item.name
         currAuthor.text = item.author
+        currAuthor.visibility = if (item.author.isBlank()) View.GONE else View.VISIBLE
 
         when (item) {
             is HomeItem.AudioBookItem -> {
                 val book = item.book
                 if (book.narrator.isNotEmpty()) {
-                    narrLabel.visibility = View.VISIBLE
-                    narrVal.visibility = View.VISIBLE
-                    narrVal.text = book.narrator
+                    heroNarration.visibility = View.VISIBLE
+                    heroNarration.text = getString(R.string.home_narrated_by, book.narrator)
                 } else {
-                    narrLabel.visibility = View.GONE
-                    narrVal.visibility = View.GONE
+                    heroNarration.visibility = View.GONE
                 }
 
-                lengthLabel.visibility = View.VISIBLE
-                lenVal.visibility = View.VISIBLE
-
-                if (book.isFinished) {
-                    currentProgress.progress = 100
-                } else {
-                    val totalDuration = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
-                    val totalElapsed = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-                    currentProgress.progress = if (totalDuration > 0) ((totalElapsed / totalDuration) * 100).toInt() else 0
-                }
-
-                updateRemainingTime(book)
-                loadCover(book.albumArtURL, currentImg)
+                updateAudiobookProgress(book, animate = false)
             }
             is HomeItem.EbookItem -> {
                 val ebook = item.ebook
-                narrLabel.visibility = View.GONE
-                narrVal.visibility = View.GONE
-
-                lengthLabel.visibility = View.GONE
-                lenVal.visibility = View.GONE
-
-                currentProgress.progress = (ebook.progressPercent * 100).toInt()
-                loadCover(ebook.coverPath, currentImg)
+                heroNarration.visibility = View.GONE
+                val percent = ((ebook.progressPercent * 100).toInt()).coerceIn(0, 100)
+                currentProgress.setProgressCompat(percent, false)
+                heroProgressSummary.text = getString(R.string.home_progress_complete, percent)
             }
             is HomeItem.CollectionItem -> { }
         }
+
+        loadHeroCover(item.coverRef)
     }
 
-    private fun updateRemainingTime(book: AudioBook) {
+    private fun updateAudiobookProgress(book: AudioBook, animate: Boolean) {
         val totalSecs = book.audioFileList.sumOf { it.durationinSecs.toDouble() }.toFloat()
         val elapsedSecs = book.audioFileList.sumOf { it.elapsedSeconds.toDouble() }.toFloat()
-        val remainingSecs = totalSecs - elapsedSecs
+        val percent = when {
+            book.isFinished -> 100
+            totalSecs > 0f -> ((elapsedSecs / totalSecs) * 100).toInt().coerceIn(0, 100)
+            else -> 0
+        }
+        currentProgress.setProgressCompat(percent, animate)
 
-        val hours = TimeUnit.SECONDS.toHours(remainingSecs.toLong())
-        val minutes = TimeUnit.SECONDS.toMinutes(remainingSecs.toLong()) % 60
+        val remainingSecs = (totalSecs - elapsedSecs).coerceAtLeast(0f).toLong()
+        if (totalSecs <= 0f || remainingSecs == 0L) {
+            heroProgressSummary.text = getString(R.string.home_progress_complete, percent)
+            return
+        }
 
-        lenVal.text = if (hours > 0) {
-            String.Companion.format(Locale.getDefault(), "%dh %dm left", hours, minutes)
+        val hours = TimeUnit.SECONDS.toHours(remainingSecs)
+        val minutes = TimeUnit.SECONDS.toMinutes(remainingSecs) % 60
+        val remainingText = if (hours > 0) {
+            getString(R.string.home_time_hours_minutes, hours, minutes)
         } else {
-            String.Companion.format(Locale.getDefault(), "%dm left", minutes)
+            getString(R.string.home_time_minutes, minutes)
+        }
+        heroProgressSummary.text = getString(R.string.home_progress_remaining, percent, remainingText)
+    }
+
+    private fun loadHeroCover(coverRef: CoverRef?) {
+        val coverKey = coverRef?.key ?: "default"
+        if (heroCoverKey == coverKey) return
+        heroCoverKey = coverKey
+
+        currentImg.setImageResource(R.drawable.book_default)
+        currentBackdrop.setImageResource(R.drawable.book_default)
+        if (coverRef == null) return
+
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val bitmap = try {
+                AudioRecyclerAdapter.decodeCover(coverRef)
+            } catch (e: Exception) {
+                null
+            }
+            val backdrop = if (bitmap != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                createSoftBackdrop(bitmap)
+            } else {
+                bitmap
+            }
+            withContext(Dispatchers.Main) {
+                if (heroCoverKey != coverKey) return@withContext
+                if (bitmap != null) {
+                    currentImg.setImageBitmap(bitmap)
+                    currentBackdrop.setImageBitmap(backdrop)
+                } else {
+                    currentImg.setImageResource(R.drawable.book_default)
+                    currentBackdrop.setImageResource(R.drawable.book_default)
+                }
+            }
         }
     }
 
-    private fun loadCover(coverPath: String, imageView: ImageView) {
-        if (coverPath.isEmpty()) {
-            imageView.setImageResource(R.drawable.book_default)
-            return
-        }
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val bitmap = try {
-                val file = File(coverPath)
-                if (file.exists()) AudioRecyclerAdapter.Companion.decodeSampledBitmapFromFile(file, targetSize = 512) else null
-            } catch (e: Exception) { null }
-            withContext(Dispatchers.Main) {
-                if (bitmap != null) imageView.setImageBitmap(bitmap)
-                else imageView.setImageResource(R.drawable.book_default)
+    /** A low-resolution filtered backdrop approximates blur below Android 12. */
+    private fun createSoftBackdrop(source: Bitmap): Bitmap {
+        val longestSide = maxOf(source.width, source.height).coerceAtLeast(1)
+        val scale = (48f / longestSide).coerceAtMost(1f)
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(source, width, height, true)
+    }
+
+
+
+
+
+    private fun openDisplayedItem() {
+        when (val item = displayedItem) {
+            is HomeItem.AudioBookItem -> {
+                val bundle = Bundle().apply { putLong("bookId", item.book.audioBookId) }
+                findNavController().navigate(R.id.navigation_player, bundle)
             }
+            is HomeItem.EbookItem -> {
+                val bundle = Bundle().apply { putInt("ebook_id", item.ebook.id) }
+                findNavController().navigate(R.id.navigation_ebook_reader, bundle)
+            }
+            else -> Unit
         }
     }
 
@@ -528,7 +539,8 @@ class HomeFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
-        stateListener?.let { PlayerInstance.getInstance().removeStateListener(it) }
+
+        heroCoverKey = null
     }
 
     companion object {

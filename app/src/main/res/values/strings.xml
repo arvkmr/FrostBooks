@@ -108,6 +108,12 @@
     <string name="length">Remaining</string>
     <string name="narrator">Narrator</string>
     <string name="currently_listening">Currently Listening</string>
+    <string name="continue_listening">Continue Listening</string>
+    <string name="home_narrated_by">Narrated by %1$s</string>
+    <string name="home_progress_remaining">%1$d%% • %2$s remaining</string>
+    <string name="home_progress_complete">%1$d%% complete</string>
+    <string name="home_time_hours_minutes">%1$dh %2$dm</string>
+    <string name="home_time_minutes">%1$dm</string>
     <string name="home">Home</string>
     <string name="collections">Collections</string>
     <string name="authors">Authors</string>

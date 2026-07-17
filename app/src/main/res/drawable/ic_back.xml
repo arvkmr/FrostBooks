@@ -8,13 +8,13 @@
       android:strokeLineJoin="round"
       android:strokeWidth="2"
       android:fillColor="#00000000"
-      android:strokeColor="@color/color_blue"
+      android:strokeColor="@color/color_accent"
       android:strokeLineCap="round"/>
   <path
       android:pathData="M5,19V5"
       android:strokeLineJoin="round"
       android:strokeWidth="2"
       android:fillColor="#00000000"
-      android:strokeColor="@color/color_blue"
+      android:strokeColor="@color/color_accent"
       android:strokeLineCap="round"/>
 </vector>

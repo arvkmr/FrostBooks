@@ -8,13 +8,13 @@
       android:strokeLineJoin="round"
       android:strokeWidth="2"
       android:fillColor="#00000000"
-      android:strokeColor="@color/color_blue"
+      android:strokeColor="@color/color_accent"
       android:strokeLineCap="round"/>
   <path
       android:pathData="M20.49,15C19.84,16.8399 18.6096,18.4187 16.9842,19.4985C15.3588,20.5783 13.4265,21.1006 11.4784,20.9866C9.5304,20.8726 7.6722,20.1286 6.1838,18.8667C4.6954,17.6047 3.6574,15.8932 3.2264,13.9901C2.7953,12.0869 2.9945,10.0952 3.7939,8.3151C4.5932,6.535 5.9495,5.0629 7.6584,4.1206C9.3672,3.1784 11.3359,2.8171 13.268,3.0912C15.2,3.3652 16.9906,4.2597 18.37,5.64L23,10"
       android:strokeLineJoin="round"
       android:strokeWidth="2"
       android:fillColor="#00000000"
-      android:strokeColor="@color/color_blue"
+      android:strokeColor="@color/color_accent"
       android:strokeLineCap="round"/>
 </vector>

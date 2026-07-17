@@ -1,7 +1,7 @@
 <vector android:autoMirrored="true" android:height="56dp"
     android:viewportHeight="56" android:viewportWidth="56"
     android:width="56dp" xmlns:android="http://schemas.android.com/apk/res/android">
-    <path android:fillColor="@color/color_blue" android:pathData="M28,28m-28,0a28,28 0,1 1,56 0a28,28 0,1 1,-56 0"/>
+    <path android:fillColor="@color/color_accent" android:pathData="M28,28m-28,0a28,28 0,1 1,56 0a28,28 0,1 1,-56 0"/>
 
     <path android:fillColor="#ffffff"
         android:pathData="M22,18L38,28.5L22,39V18Z"

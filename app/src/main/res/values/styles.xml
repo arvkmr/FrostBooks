@@ -1,7 +1,7 @@
 <resources>
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/color_blue</item>
+        <item name="colorPrimary">@color/color_accent</item>
         <item name="colorOnPrimary">#FFFFFF</item>
         <item name="colorPrimaryDark">@color/colorNeutral100</item>
         <item name="colorAccent">@color/colorAccentGold</item>

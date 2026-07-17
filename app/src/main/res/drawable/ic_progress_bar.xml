@@ -8,5 +8,5 @@
       android:fillColor="@color/colorTextSecondary"/>
   <path
       android:pathData="M0,0h249.6v6h-249.6z"
-      android:fillColor="@color/color_blue"/>
+      android:fillColor="@color/color_accent"/>
 </vector>

@@ -32,133 +32,157 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 
-        <TextView
-            android:id="@+id/currently_listening_title"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/currently_listening"
-            android:textAppearance="@style/TextStyleH2"
-            android:textColor="@color/colorNeutral100"
-            android:textSize="22sp"
-            android:visibility="gone"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/home_title" />
-
-        <androidx.constraintlayout.widget.ConstraintLayout
+        <com.google.android.material.card.MaterialCardView
             android:id="@+id/currently_playing_container"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
+            android:layout_marginEnd="24dp"
+            android:clickable="true"
+            android:clipToOutline="true"
+            android:focusable="true"
             android:visibility="gone"
+            app:cardBackgroundColor="@color/colorHomeHeroSurface"
+            app:cardCornerRadius="12dp"
+            app:cardElevation="2dp"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/currently_listening_title">
+            app:layout_constraintTop_toBottomOf="@id/home_title"
+            app:rippleColor="@color/colorDivider"
+            app:strokeColor="@color/colorDivider"
+            app:strokeWidth="1dp">
 
-            <com.google.android.material.imageview.ShapeableImageView
-                android:id="@+id/currentImg"
-                android:layout_width="140dp"
-                android:layout_height="140dp"
-                android:adjustViewBounds="true"
-                android:contentDescription="@null"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover" />
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
-            <com.google.android.material.progressindicator.LinearProgressIndicator
-                android:id="@+id/currentProgress"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:progress="65"
-                app:indicatorColor="@color/colorAccentGold"
-                app:layout_constraintEnd_toEndOf="@id/currentImg"
-                app:layout_constraintStart_toStartOf="@id/currentImg"
-                app:layout_constraintTop_toBottomOf="@id/currentImg"
-                app:trackColor="@color/colorDivider"
-                app:trackCornerRadius="4dp"
-                app:trackThickness="4dp" />
+                <ImageView
+                    android:id="@+id/currentBackdrop"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:scaleType="centerCrop"
+                    tools:src="@drawable/book_default" />
 
-            <TextView
-                android:id="@+id/currTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="15dp"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:maxLines="2"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100"
-                android:textSize="18sp"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toEndOf="@id/currentImg"
-                app:layout_constraintTop_toTopOf="@id/currentImg" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@color/colorHomeHeroScrim" />
 
-            <TextView
-                android:id="@+id/currAuthor"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="@style/TextStyleH4"
-                android:textColor="@color/colorTextSecondary"
-                android:textSize="16sp"
-                app:layout_constraintEnd_toEndOf="@id/currTitle"
-                app:layout_constraintStart_toStartOf="@id/currTitle"
-                app:layout_constraintTop_toBottomOf="@id/currTitle" />
+                <androidx.constraintlayout.widget.ConstraintLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:padding="16dp">
 
-            <TextView
-                android:id="@+id/narr"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:text="@string/narrator"
-                android:textAppearance="@style/TextStyleH4"
-                android:textColor="@color/colorTextTertiary"
-                android:textSize="13sp"
-                app:layout_constraintStart_toStartOf="@id/currTitle"
-                app:layout_constraintTop_toBottomOf="@id/currAuthor" />
+                    <TextView
+                        android:id="@+id/currently_listening_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/continue_listening"
+                        android:textAppearance="@style/TextStyleH2"
+                        android:textColor="@color/color_accent"
+                        android:textSize="16sp"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toTopOf="parent" />
 
-            <TextView
-                android:id="@+id/narrVal"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="21dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorTextSecondary"
-                android:textSize="13sp"
-                app:layout_constraintBottom_toBottomOf="@id/narr"
-                app:layout_constraintEnd_toEndOf="@id/currTitle"
-                app:layout_constraintStart_toEndOf="@id/narr"
-                app:layout_constraintTop_toTopOf="@id/narr" />
+                    <com.google.android.material.imageview.ShapeableImageView
+                        android:id="@+id/currentImg"
+                        android:layout_width="128dp"
+                        android:layout_height="148dp"
+                        android:layout_marginTop="12dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toBottomOf="@id/currently_listening_title"
+                        app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover"
+                        tools:src="@drawable/book_default" />
 
-            <TextView
-                android:id="@+id/length"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/length"
-                android:textAppearance="@style/TextStyleH4"
-                android:textColor="@color/colorTextTertiary"
-                android:textSize="13sp"
-                app:layout_constraintStart_toStartOf="@id/currTitle"
-                app:layout_constraintTop_toBottomOf="@id/narr" />
+                    <TextView
+                        android:id="@+id/currTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="16dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textAppearance="@style/TextStyleH3"
+                        android:textColor="@color/colorNeutral100"
+                        android:textSize="16sp"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toEndOf="@id/currentImg"
+                        app:layout_constraintTop_toTopOf="@id/currentImg"
+                        tools:text="A Sacrifice of Light" />
 
-            <TextView
-                android:id="@+id/lenVal"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorTextSecondary"
-                android:textSize="13sp"
-                app:layout_constraintBottom_toBottomOf="@id/length"
-                app:layout_constraintEnd_toEndOf="@id/currTitle"
-                app:layout_constraintStart_toEndOf="@id/length"
-                app:layout_constraintTop_toTopOf="@id/length" />
+                    <TextView
+                        android:id="@+id/currAuthor"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textAppearance="@style/TextStyleH4"
+                        android:textColor="@color/colorHomeCardMetadata"
+                        android:textSize="15sp"
+                        app:layout_constraintEnd_toEndOf="@id/currTitle"
+                        app:layout_constraintStart_toStartOf="@id/currTitle"
+                        app:layout_constraintTop_toBottomOf="@id/currTitle"
+                        tools:text="Azalea Ellis" />
 
-        </androidx.constraintlayout.widget.ConstraintLayout>
+                    <TextView
+                        android:id="@+id/heroNarration"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textAppearance="@style/TextStyleH4"
+                        android:textColor="@color/colorHomeCardMetadata"
+                        android:textSize="13sp"
+                        app:layout_constraintEnd_toEndOf="@id/currTitle"
+                        app:layout_constraintStart_toStartOf="@id/currTitle"
+                        app:layout_constraintTop_toBottomOf="@id/currAuthor"
+                        tools:text="Narrated by Amy Landon" />
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/currentProgress"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        app:indicatorColor="@color/color_accent"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toStartOf="@id/currTitle"
+                        app:layout_constraintTop_toBottomOf="@id/heroNarration"
+                        app:trackColor="@color/colorHomeHeroProgressTrack"
+                        app:trackCornerRadius="4dp"
+                        app:trackThickness="6dp"
+                        tools:progress="72" />
+
+                    <TextView
+                        android:id="@+id/heroProgressSummary"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textAppearance="@style/TextStyleH3"
+                        android:textColor="@color/colorNeutral100"
+                        android:textSize="14sp"
+                        app:autoSizeMaxTextSize="14sp"
+                        app:autoSizeMinTextSize="11sp"
+                        app:autoSizeStepGranularity="1sp"
+                        app:autoSizeTextType="uniform"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toStartOf="@id/currTitle"
+                        app:layout_constraintTop_toBottomOf="@id/currentProgress"
+                        tools:text="72% • 6h 18m remaining" />
+
+
+
+                </androidx.constraintlayout.widget.ConstraintLayout>
+
+            </FrameLayout>
+
+        </com.google.android.material.card.MaterialCardView>
 
         <LinearLayout
             android:id="@+id/no_content_text"

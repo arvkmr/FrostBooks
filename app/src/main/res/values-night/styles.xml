@@ -1,7 +1,7 @@
 <resources>
     <!-- Base application theme for Dark Mode -->
     <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/color_blue</item>
+        <item name="colorPrimary">@color/color_accent</item>
         <item name="colorOnPrimary">@color/colorAppBackground</item>
         <item name="colorPrimaryDark">@color/colorEinkBlack</item>
         <item name="colorAccent">@color/colorAccentGold</item>

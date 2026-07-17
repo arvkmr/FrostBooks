@@ -99,7 +99,7 @@
                     android:layout_weight="1"
                     android:text="@string/btn_sync_library"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/color_blue"
+                    android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
@@ -118,7 +118,7 @@
                     android:layout_weight="1"
                     android:text="@string/btn_change_folder"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/color_blue"
+                    android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -147,7 +147,7 @@
                 </LinearLayout>
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/switch_remove_missing"
-                    app:thumbTint="@color/color_blue"
+                    app:thumbTint="@color/color_accent"
                     app:trackTint="@color/colorNeutral60"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -180,7 +180,7 @@
                 </LinearLayout>
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/switch_organize_files"
-                    app:thumbTint="@color/color_blue"
+                    app:thumbTint="@color/color_accent"
                     app:trackTint="@color/colorNeutral60"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -228,7 +228,7 @@
                     android:layout_weight="1"
                     android:text="Sync Ebooks"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/color_blue"
+                    android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color"
                     android:layout_marginEnd="8dp"/>
 
@@ -247,7 +247,7 @@
                     android:layout_weight="1"
                     android:text="Change Folder"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/color_blue"
+                    android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -371,7 +371,7 @@
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
-                    app:thumbTint="@color/color_blue"
+                    app:thumbTint="@color/color_accent"
                     app:trackTint="@color/colorNeutral60" />
             </RelativeLayout>
 
@@ -427,7 +427,7 @@
                 </LinearLayout>
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/switch_fade_out"
-                    app:thumbTint="@color/color_blue"
+                    app:thumbTint="@color/color_accent"
                     app:trackTint="@color/colorNeutral60"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -464,7 +464,7 @@
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
-                    app:thumbTint="@color/color_blue"
+                    app:thumbTint="@color/color_accent"
                     app:trackTint="@color/colorNeutral60" />
             </RelativeLayout>
 
@@ -546,7 +546,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose_language"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/color_blue"
+                    android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -584,7 +584,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose_voice"
                     android:textAllCaps="false"
-                    android:backgroundTint="@color/color_blue"
+                    android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
 
@@ -765,7 +765,7 @@
                 android:layout_marginBottom="24dp"
                 android:text="@string/btn_clone_voice"
                 android:textAllCaps="false"
-                android:backgroundTint="@color/color_blue"
+                android:backgroundTint="@color/color_accent"
                 android:textColor="@color/button_text_color" />
 
             <TextView
