@@ -176,6 +176,7 @@ class HomeFragment : Fragment() {
             configureAsHomeCarousel()
             adapterAuthors = AudioRecyclerAdapter()
             adapterAuthors!!.setViewType(AudioRecyclerAdapter.ViewType.COLLECTIONS_ONLY)
+            adapterAuthors!!.setOnAuthorPortraitNeededListener(viewModel::requestAuthorPortrait)
             adapterAuthors!!.addOnCollectionClickListener(collectionListener)
             adapter = adapterAuthors
         }
@@ -352,13 +353,12 @@ class HomeFragment : Fragment() {
         viewModel.lastPlayed.value?.let { updateUI(it) }
     }
 
-    /** Apply the user's "single vs grid" cover preference to the collection & author tiles. */
+    /** Apply the user's "single vs grid" cover preference to collection tiles. */
     private fun applyCoverStyle() {
         val prefs = requireContext()
             .getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val grid = prefs.getString("cover_style", "grid") != "single"
         adapterCollections?.setCoverStyle(grid)
-        adapterAuthors?.setCoverStyle(grid)
     }
 
     private fun setupListeners() {

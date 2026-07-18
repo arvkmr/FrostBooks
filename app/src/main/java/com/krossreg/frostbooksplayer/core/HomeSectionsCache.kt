@@ -80,7 +80,7 @@ fun HomeSectionsCache.toHomeState(): CachedHomeState {
 
     return CachedHomeState(
         sections = HomeSections(
-            recentlyAdded = buildItems(recentlyAdded),
+            recentlyAdded = buildItems(recentlyAdded).take(20),
             started = buildItems(started),
             collections = collections.map { it.toCollectionEntity() },
             authors = authors.map { it.toCollectionEntity() },

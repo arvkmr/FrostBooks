@@ -15,10 +15,8 @@ data class CollectionEntity(
     val isUserCreated: Boolean = false
 ) {
     /**
-     * Transient (not persisted): up to 4 book covers used to render an author tile
-     * as a 1-up / 2-up / 2x2 grid. Only populated for the in-memory "author://"
-     * collections built by HomeViewModel; never written to the DB. Kept as an
-     * @Ignore body property so Room uses the primary constructor unchanged.
+     * Transient (not persisted) cover references used by home-section cache models.
+     * Kept as an @Ignore body property so Room uses the primary constructor unchanged.
      */
     @Ignore
     var gridCovers: List<com.krossreg.frostbooksplayer.core.CoverRef> = emptyList()

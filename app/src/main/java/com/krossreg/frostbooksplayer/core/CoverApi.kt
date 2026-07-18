@@ -13,9 +13,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 private const val TAG = "CoverApi"
 private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x86) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+private const val CACHE_VERSION = 2
 
 class CoverApi(private val context: Context) {
 
@@ -37,13 +39,21 @@ class CoverApi(private val context: Context) {
         val id: String,
         val url: String,
         val thumbnailUrl: String = "",
+        val sourceUrl: String = "",
+        val title: String = "",
+        val source: String = "",
+        val width: Int = 0,
+        val height: Int = 0,
     )
 
     internal data class ImageSearchResult(
         val width: Int?,
-        val height: Any?,
+        val height: Int?,
         val image: String?,
         val thumbnail: String?,
+        val sourceUrl: String?,
+        val title: String?,
+        val source: String?,
     )
 
     data class SearchResponse(
@@ -68,14 +78,18 @@ class CoverApi(private val context: Context) {
                 return try {
                     val gson = Gson()
                     val responseMap = gson.fromJson(jsonString, Map::class.java)
-                    val resultsList = responseMap["results"] as? List<Map<String, Any>> ?: emptyList()
+                    val resultsList = responseMap["results"] as? List<*> ?: emptyList<Any>()
                     
-                    resultsList.map { res ->
+                    resultsList.mapNotNull { rawResult ->
+                        val res = rawResult as? Map<*, *> ?: return@mapNotNull null
                         ImageSearchResult(
                             width = (res["width"] as? Number)?.toInt(),
-                            height = res["height"],
+                            height = (res["height"] as? Number)?.toInt(),
                             image = res["image"] as? String,
-                            thumbnail = res["thumbnail"] as? String
+                            thumbnail = res["thumbnail"] as? String,
+                            sourceUrl = res["url"] as? String,
+                            title = res["title"] as? String,
+                            source = res["source"] as? String,
                         )
                     }
                 } catch (e: Exception) {
@@ -88,18 +102,15 @@ class CoverApi(private val context: Context) {
                 val url = imageResult.image ?: ""
                 val thumbnailUrl = imageResult.thumbnail ?: ""
                 return Cover(
-                    id = "${imageResult.width ?: 0}x${heightOrDefault(imageResult.height)}_${index}_${System.currentTimeMillis()}",
+                    id = "${url.hashCode()}_$index",
                     url = url,
                     thumbnailUrl = thumbnailUrl,
+                    sourceUrl = imageResult.sourceUrl.orEmpty(),
+                    title = imageResult.title.orEmpty(),
+                    source = imageResult.source.orEmpty(),
+                    width = imageResult.width ?: 0,
+                    height = imageResult.height ?: 0,
                 )
-            }
-
-            private fun heightOrDefault(height: Any?): Int {
-                return when (height) {
-                    is Int -> height
-                    is String -> 0
-                    else -> 0
-                }
             }
         }
     }
@@ -109,29 +120,96 @@ class CoverApi(private val context: Context) {
      * Checks local cache first.
      */
     fun getImageBytes(query: String, isPortrait: Boolean = false): ByteArray? {
-        val searchQuery = if (isPortrait) "$query author portrait headshot" else query
-        val cacheFile = File(cacheDir, getSafeFileName(searchQuery))
-        
-        if (cacheFile.exists()) {
+        return if (isPortrait) {
+            getAuthorImageBytes(query)
+        } else {
+            getRankedImageBytes(
+                cacheIdentity = "generic:$query",
+                searchQuery = query,
+                request = CoverSearchRequest.Generic(query),
+            )
+        }
+    }
+
+    /** Searches for an author photo, preferring an exact author profile on a trusted site. */
+    fun getAuthorImageBytes(author: String, knownTitles: List<String> = emptyList()): ByteArray? {
+        val cleanedAuthor = author.trim()
+        if (cleanedAuthor.isEmpty()) return null
+        val identityTitles = knownTitles.map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+            .sortedByDescending { AuthorIdentityMatcher.normalizeTitle(it).length }
+            .take(2)
+        val searchQuery = buildString {
+            append('"').append(cleanedAuthor).append("\" author portrait Goodreads Wikipedia")
+            identityTitles.firstOrNull()?.let { append(" \"").append(it).append('"') }
+        }
+        return getRankedImageBytes(
+            cacheIdentity = "author:$cleanedAuthor:${identityTitles.joinToString("|")}",
+            searchQuery = searchQuery,
+            request = CoverSearchRequest.Author(cleanedAuthor, identityTitles),
+        )
+    }
+
+    /** Searches with title and author kept separate so similarly named books can be rejected. */
+    fun getBookCoverImageBytes(
+        bookName: String,
+        author: String? = null,
+        forceRefresh: Boolean = false,
+    ): ByteArray? {
+        val cleanedTitle = bookName.trim()
+        val cleanedAuthor = author?.trim().orEmpty()
+        if (cleanedTitle.isEmpty()) return null
+        val searchQuery = buildString {
+            append('"').append(cleanedTitle).append("\" book cover Goodreads Open Library")
+            if (cleanedAuthor.isNotEmpty()) append(" \"").append(cleanedAuthor).append('"')
+        }
+        return getRankedImageBytes(
+            cacheIdentity = "book:$cleanedTitle:$cleanedAuthor",
+            searchQuery = searchQuery,
+            request = CoverSearchRequest.Book(cleanedTitle, cleanedAuthor),
+            forceRefresh = forceRefresh,
+        )
+    }
+
+    private fun getRankedImageBytes(
+        cacheIdentity: String,
+        searchQuery: String,
+        request: CoverSearchRequest,
+        forceRefresh: Boolean = false,
+    ): ByteArray? {
+        val cacheFile = File(cacheDir, getSafeFileName(cacheIdentity))
+
+        if (!forceRefresh && cacheFile.exists()) {
             try {
                 return cacheFile.readBytes()
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to read cached image for: $searchQuery", e)
+                Log.e(TAG, "Failed to read cached image for: $cacheIdentity", e)
             }
         }
 
-        val imageUrl = searchForImageUrl(searchQuery) ?: return null
-        val imageBytes = downloadImage(imageUrl)
-        
-        if (imageBytes != null) {
-            saveToCache(searchQuery, imageBytes)
+        val candidates = searchForImages(searchQuery, request)
+        for (candidate in candidates.take(8)) {
+            val urls = listOf(candidate.url, candidate.thumbnailUrl)
+                .filter { it.startsWith("https://") || it.startsWith("http://") }
+                .distinct()
+            for (url in urls) {
+                val imageBytes = downloadImage(url) ?: continue
+                saveToCache(cacheIdentity, imageBytes)
+                return imageBytes
+            }
         }
-        
-        return imageBytes
+
+        Log.w(TAG, "No downloadable image found for: $searchQuery")
+        return null
     }
 
     private fun getSafeFileName(query: String): String {
-        return query.lowercase().replace(Regex("[^a-z0-9]"), "_") + ".jpg"
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$CACHE_VERSION:$query".toByteArray(StandardCharsets.UTF_8))
+            .take(16)
+            .joinToString("") { "%02x".format(it) }
+        return "cover_v${CACHE_VERSION}_$digest.jpg"
     }
 
     private fun saveToCache(query: String, data: ByteArray) {
@@ -143,24 +221,26 @@ class CoverApi(private val context: Context) {
         }
     }
 
-    private fun searchForImageUrl(queryString: String): String? {
-        try {
-            val response = searchCover(queryString)
-            // Prioritize higher resolution or aspect ratios if possible, but for now just get the first
-            val url = response.covers.firstOrNull()?.url
-            if (url != null) {
-                Log.d(TAG, "Found image URL for $queryString: $url")
+    private fun searchForImages(
+        queryString: String,
+        request: CoverSearchRequest,
+    ): List<Cover> {
+        return try {
+            val ranked = CoverCandidateRanker.rank(searchCover(queryString).covers, request)
+            if (ranked.isEmpty()) {
+                Log.w(TAG, "No relevant image results for query: $queryString")
             } else {
-                Log.w(TAG, "No image results for query: $queryString")
+                val best = ranked.first()
+                Log.d(TAG, "Best image for $queryString: ${best.url} from ${best.sourceUrl}")
             }
-            return url
+            ranked
         } catch (e: Exception) {
             Log.e(TAG, "Failed to search image for: $queryString", e)
+            emptyList()
         }
-        return null
     }
 
-    private fun downloadImage(url: String): ByteArray? {
+    internal fun downloadImage(url: String): ByteArray? {
         var connection: HttpURLConnection? = null
         try {
             val urlObj = URL(url)

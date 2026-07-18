@@ -43,7 +43,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         SEGMENT_PICKER(2), 
         CLONING_PROGRESS(3)
     }
-    private var ClipDuration = 15f
+    private var ClipDuration = 10f
     private var currentStep = Step.BOOK_LIST
 
     private var books: List<AudioBookAndFiles> = emptyList()

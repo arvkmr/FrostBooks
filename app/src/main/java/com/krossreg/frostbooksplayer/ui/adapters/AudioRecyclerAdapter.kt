@@ -83,8 +83,9 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     private var collectionProgress: Map<Long, Int> = emptyMap()
     // collectionId -> up to 4 book covers, precomputed by the ViewModel (for the grid style).
     private var collectionGridCovers: Map<Long, List<CoverRef>> = emptyMap()
-    // When true, collection/author tiles render a cover grid; when false, a single cover.
+    // Author tiles always use portraits; this preference applies to real collections.
     private var useGridCovers: Boolean = true
+    private var authorPortraitNeededListener: ((String) -> Unit)? = null
 
     // Selection mode state
     private var isSelectionMode: Boolean = false
@@ -126,7 +127,11 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         this.onSelectionToggleListener = listener
     }
 
-    /** Choose between a single cover (false) and a cover grid (true) for collection/author tiles. */
+    fun setOnAuthorPortraitNeededListener(listener: (String) -> Unit) {
+        authorPortraitNeededListener = listener
+    }
+
+    /** Choose between a single cover (false) and a cover grid (true) for collection tiles. */
     fun setCoverStyle(grid: Boolean) {
         if (useGridCovers == grid) return
         useGridCovers = grid
@@ -354,6 +359,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
 
         fun getCached(key: String): Bitmap? = bitmapCache.get(key)
         fun putCached(key: String, bitmap: Bitmap) { bitmapCache.put(key, bitmap) }
+        fun invalidateBookCover(audioBookId: Long) { bitmapCache.remove("book_$audioBookId") }
 
         /**
          * Decode a cover from inline bytes or its on-disk file. Pass [softwareOnly] = true
@@ -725,7 +731,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                     typeIcon?.setImageResource(R.drawable.ic_audiobooks)
                     typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
                     typeIcon?.contentDescription = itemView.context.getString(R.string.media_type_audiobook)
-                    bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    bookImage.scaleType = ImageView.ScaleType.CENTER_CROP
                     bindAudioBook(item.book, defaultImage, showProgress)
                 }
                 is HomeItem.EbookItem -> {
@@ -733,7 +739,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                     typeIcon?.setImageResource(R.drawable.ic_book)
                     typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
                     typeIcon?.contentDescription = itemView.context.getString(R.string.media_type_ebook)
-                    bookImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    bookImage.scaleType = ImageView.ScaleType.CENTER_CROP
                     bindEbook(item.ebook, defaultImage, showProgress)
                 }
                 is HomeItem.CollectionItem -> { /* bound in bindCollection */ }
@@ -857,11 +863,10 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
 
         private fun fetchFromWeb(book: AudioBook) {
             val context = itemView.context.applicationContext
-            val query = "${book.name} ${book.author}"
             val cacheKey = "book_${book.audioBookId}"
             ioExecutor.execute {
                 val coverApi = CoverApi(context)
-                val artData = coverApi.getImageBytes(query, false)
+                val artData = coverApi.getBookCoverImageBytes(book.name, book.author)
                 val squareCover = artData?.let { data ->
                     val directory = File(context.filesDir, "square_covers")
                     val destination = File(
@@ -926,12 +931,14 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                 bookImage.setImageDrawable(null)
             }
 
-            // Covers for the grid come from the in-memory entity (authors) or the
-            // precomputed per-collection map (real collections). Built from the books'
-            // own covers — no web lookup.
             val isAuthor = collection.path.startsWith("author://")
-            val gridCovers = if (isAuthor) collection.gridCovers
-                             else collectionGridCovers[collection.id] ?: emptyList()
+            if (isAuthor) {
+                bindAuthorPortrait(collection, defaultImage)
+                return
+            }
+
+            // Real collection covers are composed from the books in that collection.
+            val gridCovers = collectionGridCovers[collection.id] ?: emptyList()
 
             if (useGridCovers && gridCovers.size >= 2) {
                 // GRID style: 2-up / 2x2 tile composed from the covers.
@@ -990,6 +997,35 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             }
 
         // OnClickListener is now in init
+        }
+
+        private fun bindAuthorPortrait(collection: CollectionEntity, defaultImage: Int) {
+            val path = collection.path
+            val portrait = collection.coverArt?.takeIf(ByteArray::isNotEmpty)
+            if (portrait == null) {
+                bookImage.setImageResource(defaultImage)
+                authorPortraitNeededListener?.invoke(collection.name)
+                return
+            }
+
+            val cacheKey = "author_portrait_${path}_${portrait.contentHashCode()}"
+            bitmapCache.get(cacheKey)?.let {
+                bookImage.setImageBitmap(it)
+                return
+            }
+
+            bookImage.setImageResource(defaultImage)
+            ioExecutor.execute {
+                val bitmap = decodeSampledBitmapFromBytes(portrait)
+                if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
+
+                mainHandler.post {
+                    if ((itemView.tag as? CollectionEntity)?.path == path) {
+                        if (bitmap != null) bookImage.setImageBitmap(bitmap)
+                        else bookImage.setImageResource(defaultImage)
+                    }
+                }
+            }
         }
 
         fun updateProgressOnly(item: HomeItem) {

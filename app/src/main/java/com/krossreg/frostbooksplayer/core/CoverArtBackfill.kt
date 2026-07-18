@@ -144,9 +144,8 @@ object CoverArtBackfill {
         }
         // Web-derived artwork imported before source archiving can usually be recovered
         // from CoverApi's disk cache; network lookup is its existing fallback.
-        val query = "${joined.book.name} ${joined.book.author}".trim()
-        return query.takeIf { it.isNotBlank() }
-            ?.let { CoverApi(context).getImageBytes(it, false) }
+        return joined.book.name.takeIf { it.isNotBlank() }
+            ?.let { CoverApi(context).getBookCoverImageBytes(it, joined.book.author) }
     }
 
     private fun recoverEbookArtwork(context: Context, ebook: EbookEntity): ByteArray? {

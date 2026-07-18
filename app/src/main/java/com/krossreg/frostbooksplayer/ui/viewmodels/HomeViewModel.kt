@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.ui.viewmodels
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -10,6 +11,7 @@ import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.AuthorGrouping
+import com.krossreg.frostbooksplayer.core.AuthorPortraitResolver
 import com.krossreg.frostbooksplayer.core.CollectionCovers
 import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.HomeSectionsCache
@@ -32,7 +34,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 data class HomeSections(
@@ -55,6 +61,18 @@ class HomeViewModel @Inject constructor(
     private val repository: AudioRepository,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
+
+    private companion object {
+        const val TAG = "HomeViewModel"
+        const val AUTHOR_PORTRAIT_PREFETCH_LIMIT = 12
+        const val AUTHOR_PORTRAIT_RETRY_DELAY_MS = 30 * 60 * 1000L
+    }
+
+    private val authorPortraitResolver = AuthorPortraitResolver(context)
+    private val authorPortraits = ConcurrentHashMap<String, ByteArray>()
+    private val authorPortraitsInFlight = ConcurrentHashMap.newKeySet<String>()
+    private val authorPortraitFailures = ConcurrentHashMap<String, Long>()
+    private val authorPortraitSemaphore = Semaphore(1)
 
     // ── Home sections via Flow combine — no staleness flags, no MediatorLiveData ──
 
@@ -79,7 +97,8 @@ class HomeViewModel @Inject constructor(
 
             HomeSections(
                 recentlyAdded = allItems.filter { it.addedOn > oneMonthAgo }
-                    .sortedByDescending { it.addedOn },
+                    .sortedByDescending { it.addedOn }
+                    .take(20),
                 started = allItems.filter { item ->
                     when (item) {
                         is HomeItem.AudioBookItem -> !item.book.isFinished &&
@@ -163,6 +182,8 @@ class HomeViewModel @Inject constructor(
             combinedFlow.collect { sections ->
                 _homeSections.value = sections
                 _lastPlayed.value = sections.mostRecent
+                sections.authors.take(AUTHOR_PORTRAIT_PREFETCH_LIMIT)
+                    .forEach { requestAuthorPortrait(it.name) }
                 launch(Dispatchers.IO) {
                     saveToCache(sections, currentCollectionCovers)
                 }
@@ -235,8 +256,7 @@ class HomeViewModel @Inject constructor(
      * Levenshtein-distance clustering when nothing affecting author tiles changed. */
     private var lastAuthorHash: Int = 0
 
-    /** Build the author tiles: merge similar author names, then attach up to 4 distinct
-     *  book covers per author for the grid rendered by AudioRecyclerAdapter. */
+    /** Build author tiles from clustered names and attach any resolved portrait bytes. */
     private fun buildAuthors(allItems: List<HomeItem>): List<CollectionEntity> {
         val itemsWithAuthors = allItems.filter { it.author.isNotBlank() }
         val authorHash = authorStructuralHash(itemsWithAuthors)
@@ -247,19 +267,79 @@ class HomeViewModel @Inject constructor(
         val clusters = AuthorGrouping.group(itemsWithAuthors) { it.author }
         authorClusters = clusters
         cachedAuthorTiles = clusters.map { cluster ->
-            val covers = cluster.items
-                .mapNotNull { it.coverRef }
-                .distinctBy { it.key }
-                .take(4)
             CollectionEntity(
                 name = cluster.displayName,
                 path = "author://${cluster.displayName}",
                 bookCount = cluster.items.size,
-                coverArt = (covers.firstOrNull() as? CoverRef.Bytes)?.data
-            ).apply { gridCovers = covers }
+                coverArt = authorPortraits[authorPortraitKey(cluster.displayName)],
+            )
         }.sortedWith(compareBy(NaturalOrder.comparator) { it.name })
         return cachedAuthorTiles
     }
+
+    /**
+     * Called by the initial prefetch and by a visible author tile. Resolution is serialized,
+     * deduplicated and performed on IO; only the completed bytes are published to UI state.
+     */
+    fun requestAuthorPortrait(authorName: String) {
+        val key = authorPortraitKey(authorName)
+        if (key.isEmpty() || authorPortraits.containsKey(key)) return
+        val lastFailure = authorPortraitFailures[key] ?: 0L
+        if (System.currentTimeMillis() - lastFailure < AUTHOR_PORTRAIT_RETRY_DELAY_MS) return
+        if (!authorPortraitsInFlight.add(key)) return
+
+        val cluster = authorClusters.firstOrNull { authorPortraitKey(it.displayName) == key }
+        if (cluster == null) {
+            authorPortraitsInFlight.remove(key)
+            return
+        }
+        val knownTitles = cluster.items.map { it.name }
+            .filter(String::isNotBlank)
+            .distinct()
+            .take(20)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = try {
+                authorPortraitSemaphore.withPermit {
+                    authorPortraitResolver.resolve(cluster.displayName, knownTitles)
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not resolve portrait for ${cluster.displayName}", error)
+                null
+            } finally {
+                authorPortraitsInFlight.remove(key)
+            }
+
+            if (result == null) {
+                authorPortraitFailures[key] = System.currentTimeMillis()
+                return@launch
+            }
+
+            authorPortraits[key] = result.bytes
+            authorPortraitFailures.remove(key)
+            Log.d(
+                TAG,
+                "Resolved ${cluster.displayName} via ${result.provider} confidence=${result.confidence} source=${result.sourceId}",
+            )
+            withContext(Dispatchers.Main) {
+                publishAuthorPortrait(key, result.bytes)
+            }
+        }
+    }
+
+    private fun publishAuthorPortrait(key: String, bytes: ByteArray) {
+        fun update(authors: List<CollectionEntity>): List<CollectionEntity> = authors.map { author ->
+            if (authorPortraitKey(author.name) == key) author.copy(coverArt = bytes) else author
+        }
+
+        cachedAuthorTiles = update(cachedAuthorTiles)
+        val current = _homeSections.value ?: return
+        if (current.authors.none { authorPortraitKey(it.name) == key }) return
+        _homeSections.value = current.copy(authors = update(current.authors))
+    }
+
+    private fun authorPortraitKey(author: String): String =
+        AuthorGrouping.normalize(author)
 
     /** Cheap hash over author-relevant fields so we skip re-clustering when nothing changed. */
     private fun authorStructuralHash(items: List<HomeItem>): Int {

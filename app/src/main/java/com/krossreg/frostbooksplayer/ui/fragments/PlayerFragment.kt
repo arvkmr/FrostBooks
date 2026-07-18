@@ -30,7 +30,6 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
-import androidx.navigation.NavOptions
 import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -43,6 +42,7 @@ import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.Bookmark
+import com.krossreg.frostbooksplayer.core.CoverApi
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
@@ -51,12 +51,15 @@ import com.krossreg.frostbooksplayer.core.sonos.SonosDiscoveryManager
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarksViewModel
 import com.krossreg.frostbooksplayer.ui.adapters.CastDeviceAdapter
 import com.krossreg.frostbooksplayer.ui.adapters.CastTarget
+import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
 import com.krossreg.frostbooksplayer.utils.ImageUtils
+import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -118,6 +121,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var bookTitle: TextView
     private lateinit var author: TextView
     private lateinit var coverImg: ImageView
+    private var coverLoadGeneration = 0L
     private lateinit var sleepBtn: ImageButton
     private lateinit var sleepCountdown: TextView
 
@@ -371,6 +375,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private fun loadCover(albumArtURL: String) {
+        val loadGeneration = ++coverLoadGeneration
         if (albumArtURL.isEmpty()) {
             coverImg.setImageResource(R.drawable.book_default)
             return
@@ -399,6 +404,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     }
                 }
 
+                if (loadGeneration != coverLoadGeneration) return@launch
                 if (bitmap != null) {
                     coverImg.setImageBitmap(bitmap)
                 } else {
@@ -406,7 +412,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                coverImg.setImageResource(R.drawable.book_default)
+                if (loadGeneration == coverLoadGeneration) {
+                    coverImg.setImageResource(R.drawable.book_default)
+                }
             }
         }
     }
@@ -666,7 +674,13 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private fun showExtraOptions() {
-        val options = arrayOf("View Chapters", "View All Bookmarks", "Mark as Finished", "Go to Library", "Cancel")
+        val options = arrayOf(
+            "View Chapters",
+            "View All Bookmarks",
+            "Mark as Finished",
+            getString(R.string.search_cover_online),
+            getString(R.string.btn_cancel),
+        )
 
         AlertDialog.Builder(context)
             .setTitle("Options")
@@ -694,16 +708,84 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                         }
                     }
                     3 -> {
-                        val navOptions = NavOptions.Builder()
-                            .setLaunchSingleTop(true)
-                            .setRestoreState(true)
-                            .setPopUpTo(findNavController().graph.startDestinationId, inclusive = false, saveState = true)
-                            .build()
-                        findNavController().navigate(R.id.navigation_bookshelf, null, navOptions)
+                        searchAndReplaceCover()
                     }
                 }
             }
             .show()
+    }
+
+    private fun searchAndReplaceCover() {
+        val book = player.getCurrentBook()
+        if (book == null) {
+            Toast.makeText(context, R.string.no_book_selected, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val appContext = requireContext().applicationContext
+        Toast.makeText(context, R.string.searching_cover_online, Toast.LENGTH_SHORT).show()
+
+        lifecycleScope.launch {
+            val coverBytes = withContext(Dispatchers.IO) {
+                CoverApi(appContext).getBookCoverImageBytes(
+                    bookName = book.name,
+                    author = book.author,
+                    forceRefresh = true,
+                )
+            }
+            if (coverBytes == null) {
+                Toast.makeText(context, R.string.cover_search_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            val storedCover = withContext(Dispatchers.IO) {
+                try {
+                    val contentKey = Integer.toUnsignedString(coverBytes.contentHashCode(), 16)
+                    val coverFile = File(
+                        appContext.filesDir,
+                        "square_covers/audiobook_${book.audioBookId}_${SquareCoverArt.FILE_VERSION}.$contentKey.jpg",
+                    )
+                    val sourceArchive = File(
+                        appContext.filesDir,
+                        "cover_sources/audiobook_${book.audioBookId}.original",
+                    )
+                    val generated = SquareCoverArt.generateIfNeeded(
+                        coverBytes,
+                        coverFile,
+                        sourceArchive,
+                    )
+                    val bytes = generated?.bytes ?: coverBytes
+                    val file = generated?.file ?: coverFile.apply {
+                        parentFile?.mkdirs()
+                        writeBytes(bytes)
+                    }
+                    repository.updateBookImage(book.audioBookId, bytes, file.absolutePath)
+                    val saved = repository.getAudioBookById(book.audioBookId)?.book
+                    if (saved?.imageURL == file.absolutePath && saved.image.contentEquals(bytes)) {
+                        bytes to file.absolutePath
+                    } else {
+                        null
+                    }
+                } catch (error: Exception) {
+                    Log.e("PlayerFragment", "Unable to save internet cover", error)
+                    null
+                }
+            }
+
+            if (storedCover == null) {
+                Toast.makeText(context, R.string.cover_search_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            AudioRecyclerAdapter.invalidateBookCover(book.audioBookId)
+            if (player.getCurrentBook()?.audioBookId == book.audioBookId) {
+                book.albumArt = storedCover.first
+                book.albumArtURL = storedCover.second
+                player.activeBook = book
+                loadCover(storedCover.second)
+            }
+            Toast.makeText(context, R.string.cover_updated, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onPause() {
