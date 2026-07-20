@@ -251,6 +251,36 @@
         app:layout_constraintStart_toEndOf="@+id/stopBtn"
         app:srcCompat="@drawable/ic_rotation_right" />
 
+    <TextView
+        android:id="@+id/skipBackwardValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:clickable="false"
+        android:focusable="false"
+        android:textColor="@color/color_accent"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        app:layout_constraintBottom_toBottomOf="@+id/leftRotate"
+        app:layout_constraintEnd_toEndOf="@+id/leftRotate"
+        app:layout_constraintStart_toStartOf="@+id/leftRotate"
+        app:layout_constraintTop_toTopOf="@+id/leftRotate"
+        tools:text="15" />
+
+    <TextView
+        android:id="@+id/skipForwardValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:clickable="false"
+        android:focusable="false"
+        android:textColor="@color/color_accent"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        app:layout_constraintBottom_toBottomOf="@+id/rightRotate"
+        app:layout_constraintEnd_toEndOf="@+id/rightRotate"
+        app:layout_constraintStart_toStartOf="@+id/rightRotate"
+        app:layout_constraintTop_toTopOf="@+id/rightRotate"
+        tools:text="30" />
+
     <ImageButton
         android:id="@+id/bookmark"
         android:layout_width="wrap_content"

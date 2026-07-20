@@ -122,6 +122,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var author: TextView
     private lateinit var coverImg: ImageView
     private var coverLoadGeneration = 0L
+    private lateinit var skipBackwardValue: TextView
+    private lateinit var skipForwardValue: TextView
     private lateinit var sleepBtn: ImageButton
     private lateinit var sleepCountdown: TextView
 
@@ -155,6 +157,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val forwardBtn = view.findViewById<ImageButton>(R.id.forwardBtn)
         val leftRotate = view.findViewById<ImageButton>(R.id.leftRotate)
         val rightRotate = view.findViewById<ImageButton>(R.id.rightRotate)
+        skipBackwardValue = view.findViewById(R.id.skipBackwardValue)
+        skipForwardValue = view.findViewById(R.id.skipForwardValue)
         val bookmarkBtn = view.findViewById<ImageButton>(R.id.bookmark)
         val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
         sleepBtn = view.findViewById(R.id.sleepTimerButton)
@@ -337,6 +341,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             author.text = ""
             coverImg.setImageResource(R.drawable.book_default)
         }
+        updateSkipButtonValues()
         // Keep the sleep-timer button's active state and countdown in sync.
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
         sleepUpdateHandler.post(sleepUpdateRunnable)
@@ -824,6 +829,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             sleepCountdown.visibility = View.GONE
             sleepBtn.setImageResource(R.drawable.ic_sleeptimer)
         }
+    }
+
+    private fun updateSkipButtonValues() {
+        if (!::skipBackwardValue.isInitialized || !::skipForwardValue.isInitialized) return
+        val sharedPrefs = requireContext().getSharedPreferences(
+            getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        )
+        skipBackwardValue.text = sharedPrefs.getInt("skip_backward", 15).toString()
+        skipForwardValue.text = sharedPrefs.getInt("skip_forward", 30).toString()
     }
 
     private fun showBookmarkOptions() {
