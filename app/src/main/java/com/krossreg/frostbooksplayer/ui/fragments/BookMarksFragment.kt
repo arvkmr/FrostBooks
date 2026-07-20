@@ -15,6 +15,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -64,6 +65,7 @@ class BookmarksFragment : Fragment() {
         }
 
         val recyclerView: RecyclerView = view.findViewById(R.id.bookmarkrecyclerview)
+        val emptyState: View = view.findViewById(R.id.bookmarksEmptyState)
         recyclerView.layoutManager = LinearLayoutManager(context)
         adapter = BookmarksRecyclerAdapter()
         recyclerView.adapter = adapter
@@ -76,24 +78,34 @@ class BookmarksFragment : Fragment() {
             // Load specific book details
             viewLifecycleOwner.lifecycleScope.launch {
                 val bookWithFiles = repository.getAudioBookById(audioBookId)
-                bookWithFiles?.let {
-                    bookTitle.text = it.book.name
-                    author.text = it.book.author
-                    loadCover(it.book.imageURL)
+                if (bookWithFiles != null) {
+                    bookTitle.text = bookWithFiles.book.name
+                    author.text = bookWithFiles.book.author
+                    loadCover(bookWithFiles.book.imageURL)
+                } else {
+                    bookTitle.setText(R.string.bookmarks_unknown_book)
+                    author.text = ""
+                    coverImg.setImageResource(R.drawable.book_default)
                 }
             }
 
             viewModel.getBookmarksForBook(audioBookId).observe(viewLifecycleOwner) { bookmarkEntities ->
                 adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
+                showEmptyState(recyclerView, emptyState, bookmarkEntities.isEmpty())
             }
         } else {
-            // Load all bookmarks if no book ID is provided
-            bookTitle.text = "All Bookmarks"
-            author.text = ""
-            viewModel.bookmarks.observe(viewLifecycleOwner) { bookmarkEntities ->
-                adapter.submitList(bookmarkEntities.map { Bookmark.fromEntity(it) })
+            view.findViewById<TextView>(R.id.bookmarkScreenTitle).setText(R.string.bookmarks_all)
+            view.findViewById<View>(R.id.bookmarkBookSummary).isVisible = false
+            viewModel.bookmarkSections.observe(viewLifecycleOwner) { sections ->
+                adapter.submitSections(sections)
+                showEmptyState(recyclerView, emptyState, sections.isEmpty())
             }
         }
+    }
+
+    private fun showEmptyState(recyclerView: RecyclerView, emptyState: View, isEmpty: Boolean) {
+        recyclerView.isVisible = !isEmpty
+        emptyState.isVisible = isEmpty
     }
 
     private fun seekToBookmark(bookmark: Bookmark) {

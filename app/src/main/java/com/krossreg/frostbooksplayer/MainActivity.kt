@@ -5,9 +5,13 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -38,6 +42,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
 import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
+import com.krossreg.frostbooksplayer.ui.fragments.SKIP_REPEAT_WINDOW_MILLIS
+import com.krossreg.frostbooksplayer.ui.fragments.SkipTapSequence
+import com.krossreg.frostbooksplayer.ui.fragments.formatSkipDuration
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.widget.PlayerGlanceWidget
@@ -78,6 +85,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniPlayerAuthor: TextView
     private lateinit var miniPlayBtn: ImageButton
     private lateinit var miniRewindBtn: ImageButton
+    private lateinit var miniRewindValue: TextView
+
+    private val miniSkipResetHandler = Handler(Looper.getMainLooper())
+    private val miniSkipBackwardSequence = SkipTapSequence()
+    private val resetMiniSkipBackwardRunnable = Runnable {
+        miniSkipBackwardSequence.reset()
+        resetMiniRewindAppearance()
+    }
+    private val skipPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "skip_backward" && ::miniRewindValue.isInitialized) {
+            miniSkipResetHandler.removeCallbacks(resetMiniSkipBackwardRunnable)
+            miniSkipBackwardSequence.reset()
+            resetMiniRewindAppearance()
+        }
+    }
 
     // App-wide scan progress bar (see ScanState).
     private lateinit var scanProgress: com.google.android.material.progressindicator.LinearProgressIndicator
@@ -479,6 +501,10 @@ class MainActivity : AppCompatActivity() {
         miniPlayerAuthor = findViewById(R.id.textView)
         miniPlayBtn = findViewById(R.id.miniPlayBtn)
         miniRewindBtn = findViewById(R.id.miniRewindBtn)
+        miniRewindValue = findViewById(R.id.miniRewindValue)
+
+        playbackPreferences().registerOnSharedPreferenceChangeListener(skipPreferenceListener)
+        resetMiniRewindAppearance()
 
         val player = audioBookPlayer
 
@@ -491,9 +517,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         miniRewindBtn.setOnClickListener {
-            val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val skipBackward = sharedPref.getInt("skip_backward", 15)
-            player.seekCurrentBookBy(-skipBackward.toFloat())
+            val configuredSeconds = playbackPreferences().getInt("skip_backward", 15)
+            val skipSeconds = miniSkipBackwardSequence.next(
+                configuredSeconds,
+                SystemClock.elapsedRealtime()
+            )
+            miniRewindValue.text = formatSkipDuration(skipSeconds)
+            setMiniRewindTriggered()
+            player.seekCurrentBookBy(-skipSeconds.toFloat())
+            miniSkipResetHandler.removeCallbacks(resetMiniSkipBackwardRunnable)
+            miniSkipResetHandler.postDelayed(
+                resetMiniSkipBackwardRunnable,
+                SKIP_REPEAT_WINDOW_MILLIS
+            )
         }
 
         miniPlayerRoot.setOnClickListener {
@@ -535,6 +571,17 @@ class MainActivity : AppCompatActivity() {
         val navHostFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
         val navController = navHostFragment.navController
         navView.setupWithNavController(navController)
+        navView.setOnItemReselectedListener { item ->
+            if (
+                item.itemId == R.id.navigation_home &&
+                navController.currentDestination?.id in setOf(
+                    R.id.navigation_statistics,
+                    R.id.navigation_bookmark
+                )
+            ) {
+                navController.popBackStack(R.id.navigation_home, false)
+            }
+        }
 
         // Initial state
         val currentBook = player.getCurrentBook()
@@ -570,6 +617,11 @@ class MainActivity : AppCompatActivity() {
             // Manually highlight Bookshelf tab when in Tracks view (only when not reached from player)
             if (destination.id == R.id.navigation_tracks && !playerInBackStack) {
                 navView.menu.findItem(R.id.navigation_bookshelf)?.isChecked = true
+            }
+            if (destination.id == R.id.navigation_statistics ||
+                destination.id == R.id.navigation_bookmark
+            ) {
+                navView.menu.findItem(R.id.navigation_home)?.isChecked = true
             }
         }
     }
@@ -693,14 +745,40 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        miniSkipResetHandler.removeCallbacks(resetMiniSkipBackwardRunnable)
+        miniSkipBackwardSequence.reset()
+        if (::miniRewindValue.isInitialized) resetMiniRewindAppearance()
         val player = audioBookPlayer
         updateMiniPlayerUI(player.getCurrentBook(), player.state)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        miniSkipResetHandler.removeCallbacks(resetMiniSkipBackwardRunnable)
+        playbackPreferences().unregisterOnSharedPreferenceChangeListener(skipPreferenceListener)
         playerListener?.let { audioBookPlayer.removePlayListener(it) }
         stateListener?.let { audioBookPlayer.removeStateListener(it) }
+    }
+
+    private fun playbackPreferences(): SharedPreferences =
+        getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+
+    private fun updateMiniRewindValue() {
+        miniRewindValue.text = formatSkipDuration(
+            playbackPreferences().getInt("skip_backward", 15).toLong()
+        )
+    }
+
+    private fun setMiniRewindTriggered() {
+        val triggeredColor = getColor(R.color.colorSkipTriggered)
+        miniRewindBtn.setColorFilter(triggeredColor)
+        miniRewindValue.setTextColor(triggeredColor)
+    }
+
+    private fun resetMiniRewindAppearance() {
+        miniRewindBtn.clearColorFilter()
+        miniRewindValue.setTextColor(getColor(R.color.color_accent))
+        updateMiniRewindValue()
     }
 
     private fun selectFolderForResult() {

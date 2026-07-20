@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.InputType
 import android.util.Log
@@ -122,10 +123,24 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var author: TextView
     private lateinit var coverImg: ImageView
     private var coverLoadGeneration = 0L
+    private lateinit var skipBackwardBtn: ImageButton
+    private lateinit var skipForwardBtn: ImageButton
     private lateinit var skipBackwardValue: TextView
     private lateinit var skipForwardValue: TextView
     private lateinit var sleepBtn: ImageButton
     private lateinit var sleepCountdown: TextView
+
+    private val skipResetHandler = Handler(Looper.getMainLooper())
+    private val skipBackwardSequence = SkipTapSequence()
+    private val skipForwardSequence = SkipTapSequence()
+    private val resetSkipBackwardRunnable = Runnable {
+        skipBackwardSequence.reset()
+        resetSkipButtonAppearance(skipBackwardBtn, skipBackwardValue, "skip_backward", 15)
+    }
+    private val resetSkipForwardRunnable = Runnable {
+        skipForwardSequence.reset()
+        resetSkipButtonAppearance(skipForwardBtn, skipForwardValue, "skip_forward", 30)
+    }
 
     private val sleepUpdateHandler = Handler(Looper.getMainLooper())
     private val sleepUpdateRunnable = object : Runnable {
@@ -155,8 +170,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         val backBtn = view.findViewById<ImageButton>(R.id.backBtn)
         val forwardBtn = view.findViewById<ImageButton>(R.id.forwardBtn)
-        val leftRotate = view.findViewById<ImageButton>(R.id.leftRotate)
-        val rightRotate = view.findViewById<ImageButton>(R.id.rightRotate)
+        skipBackwardBtn = view.findViewById(R.id.leftRotate)
+        skipForwardBtn = view.findViewById(R.id.rightRotate)
         skipBackwardValue = view.findViewById(R.id.skipBackwardValue)
         skipForwardValue = view.findViewById(R.id.skipForwardValue)
         val bookmarkBtn = view.findViewById<ImageButton>(R.id.bookmark)
@@ -251,16 +266,30 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             player.skip()
         }
 
-        leftRotate.setOnClickListener {
-            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val skipBackward = sharedPref.getInt("skip_backward", 15)
-            player.seekCurrentBookBy(-skipBackward.toFloat())
+        skipBackwardBtn.setOnClickListener {
+            val configuredSeconds = getConfiguredSkipSeconds("skip_backward", 15)
+            val skipSeconds = skipBackwardSequence.next(
+                configuredSeconds,
+                SystemClock.elapsedRealtime()
+            )
+            skipBackwardValue.text = formatSkipDuration(skipSeconds)
+            setSkipButtonTriggered(skipBackwardBtn, skipBackwardValue)
+            player.seekCurrentBookBy(-skipSeconds.toFloat())
+            skipResetHandler.removeCallbacks(resetSkipBackwardRunnable)
+            skipResetHandler.postDelayed(resetSkipBackwardRunnable, SKIP_REPEAT_WINDOW_MILLIS)
         }
 
-        rightRotate.setOnClickListener {
-            val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val skipForward = sharedPref.getInt("skip_forward", 30)
-            player.seekCurrentBookBy(skipForward.toFloat())
+        skipForwardBtn.setOnClickListener {
+            val configuredSeconds = getConfiguredSkipSeconds("skip_forward", 30)
+            val skipSeconds = skipForwardSequence.next(
+                configuredSeconds,
+                SystemClock.elapsedRealtime()
+            )
+            skipForwardValue.text = formatSkipDuration(skipSeconds)
+            setSkipButtonTriggered(skipForwardBtn, skipForwardValue)
+            player.seekCurrentBookBy(skipSeconds.toFloat())
+            skipResetHandler.removeCallbacks(resetSkipForwardRunnable)
+            skipResetHandler.postDelayed(resetSkipForwardRunnable, SKIP_REPEAT_WINDOW_MILLIS)
         }
 
         val dotsBtn = view.findViewById<ImageButton>(R.id.dots)
@@ -798,6 +827,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         player.removePlayListener(this)
         player.removeStateListener(this)
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
+        skipResetHandler.removeCallbacks(resetSkipBackwardRunnable)
+        skipResetHandler.removeCallbacks(resetSkipForwardRunnable)
+        skipBackwardSequence.reset()
+        skipForwardSequence.reset()
         try {
             MediaRouter.getInstance(requireContext().applicationContext)
                 .removeCallback(castDiscoveryCallback)
@@ -832,14 +865,39 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private fun updateSkipButtonValues() {
-        if (!::skipBackwardValue.isInitialized || !::skipForwardValue.isInitialized) return
-        val sharedPrefs = requireContext().getSharedPreferences(
+        if (!::skipBackwardBtn.isInitialized || !::skipForwardBtn.isInitialized ||
+            !::skipBackwardValue.isInitialized || !::skipForwardValue.isInitialized
+        ) return
+        resetSkipButtonAppearance(skipBackwardBtn, skipBackwardValue, "skip_backward", 15)
+        resetSkipButtonAppearance(skipForwardBtn, skipForwardValue, "skip_forward", 30)
+    }
+
+    private fun setSkipButtonTriggered(button: ImageButton, value: TextView) {
+        val triggeredColor = requireContext().getColor(R.color.colorSkipTriggered)
+        button.setColorFilter(triggeredColor)
+        value.setTextColor(triggeredColor)
+    }
+
+    private fun resetSkipButtonAppearance(
+        button: ImageButton,
+        value: TextView,
+        preferenceKey: String,
+        defaultValue: Int
+    ) {
+        button.clearColorFilter()
+        value.setTextColor(requireContext().getColor(R.color.color_accent))
+        updateSkipButtonValue(value, preferenceKey, defaultValue)
+    }
+
+    private fun updateSkipButtonValue(view: TextView, preferenceKey: String, defaultValue: Int) {
+        view.text = formatSkipDuration(getConfiguredSkipSeconds(preferenceKey, defaultValue).toLong())
+    }
+
+    private fun getConfiguredSkipSeconds(preferenceKey: String, defaultValue: Int): Int =
+        requireContext().getSharedPreferences(
             getString(R.string.preferences_open_books),
             Context.MODE_PRIVATE
-        )
-        skipBackwardValue.text = sharedPrefs.getInt("skip_backward", 15).toString()
-        skipForwardValue.text = sharedPrefs.getInt("skip_forward", 30).toString()
-    }
+        ).getInt(preferenceKey, defaultValue)
 
     private fun showBookmarkOptions() {
         val options = arrayOf("Add Bookmark", "View All Bookmarks", "Cancel")

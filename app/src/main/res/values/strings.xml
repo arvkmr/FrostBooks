@@ -25,6 +25,18 @@
     <!-- Bookmarks Fragment -->
     <string name="title_bookmarks">Audiobooks</string>
     <string name="title_bookmarks_fragment">Bookmarks</string>
+    <string name="bookmarks_open">Open bookmarks</string>
+    <string name="navigate_up">Navigate up</string>
+    <string name="bookmarks_all">All bookmarks</string>
+    <string name="bookmarks_empty">No bookmarks yet</string>
+    <string name="bookmarks_unknown_book">Unavailable audiobook</string>
+    <string name="bookmark_no_note">No note</string>
+    <string name="bookmark_chapter">Chapter %1$d</string>
+    <string name="bookmark_saved_at">Saved at %1$s</string>
+    <plurals name="bookmark_count">
+        <item quantity="one">%1$d bookmark</item>
+        <item quantity="other">%1$d bookmarks</item>
+    </plurals>
     <string name="title_ebooks">Ebooks</string>
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
@@ -292,5 +304,48 @@
     <string name="debug_rebuild_covers">Debug: rebuild all square covers</string>
     <string name="debug_rebuilding_covers">Rebuilding square covers…</string>
     <string name="debug_rebuild_covers_result">Rebuilt %1$d covers; skipped %2$d without a recoverable non-square source.</string>
+
+    <!-- Statistics -->
+    <string name="statistics_title">Statistics</string>
+    <string name="statistics_open">Open statistics</string>
+    <string name="statistics_today">Today</string>
+    <string name="statistics_week">Week</string>
+    <string name="statistics_month">Month</string>
+    <string name="statistics_year">Year</string>
+    <string name="statistics_all">All</string>
+    <string name="statistics_sessions">Sessions</string>
+    <string name="statistics_books">Books</string>
+    <string name="statistics_average_session">Avg session</string>
+    <string name="statistics_activity_streak">Activity Streak</string>
+    <string name="statistics_current_streak">Current streak</string>
+    <string name="statistics_best_streak">Best streak</string>
+    <string name="statistics_listening_time">Listening Time</string>
+    <string name="statistics_listening_patterns">Listening Patterns</string>
+    <string name="statistics_playback_speed">Playback Speed</string>
+    <string name="statistics_reading_time">Reading Time</string>
+    <string name="statistics_personal_records">Personal Records</string>
+    <string name="statistics_longest_session">Longest session</string>
+    <string name="statistics_most_in_day">Most in a day</string>
+    <string name="statistics_books_finished">Books finished</string>
+    <string name="statistics_total_listening">Total listening time</string>
+    <string name="statistics_no_activity">No activity yet</string>
+    <string name="statistics_speed_saved">You’ve saved %1$s by listening faster</string>
+    <string name="statistics_heatmap_description">Listening activity in %1$d weekday and hour cells</string>
+    <plurals name="statistics_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="statistics_finished_count">
+        <item quantity="one">%d book finished</item>
+        <item quantity="other">%d books finished</item>
+    </plurals>
+    <plurals name="statistics_in_progress_count">
+        <item quantity="one">%d in progress</item>
+        <item quantity="other">%d in progress</item>
+    </plurals>
+    <plurals name="statistics_active_days_description">
+        <item quantity="one">%d active day in the last 30 days</item>
+        <item quantity="other">%d active days in the last 30 days</item>
+    </plurals>
 
 </resources>

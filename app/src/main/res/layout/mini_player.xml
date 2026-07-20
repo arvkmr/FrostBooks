@@ -72,11 +72,27 @@
             android:layout_height="48dp"
             android:layout_marginEnd="8dp"
             android:background="@android:color/transparent"
-            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_rotation_left"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/miniPlayBtn"
             app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
+            android:id="@+id/miniRewindValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="false"
+            android:focusable="false"
+            android:textColor="@color/color_accent"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            app:layout_constraintBottom_toBottomOf="@+id/miniRewindBtn"
+            app:layout_constraintEnd_toEndOf="@+id/miniRewindBtn"
+            app:layout_constraintStart_toStartOf="@+id/miniRewindBtn"
+            app:layout_constraintTop_toTopOf="@+id/miniRewindBtn"
+            tools:text="15" />
 
         <ImageButton
             android:id="@+id/miniPlayBtn"

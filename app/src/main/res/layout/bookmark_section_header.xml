@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="32dp"
+    android:paddingTop="24dp"
+    android:paddingEnd="28dp"
+    android:paddingBottom="6dp">
+
+    <TextView
+        android:id="@+id/bookmarkSectionTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textAppearance="@style/TextStyleH2"
+        android:textColor="@color/colorNeutral100"
+        android:textSize="18sp"
+        app:layout_constraintEnd_toStartOf="@id/bookmarkSectionCount"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:text="Pride and Prejudice" />
+
+    <TextView
+        android:id="@+id/bookmarkSectionCount"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:textAppearance="@style/TextStyleH4"
+        android:textColor="@color/colorTextTertiary"
+        android:textSize="12sp"
+        app:layout_constraintBaseline_toBaselineOf="@id/bookmarkSectionTitle"
+        app:layout_constraintEnd_toEndOf="parent"
+        tools:text="3 bookmarks" />
+
+    <TextView
+        android:id="@+id/bookmarkSectionAuthor"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="@style/TextStyleH4"
+        android:textColor="@color/colorTextSecondary"
+        android:textSize="13sp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bookmarkSectionTitle"
+        tools:text="Jane Austen" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

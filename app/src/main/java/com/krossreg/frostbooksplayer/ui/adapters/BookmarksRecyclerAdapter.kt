@@ -5,18 +5,35 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.TextView
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.Bookmark
+import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarkSection
 
-class BookmarksRecyclerAdapter : RecyclerView.Adapter<BookmarksRecyclerAdapter.ViewHolder>() {
-    private var bookmarks: List<Bookmark> = emptyList()
+class BookmarksRecyclerAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private sealed interface Row {
+        data class SectionHeader(val section: BookmarkSection) : Row
+        data class BookmarkItem(val bookmark: Bookmark) : Row
+    }
+
+    private var rows: List<Row> = emptyList()
     private var onItemClick: ((Bookmark) -> Unit)? = null
     private var onDeleteClick: ((Bookmark) -> Unit)? = null
     private var onEditClick: ((Bookmark) -> Unit)? = null
 
     fun submitList(bookmarks: List<Bookmark>) {
-        this.bookmarks = bookmarks
+        rows = bookmarks.map(Row::BookmarkItem)
+        notifyDataSetChanged()
+    }
+
+    fun submitSections(sections: List<BookmarkSection>) {
+        rows = buildList {
+            sections.forEach { section ->
+                add(Row.SectionHeader(section))
+                addAll(section.bookmarks.map { Row.BookmarkItem(Bookmark.fromEntity(it)) })
+            }
+        }
         notifyDataSetChanged()
     }
 
@@ -32,29 +49,59 @@ class BookmarksRecyclerAdapter : RecyclerView.Adapter<BookmarksRecyclerAdapter.V
         onEditClick = listener
     }
 
-    override fun onCreateViewHolder(
-        parent: ViewGroup,
-        viewType: Int
-    ): ViewHolder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.bookmark_item, parent, false)
-        return ViewHolder(view)
+    override fun getItemViewType(position: Int): Int = when (rows[position]) {
+        is Row.SectionHeader -> VIEW_TYPE_SECTION
+        is Row.BookmarkItem -> VIEW_TYPE_BOOKMARK
     }
 
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val bookmark = bookmarks[position]
-        holder.bind(bookmark, onItemClick, onDeleteClick, onEditClick)
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return when (viewType) {
+            VIEW_TYPE_SECTION -> SectionViewHolder(
+                inflater.inflate(R.layout.bookmark_section_header, parent, false)
+            )
+            else -> BookmarkViewHolder(inflater.inflate(R.layout.bookmark_item, parent, false))
+        }
     }
 
-    override fun getItemCount(): Int {
-        return bookmarks.size
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val row = rows[position]) {
+            is Row.SectionHeader -> (holder as SectionViewHolder).bind(row.section)
+            is Row.BookmarkItem -> (holder as BookmarkViewHolder).bind(
+                row.bookmark,
+                onItemClick,
+                onDeleteClick,
+                onEditClick
+            )
+        }
     }
 
-    class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        val bookmarkTitle: TextView = itemView.findViewById(R.id.bookmarkTitle)
-        val bookmarkNote: TextView = itemView.findViewById(R.id.bookmarkNote)
-        val bookmarkChap: TextView = itemView.findViewById(R.id.bookmarkChap)
-        val editBookmark: ImageButton = itemView.findViewById(R.id.bookmarkEdit)
-        val delBookmark: ImageButton = itemView.findViewById(R.id.bookmarkDel)
+    override fun getItemCount(): Int = rows.size
+
+    private class SectionViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val title: TextView = itemView.findViewById(R.id.bookmarkSectionTitle)
+        private val author: TextView = itemView.findViewById(R.id.bookmarkSectionAuthor)
+        private val count: TextView = itemView.findViewById(R.id.bookmarkSectionCount)
+
+        fun bind(section: BookmarkSection) {
+            title.text = section.bookTitle
+                ?: itemView.context.getString(R.string.bookmarks_unknown_book)
+            author.text = section.author
+            author.isVisible = !section.author.isNullOrBlank()
+            count.text = itemView.resources.getQuantityString(
+                R.plurals.bookmark_count,
+                section.bookmarks.size,
+                section.bookmarks.size
+            )
+        }
+    }
+
+    private class BookmarkViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val bookmarkTitle: TextView = itemView.findViewById(R.id.bookmarkTitle)
+        private val bookmarkNote: TextView = itemView.findViewById(R.id.bookmarkNote)
+        private val bookmarkChap: TextView = itemView.findViewById(R.id.bookmarkChap)
+        private val editBookmark: ImageButton = itemView.findViewById(R.id.bookmarkEdit)
+        private val delBookmark: ImageButton = itemView.findViewById(R.id.bookmarkDel)
 
         fun bind(
             bookmark: Bookmark,
@@ -62,11 +109,16 @@ class BookmarksRecyclerAdapter : RecyclerView.Adapter<BookmarksRecyclerAdapter.V
             onDeleteClick: ((Bookmark) -> Unit)?,
             onEditClick: ((Bookmark) -> Unit)?
         ) {
-            bookmarkNote.text = bookmark.note.ifEmpty { "No note" }
-            bookmarkChap.text = "Chapter ${bookmark.chapterIndex + 1}"
+            bookmarkNote.text = bookmark.note.ifEmpty {
+                itemView.context.getString(R.string.bookmark_no_note)
+            }
+            bookmarkChap.text = itemView.context.getString(
+                R.string.bookmark_chapter,
+                bookmark.chapterIndex + 1
+            )
             
             val timeFormatted = formatTime(bookmark.timestamp)
-            bookmarkTitle.text = "Saved at $timeFormatted"
+            bookmarkTitle.text = itemView.context.getString(R.string.bookmark_saved_at, timeFormatted)
             
             itemView.setOnClickListener {
                 onItemClick?.invoke(bookmark)
@@ -93,5 +145,10 @@ class BookmarksRecyclerAdapter : RecyclerView.Adapter<BookmarksRecyclerAdapter.V
                 String.format("%d:%02d", minutes, secs)
             }
         }
+    }
+
+    private companion object {
+        const val VIEW_TYPE_SECTION = 0
+        const val VIEW_TYPE_BOOKMARK = 1
     }
 }

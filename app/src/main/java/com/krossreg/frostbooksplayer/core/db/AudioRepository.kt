@@ -12,7 +12,8 @@ class AudioRepository(
     private val bookmarkDao: BookmarkDao,
     private val collectionDao: CollectionDao,
     private val ebookDao: EbookDao,
-    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null
+    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null,
+    private val activityEventDao: ActivityEventDao? = null
 ) {
 
 
@@ -178,6 +179,7 @@ class AudioRepository(
         collectionDao.deleteAllCollections()
         collectionDao.deleteAllSuppressions()
         ebookDao.deleteAllEbooks()
+        activityEventDao?.deleteAll()
     }
 
     // Bookmark operations

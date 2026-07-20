@@ -26,11 +26,38 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="15dp"
             android:text="@string/home"
-            android:textAppearance="@style/TextStyleH2"
+            android:textAppearance="@style/TextStyleH1"
             android:textColor="@color/colorNeutral100"
             android:textSize="27sp"
+            android:textStyle="normal"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
+
+        <ImageButton
+            android:id="@+id/home_bookmarks_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/bookmarks_open"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_nav_bookmarks"
+            app:layout_constraintBottom_toBottomOf="@id/home_title"
+            app:layout_constraintEnd_toStartOf="@id/home_statistics_button"
+            app:layout_constraintTop_toTopOf="@id/home_title"
+            app:tint="@color/colorNeutral100" />
+
+        <ImageButton
+            android:id="@+id/home_statistics_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="10dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/statistics_open"
+            android:src="@drawable/ic_statistics"
+            app:layout_constraintBottom_toBottomOf="@id/home_title"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@id/home_title"
+            app:tint="@color/colorNeutral100" />
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/currently_playing_container"
@@ -41,7 +68,7 @@
             android:clickable="true"
             android:clipToOutline="true"
             android:focusable="true"
-            android:visibility="gone"
+            android:visibility="visible"
             app:cardBackgroundColor="@color/colorHomeHeroSurface"
             app:cardCornerRadius="12dp"
             app:cardElevation="2dp"

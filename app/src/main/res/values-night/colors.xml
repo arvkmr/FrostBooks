@@ -17,6 +17,7 @@
     <color name="colorAccentGold">#D6A85C</color>
     <color name="colorAccentBlue">#7EA7FF</color>
     <color name="colorAccentBlue1">#0030DC</color>
+    <color name="colorSkipTriggered">@color/colorAccentBlue</color>
 
     <color name="color_play">@color/colorAccentBlue1</color>
     <color name="color_accent">@color/colorAccentGold</color>

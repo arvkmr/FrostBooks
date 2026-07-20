@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp"
+    android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <TextView android:id="@+id/statistics_speed_label" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textColor="@color/colorTextSecondary" android:textSize="12sp" />
+        <TextView android:id="@+id/statistics_speed_detail" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/colorTextSecondary" android:textSize="12sp" />
+    </LinearLayout>
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/statistics_speed_progress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        app:indicatorColor="?attr/colorAccent"
+        app:trackColor="@color/colorSurfaceElevated"
+        app:trackCornerRadius="4dp"
+        app:trackThickness="6dp" />
+</LinearLayout>

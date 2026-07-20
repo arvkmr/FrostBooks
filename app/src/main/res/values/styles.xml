@@ -119,4 +119,11 @@
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">4dp</item>
     </style>
+
+    <style name="StatisticsSectionTitle" parent="TextStyleH2">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/colorNeutral100</item>
+        <item name="android:textSize">20sp</item>
+    </style>
 </resources>

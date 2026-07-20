@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
+import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import com.krossreg.frostbooksplayer.widget.WidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
@@ -96,6 +97,7 @@ class SettingsViewModel @Inject constructor(
             } catch (e: Exception) {
                 android.util.Log.e("SettingsViewModel", "Failed to stop playback during reset", e)
             }
+            ActivityTracker.get(context.applicationContext).stopAllAndWait()
 
             // Clear Database (books, files, bookmarks, collections, ebooks)
             repository.deleteAllData()

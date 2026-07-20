@@ -18,6 +18,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -50,8 +51,11 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
+import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.db.ActivityTypes
+import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +72,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private val viewModel: EbookReaderViewModel by viewModels()
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
+    private var ttsNarrationActive = false
     private var ttsStartJob: Job? = null
+    private val activityTracker by lazy { ActivityTracker.get(requireContext().applicationContext) }
+    private var readingIdleJob: Job? = null
+    private var readerIsResumed = false
+    private var readerContentReady = false
 
     // Queue of sentences currently in TTS engine's queue, in playback order.
     // Sentence locations are chapter-local, so prepending a chapter can never
@@ -286,6 +295,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         viewModel.content.observe(viewLifecycleOwner) { content ->
             isInitialChapterReady = false
+            readerContentReady = false
+            stopSilentReading()
             val currentIndex = viewModel.currentChapterIndex.value ?: 0
             val lastChapterIndex = (viewModel.chapters.value?.size ?: 0) - 1
             // loadChapter() preloads available neighbors after publishing the
@@ -350,6 +361,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     }
 
                     isInitialChapterReady = true
+                    readerContentReady = true
+                    markReadingInteraction()
                     // Posting from pre-draw lets this frame paint before the
                     // window starts extending across additional short chapters.
                     scrollView.post {
@@ -493,10 +506,27 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var isLoadingNext = false
 
     private fun setupListeners() {
-        scrollView.setOnClickListener { toggleControls() }
-        readerContentLayout.setOnClickListener { toggleControls() }
+        scrollView.setOnClickListener {
+            markReadingInteraction()
+            toggleControls()
+        }
+        readerContentLayout.setOnClickListener {
+            markReadingInteraction()
+            toggleControls()
+        }
+        scrollView.setOnTouchListener { _, event ->
+            if (
+                event.actionMasked == MotionEvent.ACTION_DOWN ||
+                event.actionMasked == MotionEvent.ACTION_MOVE ||
+                event.actionMasked == MotionEvent.ACTION_UP
+            ) {
+                markReadingInteraction()
+            }
+            false
+        }
 
         view?.findViewById<View>(R.id.btn_reader_back)?.setOnClickListener {
+            markReadingInteraction()
             requireActivity().onBackPressedDispatcher.onBackPressed()
         }
 
@@ -505,18 +535,22 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         // Reader cast control is temporarily disabled.
 
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
+            markReadingInteraction()
             viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
         }
 
         view?.findViewById<View>(R.id.btn_next_chapter)?.setOnClickListener {
+            markReadingInteraction()
             viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) + 1)
         }
 
         view?.findViewById<View>(R.id.btn_reader_chapters)?.setOnClickListener {
+            markReadingInteraction()
             ChaptersBottomSheet().show(childFragmentManager, "Chapters")
         }
 
         view?.findViewById<View>(R.id.btn_reader_settings)?.setOnClickListener {
+            markReadingInteraction()
             ReaderSettingsBottomSheet().show(childFragmentManager, "ReaderSettings")
         }
 
@@ -754,7 +788,13 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     private fun toggleTts() {
-        if (isTtsPlaying || ttsStartJob?.isActive == true) stopTts() else startTts()
+        if (ttsNarrationActive || isTtsPlaying || ttsStartJob?.isActive == true) {
+            stopTts()
+            markReadingInteraction()
+        } else {
+            stopSilentReading()
+            startTts()
+        }
     }
 
     private fun finishNarrationAtLastChapter(chapterIndex: Int) {
@@ -767,6 +807,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     @OptIn(UnstableApi::class)
     private fun startTts() {
         if (isTtsPlaying || ttsStartJob?.isActive == true) return
+        stopSilentReading()
 
         val context = requireContext()
         val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -803,7 +844,10 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     return@launch
                 }
 
-                beginTtsNarration(sharedPrefs)
+                beginTtsNarration(
+                    sharedPrefs,
+                    VoiceSpeedVariants.multiplierForFileName(voice)
+                )
             } finally {
                 preparing.dismiss()
             }
@@ -811,7 +855,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     @OptIn(UnstableApi::class)
-    private fun beginTtsNarration(sharedPrefs: android.content.SharedPreferences) {
+    private fun beginTtsNarration(
+        sharedPrefs: android.content.SharedPreferences,
+        effectiveRate: Float
+    ) {
+        stopSilentReading()
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val paragraphs = viewModel.paragraphs.value ?: return
@@ -828,6 +876,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
         attachTtsListener()
+        ttsNarrationActive = true
         isTtsPlaying = true
         playTtsButton.setImageResource(R.drawable.ic_pause)
         
@@ -841,6 +890,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         viewModel.ebook.value?.let { ebook ->
             ttsPlayer.setEbook(ebook)
         }
+        ttsPlayer.setNarrationRate(effectiveRate)
 
         if (ttsPlayer.isCasting) {
             ttsPlayer.castSentences(sentencesToNarrate.map { it.text }, temp, lsdSteps)
@@ -855,7 +905,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         viewModel.ebook.value?.let {
-            ttsPlayer.onPlayStarted()
+            ttsPlayer.onPlayStarted(effectiveRate)
             PlayerInstance.startService()
         }
     }
@@ -1019,6 +1069,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             ttsPlayer.endReaderNarration(ebookId)
             ttsPlayer.stop()
         }
+        ttsNarrationActive = false
         isTtsPlaying = false
         ttsSentenceQueue.clear()
         pendingTtsHighlight = null
@@ -1061,6 +1112,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             withContext(Dispatchers.Default) {
                 tts.switchVoice(voice)
             }
+            PlayerInstance.getTtsPlayer().setNarrationRate(
+                VoiceSpeedVariants.multiplierForFileName(voice)
+            )
 
             // 5. Re-enqueue all future sentences that aren't already in hardware
             // Use the fragment's queue as the source of truth for pending sentences.
@@ -1146,6 +1200,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val useVolumeKeys = sharedPrefs.getBoolean("use_volume_keys", false)
 
         if (!useVolumeKeys || isTtsPlaying) return false
+        markReadingInteraction()
 
         val currentY = scrollView.scrollY
         val vh = scrollView.height - scrollView.paddingTop - scrollView.paddingBottom
@@ -1239,6 +1294,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     override fun onChapterSelected(index: Int) {
+        markReadingInteraction()
         // Rebuild the sliding window around the selected logical chapter. Scrolling
         // directly to an already-loaded neighbor races with an in-flight prepend or
         // append and can leave the viewport in blank space until the user scrolls.
@@ -1248,6 +1304,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     @OptIn(UnstableApi::class)
     override fun onDestroyView() {
+        stopSilentReading()
         ttsStartJob?.cancel()
         ttsStartJob = null
         super.onDestroyView()
@@ -1255,5 +1312,47 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         ttsManager?.setListener(null)
         setImmersiveMode(false)
         activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, true) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        readerIsResumed = true
+        markReadingInteraction()
+    }
+
+    override fun onPause() {
+        readerIsResumed = false
+        stopSilentReading()
+        super.onPause()
+    }
+
+    private fun markReadingInteraction() {
+        if (
+            !readerIsResumed ||
+            !readerContentReady ||
+            ttsNarrationActive ||
+            isTtsPlaying ||
+            ttsStartJob?.isActive == true ||
+            ebookId < 0
+        ) return
+
+        activityTracker.start(
+            ActivityTracker.CHANNEL_EBOOK_READING,
+            ActivityTypes.EBOOK_READING,
+            ebookId.toLong(),
+            1f
+        )
+        readingIdleJob?.cancel()
+        readingIdleJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(ActivityTracker.READING_IDLE_TIMEOUT_MS)
+            activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_READING)
+            readingIdleJob = null
+        }
+    }
+
+    private fun stopSilentReading() {
+        readingIdleJob?.cancel()
+        readingIdleJob = null
+        activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_READING)
     }
 }

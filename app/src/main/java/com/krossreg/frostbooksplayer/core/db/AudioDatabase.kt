@@ -6,7 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.migration.Migration
 
 // Database creation using the singleton pattern.
-@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, AutoCollectionSuppressionEntity::class, EbookEntity::class, StoryGraphSyncState::class, GoodreadsSyncState::class], version = 12, exportSchema = true)
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, AutoCollectionSuppressionEntity::class, EbookEntity::class, StoryGraphSyncState::class, GoodreadsSyncState::class, ActivityEventEntity::class], version = 13, exportSchema = true)
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao
@@ -22,6 +22,8 @@ abstract  class AudioDatabase  :RoomDatabase(){
     abstract fun getStoryGraphSyncDao(): StoryGraphSyncDao
 
     abstract fun getGoodreadsSyncDao(): GoodreadsSyncDao
+
+    abstract fun getActivityEventDao(): ActivityEventDao
 
     companion object {
         // Singleton prevents multiple instances of database opening at the
@@ -39,7 +41,7 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     "audio_database"
                 )
                     // Keep users' local library when adding the StoryGraph queue.
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
@@ -103,6 +105,30 @@ abstract  class AudioDatabase  :RoomDatabase(){
         private val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("UPDATE goodreads_sync_state SET syncedStatus = NULL, lastError = NULL, authenticationRequired = 0")
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS activity_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        sessionId TEXT NOT NULL,
+                        activityType TEXT NOT NULL,
+                        contentId INTEGER NOT NULL,
+                        startedAtEpochMs INTEGER NOT NULL,
+                        endedAtEpochMs INTEGER NOT NULL,
+                        activeDurationMs INTEGER NOT NULL,
+                        playbackRate REAL NOT NULL,
+                        isOpen INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_activity_events_startedAtEpochMs ON activity_events(startedAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_activity_events_sessionId ON activity_events(sessionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_activity_events_activityType_contentId_endedAtEpochMs ON activity_events(activityType, contentId, endedAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_activity_events_isOpen ON activity_events(isOpen)")
             }
         }
     }

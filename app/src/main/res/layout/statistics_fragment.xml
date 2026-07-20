@@ -1,0 +1,292 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/ic_bg_gradient"
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:paddingBottom="28dp"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="30dp"
+        android:paddingTop="15dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="32dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/statistics_title"
+            android:textAppearance="@style/TextStyleH2"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="27sp" />
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/statistics_period_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:checkedButton="@id/stats_period_month"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/stats_period_today"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="@string/statistics_today"
+                android:textAllCaps="false"
+                android:textColor="@color/statistics_period_text"
+                app:backgroundTint="@color/statistics_period_background"
+                app:cornerRadius="8dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/stats_period_week"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="@string/statistics_week"
+                android:textAllCaps="false"
+                android:textColor="@color/statistics_period_text"
+                app:backgroundTint="@color/statistics_period_background"
+                app:cornerRadius="8dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/stats_period_month"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="@string/statistics_month"
+                android:textAllCaps="false"
+                android:textColor="@color/statistics_period_text"
+                app:backgroundTint="@color/statistics_period_background"
+                app:cornerRadius="8dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/stats_period_year"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="@string/statistics_year"
+                android:textAllCaps="false"
+                android:textColor="@color/statistics_period_text"
+                app:backgroundTint="@color/statistics_period_background"
+                app:cornerRadius="8dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/stats_period_all"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="@string/statistics_all"
+                android:textAllCaps="false"
+                android:textColor="@color/statistics_period_text"
+                app:backgroundTint="@color/statistics_period_background"
+                app:cornerRadius="8dp" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <TextView
+            android:id="@+id/statistics_listening_total"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:textAppearance="@style/TextStyleH1"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="38sp"
+            tools:text="157h 51m" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:weightSum="3">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="72dp"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/statistics_card_background"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:paddingHorizontal="13dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_sessions" android:textColor="@color/colorTextSecondary" android:textSize="13sp" />
+                <TextView android:id="@+id/statistics_session_count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/TextStyleH3" android:textColor="@color/colorNeutral100" android:textSize="16sp" tools:text="118" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="72dp"
+                android:layout_marginHorizontal="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/statistics_card_background"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:paddingHorizontal="13dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_books" android:textColor="@color/colorTextSecondary" android:textSize="13sp" />
+                <TextView android:id="@+id/statistics_book_count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/TextStyleH3" android:textColor="@color/colorNeutral100" android:textSize="16sp" tools:text="2" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="72dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/statistics_card_background"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:paddingHorizontal="13dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_average_session" android:textColor="@color/colorTextSecondary" android:textSize="13sp" />
+                <TextView android:id="@+id/statistics_average_session" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:textAppearance="@style/TextStyleH3" android:textColor="@color/colorNeutral100" android:textSize="16sp" tools:text="1h 20m" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="30dp" android:text="@string/statistics_activity_streak" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/statistics_current_streak" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/TextStyleH2" android:textColor="?attr/colorAccent" android:textSize="19sp" tools:text="0 days" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_current_streak" android:textColor="@color/colorTextSecondary" android:textSize="13sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="end" android:orientation="vertical">
+                <TextView android:id="@+id/statistics_best_streak" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/TextStyleH3" android:textColor="@color/colorNeutral100" android:textSize="16sp" tools:text="15 days" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_best_streak" android:textColor="@color/colorTextSecondary" android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <com.krossreg.frostbooksplayer.ui.statistics.ActivityStreakView
+            android:id="@+id/statistics_streak_view"
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:layout_marginTop="8dp"
+            android:importantForAccessibility="yes" />
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="28dp" android:text="@string/statistics_listening_time" />
+        <com.krossreg.frostbooksplayer.ui.statistics.ListeningTimeChartView
+            android:id="@+id/statistics_time_chart"
+            android:layout_width="match_parent"
+            android:layout_height="240dp"
+            android:importantForAccessibility="yes" />
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="22dp" android:text="@string/statistics_listening_patterns" />
+        <com.krossreg.frostbooksplayer.ui.statistics.ListeningHeatmapView
+            android:id="@+id/statistics_heatmap"
+            android:layout_width="match_parent"
+            android:layout_height="132dp"
+            android:layout_marginTop="10dp"
+            android:importantForAccessibility="yes" />
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="28dp" android:text="@string/statistics_playback_speed" />
+        <TextView
+            android:id="@+id/statistics_speed_saved"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:textColor="?attr/colorAccent"
+            android:textSize="15sp"
+            tools:text="You've saved 42m by listening faster" />
+        <LinearLayout
+            android:id="@+id/statistics_speed_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical" />
+        <TextView
+            android:id="@+id/statistics_no_speed_data"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/statistics_no_activity"
+            android:textColor="@color/colorTextSecondary"
+            android:textSize="13sp" />
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="28dp" android:text="@string/statistics_reading_time" />
+        <TextView
+            android:id="@+id/statistics_reading_total"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:textAppearance="@style/TextStyleH1"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="28sp"
+            tools:text="12h 18m" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+            <LinearLayout android:layout_width="0dp" android:layout_height="64dp" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/statistics_card_background" android:gravity="center_vertical" android:orientation="vertical" android:paddingHorizontal="12dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_sessions" android:textColor="@color/colorTextSecondary" android:textSize="12sp" />
+                <TextView android:id="@+id/statistics_reading_sessions" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/colorNeutral100" android:textSize="15sp" tools:text="14" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="64dp" android:layout_marginHorizontal="5dp" android:layout_weight="1" android:background="@drawable/statistics_card_background" android:gravity="center_vertical" android:orientation="vertical" android:paddingHorizontal="12dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_books" android:textColor="@color/colorTextSecondary" android:textSize="12sp" />
+                <TextView android:id="@+id/statistics_reading_books" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/colorNeutral100" android:textSize="15sp" tools:text="3" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="64dp" android:layout_marginStart="5dp" android:layout_weight="1" android:background="@drawable/statistics_card_background" android:gravity="center_vertical" android:orientation="vertical" android:paddingHorizontal="12dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/statistics_average_session" android:textColor="@color/colorTextSecondary" android:textSize="12sp" />
+                <TextView android:id="@+id/statistics_reading_average" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:textColor="@color/colorNeutral100" android:textSize="15sp" tools:text="52m" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="28dp" android:text="@string/statistics_books" />
+        <TextView
+            android:id="@+id/statistics_finished_books"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="16sp"
+            tools:text="3 books finished" />
+        <TextView
+            android:id="@+id/statistics_in_progress_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:textAppearance="@style/TextStyleH3"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="16sp"
+            tools:text="2 in progress" />
+        <LinearLayout
+            android:id="@+id/statistics_books_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:orientation="vertical" />
+
+        <TextView style="@style/StatisticsSectionTitle" android:layout_marginTop="28dp" android:text="@string/statistics_personal_records" />
+        <include layout="@layout/statistics_records" />
+    </LinearLayout>
+</ScrollView>

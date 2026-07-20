@@ -323,6 +323,12 @@ class HomeFragment : Fragment() {
         view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
             findNavController().navigate(R.id.navigation_bookshelf)
         }
+        view.findViewById<View>(R.id.home_bookmarks_button).setOnClickListener {
+            findNavController().navigate(R.id.navigation_bookmark)
+        }
+        view.findViewById<View>(R.id.home_statistics_button).setOnClickListener {
+            findNavController().navigate(R.id.navigation_statistics)
+        }
     }
 
     /**

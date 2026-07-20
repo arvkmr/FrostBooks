@@ -12,6 +12,8 @@ import com.krossreg.frostbooksplayer.core.audio.ArtworkLoader
 import com.krossreg.frostbooksplayer.core.audio.AudioFocusManager
 import com.krossreg.frostbooksplayer.core.audio.ProgressStore
 import com.krossreg.frostbooksplayer.core.audio.SleepTimer
+import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
+import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import com.krossreg.frostbooksplayer.R
@@ -47,6 +49,7 @@ class AudioBookPlayer(
     private var mSonosMixingAudioPlayer: SonosMixingAudioPlayer? = null
     private val playerThread = HandlerThread("ExoPlayerThread").apply { start() }
     private val ioScope = CoroutineScope(Dispatchers.IO)
+    private val activityTracker = ActivityTracker.get(mContext)
 
     // ── Collaborators ────────────────────────────────────────────────────
     private val progressStore = ProgressStore(audioFileDao, audiobookDao, ioScope)
@@ -228,6 +231,18 @@ class AudioBookPlayer(
         }
         override fun onPlayerStateChanged(playerState: State) {
             state = playerState
+            if (playerState == State.PLAYING) {
+                activeBook?.let { book ->
+                    activityTracker.start(
+                        ActivityTracker.CHANNEL_AUDIOBOOK,
+                        ActivityTypes.AUDIOBOOK,
+                        book.audioBookId,
+                        mPlayer.playbackRate
+                    )
+                }
+            } else {
+                activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+            }
         }
     }
 
@@ -478,6 +493,7 @@ class AudioBookPlayer(
     }
 
     fun pause() {
+        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         if (pausedAtElapsedRealtime == null &&
             (mState == State.PLAYING || mState == State.STALLED ||
                 mPlayer.state == State.PLAYING || mPlayer.state == State.STALLED)
@@ -492,6 +508,7 @@ class AudioBookPlayer(
     }
 
     fun stop() {
+        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         pausedAtElapsedRealtime = null
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
@@ -508,6 +525,7 @@ class AudioBookPlayer(
      */
     fun ejectIfCurrent(audioBookId: Long) {
         if (activeBook?.audioBookId != audioBookId) return
+        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         focusManager.abandonFocus()
         pausedAtElapsedRealtime = null
         mPlayer.pause()
@@ -517,6 +535,7 @@ class AudioBookPlayer(
     }
 
     fun destroyInstance() {
+        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         pausedAtElapsedRealtime = null
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
@@ -527,6 +546,7 @@ class AudioBookPlayer(
 
     fun setBook(book: AudioBook) {
         if (activeBook?.audioBookId == book.audioBookId) return
+        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         pausedAtElapsedRealtime = null
         activeBook = book
         // Starting a finished book again means a fresh listen: clear the finished
@@ -630,7 +650,19 @@ class AudioBookPlayer(
     fun isPlaying() = mState == State.PLAYING
     fun isPaused() = mState == State.PAUSED
     fun getPlaybackSpeed() = mPlayer.playbackRate
-    fun setPlaybackSpeed(speed: Float) { mPlayer.playbackRate = speed }
+    fun setPlaybackSpeed(speed: Float) {
+        mPlayer.playbackRate = speed
+        if (mState == State.PLAYING) {
+            activeBook?.let { book ->
+                activityTracker.start(
+                    ActivityTracker.CHANNEL_AUDIOBOOK,
+                    ActivityTypes.AUDIOBOOK,
+                    book.audioBookId,
+                    speed
+                )
+            }
+        }
+    }
     fun isAutoRewindEnabled(): Boolean = autoRewindEnabled
 
     fun setAutoRewindEnabled(enabled: Boolean) {

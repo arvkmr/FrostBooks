@@ -22,6 +22,8 @@ import com.google.android.gms.cast.framework.SessionManagerListener
 import com.example.pocket_tts_engine.PocketTtsListener
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.db.ActivityTypes
+import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,8 +39,11 @@ import java.io.File
 class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private val ttsManager = PocketTtsManager.getInstance(context)
+    private val activityTracker = ActivityTracker.get(context)
     private var currentEbook: EbookEntity? = null
     private var mPlayWhenReady = false
+    private var narrationRate = 1f
+    private var castPlaybackRate = 1f
     private var artworkData: ByteArray? = null
     private val readerNarrationQueue = ReaderNarrationQueue()
 
@@ -85,10 +90,12 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             override fun onNarrationComplete() {
                 readerNarrationQueue.clear()
                 mPlayWhenReady = false
+                activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
                 invalidateState()
             }
 
             override fun onPlaybackStateChanged(isPlaying: Boolean) {
+                updateActivityTracking(isPlaying)
                 invalidateState()
             }
         })
@@ -101,6 +108,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                     castPlayer = CastPlayer(castContext)
                     castPlayer?.addListener(object : Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            updateActivityTracking(isPlaying)
                             invalidateState()
                         }
                         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -134,6 +142,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                         }
                         override fun onSessionEnded(session: CastSession, error: Int) {
                             isCasting = false
+                            activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
                             invalidateState()
                         }
                         override fun onSessionStarting(session: CastSession) {}
@@ -163,6 +172,10 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     fun setEbook(ebook: EbookEntity) {
         if (currentEbook?.id == ebook.id && artworkData != null && !isCasting) return
+
+        if (currentEbook?.id != ebook.id) {
+            activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
+        }
 
         currentEbook = ebook
         
@@ -234,8 +247,10 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         invalidateState()
     }
 
-    fun onPlayStarted() {
+    fun onPlayStarted(effectiveRate: Float = narrationRate) {
+        narrationRate = effectiveRate.takeIf { it.isFinite() && it > 0f } ?: 1f
         mPlayWhenReady = true
+        updateActivityTracking(if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying())
         invalidateState()
     }
 
@@ -277,7 +292,17 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     }
 
     fun setSpeed(speed: Float) {
+        castPlaybackRate = speed.takeIf { it.isFinite() && it > 0f } ?: 1f
         castPlayer?.setPlaybackSpeed(speed)
+        if (isCasting && castPlayer?.isPlaying == true) {
+            updateActivityTracking(true)
+        }
+    }
+
+    fun setNarrationRate(rate: Float) {
+        narrationRate = rate.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val playing = if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying()
+        if (playing) updateActivityTracking(true)
     }
 
     fun castSentences(
@@ -386,6 +411,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         mPlayWhenReady = playWhenReady
+        if (!playWhenReady) activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
         if (isCasting) {
             if (playWhenReady) castPlayer?.play() else castPlayer?.pause()
         } else {
@@ -397,6 +423,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     override fun handleStop(): ListenableFuture<*> {
         mPlayWhenReady = false
+        activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
         readerNarrationQueue.clear()
         if (isCasting) {
             castPlayer?.stop()
@@ -425,5 +452,20 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     override fun handlePrepare(): ListenableFuture<*> {
         return Futures.immediateVoidFuture()
+    }
+
+    private fun updateActivityTracking(isPlaying: Boolean) {
+        val ebook = currentEbook
+        if (!isPlaying || ebook == null) {
+            activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
+            return
+        }
+        val effectiveRate = narrationRate * if (isCasting) castPlaybackRate else 1f
+        activityTracker.start(
+            ActivityTracker.CHANNEL_EBOOK_TTS,
+            ActivityTypes.EBOOK_TTS,
+            ebook.id.toLong(),
+            effectiveRate
+        )
     }
 }

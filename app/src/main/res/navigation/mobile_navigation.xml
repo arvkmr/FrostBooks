@@ -12,6 +12,12 @@
         tools:layout="@layout/home_fragment" />
 
     <fragment
+        android:id="@+id/navigation_statistics"
+        android:name="com.krossreg.frostbooksplayer.ui.statistics.StatisticsFragment"
+        android:label="@string/statistics_title"
+        tools:layout="@layout/statistics_fragment" />
+
+    <fragment
         android:id="@+id/navigation_player"
         android:name="com.krossreg.frostbooksplayer.ui.fragments.PlayerFragment"
         android:label="player"
