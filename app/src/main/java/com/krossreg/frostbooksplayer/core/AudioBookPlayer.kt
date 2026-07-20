@@ -107,7 +107,11 @@ class AudioBookPlayer(
     val currentPlayDuration: Float
         get() {
             val book = activeBook ?: return mPlayer.currentPlayDuration
-            return calculateTotalDuration(book)
+            return ChapterMath.calculateEffectiveTotalDuration(
+                book.audioFileList,
+                mPlayer.currentPlay,
+                mPlayer.currentPlayDuration,
+            )
         }
 
     val playHistory: ArrayList<AudioFile>
@@ -193,10 +197,30 @@ class AudioBookPlayer(
         override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {}
         override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
             play.elapsedSeconds = elapsedTime
-            sleepTimer.onPlaybackProgress(elapsedTime, duration)
             val book = activeBook ?: return
+            val totalDuration = ChapterMath.calculateEffectiveTotalDuration(
+                book.audioFileList,
+                play,
+                duration,
+            )
+
+            // Some single-chapter M4Bs scan with a zero duration even though
+            // Media3 resolves it during playback. Heal the in-memory and Room
+            // values once so every progress surface uses the same duration.
+            val soleChapter = book.audioFileList.singleOrNull()
+            if (
+                soleChapter != null &&
+                (!soleChapter.durationinSecs.isFinite() || soleChapter.durationinSecs <= 0f) &&
+                totalDuration.isFinite() &&
+                totalDuration > 0f
+            ) {
+                soleChapter.durationinSecs = totalDuration
+                play.durationinSecs = totalDuration
+                progressStore.persistDuration(soleChapter, totalDuration)
+            }
+
+            sleepTimer.onPlaybackProgress(elapsedTime, duration)
             val totalElapsed = calculateTotalElapsed(book, play, elapsedTime)
-            val totalDuration = calculateTotalDuration(book)
             for (listener in mPlayListeners) {
                 listener.onProgressUpdate(play, book, elapsedTime, duration, totalElapsed, totalDuration)
             }

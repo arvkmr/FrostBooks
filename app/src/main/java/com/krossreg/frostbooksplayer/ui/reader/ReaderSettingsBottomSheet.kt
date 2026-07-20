@@ -11,6 +11,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.util.UnstableApi
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -189,6 +190,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         }
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun updateTtsVoice(baseVoiceName: String, ttsPrefs: SharedPreferences, progress: View?) {
         val premium = PremiumEntitlementManager.get(requireContext())
         if (!premium.isPremium && VoiceCatalog.isPremiumVoice(baseVoiceName)) {

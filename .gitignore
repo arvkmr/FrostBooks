@@ -8,11 +8,10 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
+**/build/
 /captures
 .externalNativeBuild
 .cxx
-/pocket_tts_engine/build
 /pocket_tts_engine/src/main/assets/pocket_tts/models
 pocket_tts_engine/src/main/assets/pocket_tts/models/flow_lm_main.onnx
 ort_build/
@@ -23,4 +22,6 @@ src/main/cpp/ort/
 .claude
 .codex
 .kotlin
-/sonos-controller/build
+*.jks
+*.keystore
+keystore.properties

@@ -35,6 +35,9 @@ interface AudioFileDao {
     @Query("UPDATE audiofiles SET elapsedSeconds = :elapsedTime WHERE audioBookId = :bookId AND path = :path AND startTimeMs = :startTimeMs")
     suspend fun updateProgress(bookId: Long, path: String, startTimeMs: Long, elapsedTime: Float)
 
+    @Query("UPDATE audiofiles SET durationInSecs = :duration WHERE audioBookId = :bookId AND path = :path AND startTimeMs = :startTimeMs")
+    suspend fun updateDuration(bookId: Long, path: String, startTimeMs: Long, duration: Float)
+
     @Query("UPDATE audiofiles SET elapsedSeconds = durationInSecs WHERE audioBookId = :bookId")
     suspend fun markAllChaptersComplete(bookId: Long)
 

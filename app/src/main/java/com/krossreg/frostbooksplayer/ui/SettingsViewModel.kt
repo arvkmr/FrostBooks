@@ -7,6 +7,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
@@ -81,6 +82,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun resetAllData(context: Context, onComplete: () -> Unit) {
         viewModelScope.launch {
             // Stop any in-progress playback first. The player/service singletons

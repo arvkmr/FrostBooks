@@ -37,6 +37,14 @@ class ProgressStore(
         }
     }
 
+    fun persistDuration(file: AudioFile, duration: Float) {
+        audioFileDao?.let { dao ->
+            scope.launch {
+                dao.updateDuration(file.audioBookId, file.path, file.startTimeMs, duration)
+            }
+        }
+    }
+
     // NOTE: lastActivity is deliberately NOT touched here. "Last opened" is the
     // single signal the widget, Home "currently listening" card, and mini-player
     // all read, and it must move only on a genuine open — AudioBookPlayer.play()/

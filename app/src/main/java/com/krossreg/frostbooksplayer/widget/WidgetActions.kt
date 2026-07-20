@@ -8,6 +8,7 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
@@ -46,6 +47,7 @@ object WidgetLauncher {
  * once the state reaches PLAYING. For ebooks we still open the app since TTS
  * narration needs the reader UI.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 class PlayPauseAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val snap = WidgetStateResolver.resolve(context)

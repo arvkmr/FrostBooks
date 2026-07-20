@@ -7,6 +7,24 @@ apply plugin: 'dagger.hilt.android.plugin'
 // Enables the Compose compiler for Jetpack Glance (home-screen player widget).
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
+def releaseSigningValue = { String key ->
+    providers.gradleProperty(key)
+            .orElse(providers.environmentVariable(key))
+            .getOrNull()
+}
+def releaseSigningValues = [
+        storeFile    : releaseSigningValue('FROSTBOOKS_UPLOAD_STORE_FILE'),
+        storePassword: releaseSigningValue('FROSTBOOKS_UPLOAD_STORE_PASSWORD'),
+        keyAlias     : releaseSigningValue('FROSTBOOKS_UPLOAD_KEY_ALIAS'),
+        keyPassword  : releaseSigningValue('FROSTBOOKS_UPLOAD_KEY_PASSWORD')
+]
+def releaseSigningConfigured = releaseSigningValues.values().every {
+    it != null && !it.trim().isEmpty()
+}
+def allowUnsignedRelease = providers.gradleProperty('allowUnsignedRelease')
+        .map { it.toBoolean() }
+        .getOrElse(false)
+
 android {
     namespace 'com.krossreg.frostbooksplayer'
     compileSdkVersion 36
@@ -16,19 +34,48 @@ android {
         applicationId "com.krossreg.frostbooksplayer"
         minSdkVersion 26
         targetSdkVersion 36
-        versionCode 1
-        versionName "1.0"
+        versionCode providers.gradleProperty('VERSION_CODE').map { it.toInteger() }.getOrElse(1)
+        versionName providers.gradleProperty('VERSION_NAME').getOrElse('1.0')
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        // PocketTTS only ships an arm64 native engine. Advertising other ABIs
+        // lets Play install an APK that cannot load the engine at runtime.
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
     }
 
     buildFeatures {
         buildConfig true
     }
 
+    packaging {
+        jniLibs {
+            // The engine selects XNNPACK exclusively. ONNX Runtime's optional
+            // QNN backends add ~150 MB and several are only 4 KB ELF-aligned.
+            excludes += ['**/libQnn*.so']
+        }
+    }
+
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile file(releaseSigningValues.storeFile)
+                storePassword releaseSigningValues.storePassword
+                keyAlias releaseSigningValues.keyAlias
+                keyPassword releaseSigningValues.keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -46,6 +93,32 @@ android {
             res.srcDirs = ['src/main/res', 'src/main/res-eink']
         }
     }
+}
+
+kapt {
+    arguments {
+        arg('room.schemaLocation', "$projectDir/schemas")
+        arg('room.incremental', 'true')
+    }
+}
+
+def verifyReleaseSigning = tasks.register('verifyReleaseSigning') {
+    group = 'verification'
+    description = 'Fails distributable release builds when upload signing is not configured.'
+    doLast {
+        if (!releaseSigningConfigured && !allowUnsignedRelease) {
+            throw new GradleException(
+                    'Release signing is not configured. Set FROSTBOOKS_UPLOAD_STORE_FILE, ' +
+                            'FROSTBOOKS_UPLOAD_STORE_PASSWORD, FROSTBOOKS_UPLOAD_KEY_ALIAS, and ' +
+                            'FROSTBOOKS_UPLOAD_KEY_PASSWORD as Gradle properties or environment variables. ' +
+                            'Use -PallowUnsignedRelease=true only for local verification.'
+            )
+        }
+    }
+}
+
+tasks.matching { it.name == 'assembleRelease' || it.name == 'bundleRelease' }.configureEach {
+    dependsOn verifyReleaseSigning
 }
 
 

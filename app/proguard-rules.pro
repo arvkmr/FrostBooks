@@ -12,9 +12,27 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve useful production stack traces and the JNI entry points whose names
+# are compiled into pocket_tts_engine's C++ bridge.
+-keepattributes SourceFile,LineNumberTable
+
+-keep class com.example.pocket_tts_engine.PocketTtsManager {
+    native <methods>;
+}
+
+# Native code looks these callback methods up by their Java names.
+-keep,allowoptimization interface com.example.pocket_tts_engine.CloneListener {
+    public void onProgress(java.lang.String);
+}
+-keepclassmembers class * implements com.example.pocket_tts_engine.CloneListener {
+    public void onProgress(java.lang.String);
+}
+-keep,allowoptimization interface com.example.pocket_tts_engine.PocketTtsStreamSink {
+    public boolean onChunk(byte[]);
+}
+-keepclassmembers class * implements com.example.pocket_tts_engine.PocketTtsStreamSink {
+    public boolean onChunk(byte[]);
+}
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.

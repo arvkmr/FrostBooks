@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
@@ -122,6 +123,7 @@ object WidgetStateResolver {
     /** TTS state — the player must be read on its (main) application looper.
      *  Never constructs the TtsPlayer (peek only). Warm = narration session
      *  active or paused-but-ready, which is the only case we can resume in-process. */
+    @androidx.annotation.OptIn(UnstableApi::class)
     private suspend fun ttsLiveState(): Live = withContext(Dispatchers.Main) {
         val tts = PlayerInstance.peekTtsPlayer() ?: return@withContext Live(warm = false, playing = false)
         try {

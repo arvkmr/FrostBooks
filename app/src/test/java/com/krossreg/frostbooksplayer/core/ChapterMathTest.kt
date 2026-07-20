@@ -42,6 +42,37 @@ class ChapterMathTest {
     }
 
     @Test
+    fun `effective total duration uses player duration for invalid sole chapter`() {
+        val file = makeFile(durationSecs = 0f)
+
+        assertEquals(
+            7_200f,
+            ChapterMath.calculateEffectiveTotalDuration(listOf(file), file, 7_200f)
+        )
+    }
+
+    @Test
+    fun `effective total duration keeps valid scanned sole chapter duration`() {
+        val file = makeFile(durationSecs = 300f)
+
+        assertEquals(
+            300f,
+            ChapterMath.calculateEffectiveTotalDuration(listOf(file), file, 7_200f)
+        )
+    }
+
+    @Test
+    fun `effective total duration does not treat physical M4B duration as one chapter duration`() {
+        val first = makeFile(0, "book.m4b", durationSecs = 0f, startTimeMs = 0L)
+        val second = makeFile(1, "book.m4b", durationSecs = 300f, startTimeMs = 300_000L)
+
+        assertEquals(
+            300f,
+            ChapterMath.calculateEffectiveTotalDuration(listOf(first, second), first, 7_200f)
+        )
+    }
+
+    @Test
     fun `calculateTotalElapsed sums previous chapters plus current offset`() {
         val files = listOf(
             makeFile(0, "a.m4b", 300f, 300f),

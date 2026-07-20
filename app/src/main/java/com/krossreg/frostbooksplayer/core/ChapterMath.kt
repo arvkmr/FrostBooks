@@ -10,6 +10,37 @@ object ChapterMath {
         return files.sumOf { it.durationinSecs.toDouble() }.toFloat()
     }
 
+    /**
+     * Uses the player's reported duration when a sole chapter has no usable
+     * scanned duration. For books with multiple logical chapters, the player
+     * duration can describe the whole physical M4B, so it must not be used as a
+     * chapter-duration fallback there.
+     */
+    fun calculateEffectiveTotalDuration(
+        files: List<AudioFile>,
+        currentFile: AudioFile?,
+        reportedCurrentDuration: Float,
+    ): Float {
+        val scannedDuration = calculateTotalDuration(files)
+        if (files.size != 1 || scannedDuration.isFinite() && scannedDuration > 0f) {
+            return scannedDuration
+        }
+
+        val soleChapter = files.single()
+        val isCurrentChapter = currentFile != null &&
+            soleChapter.path == currentFile.path &&
+            soleChapter.startTimeMs == currentFile.startTimeMs
+        return if (
+            isCurrentChapter &&
+            reportedCurrentDuration.isFinite() &&
+            reportedCurrentDuration > 0f
+        ) {
+            reportedCurrentDuration
+        } else {
+            scannedDuration
+        }
+    }
+
     /** Book-global elapsed time given the current chapter and position within it. */
     fun calculateTotalElapsed(
         files: List<AudioFile>,

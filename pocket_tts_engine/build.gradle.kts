@@ -78,6 +78,22 @@ android {
         }
     }
 
+    // Keep one offline bootstrap voice. Every other catalog voice is downloaded
+    // and generated on demand, so packaging all 21 embeddings only bloats the app.
+    androidResources {
+        ignoreAssetsPattern = listOf(
+            "!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*",
+            "!CVS", "!thumbs.db", "!picasa.ini", "!*~",
+            "alba.safetensors", "azelma.safetensors", "bill_boerst.safetensors",
+            "caro_davy.safetensors", "charles.safetensors", "cosette.safetensors",
+            "eponine.safetensors", "eve.safetensors", "fantine.safetensors",
+            "george.safetensors", "jane.safetensors", "javert.safetensors",
+            "jean.safetensors", "marius.safetensors", "mary.safetensors",
+            "michael.safetensors", "paul.safetensors", "peter_yearsley.safetensors",
+            "stuart_bell.safetensors", "vera.safetensors",
+        ).joinToString(":")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21

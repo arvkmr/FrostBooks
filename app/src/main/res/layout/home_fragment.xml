@@ -79,7 +79,7 @@
                         android:id="@+id/currently_listening_title"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/continue_listening"
+                        android:text="@string/currently_listening"
                         android:textAppearance="@style/TextStyleH2"
                         android:textColor="@color/color_accent"
                         android:textSize="16sp"

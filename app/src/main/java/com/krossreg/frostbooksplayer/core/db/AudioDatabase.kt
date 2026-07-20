@@ -5,10 +5,8 @@ import androidx.room.*
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.migration.Migration
 
-//database creation using singelton pattern
-// NOTE: Real migrations are a pre-release task. For now, version bump with fallbackToDestructiveMigration(true)
-// is acceptable for rapid dev.
-@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, AutoCollectionSuppressionEntity::class, EbookEntity::class, StoryGraphSyncState::class, GoodreadsSyncState::class], version = 12, exportSchema = false)
+// Database creation using the singleton pattern.
+@Database(entities = [AudioBookEntity::class, AudioBookFileEntity::class, BookmarkEntity::class, CollectionEntity::class, AutoCollectionSuppressionEntity::class, EbookEntity::class, StoryGraphSyncState::class, GoodreadsSyncState::class], version = 12, exportSchema = true)
 abstract  class AudioDatabase  :RoomDatabase(){
 
     abstract fun getAudioBookDao(): AudiobookDao
@@ -42,7 +40,6 @@ abstract  class AudioDatabase  :RoomDatabase(){
                 )
                     // Keep users' local library when adding the StoryGraph queue.
                     .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
-                    .fallbackToDestructiveMigration(true)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
