@@ -7,6 +7,7 @@ import com.example.pocket_tts_engine.CloneListener
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
+import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.cloning.AudioSegmentExtractor
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.Dispatchers
@@ -91,9 +92,12 @@ class VoiceManager(private val context: Context) {
         language: PocketTtsLanguage,
         listener: CloneListener = NO_OP_CLONE_LISTENER
     ): String? = withContext(Dispatchers.IO) {
-        requestedVariant(voiceName, speed)?.let { return@withContext it }
-
         generationMutex.withLock {
+            // Model downloads used to happen during walkthrough step three. Keep
+            // the whole setup lazy and serialized now so concurrent play/preview
+            // requests cannot race while writing the same model files.
+            if (!ensureModelAssets(language, listener)) return@withLock null
+
             requestedVariant(voiceName, speed)?.let { return@withLock it }
 
             val baseName = VoiceSpeedVariants.baseName(voiceName)
@@ -107,8 +111,13 @@ class VoiceManager(private val context: Context) {
 
             val downloadedSource = when (catalogVoice) {
                 null -> findCustomVoiceSource(baseName)
-                else -> getWavFile(catalogVoice)
-                    ?: PocketTtsAssetManager(context).downloadVoiceSource(catalogVoice)
+                else -> getWavFile(catalogVoice) ?: run {
+                    listener.onProgress("Downloading ${catalogVoice.displayName} voice…")
+                    PocketTtsAssetManager(context).downloadVoiceSource(
+                        catalogVoice,
+                        assetProgressListener(listener),
+                    )
+                }
             }
             val wavSource = downloadedSource?.let { ensurePcmWav(it, baseName) }
 
@@ -118,6 +127,9 @@ class VoiceManager(private val context: Context) {
             }
 
             Log.i(TAG, "Generating missing speed variants for $baseName")
+            listener.onProgress(
+                context.getString(R.string.tts_processing_voice, Voice.nameToDisplay(baseName))
+            )
             generateSafetensors(wavSource, baseName, language, listener)
             bestExistingVariant(voiceName, speed)
         }
@@ -167,23 +179,65 @@ class VoiceManager(private val context: Context) {
         language: PocketTtsLanguage,
         listener: CloneListener
     ): Boolean {
+        if (!ensureModelAssets(language, listener)) return false
+
         val tts = PocketTtsManager.getInstance(context)
 
         // Ensure engine is alive with the right language. If the engine hasn't
         // been started yet, boot it with any available safetensors so the ONNX
         // models are loaded; the cloning process reads from the WAV, not from
         // the currently loaded voice.
-        if (!tts.isInitialized() || !tts.isEngineReady()) {
+        if (!tts.isEngineReadyFor(language)) {
             ensureEngineReady(tts, language)
         }
 
-        if (!tts.isEngineReady()) {
+        if (!tts.isEngineReadyFor(language)) {
             Log.e(TAG, "Cannot clone — engine not ready for ${language.code}")
             return false
         }
 
         Log.i(TAG, "Cloning $voiceBaseName from ${wavFile.absolutePath}")
         return tts.cloneVoiceBatch(wavFile.absolutePath, voiceBaseName, listener)
+    }
+
+    private suspend fun ensureModelAssets(
+        language: PocketTtsLanguage,
+        listener: CloneListener
+    ): Boolean = modelDownloadMutex.withLock {
+        val assets = PocketTtsAssetManager(context)
+        if (assets.areModelsDownloaded(language)) return@withLock true
+
+        listener.onProgress(
+            "Downloading ${language.name.lowercase().replaceFirstChar { it.uppercase() }} narration model…"
+        )
+        assets.downloadAssets(language, assetProgressListener(listener))
+
+        assets.areModelsDownloaded(language).also { ready ->
+            if (!ready) Log.e(TAG, "Model download incomplete for ${language.code}")
+        }
+    }
+
+    private fun assetProgressListener(
+        listener: CloneListener
+    ): PocketTtsAssetManager.ProgressListener = object : PocketTtsAssetManager.ProgressListener {
+        override fun onProgress(
+            fileName: String,
+            progress: Int,
+            totalFiles: Int,
+            currentFileIndex: Int,
+        ) {
+            if (listener is TtsPreparationListener) {
+                listener.onAssetProgress(fileName, progress, totalFiles, currentFileIndex)
+            } else {
+                listener.onProgress("Downloading $fileName ($progress%)")
+            }
+        }
+
+        override fun onAllCompleted() = Unit
+
+        override fun onError(fileName: String, e: Exception) {
+            listener.onProgress(context.getString(R.string.tts_asset_download_failed, fileName))
+        }
     }
 
     /**
@@ -201,10 +255,14 @@ class VoiceManager(private val context: Context) {
             ?.firstOrNull { it.name.endsWith(".safetensors") && it.length() > 0 }
             ?.name
 
-        tts.start(language, fallbackVoice)
+        if (tts.isEngineReady() && !tts.isEngineReadyFor(language)) {
+            tts.restart(language, fallbackVoice)
+        } else {
+            tts.start(language, fallbackVoice)
+        }
 
         var timeout = 0
-        while (!tts.isEngineReady() && timeout < 1_200) {
+        while (!tts.isEngineReadyFor(language) && timeout < 1_200) {
             delay(100)
             timeout++
         }
@@ -234,6 +292,7 @@ class VoiceManager(private val context: Context) {
     companion object {
         private const val TAG = "VoiceManager"
         private val generationMutex = Mutex()
+        private val modelDownloadMutex = Mutex()
         private val NO_OP_CLONE_LISTENER = object : CloneListener {
             override fun onProgress(message: String) = Unit
         }

@@ -34,9 +34,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
-import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
-import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
@@ -57,7 +54,6 @@ import android.view.KeyEvent
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
-import java.io.File
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
@@ -153,20 +149,6 @@ class MainActivity : AppCompatActivity() {
         setupWindowInsets()
         applySystemBarIconColors()
         setupScanProgress()
-
-        // Initialize PocketTTS with user preferences
-        lifecycleScope.launch {
-            val ttsManager = PocketTtsManager.getInstance(applicationContext)
-
-            // Fetch saved preferences (matching SettingsViewModel defaults)
-            val ttsPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-            val language = PocketTtsLanguage.fromCode(languageCode)
-            val baseVoice = PremiumEntitlementManager.get(applicationContext).sanitizeSavedVoice(ttsPrefs)
-            val voice = getSpeedAwareVoiceName(applicationContext, baseVoice)
-
-            ttsManager.start(language, voice)
-        }
 
         setupGlobalMiniPlayer()
 
@@ -344,31 +326,6 @@ class MainActivity : AppCompatActivity() {
                     repository.deleteAudioBook(duplicate.book)
                 }
             }
-        }
-    }
-
-    private fun getSpeedAwareVoiceName(context: Context, baseVoiceName: String): String {
-        val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
-        val suffix = when (speed) {
-            "fast" -> "_fast"
-            "brisk" -> "_brisk"
-            "turbo" -> "_very_fast"
-            else -> "_normal"
-        }
-        val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
-            .removeSuffix("_very_fast")
-            .removeSuffix("_fast")
-            .removeSuffix("_brisk")
-            .removeSuffix("_normal")
-
-        val voicesDir = File(context.filesDir, "pocket_tts/voices")
-        val suffixedName = "$cleanBaseName$suffix.safetensors"
-
-        return if (File(voicesDir, suffixedName).exists()) {
-            suffixedName
-        } else {
-            "$cleanBaseName.safetensors"
         }
     }
 

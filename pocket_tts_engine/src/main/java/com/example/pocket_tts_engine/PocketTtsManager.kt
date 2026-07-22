@@ -131,9 +131,12 @@ class PocketTtsManager private constructor(context: Context) {
     @Volatile private var isInitialized = false
     @Volatile private var isEngineReady = false
     @Volatile private var isStarting = false
+    @Volatile private var engineLanguage: PocketTtsLanguage? = null
 
     fun isInitialized(): Boolean = isInitialized
     fun isEngineReady(): Boolean = isEngineReady
+    fun isEngineReadyFor(language: PocketTtsLanguage): Boolean =
+        isEngineReady && engineLanguage == language
 
     private val synthesisGeneration = AtomicInteger(0)
 
@@ -303,6 +306,7 @@ class PocketTtsManager private constructor(context: Context) {
                 return@withLock
             }
             isEngineReady = true
+            engineLanguage = language
 
             val targetVoice = voiceName
                 ?: voicesDir.listFiles()
@@ -340,6 +344,7 @@ class PocketTtsManager private constructor(context: Context) {
         isInitialized = false
         isEngineReady = false
         isStarting = false
+        engineLanguage = null
         start(language, voiceName, providersOverride)
     }
 
@@ -974,6 +979,7 @@ class PocketTtsManager private constructor(context: Context) {
         isInitialized = false
         isEngineReady = false
         isStarting = false
+        engineLanguage = null
 
         synthesisScope.cancel()
         playbackScope.cancel()

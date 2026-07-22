@@ -80,12 +80,6 @@ class WalkthroughActivity : AppCompatActivity() {
             .commit()
     }
 
-    fun navigateToThirdStep() {
-        supportFragmentManager.beginTransaction()
-            .replace(R.id.walkthrough_container, Walkthrough3Fragment.newInstance())
-            .commit()
-    }
-
     fun finishWalkthrough() {
         // Mark walkthrough as complete
         markWalkthroughComplete(this)

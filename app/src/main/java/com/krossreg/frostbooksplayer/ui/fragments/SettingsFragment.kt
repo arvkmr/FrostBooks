@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -26,11 +25,9 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.button.MaterialButtonToggleGroup
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.frostbooksplayer.BuildConfig
-import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
@@ -53,6 +50,7 @@ import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.ui.SettingsViewModel
+import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -76,7 +74,6 @@ class SettingsFragment : Fragment() {
     lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
     @Inject
     lateinit var audioBookPlayer: AudioBookPlayer
-    private lateinit var assetManager: PocketTtsAssetManager
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
 
@@ -150,13 +147,26 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        val ttsManager = PocketTtsManager.Companion.getInstance(context)
+        val preparationDialog = TtsPreparationDialog(context)
+        preparationDialog.show()
         lifecycleScope.launch {
-            ttsManager.cloneVoice(fileName)
-
-            // Update voice list if needed, or just set it as current
-            val voiceName = if (fileName.endsWith(".wav")) fileName.substring(0, fileName.length - 4) + ".safetensors" else fileName + ".safetensors"
-            viewModel.setTtsVoice(voiceName)
+            try {
+                val baseName = destFile.nameWithoutExtension
+                val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
+                val preparedVoice = voiceManager.resolveSpeedVariant(
+                    baseName,
+                    "normal",
+                    language,
+                    preparationDialog.listener,
+                )
+                if (preparedVoice != null) {
+                    viewModel.setTtsVoice(baseName)
+                } else {
+                    Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                preparationDialog.dismiss()
+            }
         }
     }
 
@@ -183,7 +193,6 @@ class SettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        assetManager = PocketTtsAssetManager(requireContext())
         voiceManager = VoiceManager(requireContext())
         premium = PremiumEntitlementManager.Companion.get(requireContext())
         premium.refresh()
@@ -396,147 +405,55 @@ class SettingsFragment : Fragment() {
             .setTitle(R.string.tts_choose_language_title)
             .setItems(languageNames) { _, which ->
                 val selectedLanguage = languages[which]
-                if (assetManager.areAssetsDownloaded(selectedLanguage)) {
-                    viewModel.setTtsLanguage(selectedLanguage.code)
-                } else {
-                    AlertDialog.Builder(requireContext())
-                        .setTitle(R.string.tts_download_assets_title)
-                        .setMessage(getString(R.string.tts_download_assets_message, languageNames[which]))
-                        .setPositiveButton(R.string.dialog_download) { _, _ ->
-                            downloadLanguageAssets(selectedLanguage)
-                        }
-                        .setNegativeButton(R.string.btn_cancel, null)
-                        .show()
-                }
+                // Store the preference only. The selected language model and
+                // voice are fetched when narration or a preview is requested.
+                viewModel.setTtsLanguage(selectedLanguage.code)
             }
             .show()
     }
 
-    private fun downloadLanguageAssets(language: PocketTtsLanguage) {
-        val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_download_progress, null)
-        val progressBar = dialogView.findViewById<LinearProgressIndicator>(R.id.download_progress)
-        val statusText = dialogView.findViewById<TextView>(R.id.download_status)
-        val fileInfoText = dialogView.findViewById<TextView>(R.id.file_info)
-
-        val progressDialog = AlertDialog.Builder(requireContext())
-            .setTitle(R.string.tts_downloading_assets_title)
-            .setView(dialogView)
-            .setCancelable(false)
-            .create()
-
-        progressDialog.show()
-
-        lifecycleScope.launch {
-            var phase1Failed = false
-
-            // Phase 1: Download ONNX model files
-            statusText.text = getString(R.string.tts_downloading_models)
-            assetManager.downloadAssets(language, object : PocketTtsAssetManager.ProgressListener {
-                override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
-                    requireActivity().runOnUiThread {
-                        progressBar.progress = progress
-                        statusText.text = getString(R.string.tts_download_progress, currentFileIndex, totalFiles)
-                        fileInfoText.text = fileName
-                    }
-                }
-                override fun onAllCompleted() {}
-                override fun onError(fileName: String, e: Exception) {
-                    phase1Failed = true
-                    requireActivity().runOnUiThread {
-                        progressDialog.dismiss()
-                        AlertDialog.Builder(requireContext())
-                            .setTitle(R.string.tts_download_failed_title)
-                            .setMessage(getString(R.string.tts_download_failed_message, fileName, e.message ?: ""))
-                            .setPositiveButton(R.string.dialog_retry) { _, _ ->
-                                downloadLanguageAssets(language)
-                            }
-                            .setNegativeButton(R.string.btn_cancel, null)
-                            .show()
-                    }
-                }
-            })
-
-            if (phase1Failed) return@launch
-
-            // Phase 2: Download voice WAV files
-            requireActivity().runOnUiThread {
-                statusText.text = getString(R.string.tts_downloading_voices_short)
-                progressBar.progress = 0
-            }
-
-            assetManager.downloadVoiceWavs(language, premium.isPremium, object : PocketTtsAssetManager.ProgressListener {
-                override fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int) {
-                    requireActivity().runOnUiThread {
-                        progressBar.progress = progress
-                        statusText.text = getString(R.string.tts_download_progress, currentFileIndex, totalFiles)
-                        fileInfoText.text = fileName
-                    }
-                }
-
-                override fun onAllCompleted() {
-                    requireActivity().runOnUiThread {
-                        progressDialog.dismiss()
-                        viewModel.setTtsLanguage(language.code)
-                        AlertDialog.Builder(requireContext())
-                            .setTitle(R.string.tts_download_complete_title)
-                            .setMessage(getString(R.string.tts_download_complete_message, language.name))
-                            .setPositiveButton(R.string.btn_ok, null)
-                            .show()
-                    }
-                }
-
-                override fun onError(fileName: String, e: Exception) {
-                    Log.w("SettingsFragment", "Voice WAV download failed: $fileName", e)
-                    onAllCompleted()
-                }
-            })
-        }
-    }
-
     private fun testVoice(voice: Voice) {
         val language = PocketTtsLanguage.Companion.fromCode(viewModel.ttsLanguage.value ?: "en")
-        if (!assetManager.areAssetsDownloaded(language)) {
-            AlertDialog.Builder(requireContext())
-                .setTitle(R.string.tts_assets_missing_title)
-                .setMessage(getString(R.string.tts_assets_missing_message, language.name))
-                .setPositiveButton(R.string.btn_ok, null)
-                .show()
-            return
-        }
-
-        val voiceLoadProgress: View = view?.findViewById(R.id.progress_voice_load) ?: return
-        voiceLoadProgress.visibility = View.VISIBLE
+        val preparationDialog = TtsPreparationDialog(requireContext())
+        preparationDialog.show()
 
         lifecycleScope.launch {
-            val ttsManager = PocketTtsManager.Companion.getInstance(requireContext())
-            val temp = viewModel.ttsTemperature.value ?: 0.7f
+            try {
+                val ttsManager = PocketTtsManager.Companion.getInstance(requireContext())
+                val temp = viewModel.ttsTemperature.value ?: 0.7f
 
-            val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
-            val fullVoiceName = voiceManager.resolveSpeedVariant(voice.name, speed, language)
-            if (fullVoiceName == null) {
-                voiceLoadProgress.visibility = View.GONE
-                Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
+                val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+                val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
+                val fullVoiceName = voiceManager.resolveSpeedVariant(
+                    voice.name,
+                    speed,
+                    language,
+                    preparationDialog.listener,
+                )
+                if (fullVoiceName == null) {
+                    Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
 
-            withContext(Dispatchers.Default) {
-                ttsManager.restart(language, fullVoiceName, null)
-            }
+                preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
+                withContext(Dispatchers.Default) {
+                    ttsManager.restart(language, fullVoiceName, null)
+                }
 
-            var timeout = 0
-            while (!ttsManager.isInitialized() && timeout < 100) {
-                delay(100)
-                timeout++
-            }
+                var timeout = 0
+                while (!ttsManager.isInitialized() && timeout < 100) {
+                    delay(100)
+                    timeout++
+                }
 
-            voiceLoadProgress.visibility = View.GONE
-
-            if (ttsManager.isInitialized()) {
-                Toast.makeText(requireContext(), "Voice loaded: ${voice.displayName}", Toast.LENGTH_SHORT).show()
-                ttsManager.speak(getString(R.string.tts_test_message), temp, 8)
-            } else {
-                Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                if (ttsManager.isInitialized()) {
+                    Toast.makeText(requireContext(), "Voice loaded: ${voice.displayName}", Toast.LENGTH_SHORT).show()
+                    ttsManager.speak(getString(R.string.tts_test_message), temp, 8)
+                } else {
+                    Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                preparationDialog.dismiss()
             }
         }
     }

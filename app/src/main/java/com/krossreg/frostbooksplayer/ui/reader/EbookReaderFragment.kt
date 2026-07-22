@@ -57,6 +57,7 @@ import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
+import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -817,18 +818,23 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val language = PocketTtsLanguage.fromCode(languageCode)
 
         ttsStartJob = viewLifecycleOwner.lifecycleScope.launch {
-            val preparing = Snackbar.make(requireView(), "Preparing AI narration", Snackbar.LENGTH_INDEFINITE)
+            val preparing = TtsPreparationDialog(context)
             preparing.show()
             try {
-                val voice = VoiceManager(context.applicationContext)
-                    .resolveSpeedVariant(baseVoice, speed, language)
+                val voice = VoiceManager(context.applicationContext).resolveSpeedVariant(
+                    baseVoice,
+                    speed,
+                    language,
+                    preparing.listener,
+                )
                 if (voice == null) {
                     Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
                 val tts = ttsManager ?: PocketTtsManager.getInstance(context).also { ttsManager = it }
-                if (tts.isInitialized() && tts.isEngineReady()) {
+                preparing.updateProcessing(getString(R.string.tts_loading_voice))
+                if (tts.isInitialized() && tts.isEngineReadyFor(language)) {
                     tts.switchVoice(voice)
                 } else {
                     tts.restart(language, voice)

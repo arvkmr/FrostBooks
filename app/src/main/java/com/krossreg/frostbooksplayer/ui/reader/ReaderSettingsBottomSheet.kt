@@ -25,6 +25,7 @@ import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
+import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -205,20 +206,66 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         ttsPrefs.edit { putString("tts_voice", cleanBaseName) }
 
         progress?.visibility = View.VISIBLE
+        val preparationDialog = TtsPreparationDialog(requireContext())
+        preparationDialog.show()
 
         lifecycleScope.launch {
-            val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-            val language = PocketTtsLanguage.fromCode(languageCode)
-            val tts = PocketTtsManager.getInstance(requireContext())
-            val wasNarrating = tts.isNarrating()
+            try {
+                val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+                val language = PocketTtsLanguage.fromCode(languageCode)
+                val tts = PocketTtsManager.getInstance(requireContext())
+                val wasNarrating = tts.isNarrating()
 
-            if (voiceManager.isSpeedVariantAvailable(cleanBaseName, speed)) {
-                // ── Fast path: variant already exists, seamless switch ──
-                val fullVoiceName = voiceManager.resolveSpeedVariant(cleanBaseName, speed, language)
-                    ?: return@launch
-                if (wasNarrating) {
-                    listener?.onVoiceChanged()
+                if (voiceManager.isSpeedVariantAvailable(cleanBaseName, speed)) {
+                    // ── Fast path: variant already exists, seamless switch ──
+                    val fullVoiceName = voiceManager.resolveSpeedVariant(
+                        cleanBaseName,
+                        speed,
+                        language,
+                        preparationDialog.listener,
+                    ) ?: return@launch
+                    preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
+                    if (wasNarrating) {
+                        listener?.onVoiceChanged()
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            tts.restart(language, fullVoiceName)
+                        }
+                        var timeout = 0
+                        while (!tts.isInitialized() && timeout < 100) {
+                            delay(100)
+                            timeout++
+                        }
+                    }
+                    val voice = VoiceCatalog[cleanBaseName]
+                    val displayName = voice?.displayName ?: Voice.nameToDisplay(fullVoiceName)
+                    if (tts.isInitialized()) {
+                        if (!wasNarrating)
+                            Toast.makeText(requireContext(), "Voice loaded: $displayName", Toast.LENGTH_SHORT).show()
+                        else
+                            Toast.makeText(requireContext(), "Voice loaded: $displayName\nNext sentence will be in the new voice", Toast.LENGTH_SHORT).show()
+                    }
                 } else {
+                    // ── Slow path: generate speed variants from WAV first ──
+                    if (wasNarrating) {
+                        tts.stop()
+                        PlayerInstance.peekTtsPlayer()?.stop()
+                        var wait = 0
+                        while (tts.isNarrating() && wait < 50) { delay(100); wait++ }
+                    }
+
+                    val fullVoiceName = voiceManager.resolveSpeedVariant(
+                        cleanBaseName,
+                        speed,
+                        language,
+                        preparationDialog.listener,
+                    )
+                    if (fullVoiceName == null) {
+                        Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+
+                    preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
                     withContext(Dispatchers.Default) {
                         tts.restart(language, fullVoiceName)
                     }
@@ -227,52 +274,21 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                         delay(100)
                         timeout++
                     }
-                }
-                progress?.visibility = View.GONE
-                val voice = VoiceCatalog[cleanBaseName]
-                val displayName = voice?.displayName ?: Voice.nameToDisplay(fullVoiceName)
-                if (tts.isInitialized()) {
-                    if (!wasNarrating)
+
+                    val voice = VoiceCatalog[cleanBaseName]
+                    val displayName = voice?.displayName ?: Voice.nameToDisplay(fullVoiceName)
+                    if (tts.isInitialized()) {
                         Toast.makeText(requireContext(), "Voice loaded: $displayName", Toast.LENGTH_SHORT).show()
-                    else
-                        Toast.makeText(requireContext(), "Voice loaded: $displayName\nNext sentence will be in the new voice", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                // ── Slow path: generate speed variants from WAV first ──
-                if (wasNarrating) {
-                    tts.stop()
-                    PlayerInstance.peekTtsPlayer()?.stop()
-                    var wait = 0
-                    while (tts.isNarrating() && wait < 50) { delay(100); wait++ }
-                }
-
-                val fullVoiceName = voiceManager.resolveSpeedVariant(cleanBaseName, speed, language)
-                if (fullVoiceName == null) {
-                    progress?.visibility = View.GONE
-                    Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-
-                withContext(Dispatchers.Default) {
-                    tts.restart(language, fullVoiceName)
-                }
-                var timeout = 0
-                while (!tts.isInitialized() && timeout < 100) {
-                    delay(100)
-                    timeout++
-                }
-
-                progress?.visibility = View.GONE
-                val voice = VoiceCatalog[cleanBaseName]
-                val displayName = voice?.displayName ?: Voice.nameToDisplay(fullVoiceName)
-                if (tts.isInitialized()) {
-                    Toast.makeText(requireContext(), "Voice loaded: $displayName", Toast.LENGTH_SHORT).show()
-                    if (wasNarrating) {
-                        listener?.onRestartNarration()
+                        if (wasNarrating) {
+                            listener?.onRestartNarration()
+                        }
+                    } else {
+                        Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
                     }
-                } else {
-                    Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                progress?.visibility = View.GONE
+                preparationDialog.dismiss()
             }
         }
     }

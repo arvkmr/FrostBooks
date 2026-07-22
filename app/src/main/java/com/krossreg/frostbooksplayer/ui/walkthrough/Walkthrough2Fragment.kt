@@ -85,11 +85,11 @@ class Walkthrough2Fragment : Fragment() {
             (activity as? WalkthroughActivity)?.finishWalkthrough()
         }
 
-        // Setup next button
+        // TTS setup is deferred until narration is first requested, so the
+        // library selection is now the final walkthrough step.
         val nextBtn = view.findViewById<TextView>(R.id.next2)
         nextBtn.setOnClickListener {
-            // Allow proceeding if at least one folder is selected, or let them skip and do it in settings
-            (activity as? WalkthroughActivity)?.navigateToThirdStep()
+            (activity as? WalkthroughActivity)?.finishWalkthrough()
         }
 
         selectAudiobooksBtn = view.findViewById(R.id.select_audiobooks_btn)

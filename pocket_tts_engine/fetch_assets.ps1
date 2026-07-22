@@ -46,5 +46,5 @@ foreach ($lang in $languageModels.Keys) {
 }
 
 Write-Host "`nAll model downloads complete."
-Write-Host "Voice WAV files are downloaded at runtime via the app (walkthrough or Settings > Language picker)."
-Write-Host "Safetensors are generated on-device from WAV files on first voice selection."
+Write-Host "Voice sources are downloaded individually when narration or preview is requested."
+Write-Host "Safetensors are generated on-device on first use of the selected voice."

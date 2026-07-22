@@ -92,28 +92,6 @@
     <string name="audiobooks_selected">Audiobooks Folder Selected</string>
     <string name="ebooks_selected">Ebooks Folder Selected</string>
 
-    <!-- Walthrough 3 -->
-    <string name="walk3_title">Read Aloud (TTS)</string>
-    <string name="walk3_text">FrostBooks can read your ebooks aloud using high-quality AI voices. Select languages and download the models to get started.</string>
-    <string name="select_languages">Select Languages:</string>
-    <string name="download_tts_models">Download Selected</string>
-    <string name="download_languages_count">Download %d Language(s)</string>
-    <string name="tts_models_ready">TTS Models Ready!</string>
-    <string name="default_language">Default Language: </string>
-    <string name="walk3_btntext"> Finish Setup</string>
-    <string name="tts_downloaded">Downloaded</string>
-    <string name="tts_not_downloaded">Not downloaded</string>
-    <string name="tts_starting_download">Starting download…</string>
-    <string name="tts_downloading_models">Downloading language models…</string>
-    <string name="tts_downloading_voices">Downloading %s voices…</string>
-    <string name="tts_downloading_voices_short">Downloading voices…</string>
-    <string name="tts_downloading_lang">Downloading %s...</string>
-    <string name="tts_download_progress_file">Downloading %1$s - %2$s (%3$d%%)</string>
-    <string name="tts_download_error">Error downloading %1$s: %2$s</string>
-    <string name="tts_all_downloaded">All languages downloaded successfully!</string>
-    <string name="tts_download_incomplete">The %s download did not finish. Tap Download Selected to retry.</string>
-    <string name="tts_setup_incomplete">Setup did not finish. Tap Download Selected to retry.</string>
-    <string name="tts_select_at_least_one">Please select at least one language.</string>
     <string name="recently_added">Recently Added</string>
     <string name="my_favourites">My Favourites</string>
     <string name="finished">Finished</string>
@@ -249,16 +227,13 @@
     <string name="tts_no_voices_message">Please clone a voice first or check the voices directory.</string>
     <string name="tts_choose_voice_title">Choose a voice</string>
     <string name="tts_choose_language_title">Choose TTS Language</string>
-    <string name="tts_download_assets_title">Download Assets?</string>
-    <string name="tts_download_assets_message">Assets for %1$s are not downloaded. Download them now? (Approx. 200MB)</string>
-    <string name="tts_downloading_assets_title">Downloading Assets</string>
-    <string name="tts_download_progress">Downloading %1$d / %2$d</string>
-    <string name="tts_download_complete_title">Download Complete</string>
-    <string name="tts_download_complete_message">Assets for %1$s have been downloaded successfully.</string>
-    <string name="tts_download_failed_title">Download Failed</string>
-    <string name="tts_download_failed_message">Failed to download %1$s: %2$s</string>
-    <string name="tts_assets_missing_title">Assets Missing</string>
-    <string name="tts_assets_missing_message">Assets for %1$s are missing. Please download them from the language picker.</string>
+    <string name="tts_preparing_assets_title">Preparing AI Narration</string>
+    <string name="tts_preparing_assets">Preparing narration assets…</string>
+    <string name="tts_loading_voice">Loading voice…</string>
+    <string name="tts_processing_voice">Processing %1$s voice on device…</string>
+    <string name="tts_asset_download_failed">Could not download %1$s</string>
+    <string name="tts_downloading_asset_count">Downloading asset %1$d of %2$d</string>
+    <string name="tts_downloading_asset_detail">%1$s · %2$d%%</string>
     <string name="tts_test_message">This is a test of the selected voice.</string>
 
     <!-- Generic Actions -->
@@ -295,7 +270,7 @@
     <string name="tts_male_voices">Male Voices</string>
     <string name="tts_generating_voice">Generating voice…</string>
     <string name="tts_generating_voice_title">Preparing Voice</string>
-    <string name="tts_generation_failed">Voice generation failed. Please check that voice files are downloaded.</string>
+    <string name="tts_generation_failed">Could not prepare AI narration. Check your connection and try again.</string>
     <string name="tts_delete_voice_title">Delete Voice?</string>
     <string name="tts_delete_voice_message">Are you sure you want to delete \'%s\'?</string>
     <string name="btn_delete">Delete</string>

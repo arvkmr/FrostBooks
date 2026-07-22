@@ -24,9 +24,10 @@ import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
-import com.example.pocket_tts_engine.PocketTtsManager
-import com.example.pocket_tts_engine.CloneListener
+import com.example.pocket_tts_engine.PocketTtsLanguage
+import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
+import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -335,36 +336,49 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                         runOnUiThread {
                             statusLabel.text = "Initializing Cloning..."
                             progressBar.isIndeterminate = true
-                        }
-                        
-                        CoroutineScope(Dispatchers.IO).launch {
-                            val ttsManager = PocketTtsManager.getInstance(applicationContext)
-                            
-                            ttsManager.cloneVoiceBatch(
-                                wavPath = wavPath,
-                                voiceBaseName = safeVoiceName,
-                                listener = object : CloneListener {
-                                    override fun onProgress(message: String) {
-                                        runOnUiThread {
-                                            label.text = message
-                                            statusLabel.text = "Generating Voice Versions..."
+                            val preparationDialog = TtsPreparationDialog(this@AudiobookVoiceSourceActivity)
+                            preparationDialog.show()
+
+                            CoroutineScope(Dispatchers.IO).launch {
+                                val sharedPrefs = getSharedPreferences(
+                                    getString(R.string.preferences_open_books),
+                                    Context.MODE_PRIVATE,
+                                )
+                                val language = PocketTtsLanguage.fromCode(
+                                    sharedPrefs.getString("tts_language", "en") ?: "en"
+                                )
+                                val generatedVoice = try {
+                                    VoiceManager(applicationContext).resolveSpeedVariant(
+                                        safeVoiceName,
+                                        "normal",
+                                        language,
+                                        preparationDialog.listener,
+                                    )
+                                } catch (e: Exception) {
+                                    Log.e("AudiobookVoiceSource", "Voice preparation failed", e)
+                                    null
+                                }
+
+                                // The native layer has finished reading the temporary source.
+                                File(wavPath).delete()
+
+                                runOnUiThread {
+                                    preparationDialog.dismiss()
+                                    if (generatedVoice != null) {
+                                        sharedPrefs.edit {
+                                            putString("tts_voice", safeVoiceName)
+                                            putString("tts_speed", "normal")
                                         }
+                                        Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice cloning successful!", Toast.LENGTH_LONG).show()
+                                        finish()
+                                    } else {
+                                        AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
+                                            .setTitle("Voice Cloning Failed")
+                                            .setMessage(getString(R.string.tts_generation_failed))
+                                            .setPositiveButton("OK", null)
+                                            .show()
                                     }
                                 }
-                            )
-
-                            // Cleanup the temporary WAV file if needed, though C++ layer might have used it.
-                            // The C++ layer doesn't delete it, so we can.
-                            File(wavPath).delete()
-
-                            runOnUiThread {
-                                val sharedPrefs = getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                                sharedPrefs.edit {
-                                    putString("tts_voice", safeVoiceName)
-                                    putString("tts_speed", "normal")
-                                }
-                                Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice cloning successful!", Toast.LENGTH_LONG).show()
-                                finish()
                             }
                         }
                     }
