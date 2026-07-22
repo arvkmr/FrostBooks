@@ -91,11 +91,13 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private val castDiscoveryCallback = object : MediaRouter.Callback() {}
     @Inject lateinit var repository: AudioRepository
     private var isSeeking = false
+    private var isPositionLocked = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val start = System.currentTimeMillis()
         Log.d("PERF", "PlayerFragment.onCreate starting")
         super.onCreate(savedInstanceState)
+        isPositionLocked = savedInstanceState?.getBoolean(STATE_POSITION_LOCKED, true) ?: true
         player = PlayerInstance.getInstance()
         Log.d("PERF", "PlayerFragment.onCreate finished in ${System.currentTimeMillis() - start}ms")
     }
@@ -113,6 +115,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private lateinit var stopBtn: ImageButton
     private lateinit var progressBar: SeekBar
+    private lateinit var progressLockButton: ImageButton
     private lateinit var trackStart: TextView
     private lateinit var trackEnd: TextView
     private lateinit var chapterProgressBar: SeekBar
@@ -158,6 +161,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         // ... find views ...
         stopBtn = view.findViewById(R.id.stopBtn)
         progressBar = view.findViewById(R.id.progressBar)
+        progressLockButton = view.findViewById(R.id.progressLockButton)
         trackStart = view.findViewById(R.id.trackStart)
         trackEnd = view.findViewById(R.id.trackEnd)
         chapterProgressBar = view.findViewById(R.id.chapterProgressBar)
@@ -167,6 +171,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         bookTitle = view.findViewById(R.id.bookTitle)
         author = view.findViewById(R.id.author)
         coverImg = view.findViewById(R.id.coverImg)
+
+        updateMainProgressBarInteractivity(player.state == State.STALLED)
 
         val backBtn = view.findViewById<ImageButton>(R.id.backBtn)
         val forwardBtn = view.findViewById<ImageButton>(R.id.forwardBtn)
@@ -218,6 +224,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             } else {
                 player.play()
             }
+        }
+
+        progressLockButton.setOnClickListener {
+            isPositionLocked = !isPositionLocked
+            updateMainProgressBarInteractivity(player.state == State.STALLED)
         }
 
         progressBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -392,20 +403,47 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         progressBar.isIndeterminate = isStalled
         chapterProgressBar.isIndeterminate = isStalled
 
-        // Enable/disable based on state to prevent seeking while loading
-        progressBar.isEnabled = !isStalled
+        // The book position stays read-only until the user explicitly unlocks it.
+        updateMainProgressBarInteractivity(isStalled)
         chapterProgressBar.isEnabled = !isStalled
 
         // Adjust thumb alpha to hide it during indeterminate state
         if (isStalled) {
-            progressBar.thumb?.mutate()?.alpha = 0
             chapterProgressBar.thumb?.mutate()?.alpha = 0
         } else {
-            progressBar.thumb?.mutate()?.alpha = 255
             chapterProgressBar.thumb?.mutate()?.alpha = 255
         }
 
         loadCover(book.albumArtURL)
+    }
+
+    /**
+     * A locked book bar is displayed as progress only. Unlocking restores the thumb and
+     * enables seeking; the chapter bar remains independently seekable in either state.
+     */
+    private fun updateMainProgressBarInteractivity(isStalled: Boolean) {
+        val canSeekBook = !isPositionLocked && !isStalled
+        progressBar.isEnabled = canSeekBook
+        progressBar.thumb?.mutate()?.alpha = if (canSeekBook) 255 else 0
+        progressLockButton.setImageResource(
+            if (isPositionLocked) {
+                R.drawable.ic_player_progress_locked
+            } else {
+                R.drawable.ic_player_progress_unlocked
+            }
+        )
+        progressLockButton.contentDescription = getString(
+            if (isPositionLocked) {
+                R.string.unlock_playback_position
+            } else {
+                R.string.lock_playback_position
+            }
+        )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_POSITION_LOCKED, isPositionLocked)
+        super.onSaveInstanceState(outState)
     }
 
     private fun loadCover(albumArtURL: String) {
@@ -973,6 +1011,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     companion object {
+        private const val STATE_POSITION_LOCKED = "position_locked"
+
         @JvmStatic
         fun newInstance() = PlayerFragment()
     }

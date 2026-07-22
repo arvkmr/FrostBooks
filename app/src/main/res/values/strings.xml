@@ -1,4 +1,6 @@
 <resources>
+    <string name="unlock_playback_position">Unlock playback position</string>
+    <string name="lock_playback_position">Lock playback position</string>
     <string name="app_name">FrostBooks</string>
 
     <!-- Casting (Sonos + Chromecast) -->

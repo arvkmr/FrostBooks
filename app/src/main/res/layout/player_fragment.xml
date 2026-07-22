@@ -85,20 +85,33 @@
 
     <SeekBar
         android:id="@+id/progressBar"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginBottom="32dp"
         android:progress="80"
         android:paddingStart="40dp"
-        android:paddingEnd="40dp"
+        android:paddingEnd="0dp"
         android:layout_marginStart="0dp"
         android:layout_marginEnd="0dp"
         android:progressTint="@color/color_accent"
         android:thumbTint="@color/color_accent"
         android:indeterminateTint="@color/color_accent"
         app:layout_constraintBottom_toTopOf="@+id/chapterTitle"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/progressLockButton"
         app:layout_constraintStart_toStartOf="parent" />
+
+    <ImageButton
+        android:id="@+id/progressLockButton"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginEnd="16dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="@string/unlock_playback_position"
+        android:padding="12dp"
+        app:layout_constraintBottom_toBottomOf="@id/progressBar"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/progressBar"
+        app:srcCompat="@drawable/ic_player_progress_locked" />
 
     <TextView
         android:id="@+id/trackStart"
@@ -115,7 +128,7 @@
 
     <TextView
         android:id="@+id/trackEnd"
-        android:layout_marginEnd="40dp"
+        android:layout_marginEnd="8dp"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
@@ -123,7 +136,7 @@
         android:text=""
         android:textColor="@color/colorTextTertiary"
         android:textSize="14sp"
-        app:layout_constraintRight_toRightOf="@id/progressBar"
+        app:layout_constraintEnd_toEndOf="@id/progressBar"
         app:layout_constraintTop_toBottomOf="@id/progressBar" />
 
     <TextView
