@@ -29,10 +29,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -83,7 +83,10 @@ class HomeViewModel @Inject constructor(
     ) { audioBookEntities, ebooks, collections ->
         val hash = homeStructuralHash(audioBookEntities, ebooks, collections)
         Pair(hash, Triple(audioBookEntities, ebooks, collections))
-    }.debounce(150)
+    // Debounce waits for a quiet period. A first-library scan writes continually,
+    // which can defer every visible update until the scan is complete. Sampling
+    // instead publishes the latest state at a small, bounded interval.
+    }.sample(150)
         .distinctUntilChanged { old, new -> old.first == new.first }
         .map { (_, data) ->
             val (audioBookEntities, ebooks, collections) = data
@@ -129,7 +132,7 @@ class HomeViewModel @Inject constructor(
         ) { books, ebooks, collections ->
             Pair(coverSignature(books, ebooks, collections), Triple(books, ebooks, collections))
         }
-            .debounce(150)
+            .sample(150)
             .distinctUntilChanged { a, b -> a.first == b.first }
             .map { (_, data) ->
                 val (books, ebooks, collections) = data
@@ -236,6 +239,8 @@ class HomeViewModel @Inject constructor(
         for (c in collections) {
             h = 31 * h + c.id.hashCode()
             h = 31 * h + (c.parentCollectionId?.hashCode() ?: 0)
+            h = 31 * h + c.bookCount
+            h = 31 * h + (c.coverArt?.contentHashCode() ?: 0)
         }
         return h
     }
@@ -393,6 +398,8 @@ class HomeViewModel @Inject constructor(
         for (c in collections) {
             h = 31 * h + c.id.hashCode()
             h = 31 * h + (c.parentCollectionId ?: 0).hashCode()
+            h = 31 * h + c.bookCount
+            h = 31 * h + (c.coverArt?.contentHashCode() ?: 0)
         }
         return h
     }

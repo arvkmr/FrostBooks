@@ -25,3 +25,4 @@ src/main/cpp/ort/
 *.jks
 *.keystore
 keystore.properties
+/sonos-controller/build

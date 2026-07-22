@@ -47,6 +47,14 @@ class AudioRepository(
         collectionDao.update(collection)
     }
 
+    suspend fun adjustCollectionBookCount(collectionId: Long, delta: Int) {
+        collectionDao.adjustBookCount(collectionId, delta)
+    }
+
+    suspend fun setCollectionCoverArtIfMissing(collectionId: Long, coverArt: ByteArray) {
+        collectionDao.setCoverArtIfMissing(collectionId, coverArt)
+    }
+
     suspend fun deleteCollection(collection: CollectionEntity) {
         collectionDao.delete(collection)
     }

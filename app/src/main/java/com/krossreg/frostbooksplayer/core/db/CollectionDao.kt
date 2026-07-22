@@ -63,6 +63,22 @@ interface CollectionDao {
     @Update
     suspend fun update(collection: CollectionEntity)
 
+    /**
+     * Adjust a collection total without first reading the row. The scanner uses this
+     * as each book is imported so visible totals do not wait for final reconciliation.
+     */
+    @Query("UPDATE collections SET bookCount = MAX(0, bookCount + :delta) WHERE id = :collectionId")
+    suspend fun adjustBookCount(collectionId: Long, delta: Int)
+
+    /** Keep the first discovered book cover for the single-cover collection style. */
+    @Query("""
+        UPDATE collections
+        SET coverArt = :coverArt
+        WHERE id = :collectionId
+          AND (coverArt IS NULL OR length(coverArt) = 0)
+    """)
+    suspend fun setCoverArtIfMissing(collectionId: Long, coverArt: ByteArray)
+
     @Query("DELETE FROM collections WHERE path = :path")
     suspend fun deleteCollectionByPath(path: String)
 

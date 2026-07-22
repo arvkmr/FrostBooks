@@ -1,10 +1,12 @@
 package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
+import android.util.AtomicFile
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -14,7 +16,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 private const val AUTHOR_RESOLVER_TAG = "AuthorPortraitResolver"
-private const val AUTHOR_CACHE_VERSION = 1
+private const val AUTHOR_CACHE_VERSION = 2
 private const val OPEN_LIBRARY_REQUEST_INTERVAL_MS = 1_000L
 private const val AUTHOR_RESOLVER_USER_AGENT =
     "FrostBooks/1.0 (Android; https://github.com/arveenk/KrossBooks)"
@@ -241,7 +243,12 @@ internal class AuthorPortraitResolver(
     private val metadataTransport: AuthorMetadataTransport = HttpAuthorMetadataTransport(),
 ) {
     private val applicationContext = context.applicationContext
-    private val cacheDirectory = File(applicationContext.cacheDir, "author_portraits").apply { mkdirs() }
+    /**
+     * Portraits are part of the library presentation, not disposable network data. Keeping
+     * them in filesDir prevents Android's cache cleanup from causing every author tile to
+     * repeat its online lookup after an app restart.
+     */
+    private val cacheDirectory = File(applicationContext.filesDir, "author_portraits").apply { mkdirs() }
     private val gson = Gson()
     private val identityResolver = AuthorIdentityResolver(metadataTransport, gson)
     private val coverApi = CoverApi(applicationContext)
@@ -249,7 +256,7 @@ internal class AuthorPortraitResolver(
     fun resolve(author: String, knownTitles: List<String>): AuthorPortraitResult? {
         val request = AuthorPortraitRequest(author.trim(), knownTitles)
         if (request.author.isEmpty()) return null
-        val cacheKey = cacheKey(request)
+        val cacheKey = AuthorPortraitCacheKey.forRequest(request)
         readCache(cacheKey)?.let { return it }
 
         var authoritative = identityResolver.resolve(request)
@@ -303,8 +310,10 @@ internal class AuthorPortraitResolver(
 
     private fun saveCache(key: String, result: AuthorPortraitResult) {
         try {
-            File(cacheDirectory, "$key.jpg").writeBytes(result.bytes)
-            File(cacheDirectory, "$key.json").writeText(
+            cacheDirectory.mkdirs()
+            writeAtomically(File(cacheDirectory, "$key.jpg"), result.bytes)
+            writeAtomically(
+                File(cacheDirectory, "$key.json"),
                 gson.toJson(
                     AuthorPortraitCacheMetadata(
                         provider = result.provider,
@@ -312,24 +321,34 @@ internal class AuthorPortraitResolver(
                         sourceUrl = result.sourceUrl,
                         confidence = result.confidence,
                     ),
-                ),
+                ).toByteArray(StandardCharsets.UTF_8),
             )
         } catch (error: Exception) {
-            Log.w(AUTHOR_RESOLVER_TAG, "Could not cache portrait metadata", error)
+            Log.w(AUTHOR_RESOLVER_TAG, "Could not persist author portrait", error)
         }
     }
 
-    private fun cacheKey(request: AuthorPortraitRequest): String {
-        val identity = buildString {
-            append(AuthorIdentityMatcher.normalizeAuthor(request.author))
-            append('|')
-            request.knownTitles.map(AuthorIdentityMatcher::normalizeTitle)
-                .filter(String::isNotEmpty)
-                .distinct()
-                .sorted()
-                .take(20)
-                .forEach { append(it).append('|') }
+    private fun writeAtomically(destination: File, contents: ByteArray) {
+        val atomicFile = AtomicFile(destination)
+        val output: FileOutputStream = atomicFile.startWrite()
+        try {
+            output.write(contents)
+            atomicFile.finishWrite(output)
+        } catch (error: Exception) {
+            atomicFile.failWrite(output)
+            throw error
         }
+    }
+}
+
+/**
+ * A portrait remains valid when an author gains, loses, or reorders books in the library.
+ * Known titles are used to disambiguate the first lookup, but must not fragment the
+ * persistent cache and force a new network lookup for the same author tile.
+ */
+internal object AuthorPortraitCacheKey {
+    fun forRequest(request: AuthorPortraitRequest): String {
+        val identity = AuthorIdentityMatcher.normalizeAuthor(request.author)
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("$AUTHOR_CACHE_VERSION:$identity".toByteArray(StandardCharsets.UTF_8))
         return "portrait_v${AUTHOR_CACHE_VERSION}_" + digest.take(16).joinToString("") { "%02x".format(it) }

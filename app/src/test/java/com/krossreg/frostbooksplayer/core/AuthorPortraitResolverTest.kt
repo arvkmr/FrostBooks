@@ -9,6 +9,26 @@ import org.junit.Test
 class AuthorPortraitResolverTest {
 
     @Test
+    fun `portrait cache key stays stable when an author's library changes`() {
+        val initial = AuthorPortraitCacheKey.forRequest(
+            AuthorPortraitRequest("Octavia E. Butler", listOf("Kindred")),
+        )
+        val afterAddingBooks = AuthorPortraitCacheKey.forRequest(
+            AuthorPortraitRequest("Octavia E. Butler", listOf("Kindred", "Parable of the Sower")),
+        )
+
+        assertEquals(initial, afterAddingBooks)
+    }
+
+    @Test
+    fun `portrait cache key recognizes reordered author names`() {
+        assertEquals(
+            AuthorPortraitCacheKey.forRequest(AuthorPortraitRequest("Ursula K. Le Guin", emptyList())),
+            AuthorPortraitCacheKey.forRequest(AuthorPortraitRequest("Le Guin, Ursula K.", emptyList())),
+        )
+    }
+
+    @Test
     fun `Open Library top work verifies exact author identity`() {
         val resolver = resolver(
             authors = """

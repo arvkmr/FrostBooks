@@ -121,7 +121,9 @@ class LibraryBuilderSAF(
             removeMissingItems(context)
         }
         
-        // Update book counts for all collections after scanning completes
+        // Reconcile all summaries once more at the end. Counts and first covers are
+        // also updated incrementally while books are imported, so the library is
+        // usable before this final safety pass completes.
         updateAllCollectionBookCounts()
         
         // Final database dump
@@ -272,6 +274,45 @@ class LibraryBuilderSAF(
         }
         
         Log.d(TAG, "Book count and cover update complete")
+    }
+
+    /**
+     * Update the directly containing collection and each of its ancestors as soon
+     * as a book is committed. This gives Room observers a truthful count and a
+     * single-cover image throughout the scan instead of leaving every collection
+     * at its default until [updateAllCollectionBookCounts] runs at the end.
+     */
+    private suspend fun updateCollectionSummariesForAddedBook(
+        collectionId: Long?,
+        coverPath: String,
+    ) {
+        if (collectionId == null) return
+
+        var currentId: Long? = collectionId
+        val visited = mutableSetOf<Long>()
+        var coverArt: ByteArray? = null
+        var triedLoadingCover = false
+        while (currentId != null && visited.add(currentId)) {
+            val collection = repository.getCollectionById(currentId) ?: break
+            repository.adjustCollectionBookCount(collection.id, 1)
+
+            if (!triedLoadingCover &&
+                (collection.coverArt == null || collection.coverArt.isEmpty())) {
+                triedLoadingCover = true
+                coverArt = coverPath.takeIf(String::isNotBlank)?.let { path ->
+                    try {
+                        File(path).takeIf(File::exists)?.readBytes()
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Unable to read scanned cover for collection summary", error)
+                        null
+                    }
+                }
+            }
+            if (coverArt != null) {
+                repository.setCollectionCoverArtIfMissing(collection.id, coverArt)
+            }
+            currentId = collection.parentCollectionId
+        }
     }
 
     private enum class FolderType {
@@ -524,6 +565,10 @@ class LibraryBuilderSAF(
                     existingFolderBook.book.collectionId == null) {
                     existingFolderBook.book.collectionId = parentCollectionId
                     repository.updateAudioBook(existingFolderBook.book)
+                    updateCollectionSummariesForAddedBook(
+                        collectionId = parentCollectionId,
+                        coverPath = existingFolderBook.book.imageURL,
+                    )
                 }
             }
             mTotalItemsScanned++
@@ -1132,8 +1177,12 @@ class LibraryBuilderSAF(
         oldBook.genre = extracted.genre
         oldBook.imageURL = extracted.imageUrl
         oldBook.currentIndex = progress.currentIndex
-        if (oldBook.collectionId == null) oldBook.collectionId = parentCollectionId
+        val wasUnassigned = oldBook.collectionId == null
+        if (wasUnassigned) oldBook.collectionId = parentCollectionId
         repository.replaceAudioBookMetadataAndFiles(oldBook, reindexedFiles)
+        if (wasUnassigned) {
+            updateCollectionSummariesForAddedBook(parentCollectionId, extracted.imageUrl)
+        }
         clearMediaReindexNeeded(oldBook.audioBookId)
         Log.d(TAG, "    - Re-indexed book '$displayName' with ${reindexedFiles.size} chapter(s)")
     }
@@ -1174,6 +1223,10 @@ class LibraryBuilderSAF(
                 if (existingBook.book.collectionId == null) {
                     existingBook.book.collectionId = parentCollectionId
                     repository.updateAudioBook(existingBook.book)
+                    updateCollectionSummariesForAddedBook(
+                        collectionId = parentCollectionId,
+                        coverPath = existingBook.book.imageURL,
+                    )
                 }
             }
             return false
@@ -1212,6 +1265,7 @@ class LibraryBuilderSAF(
                 isFinished = false,
             ),
         )
+        updateCollectionSummariesForAddedBook(parentCollectionId, extracted.imageUrl)
         if (extracted.hasExtractionFailure) {
             Log.w(TAG, "    - Added '$displayName' with a deferred media re-index marker")
         } else {
