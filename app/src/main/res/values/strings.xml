@@ -41,6 +41,7 @@
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
     <string name="play_button_desc">Play</string>
+    <string name="book_options">Book options</string>
     <string name="media_type_audiobook">Audiobook</string>
     <string name="media_type_ebook">Ebook</string>
     <string name="bookmarkTitle">Harry Potter </string>

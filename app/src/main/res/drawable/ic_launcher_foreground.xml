@@ -1,7 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
+    android:width="128dp"
+    android:height="128dp"
     android:viewportWidth="110"
     android:viewportHeight="110">
     <!-- Shadow path -->
@@ -28,7 +28,7 @@
         android:fillColor="#FFEEF2FC"
         android:pathData="M63.02 43C57.44 43 55 48.27 55 48.27v22.82h0.47s2.4-4.42 8.38-4.42h1.09H75.1c1.04 0 1.89-0.9 1.89-1.98V45c0-1.11-0.85-1.99-1.9-1.99H63.03Z"/>
     <path
-        android:fillColor="#FFB3C1F5"
+        android:fillColor="#FFEEF2FC"
         android:pathData="M46.98 43c5.58 0 8.02 5.27 8.02 5.27v22.82h-0.47s-2.4-4.42-8.38-4.42h-1.09H34.9c-1.04 0-1.89-0.9-1.89-1.98V45c0-1.11 0.85-1.99 1.9-1.99h12.08Z"/>
     <path
         android:fillColor="#FF0030DC"

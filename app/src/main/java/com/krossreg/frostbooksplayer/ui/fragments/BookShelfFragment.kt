@@ -32,6 +32,7 @@ import com.krossreg.frostbooksplayer.ui.viewmodels.BookShelfViewModel
 import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.ui.SelectionActionsBottomSheet
 import com.krossreg.frostbooksplayer.ui.viewmodels.ViewMode
+import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -427,34 +428,19 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
     override fun onItemLongClick(item: HomeItem, anchor: View) {
         if (item !is HomeItem.AudioBookItem) return
-        showBookContextMenu(item, anchor)
+        showBookContextMenu(item)
     }
 
-    private fun showBookContextMenu(item: HomeItem.AudioBookItem, anchor: View) {
+    private fun showBookContextMenu(item: HomeItem.AudioBookItem) {
         val book = item.book
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-
-        labels.add(if (book.isLiked) "Remove from favorites" else "Mark as favorite")
-        actions.add { viewModel.toggleFavorite(item) }
-
-        labels.add(if (book.isFinished) "Mark as not completed" else "Mark completed")
-        actions.add { viewModel.toggleCompleted(item) }
-
-        val hasProgress = book.isFinished || book.currentIndex > 0 ||
-            book.audioFileList.any { it.elapsedSeconds > 0f }
-        if (hasProgress) {
-            labels.add("Clear progress")
-            actions.add { viewModel.clearProgress(item) }
-        }
-
-        labels.add("Delete")
-        actions.add { onDeleteClick(item) }
-
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(item.name)
-            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
-            .show()
+        showAudiobookOptionsDialog(
+            context = requireContext(),
+            book = book,
+            onToggleFavorite = { viewModel.toggleFavorite(item) },
+            onToggleCompleted = { viewModel.toggleCompleted(item) },
+            onClearProgress = { viewModel.clearProgress(item) },
+            onDelete = { onDeleteClick(item) }
+        )
     }
 
     private fun applyItemsToAdapter() {

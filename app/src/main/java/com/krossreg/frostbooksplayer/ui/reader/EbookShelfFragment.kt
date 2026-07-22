@@ -20,6 +20,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
+import com.krossreg.frostbooksplayer.ui.showEbookOptionsDialog
 import android.net.Uri
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import android.content.Context
@@ -189,29 +190,14 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     }
 
     override fun onItemLongClick(ebook: EbookEntity, anchor: View) {
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-
-        labels.add(if (ebook.isLiked) "Remove from favorites" else "Mark as favorite")
-        actions.add { viewModel.toggleFavorite(ebook) }
-
-        labels.add(if (ebook.isFinished) "Mark as not completed" else "Mark completed")
-        actions.add { viewModel.toggleCompleted(ebook) }
-
-        val hasProgress = ebook.isFinished || ebook.progressPercent > 0f ||
-            ebook.lastReadPosition > 0 || ebook.lastReadChapter > 0
-        if (hasProgress) {
-            labels.add("Clear progress")
-            actions.add { viewModel.clearProgress(ebook) }
-        }
-
-        labels.add("Delete")
-        actions.add { onDeleteClick(ebook) }
-
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-            .setTitle(ebook.name)
-            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
-            .show()
+        showEbookOptionsDialog(
+            context = requireContext(),
+            ebook = ebook,
+            onToggleFavorite = { viewModel.toggleFavorite(ebook) },
+            onToggleCompleted = { viewModel.toggleCompleted(ebook) },
+            onClearProgress = { viewModel.clearProgress(ebook) },
+            onDelete = { onDeleteClick(ebook) }
+        )
     }
 
     override fun onDeleteClick(ebook: EbookEntity) {

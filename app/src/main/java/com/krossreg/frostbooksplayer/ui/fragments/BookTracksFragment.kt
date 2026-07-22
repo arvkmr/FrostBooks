@@ -26,6 +26,8 @@ import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookTracksViewModel
 import com.krossreg.frostbooksplayer.ui.adapters.ChapterRecyclerAdapter
+import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
+import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -81,8 +83,15 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         val totalChapTime = view.findViewById<TextView>(R.id.totalChapTime)
         val chapCompleted = view.findViewById<TextView>(R.id.chapCompleted)
         val totalCompTime = view.findViewById<TextView>(R.id.totalCompTime)
+        val bookOptionsButton = view.findViewById<View>(R.id.bookOptionsButton)
+        bookOptionsButton.visibility = View.GONE
+
+        bookOptionsButton.setOnClickListener {
+            viewModel.bookTracks.value?.let(::showBookContextMenu)
+        }
 
         viewModel.bookTracks.observe(viewLifecycleOwner) { currentBook ->
+            bookOptionsButton.visibility = if (currentBook != null) View.VISIBLE else View.GONE
             if (currentBook != null) {
                 // Sync with player if this is the active book to get live progress
                 val activeBook = player.getCurrentBook()
@@ -194,6 +203,40 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         floatingPlayButton.setOnClickListener { startPlayback() }
 
         updateFloatingPlayButtonVisibility(view)
+    }
+
+    private fun showBookContextMenu(book: AudioBook) {
+        showAudiobookOptionsDialog(
+            context = requireContext(),
+            book = book,
+            onToggleFavorite = { viewModel.toggleFavorite(book) },
+            onToggleCompleted = { viewModel.toggleCompleted(book) },
+            onClearProgress = { viewModel.clearProgress(book) },
+            onDelete = { showDeleteDialog(book) }
+        )
+    }
+
+    private fun showDeleteDialog(book: AudioBook) {
+        val fileUris = book.audioFileList.map { it.path }
+        showDeleteWithFilesDialog(
+            context = requireContext(),
+            itemName = book.name,
+            typeLabel = "Book",
+            fileUris = fileUris,
+            onDeleteLibraryOnly = {
+                viewModel.deleteBook(book, ::navigateBackAfterDelete)
+            },
+            onDeleteWithFiles = {
+                viewModel.deleteBookWithFiles(book, fileUris, ::navigateBackAfterDelete)
+            },
+            onDismissNoAction = {}
+        )
+    }
+
+    private fun navigateBackAfterDelete() {
+        if (isAdded) {
+            requireActivity().onBackPressedDispatcher.onBackPressed()
+        }
     }
 
     private fun navigateToPlayer() {

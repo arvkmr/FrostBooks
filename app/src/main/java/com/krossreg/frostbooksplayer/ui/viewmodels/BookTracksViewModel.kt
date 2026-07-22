@@ -1,22 +1,29 @@
 package com.krossreg.frostbooksplayer.ui.viewmodels
 
+import android.content.Context
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.FileDeleter
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.LinkedList
 import javax.inject.Inject
 
 @HiltViewModel
 class BookTracksViewModel @Inject constructor(
-    private val repository: AudioRepository
+    private val repository: AudioRepository,
+    private val audioBookPlayer: AudioBookPlayer,
+    @param:ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     private val _bookTracks = MutableLiveData<AudioBook?>()
@@ -59,6 +66,55 @@ class BookTracksViewModel @Inject constructor(
             _books.postValue(books.map { transform(it) })
             _isLoading.postValue(false)
         }
+    }
+
+    fun toggleFavorite(book: AudioBook) {
+        viewModelScope.launch {
+            repository.updateAudioBookLikedStatus(book.audioBookId, !book.isLiked)
+            reloadBook(book.audioBookId)
+        }
+    }
+
+    fun toggleCompleted(book: AudioBook) {
+        viewModelScope.launch {
+            repository.updateBookFinishedStatus(book.audioBookId, !book.isFinished)
+            reloadBook(book.audioBookId)
+        }
+    }
+
+    fun clearProgress(book: AudioBook) {
+        viewModelScope.launch {
+            repository.clearAudiobookProgress(book.audioBookId)
+            reloadBook(book.audioBookId)
+        }
+    }
+
+    fun deleteBook(book: AudioBook, onComplete: () -> Unit) {
+        viewModelScope.launch {
+            repository.excludeAudioBook(book.audioBookId)
+            _bookTracks.value = null
+            onComplete()
+        }
+    }
+
+    fun deleteBookWithFiles(book: AudioBook, fileUris: List<String>, onComplete: () -> Unit) {
+        viewModelScope.launch {
+            audioBookPlayer.ejectIfCurrent(book.audioBookId)
+            withContext(Dispatchers.IO) {
+                FileDeleter.deleteDocuments(appContext, fileUris.distinct())
+            }
+            repository.getAudioBookById(book.audioBookId)?.let { bookAndFiles ->
+                repository.deleteAudioFile(bookAndFiles.book.audioBookId.toString())
+                repository.deleteAudioBook(bookAndFiles.book)
+            }
+            _bookTracks.value = null
+            onComplete()
+        }
+    }
+
+    private suspend fun reloadBook(bookId: Long) {
+        val bookAndFiles = repository.getAudioBookById(bookId)
+        _bookTracks.value = bookAndFiles?.let(::transform)
     }
 
     private fun transform(entity: AudioBookAndFiles): AudioBook {
