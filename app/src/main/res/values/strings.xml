@@ -92,6 +92,11 @@
     <string name="audiobooks_selected">Audiobooks Folder Selected</string>
     <string name="ebooks_selected">Ebooks Folder Selected</string>
 
+    <!-- Walkthrough 3 -->
+    <string name="walk3_title">Everything’s all set</string>
+    <string name="walk3_text">You’re ready to go. Start exploring your library and enjoy your next great listen or read.</string>
+    <string name="walk3_get_started">Get started</string>
+
     <string name="recently_added">Recently Added</string>
     <string name="my_favourites">My Favourites</string>
     <string name="finished">Finished</string>
@@ -151,6 +156,12 @@
     <string name="art_initials">Initials</string>
 
     <string name="section_playback">PLAYBACK</string>
+    <string name="section_premium_products">PREMIUM PRODUCTS</string>
+    <string name="premium_products_coming_soon">New Premium products are coming soon</string>
+    <string name="premium_products_unlocked_coming_soon">Premium unlocked — new products are coming soon</string>
+    <string name="premium_products_description">New optional products will appear here when they become available.</string>
+    <string name="section_reading_sync">READING SYNC</string>
+    <string name="section_data">DATA</string>
     <string name="section_storygraph">STORYGRAPH</string>
     <string name="storygraph_status_disconnected">Not connected</string>
     <string name="storygraph_status_connected">Connected — syncs reading activity automatically</string>
@@ -201,6 +212,14 @@
     <string name="clone_voice_source_title">Clone Voice</string>
     <string name="clone_voice_from_wav_option">From a WAV file</string>
     <string name="clone_voice_from_audiobook_option">From an audiobook</string>
+    <string name="voice_cloning_terms_title">Voice cloning terms</string>
+    <string name="voice_cloning_terms_intro">Voice cloning can reproduce a person’s vocal identity. Use it responsibly and only when you have the legal right to use the source recording.</string>
+    <string name="voice_cloning_terms_allowed_sources">You may clone a voice only from:
+\u2022 a LibriVox recording; or
+\u2022 audio you own or are licensed to use for voice cloning, with any required permission from the speaker.</string>
+    <string name="voice_cloning_terms_prohibited_use">Do not clone a voice without authorization or use a cloned voice to impersonate, mislead, defraud, or harm anyone.</string>
+    <string name="voice_cloning_terms_confirmation">I confirm that my source meets these requirements and that I will use the cloned voice lawfully.</string>
+    <string name="voice_cloning_terms_agree">I agree</string>
 
     <string name="section_appearance">APPEARANCE</string>
     <string name="label_theme">Theme</string>
@@ -216,7 +235,9 @@
     <string name="cover_updated">Cover updated</string>
 
     <string name="btn_reset_all_data">Reset all app data</string>
-    <string name="desc_reset_all_data">Removes all books, collections, statistics, and settings. Your audio files will not be deleted.</string>
+    <string name="desc_reset_all_data">Removes all FrostBooks data, including downloaded TTS models, voice files, cloned voices, artwork, sync data, cookies, and settings. External audiobook and ebook files are not deleted.</string>
+    <string name="privacy_policy_title">Privacy policy</string>
+    <string name="privacy_policy_description">Read how FrostBooks handles local data and optional external features.</string>
     <string name="error_loading_content">Error loading the content</string>
     <string name="no_book_selected">No book selected</string>
 
@@ -227,6 +248,7 @@
     <string name="tts_no_voices_message">Please clone a voice first or check the voices directory.</string>
     <string name="tts_choose_voice_title">Choose a voice</string>
     <string name="tts_choose_language_title">Choose TTS Language</string>
+    <string name="tts_english_only">English only</string>
     <string name="tts_preparing_assets_title">Preparing AI Narration</string>
     <string name="tts_preparing_assets">Preparing narration assets…</string>
     <string name="tts_loading_voice">Loading voice…</string>
@@ -245,7 +267,8 @@
 
     <!-- Reset Dialog -->
     <string name="reset_data_title">Reset all app data?</string>
-    <string name="reset_data_message">This will remove all books, collections, statistics, and settings. Your audio files will not be deleted.</string>
+    <string name="reset_data_message">This removes the FrostBooks database, settings, downloaded TTS models, voice WAVs, cloned voices, internal artwork, sync queues and logs, WebView cookies, and caches. FrostBooks will close. External audiobook and ebook files remain untouched.</string>
+    <string name="reset_data_failed">Android could not reset FrostBooks data. Try Clear storage in Android Settings.</string>
 
     <string name="label_audiobooks">Audiobooks</string>
     <string name="label_ebooks_default">Ebooks</string>

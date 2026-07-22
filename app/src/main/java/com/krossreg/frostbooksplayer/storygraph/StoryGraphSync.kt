@@ -17,16 +17,18 @@ import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.progressPercentForSync
+import com.krossreg.frostbooksplayer.core.qualifiesForStartedSync
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
+import com.krossreg.frostbooksplayer.core.db.ActivityEventDao
+import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncDao
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncState
-import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -174,10 +176,23 @@ internal object StoryGraphSearchQueryPlanner {
     }
 }
 
+/** Current StoryGraph progress form, kept separate so captured HTML can guard against layout drift. */
+internal object StoryGraphProgressForm {
+    fun findAndApply(document: org.jsoup.nodes.Document, bookId: String, percent: Int): org.jsoup.nodes.Element? {
+        val form = document.select("form[action=/update-progress]").firstOrNull { candidate ->
+            candidate.getElementsByAttributeValue("name", "book_id").`val`() == bookId &&
+                candidate.getElementsByAttributeValue("name", "read_status[progress_number]").isNotEmpty()
+        } ?: return null
+        form.getElementsByAttributeValue("name", "read_status[progress_number]").`val`(percent.toString())
+        form.getElementsByAttributeValue("name", "read_status[progress_type]").`val`("percentage")
+        return form
+    }
+}
+
 sealed interface StoryGraphResult {
     data class Success(val bookId: String) : StoryGraphResult
     data class AuthenticationRequired(val message: String) : StoryGraphResult
-    data class Retryable(val message: String) : StoryGraphResult
+    data class Retryable(val message: String, val bookId: String? = null, val statusApplied: Boolean = false) : StoryGraphResult
     data class PermanentFailure(val message: String) : StoryGraphResult
 }
 
@@ -208,8 +223,9 @@ class StoryGraphClient(private val session: StoryGraphSession) {
             val page = request("/books/$bookId", cookie)
             if (isSignInPage(page.first, page.second)) return StoryGraphResult.AuthenticationRequired("StoryGraph session expired")
             val status = StoryGraphStatus.valueOf(state.desiredStatus)
-            submitStatus(page.second, bookId, status, cookie)
-            if (status == StoryGraphStatus.READ) {
+            val statusPending = state.desiredStatus != state.syncedStatus
+            if (statusPending) submitStatus(page.second, bookId, status, cookie)
+            if (status == StoryGraphStatus.READ && statusPending) {
                 try {
                     val dateSaved = submitFinishDate(bookId, state.finishedOnEpochDay ?: LocalDate.now().toEpochDay(), cookie)
                     if (!dateSaved) Log.w(TAG, "Read status saved for $bookId, but StoryGraph did not expose a finish-date form")
@@ -218,6 +234,20 @@ class StoryGraphClient(private val session: StoryGraphSession) {
                 } catch (e: Exception) {
                     // A changed date editor must not retry the already-successful read update.
                     Log.w(TAG, "Read status saved for $bookId, but finish date could not be updated", e)
+                }
+            }
+            val progress = state.desiredProgressPercent
+            if (status != StoryGraphStatus.READ && progress != null && progress != state.syncedProgressPercent) {
+                try {
+                    submitProgress(bookId, progress, cookie)
+                } catch (e: AuthenticationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return StoryGraphResult.Retryable(
+                        "StoryGraph progress was not updated: ${e.message ?: "page changed"}",
+                        bookId,
+                        statusApplied = statusPending
+                    )
                 }
             }
             StoryGraphResult.Success(bookId)
@@ -270,6 +300,14 @@ class StoryGraphClient(private val session: StoryGraphSession) {
         return true
     }
 
+    private fun submitProgress(bookId: String, percent: Int, cookie: String) {
+        val (_, page) = request("/books/$bookId", cookie)
+        val form = StoryGraphProgressForm.findAndApply(Jsoup.parse(page), bookId, percent)
+            ?: throw IllegalStateException("StoryGraph progress form not found")
+        submitForm(form, cookie)
+        Log.d(TAG, "Progress saved for $bookId at $percent%")
+    }
+
     private fun submitForm(form: org.jsoup.nodes.Element, cookie: String) {
         val params = form.select("input[name], select[name], textarea[name]").associate { it.attr("name") to it.`val`() }
         request(form.attr("action"), cookie, "POST", params)
@@ -309,26 +347,22 @@ class StoryGraphSyncCoordinator(
     private val context: Context,
     private val audiobookDao: AudiobookDao,
     private val ebookDao: EbookDao,
-    private val syncDao: StoryGraphSyncDao
+    private val syncDao: StoryGraphSyncDao,
+    private val activityEventDao: ActivityEventDao
 ) {
     private val session = StoryGraphSession(context)
-    private val premium = PremiumEntitlementManager.get(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        scope.launch {
-            premium.state.collect { state ->
-                if (state == PremiumEntitlementManager.State.PREMIUM && session.enabled) {
-                    enqueueCurrentBooks()
-                    schedule()
-                } else if (state != PremiumEntitlementManager.State.PREMIUM) {
-                    WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-                }
+        if (session.enabled) {
+            scope.launch {
+                enqueueCurrentBooks()
+                schedule()
             }
         }
     }
 
-    fun isConnected() = premium.isPremium && session.enabled
+    fun isConnected() = session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
     suspend fun isAuthenticationRequired(): Boolean = syncDao.isAuthenticationRequired()
     fun disconnect() {
@@ -337,7 +371,6 @@ class StoryGraphSyncCoordinator(
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
     suspend fun connected() {
-        if (!premium.isPremium) return
         session.connect()
         ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "CONNECTED")
         syncDao.clearAuthenticationRequirement()
@@ -345,7 +378,7 @@ class StoryGraphSyncCoordinator(
         schedule()
     }
     fun retry() {
-        if (premium.isPremium && session.enabled) {
+        if (session.enabled) {
             ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "RETRY REQUESTED")
             scope.launch {
                 syncDao.retryExhausted(MAX_SYNC_ATTEMPTS)
@@ -355,14 +388,42 @@ class StoryGraphSyncCoordinator(
     }
 
     fun recordStarted(book: AudioBook) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READING)
+    fun recordProgress(book: AudioBook, progress: Float) = recordProgress("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, progress)
     fun recordFinished(book: AudioBook, finishedOn: LocalDate = LocalDate.now()) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, StoryGraphStatus.READ, finishedOn)
     fun recordStarted(book: EbookEntity) = record("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, StoryGraphStatus.READING)
+    fun recordProgress(book: EbookEntity, progress: Float) = recordProgress("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, progress)
     fun recordFinished(book: EbookEntity, finishedOn: LocalDate = LocalDate.now()) = record("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, StoryGraphStatus.READ, finishedOn)
 
     private fun record(key: String, type: String, id: Long, title: String, author: String, status: StoryGraphStatus, finishedOn: LocalDate? = null) {
-        if (!premium.isPremium || !session.enabled) return
+        if (!session.enabled) return
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             recordNow(key, type, id, title, author, status, finishedOn)
+            schedule()
+        }
+    }
+
+    private fun recordProgress(key: String, type: String, id: Long, title: String, author: String, progress: Float) {
+        if (!session.enabled) return
+        val percent = progressPercentForSync(progress) ?: return
+        scope.launch {
+            val old = syncDao.get(key)
+            if (old?.desiredStatus == StoryGraphStatus.READ.name || old?.desiredProgressPercent == percent) return@launch
+            val newState = old?.copy(
+                localType = type,
+                localId = id,
+                title = title,
+                author = author,
+                desiredProgressPercent = percent,
+                occurredAt = System.currentTimeMillis(),
+                attemptCount = 0,
+                lastError = null,
+                authenticationRequired = false
+            ) ?: StoryGraphSyncState(
+                key, type, id, title, author, desiredStatus = StoryGraphStatus.READING.name,
+                occurredAt = System.currentTimeMillis(), desiredProgressPercent = percent
+            )
+            syncDao.upsert(newState)
+            ReadingSyncLog.append(context, ReadingSyncLog.Provider.STORYGRAPH, "QUEUED", title, author, "PROGRESS", "$percent%")
             schedule()
         }
     }
@@ -370,9 +431,11 @@ class StoryGraphSyncCoordinator(
     private suspend fun enqueueCurrentBooks() {
         audiobookDao.getAllAudioBooksSync()
             .filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }
+            .filter { qualifiesForStartedSync(activityEventDao.getActiveDurationMs(listOf(ActivityTypes.AUDIOBOOK), it.book.audioBookId)) }
             .forEach { book -> recordNow("audio:${book.book.audioBookId}", "audio", book.book.audioBookId, book.book.name, book.book.author, StoryGraphStatus.READING) }
         ebookDao.getAllEbooks().first()
             .filter { !it.isFinished && it.lastActivity > it.addedOn }
+            .filter { qualifiesForStartedSync(activityEventDao.getActiveDurationMs(listOf(ActivityTypes.EBOOK_READING, ActivityTypes.EBOOK_TTS), it.id.toLong())) }
             .forEach { book -> recordNow("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, StoryGraphStatus.READING) }
     }
 
@@ -391,11 +454,15 @@ class StoryGraphSyncCoordinator(
         // the subsequent completion creates another StoryGraph read instance.
         val syncedStatus = if (status == StoryGraphStatus.READ && old?.desiredStatus == StoryGraphStatus.READING.name) null else old?.syncedStatus
         val newState = StoryGraphSyncState(
-            key, type, id, title, author, old?.storyGraphBookId, status.name, syncedStatus,
-            finishedOn?.toEpochDay(), System.currentTimeMillis(),
-            if (sameAction) old?.attemptCount ?: 0 else 0,
-            if (sameAction) old?.lastError else null,
-            if (sameAction) old?.authenticationRequired ?: false else false
+            localKey = key, localType = type, localId = id, title = title, author = author,
+            storyGraphBookId = old?.storyGraphBookId, desiredStatus = status.name,
+            syncedStatus = syncedStatus, finishedOnEpochDay = finishedOn?.toEpochDay(),
+            occurredAt = System.currentTimeMillis(),
+            attemptCount = if (sameAction) old?.attemptCount ?: 0 else 0,
+            lastError = if (sameAction) old?.lastError else null,
+            authenticationRequired = if (sameAction) old?.authenticationRequired ?: false else false,
+            desiredProgressPercent = if (sameAction) old?.desiredProgressPercent else null,
+            syncedProgressPercent = old?.syncedProgressPercent
         )
         syncDao.upsert(newState)
         if (newState.desiredStatus != newState.syncedStatus && newState.attemptCount < MAX_SYNC_ATTEMPTS) {
@@ -407,7 +474,7 @@ class StoryGraphSyncCoordinator(
     }
 
     private fun schedule() {
-        if (!premium.isPremium) return
+        if (!session.enabled) return
         val request = OneTimeWorkRequestBuilder<StoryGraphSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
@@ -423,7 +490,7 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
         val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(applicationContext)
         val dao = db.getStoryGraphSyncDao()
         val session = StoryGraphSession(applicationContext)
-        if (!PremiumEntitlementManager.get(applicationContext).isPremium || !session.enabled) return Result.success()
+        if (!session.enabled) return Result.success()
         val client = StoryGraphClient(session)
         dao.newlyExhausted(MAX_SYNC_ATTEMPTS).forEach { state ->
             val error = stoppedError(state.lastError)
@@ -432,11 +499,22 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
         }
         val processed = dao.pending(MAX_SYNC_ATTEMPTS).associateBy { it.localKey }
         for (state in processed.values) {
-            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "SYNCING", state.title, state.author, state.desiredStatus)
+            val action = state.progressAction()
+            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "SYNCING", state.title, state.author, action)
             when (val result = client.sync(state)) {
                 is StoryGraphResult.Success -> {
-                    dao.upsert(state.copy(storyGraphBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false))
-                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "MARKED", state.title, state.author, state.desiredStatus, "StoryGraph book: ${result.bookId}")
+                    val latest = dao.get(state.localKey)
+                    val newerAction = latest != null && latest.hasNewerActionThan(state)
+                    val base = latest ?: state
+                    dao.upsert(base.copy(
+                        storyGraphBookId = result.bookId,
+                        syncedStatus = state.desiredStatus,
+                        syncedProgressPercent = state.desiredProgressPercent,
+                        attemptCount = if (newerAction) base.attemptCount else 0,
+                        lastError = if (newerAction) base.lastError else null,
+                        authenticationRequired = false
+                    ))
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "MARKED", state.title, state.author, action, "StoryGraph book: ${result.bookId}")
                 }
                 is StoryGraphResult.AuthenticationRequired -> {
                     dao.requireAuthentication(result.message)
@@ -444,18 +522,32 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
                     return Result.success()
                 }
                 is StoryGraphResult.Retryable -> {
+                    val latest = dao.get(state.localKey)
+                    if (latest != null && latest.hasNewerActionThan(state)) {
+                        dao.upsert(latest.copy(
+                            storyGraphBookId = result.bookId ?: latest.storyGraphBookId,
+                            syncedStatus = if (result.statusApplied) state.desiredStatus else latest.syncedStatus
+                        ))
+                        continue
+                    }
                     val attempts = state.attemptCount + 1
+                    val partiallyApplied = state.copy(
+                        storyGraphBookId = result.bookId ?: state.storyGraphBookId,
+                        syncedStatus = if (result.statusApplied) state.desiredStatus else state.syncedStatus
+                    )
                     if (attempts >= MAX_SYNC_ATTEMPTS) {
                         val error = stoppedError(result.message)
-                        dao.upsert(state.copy(attemptCount = attempts, lastError = error))
-                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+                        dao.upsert(partiallyApplied.copy(attemptCount = attempts, lastError = error))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, action, error)
                     } else {
-                        dao.upsert(state.copy(attemptCount = attempts, lastError = result.message))
-                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "FAILED", state.title, state.author, state.desiredStatus, "Attempt $attempts of $MAX_SYNC_ATTEMPTS: ${result.message}")
+                        dao.upsert(partiallyApplied.copy(attemptCount = attempts, lastError = result.message))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "FAILED", state.title, state.author, action, "Attempt $attempts of $MAX_SYNC_ATTEMPTS: ${result.message}")
                         return Result.retry()
                     }
                 }
                 is StoryGraphResult.PermanentFailure -> {
+                    val latest = dao.get(state.localKey)
+                    if (latest != null && latest.hasNewerActionThan(state)) continue
                     val error = stoppedError("Permanent failure: ${result.message}")
                     dao.upsert(state.copy(attemptCount = MAX_SYNC_ATTEMPTS, lastError = error))
                     ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, state.desiredStatus, error)
@@ -466,7 +558,7 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
         // Ask WorkManager for another pass instead of leaving that event stranded.
         val newPendingWork = dao.pending(MAX_SYNC_ATTEMPTS).any { latest ->
             val before = processed[latest.localKey]
-            before == null || before.desiredStatus != latest.desiredStatus || before.occurredAt != latest.occurredAt
+            before == null || before.desiredStatus != latest.desiredStatus || before.desiredProgressPercent != latest.desiredProgressPercent || before.occurredAt != latest.occurredAt
         }
         if (newPendingWork) return Result.retry()
         return Result.success()
@@ -475,6 +567,19 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
     private fun stoppedError(reason: String?): String =
         "Stopped after $MAX_SYNC_ATTEMPTS attempts: ${reason?.removePrefix("Stopped after $MAX_SYNC_ATTEMPTS attempts: ") ?: "Unknown sync error"}"
 }
+
+private fun StoryGraphSyncState.progressAction(): String {
+    val statusPending = desiredStatus != syncedStatus
+    val progressPending = desiredStatus != StoryGraphStatus.READ.name && desiredProgressPercent != null && desiredProgressPercent != syncedProgressPercent
+    return when {
+        statusPending && progressPending -> "$desiredStatus + PROGRESS ${desiredProgressPercent}%"
+        progressPending -> "PROGRESS ${desiredProgressPercent}%"
+        else -> desiredStatus
+    }
+}
+
+private fun StoryGraphSyncState.hasNewerActionThan(other: StoryGraphSyncState): Boolean =
+    occurredAt != other.occurredAt || desiredStatus != other.desiredStatus || desiredProgressPercent != other.desiredProgressPercent
 
 private fun com.krossreg.frostbooksplayer.core.db.AudioBookEntity.toAudioBook(files: List<com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity>): AudioBook =
     AudioBook(name = name, author = author, audioBookId = audioBookId).also { it.isFinished = isFinished }

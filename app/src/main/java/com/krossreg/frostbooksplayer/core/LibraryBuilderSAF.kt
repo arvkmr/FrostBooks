@@ -20,11 +20,12 @@ import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.floor
+import java.security.MessageDigest
 
 
 class LibraryBuilderSAF(
@@ -33,8 +34,31 @@ class LibraryBuilderSAF(
     private val repository: AudioRepository
 ) {
     private val TAG = "KROSS_SCAN"
+    private val MEDIA_EXTRACTION_ATTEMPTS = 3
+    private val MEDIA_EXTRACTION_RETRY_DELAY_MS = 250L
     private var mTotalItemsScanned = 0
     private val mMediaInfoCache = mutableMapOf<String, MediaInfo>()
+    private val mediaExtractionState by lazy {
+        context.getSharedPreferences("media_extraction_state", Context.MODE_PRIVATE)
+    }
+
+    private fun mediaReindexKey(audioBookId: Long): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(audioBookId.toString().toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+        return "needs_media_reindex_$digest"
+    }
+
+    private fun needsMediaReindex(audioBookId: Long): Boolean =
+        mediaExtractionState.getBoolean(mediaReindexKey(audioBookId), false)
+
+    private fun markMediaReindexNeeded(audioBookId: Long) {
+        mediaExtractionState.edit().putBoolean(mediaReindexKey(audioBookId), true).apply()
+    }
+
+    private fun clearMediaReindexNeeded(audioBookId: Long) {
+        mediaExtractionState.edit().remove(mediaReindexKey(audioBookId)).apply()
+    }
 
     /**
      * Fire-and-forget scan on [Dispatchers.IO]. Retained for call-site compatibility
@@ -484,11 +508,23 @@ class LibraryBuilderSAF(
         val folderSource = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId).toString()
         val existingFolderBook = repository.getAudioBookBySourceSync(folderSource)
         if (existingFolderBook != null) {
-            Log.d(TAG, "  - Book '$dirName' already in database, fast-skipping metadata extraction")
-            if (!existingFolderBook.book.isExcluded &&
-                existingFolderBook.book.collectionId == null) {
-                existingFolderBook.book.collectionId = parentCollectionId
-                repository.updateAudioBook(existingFolderBook.book)
+            if (needsMediaReindex(existingFolderBook.book.audioBookId) && !existingFolderBook.book.isExcluded) {
+                Log.d(TAG, "  - Re-indexing incomplete media extraction for '$dirName'")
+                refreshExistingBook(
+                    context = context,
+                    baseUri = baseUri,
+                    displayName = dirName,
+                    filesToProcess = audioFiles,
+                    existingBook = existingFolderBook,
+                    parentCollectionId = parentCollectionId,
+                )
+            } else {
+                Log.d(TAG, "  - Book '$dirName' already in database, fast-skipping metadata extraction")
+                if (!existingFolderBook.book.isExcluded &&
+                    existingFolderBook.book.collectionId == null) {
+                    existingFolderBook.book.collectionId = parentCollectionId
+                    repository.updateAudioBook(existingFolderBook.book)
+                }
             }
             mTotalItemsScanned++
             for ((subDocId, _) in subDirs) {
@@ -640,17 +676,37 @@ class LibraryBuilderSAF(
     private suspend fun getMediaInfo(context: Context, uri: Uri, includeArtwork: Boolean = true): MediaInfo {
         val uriStr = uri.toString()
         val cached = mMediaInfoCache[uriStr]
-        if (cached != null) {
-            if (!includeArtwork || cached.artwork != null || !cached.hasAttemptedArtwork) {
-                return cached
+        if (cached != null &&
+            (cached.hasExtractionFailure || !includeArtwork || cached.hasAttemptedArtwork)) {
+            return cached
+        }
+
+        var latest: MediaInfo? = null
+        repeat(MEDIA_EXTRACTION_ATTEMPTS) { attempt ->
+            val info = readMediaInfoOnce(context, uri, includeArtwork)
+            latest = info
+            if (!info.hasExtractionFailure) {
+                mMediaInfoCache[uriStr] = info
+                return info
+            }
+
+            Log.w(
+                TAG,
+                "Media extraction attempt ${attempt + 1}/$MEDIA_EXTRACTION_ATTEMPTS failed for $uri; retrying",
+            )
+            if (attempt < MEDIA_EXTRACTION_ATTEMPTS - 1) {
+                delay(MEDIA_EXTRACTION_RETRY_DELAY_MS * (attempt + 1))
             }
         }
 
-        val mediaItem = MediaItem.fromUri(uri)
+        return requireNotNull(latest).also { mMediaInfoCache[uriStr] = it }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun readMediaInfoOnce(context: Context, uri: Uri, includeArtwork: Boolean): MediaInfo {
         var durationUs = 0L
         val chapters = mutableListOf<ChapterInfo>()
-        
-        // Use standard MediaMetadataRetriever for basic tags as fallback/augment
+
         var fallbackTitle: String? = null
         var fallbackArtist: String? = null
         var fallbackAlbum: String? = null
@@ -661,68 +717,75 @@ class LibraryBuilderSAF(
         var discNumber: String? = null
         var trackNumber: String? = null
         var artworkBytes: ByteArray? = null
-        var hasAttemptedArtworkResult = false
+        var hasAttemptedArtwork = false
+        var fallbackMetadataFailed = false
 
+        val retriever = MediaMetadataRetriever()
         try {
-            val retriever = android.media.MediaMetadataRetriever()
             retriever.setDataSource(context, uri)
-            durationUs = (retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L) * 1000L
-            fallbackTitle = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
-            fallbackArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)
-            fallbackAlbum = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM)
-            fallbackGenre = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_GENRE)
-            fallbackYear = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE)
-            fallbackComposer = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_COMPOSER)
-            fallbackAuthor = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_AUTHOR)
-            discNumber = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
-            trackNumber = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
-            
-            val fallbackAlbumArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-            if (fallbackArtist == null) fallbackArtist = fallbackAlbumArtist
-            
+            durationUs = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L) * 1000L
+            fallbackTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            fallbackArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            fallbackAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            fallbackGenre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+            fallbackYear = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
+            fallbackComposer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+            fallbackAuthor = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
+            discNumber = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+            trackNumber = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+            if (fallbackArtist == null) {
+                fallbackArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+            }
             if (includeArtwork) {
                 artworkBytes = retriever.embeddedPicture
-                hasAttemptedArtworkResult = true
+                hasAttemptedArtwork = true
             }
-            retriever.release()
         } catch (e: Exception) {
+            fallbackMetadataFailed = true
             Log.e(TAG, "MediaMetadataRetriever fallback failed for $uri", e)
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+                // Best-effort release after a malformed or not-yet-complete media file.
+            }
         }
 
+        val metadataBuilder = MediaMetadata.Builder()
+        var media3MetadataFailed = false
         try {
-            val trackGroups = MetadataRetriever.retrieveMetadata(context, mediaItem).await()
-            val metadataBuilder = MediaMetadata.Builder()
-            
+            val trackGroups = MetadataRetriever.retrieveMetadata(context, MediaItem.fromUri(uri)).await()
             Log.d(TAG, "MetadataRetriever returned ${trackGroups.length} track groups for $uri")
-
             for (i in 0 until trackGroups.length) {
                 val group = trackGroups.get(i)
                 for (j in 0 until group.length) {
                     val format = group.getFormat(j)
-                    Log.d(TAG, "  Group $i, Format $j: mime=${format.sampleMimeType}, metadata=${format.metadata?.length() ?: 0}")
-                    
                     format.metadata?.let { metadata ->
                         for (k in 0 until metadata.length()) {
                             val entry = metadata.get(k)
-                            Log.d(TAG, "    Entry $k: ${entry.javaClass.simpleName} - $entry")
                             entry.populateMediaMetadata(metadataBuilder)
-                            
                             when (entry) {
                                 is ChapterFrame -> {
                                     var chapterTitle = entry.chapterId
                                     for (idx in 0 until entry.subFrameCount) {
                                         val subFrame = entry.getSubFrame(idx)
-                                        if (subFrame is TextInformationFrame && 
+                                        if (subFrame is TextInformationFrame &&
                                             (subFrame.id == "TIT2" || subFrame.id == "TIT1")) {
                                             chapterTitle = subFrame.values[0]
                                             break
                                         }
                                     }
-                                    chapters.add(ChapterInfo(chapterTitle, entry.startTimeMs.toLong(), entry.endTimeMs.toLong()))
+                                    chapters.add(
+                                        ChapterInfo(
+                                            chapterTitle,
+                                            entry.startTimeMs.toLong(),
+                                            entry.endTimeMs.toLong(),
+                                        ),
+                                    )
                                 }
+
                                 is MdtaMetadataEntry -> {
                                     val valueString = entry.value.decodeToString()
-                                    //Log.d(TAG, "      Mdta Key: ${entry.key}, Value: $valueString")
                                     when (entry.key) {
                                         "com.apple.quicktime.author" -> metadataBuilder.setArtist(valueString)
                                         "com.apple.quicktime.narrator" -> metadataBuilder.setComposer(valueString)
@@ -738,72 +801,78 @@ class LibraryBuilderSAF(
                                         "\u00a9gen" -> metadataBuilder.setGenre(valueString)
                                     }
                                 }
-                                is TextInformationFrame -> {
-                                    when (entry.id) {
-                                        "TPE1" -> metadataBuilder.setArtist(entry.values[0])
-                                        "TALB" -> metadataBuilder.setAlbumTitle(entry.values[0])
-                                        "TIT2" -> metadataBuilder.setTitle(entry.values[0])
-                                        "TCON" -> metadataBuilder.setGenre(entry.values[0])
-                                        "TCOM" -> metadataBuilder.setComposer(entry.values[0])
-                                        "TYER", "TDRC" -> metadataBuilder.setRecordingYear(entry.values[0].take(4).toIntOrNull())
-                                    }
+
+                                is TextInformationFrame -> when (entry.id) {
+                                    "TPE1" -> metadataBuilder.setArtist(entry.values[0])
+                                    "TALB" -> metadataBuilder.setAlbumTitle(entry.values[0])
+                                    "TIT2" -> metadataBuilder.setTitle(entry.values[0])
+                                    "TCON" -> metadataBuilder.setGenre(entry.values[0])
+                                    "TCOM" -> metadataBuilder.setComposer(entry.values[0])
+                                    "TYER", "TDRC" -> metadataBuilder.setRecordingYear(entry.values[0].take(4).toIntOrNull())
                                 }
                             }
                         }
                     }
                 }
             }
-            val mm = metadataBuilder.build()
-            
-            // If Media3 found no chapters, try the manual extraction fallback for M4B/MP4 chapter tracks
-            if (chapters.isEmpty()) {
-                Log.d(TAG, "  No chapters found by Media3, trying manual extraction...")
-                chapters.addAll(extractChaptersManually(context, uri, durationUs / 1000))
-            }
-
-            val info = MediaInfo(
-                title = mm.title?.toString() ?: fallbackTitle,
-                album = mm.albumTitle?.toString() ?: fallbackAlbum,
-                artist = mm.artist?.toString() ?: mm.albumArtist?.toString() ?: fallbackArtist ?: fallbackAuthor,
-                year = mm.recordingYear?.toString() ?: fallbackYear?.take(4),
-                genre = mm.genre?.toString() ?: fallbackGenre,
-                composer = mm.composer?.toString() ?: fallbackComposer,
-                track = mm.trackNumber,
-                discNumber = discNumber,
-                trackNumber = trackNumber,
-                durationUs = durationUs,
-                artwork = mm.artworkData ?: artworkBytes,
-                chapters = chapters,
-                hasAttemptedArtwork = hasAttemptedArtworkResult
-            )
-            mMediaInfoCache[uriStr] = info
-            return info
         } catch (e: Exception) {
+            media3MetadataFailed = true
             Log.e(TAG, "MetadataRetriever failed for $uri", e)
-            val finalChapters = if (chapters.isEmpty()) extractChaptersManually(context, uri, durationUs / 1000) else chapters
-            val info = MediaInfo(
-                title = fallbackTitle,
-                album = fallbackAlbum,
-                artist = fallbackArtist ?: fallbackAuthor,
-                year = fallbackYear?.take(4),
-                genre = fallbackGenre,
-                composer = fallbackComposer,
-                track = null,
-                discNumber = discNumber,
-                trackNumber = trackNumber,
-                durationUs = durationUs,
-                artwork = artworkBytes,
-                chapters = finalChapters,
-                hasAttemptedArtwork = hasAttemptedArtworkResult
-            )
-            mMediaInfoCache[uriStr] = info
-            return info
         }
+
+        var manualChapterExtractionFailed = false
+        if (chapters.isEmpty()) {
+            Log.d(TAG, "  No chapters found by Media3, trying manual extraction...")
+            val manualResult = extractChaptersManually(context, uri, durationUs / 1000)
+            chapters.addAll(manualResult.chapters)
+            manualChapterExtractionFailed = manualResult.failed
+        }
+
+        val metadata = metadataBuilder.build()
+        val title = metadata.title?.toString() ?: fallbackTitle
+        val album = metadata.albumTitle?.toString() ?: fallbackAlbum
+        val artist = metadata.artist?.toString()
+            ?: metadata.albumArtist?.toString()
+            ?: fallbackArtist
+            ?: fallbackAuthor
+        val year = metadata.recordingYear?.toString() ?: fallbackYear?.take(4)
+        val genre = metadata.genre?.toString() ?: fallbackGenre
+        val composer = metadata.composer?.toString() ?: fallbackComposer
+        val hasUsableMetadata = listOf(title, album, artist, year, genre, composer)
+            .any { !it.isNullOrBlank() }
+        val metadataExtractionFailed = fallbackMetadataFailed &&
+            (media3MetadataFailed || !hasUsableMetadata)
+        val noUsableMediaResult = durationUs <= 0L && !hasUsableMetadata && chapters.isEmpty()
+
+        return MediaInfo(
+            title = title,
+            album = album,
+            artist = artist,
+            year = year,
+            genre = genre,
+            composer = composer,
+            track = metadata.trackNumber,
+            discNumber = discNumber,
+            trackNumber = trackNumber,
+            durationUs = durationUs,
+            artwork = metadata.artworkData ?: artworkBytes,
+            chapters = chapters,
+            hasAttemptedArtwork = hasAttemptedArtwork,
+            hasExtractionFailure = metadataExtractionFailed ||
+                manualChapterExtractionFailed ||
+                noUsableMediaResult,
+        )
     }
 
-    private fun extractChaptersManually(context: Context, uri: Uri, totalDurationMs: Long): List<ChapterInfo> {
+    private data class ManualChapterExtraction(
+        val chapters: List<ChapterInfo>,
+        val failed: Boolean,
+    )
+
+    private fun extractChaptersManually(context: Context, uri: Uri, totalDurationMs: Long): ManualChapterExtraction {
         val chapters = mutableListOf<ChapterInfo>()
         val extractor = android.media.MediaExtractor()
+        var failed = false
         try {
             extractor.setDataSource(context, uri, null)
             Log.d(TAG, "Manual Extraction: total tracks = ${extractor.trackCount}")
@@ -868,11 +937,205 @@ class LibraryBuilderSAF(
                 Log.d(TAG, "  No chapter track found in $uri")
             }
         } catch (e: Exception) {
+            failed = true
             Log.e(TAG, "Manual chapter extraction failed", e)
         } finally {
             try { extractor.release() } catch (e: Exception) {}
         }
-        return chapters
+        return ManualChapterExtraction(chapters, failed)
+    }
+
+    private data class ExtractedBook(
+        val title: String,
+        val author: String,
+        val narrator: String,
+        val year: String,
+        val genre: String,
+        val imageUrl: String,
+        val files: List<AudioBookFileEntity>,
+        val hasExtractionFailure: Boolean,
+    )
+
+    private suspend fun extractBook(
+        context: Context,
+        baseUri: Uri,
+        displayName: String,
+        filesToProcess: List<FileData>,
+        audioBookId: Long,
+        titleFallback: String = displayName,
+        authorFallback: String = "",
+        narratorFallback: String = "",
+        yearFallback: String = "",
+        genreFallback: String = "",
+        imageUrlFallback: String = "",
+    ): ExtractedBook {
+        var bookTitle = titleFallback
+        var bookAuthor = authorFallback
+        var bookYear = yearFallback
+        var bookGenre = genreFallback
+        var bookNarrator = narratorFallback
+        var bookImageUrl = imageUrlFallback
+        var firstTrackInfo: MediaInfo? = null
+        var hasExtractionFailure = false
+        var globalChapterIndex = 0
+        val extractedFiles = mutableListOf<AudioBookFileEntity>()
+
+        for (fileData in filesToProcess) {
+            val fileUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, fileData.docId)
+            val fileName = fileData.name
+            val size = fileData.size
+            val info = getMediaInfo(context, fileUri, includeArtwork = (firstTrackInfo == null))
+            hasExtractionFailure = hasExtractionFailure || info.hasExtractionFailure
+
+            if (firstTrackInfo == null) {
+                firstTrackInfo = info
+                bookTitle = info.album?.takeIf { it.isNotBlank() }
+                    ?: info.title?.takeIf { it.isNotBlank() }
+                    ?: titleFallback
+                bookAuthor = info.artist?.takeIf { it.isNotBlank() } ?: authorFallback
+                bookYear = info.year?.takeIf { it.isNotBlank() } ?: yearFallback
+                bookGenre = info.genre?.takeIf { it.isNotBlank() } ?: genreFallback
+                bookNarrator = info.composer?.takeIf { it.isNotBlank() } ?: narratorFallback
+                info.artwork?.let { artwork ->
+                    bookImageUrl = saveArtwork(context, audioBookId, artwork, imageUrlFallback)
+                }
+            }
+
+            if (info.chapters.isNotEmpty()) {
+                Log.d(TAG, "    - File '$fileName' has ${info.chapters.size} internal chapters")
+                for (chapter in info.chapters) {
+                    val rawDurationMs = if (chapter.endTimeMs > chapter.startTimeMs) {
+                        chapter.endTimeMs - chapter.startTimeMs
+                    } else {
+                        (info.durationUs / 1000L) - chapter.startTimeMs
+                    }
+                    val durationMs = rawDurationMs.coerceAtLeast(0L)
+                    val chapterTitle = chapter.title.takeIf { it.isNotBlank() }
+                        ?: "Chapter ${globalChapterIndex + 1}"
+                    extractedFiles += AudioBookFileEntity(
+                        id = 0,
+                        audioBookId = audioBookId,
+                        index = globalChapterIndex++,
+                        path = fileUri.toString(),
+                        name = chapterTitle,
+                        durationInSecs = durationMs / 1000f,
+                        elapsedSeconds = 0F,
+                        startTimeMs = chapter.startTimeMs,
+                        size = size / 1024 / 1024,
+                    )
+                }
+            } else {
+                val chapterName = if (info.title.isNullOrBlank() || info.title.toDoubleOrNull() != null) {
+                    fileName.substringBeforeLast(".")
+                } else {
+                    info.title
+                }
+                extractedFiles += AudioBookFileEntity(
+                    id = 0,
+                    audioBookId = audioBookId,
+                    index = globalChapterIndex++,
+                    path = fileUri.toString(),
+                    name = chapterName,
+                    durationInSecs = info.durationUs / 1000000f,
+                    elapsedSeconds = 0F,
+                    startTimeMs = 0,
+                    size = size / 1024 / 1024,
+                )
+            }
+            // Keep only metadata in the scan cache; cover art can be several MB per file.
+            info.artwork = null
+        }
+
+        return ExtractedBook(
+            title = bookTitle,
+            author = bookAuthor,
+            narrator = bookNarrator,
+            year = bookYear,
+            genre = bookGenre,
+            imageUrl = bookImageUrl,
+            files = extractedFiles,
+            hasExtractionFailure = hasExtractionFailure,
+        )
+    }
+
+    private fun saveArtwork(
+        context: Context,
+        audioBookId: Long,
+        artwork: ByteArray,
+        imageUrlFallback: String,
+    ): String {
+        val imagesDir = File(context.filesDir, "images")
+        imagesDir.mkdirs()
+        return try {
+            val squareFile = File(imagesDir, "${audioBookId}_${SquareCoverArt.FILE_VERSION}.jpg")
+            val sourceArchive = File(
+                File(context.filesDir, "cover_sources"),
+                "audiobook_$audioBookId.original",
+            )
+            val generated = SquareCoverArt.generateIfNeeded(artwork, squareFile, sourceArchive)
+            generated?.file?.absolutePath ?: File(imagesDir, "$audioBookId.jpg").also {
+                it.writeBytes(artwork)
+            }.absolutePath
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save artwork", e)
+            imageUrlFallback
+        }
+    }
+
+    private suspend fun refreshExistingBook(
+        context: Context,
+        baseUri: Uri,
+        displayName: String,
+        filesToProcess: List<FileData>,
+        existingBook: com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles,
+        parentCollectionId: Long?,
+    ) {
+        if (filesToProcess.isEmpty()) return
+
+        val oldBook = existingBook.book
+        val extracted = extractBook(
+            context = context,
+            baseUri = baseUri,
+            displayName = displayName,
+            filesToProcess = filesToProcess,
+            audioBookId = oldBook.audioBookId,
+            titleFallback = oldBook.name,
+            authorFallback = oldBook.author,
+            narratorFallback = oldBook.narrator,
+            yearFallback = oldBook.year,
+            genreFallback = oldBook.genre,
+            imageUrlFallback = oldBook.imageURL,
+        )
+        if (extracted.hasExtractionFailure) {
+            markMediaReindexNeeded(oldBook.audioBookId)
+            Log.w(TAG, "    - Deferred media re-index for '$displayName' still could not be completed")
+            return
+        }
+
+        val oldChapters = existingBook.bookFiles
+            .sortedBy { it.index ?: Int.MAX_VALUE }
+            .map { ChapterProgressRemapper.ChapterProgress(it.durationInSecs, it.elapsedSeconds) }
+        val progress = ChapterProgressRemapper.remap(
+            oldChapters = oldChapters,
+            oldCurrentIndex = oldBook.currentIndex,
+            newChapterDurations = extracted.files.map { it.durationInSecs },
+            isFinished = oldBook.isFinished,
+        )
+        val reindexedFiles = extracted.files.mapIndexed { index, file ->
+            file.copy(elapsedSeconds = progress.elapsedSeconds.getOrElse(index) { 0F })
+        }
+
+        oldBook.name = extracted.title
+        oldBook.author = extracted.author
+        oldBook.narrator = extracted.narrator
+        oldBook.year = extracted.year
+        oldBook.genre = extracted.genre
+        oldBook.imageURL = extracted.imageUrl
+        oldBook.currentIndex = progress.currentIndex
+        if (oldBook.collectionId == null) oldBook.collectionId = parentCollectionId
+        repository.replaceAudioBookMetadataAndFiles(oldBook, reindexedFiles)
+        clearMediaReindexNeeded(oldBook.audioBookId)
+        Log.d(TAG, "    - Re-indexed book '$displayName' with ${reindexedFiles.size} chapter(s)")
     }
 
     private suspend fun addBook(
@@ -882,10 +1145,8 @@ class LibraryBuilderSAF(
         displayName: String,
         filesToProcess: List<FileData>,
         parentCollectionId: Long? = null,
-        isSingleFile: Boolean = false
+        isSingleFile: Boolean = false,
     ): Boolean {
-        // If it's a folder book, use the children URI of the folder.
-        // If it's a single file book, use the document URI of the file.
         val sourceUri = if (isSingleFile) {
             DocumentsContract.buildDocumentUriUsingTree(baseUri, docId)
         } else {
@@ -893,130 +1154,70 @@ class LibraryBuilderSAF(
         }
         val source = sourceUri.toString()
         val audioBookId = java.util.UUID.nameUUIDFromBytes(source.toByteArray()).mostSignificantBits and Long.MAX_VALUE
-
-        // Books already in the DB are skipped entirely — no metadata retrieval,
-        // no chapter extraction, no album-art extraction — so re-scans are fast.
         val existingBook = repository.getAudioBookBySourceSync(source)
         if (existingBook != null) {
             if (existingBook.book.isExcluded) {
                 Log.d(TAG, "    - Book '$displayName' is excluded, skipping.")
                 return false
             }
-            Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $displayName")
-            if (existingBook.book.collectionId == null) {
-                Log.d(TAG, "    - Assigning new book '$displayName' to collection $parentCollectionId")
-                existingBook.book.collectionId = parentCollectionId
-                repository.updateAudioBook(existingBook.book)
+            if (needsMediaReindex(existingBook.book.audioBookId)) {
+                refreshExistingBook(
+                    context,
+                    baseUri,
+                    displayName,
+                    filesToProcess,
+                    existingBook,
+                    parentCollectionId,
+                )
+            } else {
+                Log.d(TAG, "    - Book already exists in database, skipping metadata extraction: $displayName")
+                if (existingBook.book.collectionId == null) {
+                    existingBook.book.collectionId = parentCollectionId
+                    repository.updateAudioBook(existingBook.book)
+                }
             }
             return false
         }
 
         if (filesToProcess.isEmpty()) return false
-
-        var bookTitle = displayName
-        var bookAuthor = ""
-        var bookYear = ""
-        var bookGenre = ""
-        var bookNarrator = ""
-        var bookImageUrl = ""
-        var firstTrackInfo: MediaInfo? = null
-
-        var globalChapterIndex = 0
-        for (fileData in filesToProcess) {
-            val fileUri = DocumentsContract.buildDocumentUriUsingTree(baseUri, fileData.docId)
-            val fileName = fileData.name
-            val size = fileData.size
-            val info = getMediaInfo(context, fileUri, includeArtwork = (firstTrackInfo == null))
-
-            if (firstTrackInfo == null) {
-                firstTrackInfo = info
-                bookTitle = info.album ?: info.title ?: displayName
-                bookAuthor = info.artist ?: ""
-                bookYear = info.year ?: ""
-                bookGenre = info.genre ?: ""
-                bookNarrator = info.composer ?: ""
-                info.artwork?.let { artwork ->
-                    val imagesDir = File(context.filesDir, "images")
-                    imagesDir.mkdirs()
-                    val imageFile = File(imagesDir, "$audioBookId.jpg")
-                    try {
-                        val squareFile = File(
-                            imagesDir,
-                            "${audioBookId}_${SquareCoverArt.FILE_VERSION}.jpg",
-                        )
-                        val sourceArchive = File(
-                            File(context.filesDir, "cover_sources"),
-                            "audiobook_$audioBookId.original",
-                        )
-                        val generated = SquareCoverArt.generateIfNeeded(
-                            artwork,
-                            squareFile,
-                            sourceArchive,
-                        )
-                        if (generated != null) {
-                            bookImageUrl = generated.file.absolutePath
-                        } else {
-                            imageFile.writeBytes(artwork)
-                            bookImageUrl = imageFile.absolutePath
-                        }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to save artwork", e)
-                    }
-                }
-            }
-
-            if (info.chapters.isNotEmpty()) {
-                Log.d(TAG, "    - File '$fileName' has ${info.chapters.size} internal chapters")
-                for ((chapterIndex, chapter) in info.chapters.withIndex()) {
-                    val rawDurationMs = if (chapter.endTimeMs > chapter.startTimeMs) {
-                        chapter.endTimeMs - chapter.startTimeMs
-                    } else {
-                        (info.durationUs / 1000L) - chapter.startTimeMs
-                    }
-                    val durationMs = Math.max(0L, rawDurationMs)
-                    val chapterTitle = if (chapter.title.isNotBlank()) chapter.title else "Chapter ${globalChapterIndex + 1}"
-
-                    repository.insertAudioFile(AudioBookFileEntity(
-                        id = 0,
-                        audioBookId = audioBookId,
-                        index = globalChapterIndex++,
-                        path = fileUri.toString(),
-                        name = chapterTitle,
-                        durationInSecs = durationMs / 1000f,
-                        elapsedSeconds = 0F,
-                        startTimeMs = chapter.startTimeMs,
-                        size = size / 1024 / 1024
-                    ))
-                }
-            } else {
-                val chapterName = if (info.title.isNullOrBlank() || info.title.toDoubleOrNull() != null) {
-                    fileName.substringBeforeLast(".")
-                } else {
-                    info.title
-                }
-                repository.insertAudioFile(AudioBookFileEntity(
-                    id = 0,
-                    audioBookId = audioBookId,
-                    index = globalChapterIndex++,
-                    path = fileUri.toString(),
-                    name = chapterName,
-                    durationInSecs = info.durationUs / 1000000f,
-                    elapsedSeconds = 0F,
-                    startTimeMs = 0,
-                    size = size / 1024 / 1024
-                ))
-            }
-            // Evict artwork from cache after it's processed to save memory
-            info.artwork = null
+        val extracted = extractBook(
+            context = context,
+            baseUri = baseUri,
+            displayName = displayName,
+            filesToProcess = filesToProcess,
+            audioBookId = audioBookId,
+        )
+        // Persist the marker before adding the DB row so a process death cannot
+        // leave a degraded import that future scans regard as healthy.
+        if (extracted.hasExtractionFailure) markMediaReindexNeeded(audioBookId)
+        for (file in extracted.files) {
+            repository.insertAudioFile(file)
         }
-
-        repository.insertAudioBook(AudioBookEntity(
-            id = 0, name = bookTitle, author = bookAuthor, narrator = bookNarrator, year = bookYear,
-            source = source, genre = bookGenre, currentIndex = 0, image = ByteArray(0),
-            imageURL = bookImageUrl, audioBookId = audioBookId, collectionId = parentCollectionId,
-            isLiked = false, addedOn = System.currentTimeMillis(), isFinished = false
-        ))
-        Log.d(TAG, "    - Successfully added book: $bookTitle (files: ${filesToProcess.size})")
+        repository.insertAudioBook(
+            AudioBookEntity(
+                id = 0,
+                name = extracted.title,
+                author = extracted.author,
+                narrator = extracted.narrator,
+                year = extracted.year,
+                source = source,
+                genre = extracted.genre,
+                currentIndex = 0,
+                image = ByteArray(0),
+                imageURL = extracted.imageUrl,
+                audioBookId = audioBookId,
+                collectionId = parentCollectionId,
+                isLiked = false,
+                addedOn = System.currentTimeMillis(),
+                isFinished = false,
+            ),
+        )
+        if (extracted.hasExtractionFailure) {
+            Log.w(TAG, "    - Added '$displayName' with a deferred media re-index marker")
+        } else {
+            clearMediaReindexNeeded(audioBookId)
+        }
+        Log.d(TAG, "    - Successfully added book: ${extracted.title} (files: ${filesToProcess.size})")
         return true
     }
 
@@ -1048,7 +1249,8 @@ data class MediaInfo(
     val durationUs: Long,
     var artwork: ByteArray?,
     val chapters: List<ChapterInfo> = emptyList(),
-    val hasAttemptedArtwork: Boolean = true
+    val hasAttemptedArtwork: Boolean = true,
+    val hasExtractionFailure: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -1059,6 +1261,7 @@ data class MediaInfo(
         if (track != other.track) return false
         if (durationUs != other.durationUs) return false
         if (hasAttemptedArtwork != other.hasAttemptedArtwork) return false
+        if (hasExtractionFailure != other.hasExtractionFailure) return false
         if (title != other.title) return false
         if (album != other.album) return false
         if (artist != other.artist) return false
@@ -1077,6 +1280,7 @@ data class MediaInfo(
         var result = track ?: 0
         result = 31 * result + durationUs.hashCode()
         result = 31 * result + hasAttemptedArtwork.hashCode()
+        result = 31 * result + hasExtractionFailure.hashCode()
         result = 31 * result + (title?.hashCode() ?: 0)
         result = 31 * result + (album?.hashCode() ?: 0)
         result = 31 * result + (artist?.hashCode() ?: 0)

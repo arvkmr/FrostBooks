@@ -6,10 +6,11 @@ if (!(Test-Path $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Fo
 # Model file URLs (one set per language)
 $languageModels = @{
     "english_2026-04" = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/english_2026-04"
-    "german"           = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/german"
-    "spanish"          = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/spanish"
-    "portuguese"       = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/portuguese"
-    "italian"          = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/italian"
+    "french_24l"       = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/french_24l"
+    "german_24l"       = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/german_24l"
+    "italian_24l"      = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/italian_24l"
+    "portuguese_24l"   = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/portuguese_24l"
+    "spanish_24l"      = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/spanish_24l"
 }
 
 $modelFiles = @(

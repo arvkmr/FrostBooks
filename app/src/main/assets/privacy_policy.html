@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Privacy Policy — FrostBooks</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: #172238;
+      --muted: #5b6678;
+      --paper: #f7f5ef;
+      --card: #fffdf8;
+      --line: #d9d8d1;
+      --navy: #0b1930;
+      --blue: #176b91;
+      --amber: #d39231;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--paper); }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: radial-gradient(circle at 8% 20%, #dcebf0 0, transparent 24rem), var(--paper);
+      font: 16px/1.7 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    a { color: var(--blue); text-underline-offset: 3px; }
+    .hero { color: #f7f5ef; background: linear-gradient(135deg, #071428, #102b4a); }
+    .hero-inner, .page, footer { width: min(860px, calc(100% - 36px)); margin: 0 auto; }
+    .hero-inner { padding: 54px 0 58px; }
+    .brand { margin: 0 0 54px; font-weight: 750; letter-spacing: .02em; }
+    .eyebrow, .number {
+      margin: 0;
+      color: #75b7d5;
+      font-size: .72rem;
+      font-weight: 800;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1, h2, h3 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; letter-spacing: -.025em; }
+    h1 { max-width: 720px; margin: 10px 0 20px; font-size: clamp(2.8rem, 9vw, 5.3rem); line-height: 1; }
+    .lede { max-width: 680px; margin: 0; color: #d7e1ec; font-size: 1.13rem; }
+    .effective { margin: 25px 0 0; color: #a9b8c9; font-size: .86rem; }
+    .page { padding: 62px 0 96px; }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px 20px;
+      margin: 0 0 64px;
+      padding: 20px 22px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+    }
+    nav a { font-size: .86rem; text-decoration: none; }
+    section { scroll-margin-top: 20px; padding: 0 0 58px; border-bottom: 1px solid var(--line); }
+    section + section { padding-top: 58px; }
+    .number { color: #7d8b9e; }
+    h2 { margin: 7px 0 20px; font-size: clamp(2rem, 6vw, 3rem); line-height: 1.15; }
+    h3 { margin: 0 0 8px; font-size: 1.23rem; }
+    p { margin: 0 0 18px; }
+    ul { margin: 8px 0 23px; padding-left: 1.35rem; }
+    li { margin: 7px 0; }
+    code { padding: .12rem .34rem; border-radius: 4px; background: #e6e4dc; font-size: .88em; }
+    .callout { margin-top: 28px; padding: 23px 25px; border-left: 3px solid var(--amber); background: #eee8db; }
+    .callout strong { display: block; margin-bottom: 7px; }
+    .callout p { margin: 0; }
+    .data-card { margin: 17px 0; padding: 23px 25px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    .data-card p { margin: 0; }
+    .service-links a { white-space: nowrap; }
+    footer { display: flex; justify-content: space-between; gap: 20px; padding: 28px 0 34px; color: var(--muted); font-size: .82rem; }
+    @media (max-width: 620px) {
+      .hero-inner { padding-top: 38px; }
+      .brand { margin-bottom: 42px; }
+      nav { grid-template-columns: 1fr 1fr; }
+      .data-card, .callout { padding: 20px; }
+      footer { flex-direction: column; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e8edf3; --muted: #a7b1bf; --paper: #101827; --card: #182235; --line: #354258; --blue: #7fc3e2; }
+      body { background: radial-gradient(circle at 8% 20%, #17304b 0, transparent 24rem), var(--paper); }
+      code { background: #27344a; }
+      .callout { background: #272a2d; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <p class="brand">FrostBooks</p>
+      <p class="eyebrow">Privacy policy</p>
+      <h1>Your library belongs to you.</h1>
+      <p class="lede">FrostBooks is an offline-first audiobook player and ebook reader. It has no developer-operated account, analytics service, or advertising service. This policy explains the limited cases where a feature sends data to another service or device.</p>
+      <p class="effective">Effective July 22, 2026</p>
+    </div>
+  </header>
+
+  <main class="page">
+    <nav aria-label="Privacy policy sections">
+      <a href="#overview">Overview</a>
+      <a href="#on-device">Data kept on device</a>
+      <a href="#transmissions">External features</a>
+      <a href="#permissions">Permissions</a>
+      <a href="#retention">Retention and deletion</a>
+      <a href="#security">Security</a>
+      <a href="#children">Children</a>
+      <a href="#changes">Changes</a>
+      <a href="#contact">Contact</a>
+    </nav>
+
+    <section id="overview">
+      <p class="number">01</p>
+      <h2>Overview</h2>
+      <p>This policy applies to the FrostBooks Android app (package <code>com.krossreg.frostbooksplayer</code>) and is provided by the FrostBooks developer. FrostBooks does not operate a server that receives your library, reading history, voice samples, or account details, and it does not sell personal data.</p>
+      <div class="callout">
+        <strong>Private by default</strong>
+        <p>Your audiobooks, ebooks, bookmarks, reading statistics, voice samples, cloned voices, and synthesized speech are processed and stored locally unless you deliberately use one of the external features below.</p>
+      </div>
+    </section>
+
+    <section id="on-device">
+      <p class="number">02</p>
+      <h2>Data kept on your device</h2>
+      <p>FrostBooks stores the following in its private app storage or local database:</p>
+      <ul>
+        <li>library metadata, cover art, bookmarks, collections, progress, and statistics;</li>
+        <li>settings and Android Storage Access Framework folder permissions;</li>
+        <li>downloaded text-to-speech models and public voice source files;</li>
+        <li>voice samples and cloned voice model files created on your device;</li>
+        <li>optional Goodreads and StoryGraph session cookies, sync queues, and local logs; and</li>
+        <li>temporary image, reader, playback, and network caches.</li>
+      </ul>
+      <p>FrostBooks does not upload ebook text, audiobook audio, voice-cloning samples, cloned voice models, or synthesized narration to a FrostBooks server. Voice cloning and speech synthesis run on the device.</p>
+    </section>
+
+    <section id="transmissions">
+      <p class="number">03</p>
+      <h2>When data leaves your device</h2>
+
+      <div class="data-card">
+        <h3>Book covers and author images</h3>
+        <p>When FrostBooks looks up online artwork, it sends a search containing a book title, author name, or known title to DuckDuckGo Images, Open Library, Wikipedia/Wikimedia, and the image host selected from the results. Those services also receive routine network information such as your IP address and user agent. Results are cached locally. No FrostBooks account identifier is added to these requests.</p>
+      </div>
+
+      <div class="data-card">
+        <h3>Optional Goodreads and StoryGraph sync</h3>
+        <p>If you choose to connect one of these services, its sign-in page opens in an Android WebView. Your credentials are submitted directly to that service; FrostBooks does not read or store your password. FrostBooks stores the resulting session cookie locally and uses it to send book title, author, content type, reading status, progress percentage, and completion date to the connected service. Sync can happen in the background after you connect it. Disconnecting removes the local connection; data already saved to the service remains subject to that service's policy and account controls.</p>
+      </div>
+
+      <div class="data-card">
+        <h3>Local-network casting</h3>
+        <p>When you select a Google Cast or Sonos device, FrostBooks sends the selected audio, synthesized narration, artwork, and playback metadata directly across your local network to that device. FrostBooks' local media stream may use unencrypted HTTP, as required by compatible receivers, so use casting only on a network you trust. The Google Cast SDK also sends encrypted, anonymized Cast interaction and device/app metadata to Google for aggregate product performance and diagnostics; Google states that those logs do not contain identifiers traceable to a specific user.</p>
+      </div>
+
+      <div class="data-card">
+        <h3>Google Play purchases</h3>
+        <p>Google Play handles payment details under Google's terms. FrostBooks never receives your card or bank details. The app can receive product, purchase status, and purchase token information from Google Play to unlock and acknowledge a purchase. FrostBooks does not send this information to a developer-operated server.</p>
+      </div>
+
+      <div class="data-card">
+        <h3>Downloaded TTS assets</h3>
+        <p>When narration assets are missing, FrostBooks downloads the selected model and public voice source files from Hugging Face. The request identifies the requested asset and includes routine network information such as your IP address. It does not include your books, book text, library metadata, voice sample, or cloned voice model.</p>
+      </div>
+
+      <p class="service-links">These services apply their own privacy practices. Review the policies for <a href="https://duckduckgo.com/privacy">DuckDuckGo</a>, <a href="https://archive.org/about/terms.php">Open Library / Internet Archive</a>, <a href="https://foundation.wikimedia.org/wiki/Policy:Privacy_policy">Wikimedia</a>, <a href="https://www.goodreads.com/about/privacy">Goodreads</a>, <a href="https://app.thestorygraph.com/privacy">StoryGraph</a>, <a href="https://policies.google.com/privacy">Google</a>, and <a href="https://huggingface.co/privacy">Hugging Face</a>.</p>
+    </section>
+
+    <section id="permissions">
+      <p class="number">04</p>
+      <h2>Permissions and storage</h2>
+      <p>FrostBooks uses Android's Storage Access Framework so you choose the audiobook and ebook folders the app may read. It does not request broad all-files access. Network and Wi-Fi state permissions support online lookups, TTS downloads, sync, Cast, and Sonos discovery. Notification and foreground-service permissions support background playback.</p>
+    </section>
+
+    <section id="retention">
+      <p class="number">05</p>
+      <h2>Retention and deletion</h2>
+      <p>Local data remains until you delete an item, use <strong>Settings → Reset all app data</strong>, clear FrostBooks storage in Android Settings, or uninstall the app. Reset all app data clears FrostBooks' database, settings, downloaded models, voice files and cloned models, internal artwork, logs, caches, WebView cookies/storage, and persisted folder permissions. It does not delete the external audiobook or ebook files you selected through Android's file picker.</p>
+      <p>FrostBooks cannot delete information held in your Goodreads, StoryGraph, Google, Hugging Face, or other third-party accounts and logs. Use the relevant service's account and privacy controls for those requests.</p>
+    </section>
+
+    <section id="security">
+      <p class="number">06</p>
+      <h2>Security</h2>
+      <p>Internet features use HTTPS. Private app data is protected by Android's application sandbox, and Android backup is disabled for FrostBooks v1 so app state and cloned voices are not copied into Android cloud backup. Local-network casting is the exception noted above and should be used only on a trusted network. No method of storage or transmission is completely secure.</p>
+    </section>
+
+    <section id="children">
+      <p class="number">07</p>
+      <h2>Children</h2>
+      <p>FrostBooks is a general-audience media app and is not directed to children under 13. The developer does not knowingly collect children's personal information through a FrostBooks-operated service because no such service exists.</p>
+    </section>
+
+    <section id="changes">
+      <p class="number">08</p>
+      <h2>Changes to this policy</h2>
+      <p>This file will be updated before a release materially changes FrostBooks' data practices. The effective date at the top identifies the current version.</p>
+    </section>
+
+    <section id="contact">
+      <p class="number">09</p>
+      <h2>Contact</h2>
+      <p>For privacy questions, contact the FrostBooks developer through the public developer profile at <a href="https://github.com/arvkmr">github.com/arvkmr</a>.</p>
+    </section>
+  </main>
+
+  <footer>
+    <span>FrostBooks</span>
+    <span>Privacy policy · Effective July 22, 2026</span>
+  </footer>
+</body>
+</html>

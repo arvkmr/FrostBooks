@@ -151,6 +151,10 @@ class ActivityTrackerTest {
             events.value.filter { it.activityType == activityType && it.contentId == contentId }
                 .maxByOrNull { it.endedAtEpochMs }
 
+        override suspend fun getActiveDurationMs(activityTypes: List<String>, contentId: Long): Long =
+            events.value.filter { it.activityType in activityTypes && it.contentId == contentId }
+                .sumOf { it.activeDurationMs }
+
         override fun observeAll(): Flow<List<ActivityEventEntity>> = events
         override suspend fun getAll(): List<ActivityEventEntity> = events.value
         override suspend fun getOverlapping(rangeStartEpochMs: Long, rangeEndEpochMs: Long) =

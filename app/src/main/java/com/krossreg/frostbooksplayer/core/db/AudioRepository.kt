@@ -105,6 +105,13 @@ class AudioRepository(
         audioBookDao.updateBookAndFiles(book, files)
     }
 
+    suspend fun replaceAudioBookMetadataAndFiles(
+        book: AudioBookEntity,
+        files: List<AudioBookFileEntity>
+    ) {
+        audioBookDao.replaceBookMetadataAndFiles(book, files)
+    }
+
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
         return audioBookDao.getAllAudioBooksSync()
     }

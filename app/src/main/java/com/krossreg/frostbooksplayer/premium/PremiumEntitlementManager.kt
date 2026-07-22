@@ -2,7 +2,6 @@ package com.krossreg.frostbooksplayer.premium
 
 import android.app.Activity
 import android.content.Context
-import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.core.content.edit
 import androidx.appcompat.app.AlertDialog
@@ -19,7 +18,6 @@ import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 
 /**
  * The sole client-side source of truth for the permanent FrostBooks Premium purchase.
@@ -47,18 +45,6 @@ class PremiumEntitlementManager private constructor(context: Context) {
         _state.value = if (enabled) State.PREMIUM else billingState
     }
 
-    /** Unknown entitlement is deliberately restricted to the free defaults. */
-    fun allowedVoiceName(name: String): String =
-        if (isPremium || VoiceCatalog.isFreeVoice(name)) name else VoiceCatalog.DEFAULT_VOICE_NAME
-
-    fun sanitizeSavedVoice(preferences: SharedPreferences): String {
-        val saved = preferences.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
-            ?: VoiceCatalog.DEFAULT_VOICE_NAME
-        return allowedVoiceName(saved).also { allowed ->
-            if (allowed != saved) preferences.edit { putString("tts_voice", allowed) }
-        }
-    }
-
     private val billingClient = BillingClient.newBuilder(appContext)
         .setListener { result, purchases ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
@@ -83,7 +69,7 @@ class PremiumEntitlementManager private constructor(context: Context) {
         // are only required once the user explicitly chooses to purchase.
         AlertDialog.Builder(activity)
             .setTitle("FrostBooks Premium")
-            .setMessage("Unlock $feature, voice cloning, Goodreads and StoryGraph sync, and every AI voice.")
+            .setMessage("Unlock $feature with FrostBooks Premium.")
             .setPositiveButton("Buy Premium") { _, _ -> launchPurchase(activity) }
             .setNeutralButton("Restore purchases") { _, _ -> refresh() }
             .setNegativeButton("Not now", null)

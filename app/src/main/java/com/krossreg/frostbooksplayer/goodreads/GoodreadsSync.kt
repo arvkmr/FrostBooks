@@ -20,12 +20,15 @@ import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.progressPercentForSync
+import com.krossreg.frostbooksplayer.core.qualifiesForStartedSync
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
+import com.krossreg.frostbooksplayer.core.db.ActivityEventDao
+import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.GoodreadsSyncDao
 import com.krossreg.frostbooksplayer.core.db.GoodreadsSyncState
-import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -37,7 +40,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.collect
 import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -305,7 +307,7 @@ internal object GoodreadsReadDateForm {
 sealed interface GoodreadsResult {
     data class Success(val bookId: String) : GoodreadsResult
     data class AuthenticationRequired(val message: String) : GoodreadsResult
-    data class Retryable(val message: String) : GoodreadsResult
+    data class Retryable(val message: String, val bookId: String? = null, val statusApplied: Boolean = false) : GoodreadsResult
     data class PermanentFailure(val message: String) : GoodreadsResult
 }
 
@@ -338,20 +340,36 @@ class GoodreadsClient(private val session: GoodreadsSession) {
             val bookId = state.goodreadsBookId ?: findBestBook(state.title, state.author, cookie)
                 ?: return GoodreadsResult.PermanentFailure("No Goodreads match found")
             val status = GoodreadsStatus.valueOf(state.desiredStatus)
+            val statusPending = state.desiredStatus != state.syncedStatus
             val resumeDateOnly = status == GoodreadsStatus.READ && state.lastError?.contains(READ_DATE_ERROR_PREFIX) == true
             if (resumeDateOnly) {
                 Log.i(TAG, "resume read-date only key=${state.localKey} book=$bookId")
                 session.debug("Client resume date-only: key=${state.localKey}, book=$bookId")
-            } else {
+            } else if (statusPending) {
                 submitShelf(bookId, status)
             }
-            if (status == GoodreadsStatus.READ) {
+            if (status == GoodreadsStatus.READ && (statusPending || resumeDateOnly)) {
                 try { submitReadDate(bookId, state.finishedOnEpochDay ?: LocalDate.now().toEpochDay(), cookie) }
                 catch (e: AuthenticationException) { throw e }
                 catch (e: Exception) {
                     val diagnostic = exceptionDiagnostic(e)
                     session.debug("Read-date update failed: book=$bookId, $diagnostic")
-                    return GoodreadsResult.Retryable("$READ_DATE_ERROR_PREFIX: $diagnostic")
+                    return GoodreadsResult.Retryable("$READ_DATE_ERROR_PREFIX: $diagnostic", bookId, statusApplied = statusPending)
+                }
+            }
+            val progress = state.desiredProgressPercent
+            if (status != GoodreadsStatus.READ && progress != null && progress != state.syncedProgressPercent) {
+                try {
+                    submitProgress(bookId, progress)
+                } catch (e: AuthenticationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val diagnostic = exceptionDiagnostic(e)
+                    return GoodreadsResult.Retryable(
+                        "Goodreads progress was not updated: $diagnostic",
+                        bookId,
+                        statusApplied = statusPending
+                    )
                 }
             }
             Log.i(TAG, "sync success key=${state.localKey} book=$bookId status=${status.shelf}")
@@ -404,6 +422,13 @@ class GoodreadsClient(private val session: GoodreadsSession) {
         session.debug("Shelf UI start: book=$bookId, target=$label")
         GoodreadsWebTransport(session).setShelf(bookId, label)
         session.debug("Shelf UI verified: book=$bookId, target=$label")
+    }
+
+    private suspend fun submitProgress(bookId: String, percent: Int) {
+        Log.i(TAG, "submit progress using Goodreads browser UI book=$bookId percent=$percent")
+        session.debug("Progress UI start: book=$bookId, percent=$percent")
+        GoodreadsWebTransport(session).setProgress(bookId, percent)
+        session.debug("Progress UI verified: book=$bookId, percent=$percent")
     }
 
     private suspend fun submitReadDate(bookId: String, epochDay: Long, cookie: String): Boolean {
@@ -606,6 +631,130 @@ private class GoodreadsWebTransport(private val session: GoodreadsSession) {
             }
         } }
 
+    suspend fun setProgress(bookId: String, percent: Int) =
+        withTimeout(REQUEST_TIMEOUT_MS) { withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                val webView = createWebView()
+                val handler = Handler(Looper.getMainLooper())
+                var completed = false
+                var mutationSubmitted = false
+
+                fun complete(error: Throwable? = null) {
+                    if (completed) return
+                    completed = true
+                    handler.removeCallbacksAndMessages(null)
+                    webView.stopLoading()
+                    webView.destroy()
+                    if (!continuation.isActive) return
+                    if (error == null) continuation.resume(Unit) else continuation.resumeWithException(error)
+                }
+
+                fun evaluate(script: String, callback: (String) -> Unit) {
+                    if (!completed) webView.evaluateJavascript(script) { raw ->
+                        callback(runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty())
+                    }
+                }
+
+                fun retry(delayMs: Long, action: () -> Unit) = handler.postDelayed({ if (!completed) action() }, delayMs)
+                lateinit var updateProgress: (Int) -> Unit
+                lateinit var verifyProgress: (Int) -> Unit
+
+                verifyProgress = { attempt ->
+                    evaluate("""
+                        (() => {
+                          const expected = '$percent%';
+                          const text = (document.body?.innerText || '').replace(/\s+/g, ' ');
+                          const dialog = document.querySelector('[role="dialog"], dialog[open], .ReactModal__Content');
+                          if (text.includes(expected)) return 'verified:' + expected;
+                          if (!dialog) return 'closed';
+                          return 'waiting';
+                        })()
+                    """.trimIndent()) { result ->
+                        if (result == "closed" || result.startsWith("verified:")) {
+                            Log.i(TRANSPORT_TAG, "progress verified book=$bookId percent=$percent result=$result")
+                            complete()
+                        } else if (attempt >= VERIFY_ATTEMPTS) {
+                            complete(java.io.IOException("Goodreads progress was not verified"))
+                        } else retry(VERIFY_DELAY_MS) { verifyProgress(attempt + 1) }
+                    }
+                }
+
+                updateProgress = { attempt ->
+                    evaluate("""
+                        (async () => {
+                          const visible = element => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
+                          const label = element => [element?.getAttribute?.('aria-label'), element?.getAttribute?.('title'), element?.innerText, element?.textContent]
+                            .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+                          const controls = [...document.querySelectorAll('button, a, [role="button"]')];
+                          const opener = controls.find(element => /^(update|track) progress$/i.test(label(element))) ||
+                            controls.find(element => /update progress/i.test(label(element)));
+                          const progressInputs = () => [...document.querySelectorAll('input')].filter(input => {
+                            const semantic = [input.name, input.id, input.getAttribute('aria-label'), input.placeholder].filter(Boolean).join(' ').toLowerCase();
+                            return visible(input) && (semantic.includes('percent') || semantic.includes('progress_number') || semantic.includes('progress number'));
+                          });
+                          if (progressInputs().length === 0 && opener && ${attempt} < 4) {
+                            opener.click();
+                            return 'opened:' + label(opener);
+                          }
+                          const input = progressInputs()[0];
+                          if (input) {
+                            const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                            if (nativeSetter) nativeSetter.call(input, '$percent'); else input.value = '$percent';
+                            input.dispatchEvent(new Event('input', { bubbles: true }));
+                            input.dispatchEvent(new Event('change', { bubbles: true }));
+                            const typeControl = document.querySelector('select[name*="progress_type"], input[name*="progress_type"]');
+                            if (typeControl) {
+                              typeControl.value = 'percentage';
+                              typeControl.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+                            const root = input.closest('[role="dialog"], dialog, form, .ReactModal__Content') || document;
+                            const submit = [...root.querySelectorAll('button, input[type="submit"]')].find(element => /^(save|update|post|update progress)$/i.test(label(element)));
+                            if (!submit) return 'missing-submit';
+                            submit.click();
+                            return 'submitted:' + label(submit);
+                          }
+                          if (${attempt} >= 4) {
+                            const token = document.querySelector('meta[name="csrf-token"]')?.content;
+                            if (!token) return 'missing';
+                            const body = new URLSearchParams();
+                            body.set('user_status[book_id]', '$bookId');
+                            body.set('user_status[percent]', '$percent');
+                            body.set('user_status[page]', '');
+                            body.set('user_status[body]', '');
+                            const response = await fetch('/user_status', {
+                              method: 'POST', credentials: 'same-origin',
+                              headers: {'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8','X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest'},
+                              body: body.toString()
+                            });
+                            return response.ok ? 'submitted:legacy-user-status' : 'http:' + response.status;
+                          }
+                          return opener ? 'waiting-input' : 'missing';
+                        })()
+                    """.trimIndent()) { result ->
+                        when {
+                            result.startsWith("submitted:") -> {
+                                mutationSubmitted = true
+                                retry(VERIFY_DELAY_MS) { verifyProgress(0) }
+                            }
+                            attempt >= DIALOG_ATTEMPTS -> complete(java.io.IOException("Goodreads update-progress control was not found ($result)"))
+                            else -> retry(DIALOG_DELAY_MS) { updateProgress(attempt + 1) }
+                        }
+                    }
+                }
+
+                webView.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        super.onPageFinished(view, url)
+                        if (!mutationSubmitted) retry(PAGE_SETTLE_DELAY_MS) { updateProgress(0) }
+                    }
+                }
+                continuation.invokeOnCancellation {
+                    handler.post { if (!completed) { completed = true; handler.removeCallbacksAndMessages(null); webView.stopLoading(); webView.destroy() } }
+                }
+                webView.loadUrl("${GoodreadsSession.BASE_URL}/book/show/$bookId")
+            }
+        } }
+
     suspend fun request(url: String, method: String, body: Map<String, String>): Pair<String, String> =
         withTimeout(REQUEST_TIMEOUT_MS) { withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { continuation ->
@@ -713,26 +862,22 @@ class GoodreadsSyncCoordinator(
     private val context: Context,
     private val audiobookDao: AudiobookDao,
     private val ebookDao: EbookDao,
-    private val syncDao: GoodreadsSyncDao
+    private val syncDao: GoodreadsSyncDao,
+    private val activityEventDao: ActivityEventDao
 ) {
     private val session = GoodreadsSession(context)
-    private val premium = PremiumEntitlementManager.get(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        scope.launch {
-            premium.state.collect { state ->
-                if (state == PremiumEntitlementManager.State.PREMIUM && session.enabled) {
-                    enqueueCurrentBooks()
-                    schedule()
-                } else if (state != PremiumEntitlementManager.State.PREMIUM) {
-                    WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-                }
+        if (session.enabled) {
+            scope.launch {
+                enqueueCurrentBooks()
+                schedule()
             }
         }
     }
 
-    fun isConnected() = premium.isPremium && session.enabled
+    fun isConnected() = session.enabled
     suspend fun latestError(): String? = syncDao.latestError()
     suspend fun isAuthenticationRequired(): Boolean = syncDao.isAuthenticationRequired()
     fun disconnect() {
@@ -742,7 +887,6 @@ class GoodreadsSyncCoordinator(
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
     suspend fun connected() {
-        if (!premium.isPremium) return
         session.debug("Connected; enqueueing active books")
         session.connect()
         ReadingSyncLog.append(context, ReadingSyncLog.Provider.GOODREADS, "CONNECTED")
@@ -751,7 +895,7 @@ class GoodreadsSyncCoordinator(
         schedule()
     }
     fun retry() {
-        if (premium.isPremium && session.enabled) {
+        if (session.enabled) {
             session.debug("Manual retry requested; replacing existing worker")
             ReadingSyncLog.append(context, ReadingSyncLog.Provider.GOODREADS, "RETRY REQUESTED")
             scope.launch {
@@ -763,28 +907,59 @@ class GoodreadsSyncCoordinator(
     }
 
     fun recordStarted(book: AudioBook) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, GoodreadsStatus.READING)
+    fun recordProgress(book: AudioBook, progress: Float) = recordProgress("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, progress)
     fun recordFinished(book: AudioBook, finishedOn: LocalDate = LocalDate.now()) = record("audio:${book.audioBookId}", "audio", book.audioBookId, book.name, book.author, GoodreadsStatus.READ, finishedOn)
     fun recordStarted(book: EbookEntity) = record("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, GoodreadsStatus.READING)
+    fun recordProgress(book: EbookEntity, progress: Float) = recordProgress("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, progress)
     fun recordFinished(book: EbookEntity, finishedOn: LocalDate = LocalDate.now()) = record("ebook:${book.id}", "ebook", book.id.toLong(), book.name, book.author, GoodreadsStatus.READ, finishedOn)
 
     private fun record(key: String, type: String, id: Long, title: String, author: String, status: GoodreadsStatus, finishedOn: LocalDate? = null) {
-        if (!premium.isPremium || !session.enabled) return
+        if (!session.enabled) return
         CoroutineScope(Dispatchers.IO).launch { recordNow(key, type, id, title, author, status, finishedOn); schedule() }
     }
+    private fun recordProgress(key: String, type: String, id: Long, title: String, author: String, progress: Float) {
+        if (!session.enabled) return
+        val percent = progressPercentForSync(progress) ?: return
+        scope.launch {
+            val old = syncDao.get(key)
+            if (old?.desiredStatus == GoodreadsStatus.READ.name || old?.desiredProgressPercent == percent) return@launch
+            val newState = old?.copy(
+                localType = type, localId = id, title = title, author = author,
+                desiredProgressPercent = percent, occurredAt = System.currentTimeMillis(),
+                attemptCount = 0, lastError = null, authenticationRequired = false
+            ) ?: GoodreadsSyncState(
+                key, type, id, title, author, desiredStatus = GoodreadsStatus.READING.name,
+                occurredAt = System.currentTimeMillis(), desiredProgressPercent = percent
+            )
+            syncDao.upsert(newState)
+            ReadingSyncLog.append(context, ReadingSyncLog.Provider.GOODREADS, "QUEUED", title, author, "PROGRESS", "$percent%")
+            schedule()
+        }
+    }
     private suspend fun enqueueCurrentBooks() {
-        audiobookDao.getAllAudioBooksSync().filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }.forEach { b -> recordNow("audio:${b.book.audioBookId}", "audio", b.book.audioBookId, b.book.name, b.book.author, GoodreadsStatus.READING) }
-        ebookDao.getAllEbooks().first().filter { !it.isFinished && it.lastActivity > it.addedOn }.forEach { b -> recordNow("ebook:${b.id}", "ebook", b.id.toLong(), b.name, b.author, GoodreadsStatus.READING) }
+        audiobookDao.getAllAudioBooksSync()
+            .filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }
+            .filter { qualifiesForStartedSync(activityEventDao.getActiveDurationMs(listOf(ActivityTypes.AUDIOBOOK), it.book.audioBookId)) }
+            .forEach { b -> recordNow("audio:${b.book.audioBookId}", "audio", b.book.audioBookId, b.book.name, b.book.author, GoodreadsStatus.READING) }
+        ebookDao.getAllEbooks().first()
+            .filter { !it.isFinished && it.lastActivity > it.addedOn }
+            .filter { qualifiesForStartedSync(activityEventDao.getActiveDurationMs(listOf(ActivityTypes.EBOOK_READING, ActivityTypes.EBOOK_TTS), it.id.toLong())) }
+            .forEach { b -> recordNow("ebook:${b.id}", "ebook", b.id.toLong(), b.name, b.author, GoodreadsStatus.READING) }
     }
     private suspend fun recordNow(key: String, type: String, id: Long, title: String, author: String, status: GoodreadsStatus, finishedOn: LocalDate? = null) {
         val old = syncDao.get(key)
         val sameAction = old?.desiredStatus == status.name
         val synced = if (status == GoodreadsStatus.READ && old?.desiredStatus == GoodreadsStatus.READING.name) null else old?.syncedStatus
         val newState = GoodreadsSyncState(
-            key, type, id, title, author, old?.goodreadsBookId, status.name, synced,
-            finishedOn?.toEpochDay(), System.currentTimeMillis(),
-            if (sameAction) old?.attemptCount ?: 0 else 0,
-            if (sameAction) old?.lastError else null,
-            if (sameAction) old?.authenticationRequired ?: false else false
+            localKey = key, localType = type, localId = id, title = title, author = author,
+            goodreadsBookId = old?.goodreadsBookId, desiredStatus = status.name,
+            syncedStatus = synced, finishedOnEpochDay = finishedOn?.toEpochDay(),
+            occurredAt = System.currentTimeMillis(),
+            attemptCount = if (sameAction) old?.attemptCount ?: 0 else 0,
+            lastError = if (sameAction) old?.lastError else null,
+            authenticationRequired = if (sameAction) old?.authenticationRequired ?: false else false,
+            desiredProgressPercent = if (sameAction) old?.desiredProgressPercent else null,
+            syncedProgressPercent = old?.syncedProgressPercent
         )
         syncDao.upsert(newState)
         if (newState.desiredStatus != newState.syncedStatus && newState.attemptCount < MAX_SYNC_ATTEMPTS) {
@@ -795,7 +970,7 @@ class GoodreadsSyncCoordinator(
         }
     }
     private fun schedule(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
-        if (!premium.isPremium) return
+        if (!session.enabled) return
         val request = OneTimeWorkRequestBuilder<GoodreadsSyncWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build()
         session.debug("Enqueue worker: policy=$policy")
         WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, policy, request)
@@ -807,7 +982,7 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(applicationContext)
         val dao = db.getGoodreadsSyncDao(); val session = GoodreadsSession(applicationContext)
-        if (!PremiumEntitlementManager.get(applicationContext).isPremium || !session.enabled) { session.debug("Worker skipped: Premium required or Goodreads disconnected"); Log.d(WORKER_TAG, "worker skipped: Premium required or Goodreads disconnected"); return Result.success() }
+        if (!session.enabled) { session.debug("Worker skipped: Goodreads disconnected"); Log.d(WORKER_TAG, "worker skipped: Goodreads disconnected"); return Result.success() }
         dao.newlyExhausted(MAX_SYNC_ATTEMPTS).forEach { state ->
             val error = stoppedError(state.lastError)
             dao.upsert(state.copy(lastError = error))
@@ -817,13 +992,24 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
         Log.i(WORKER_TAG, "worker start pending=${processed.size}")
         session.debug("Worker start: pending=${processed.size}")
         for (state in processed.values) {
-            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "SYNCING", state.title, state.author, state.desiredStatus)
+            val action = state.progressAction()
+            ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "SYNCING", state.title, state.author, action)
             when (val result = GoodreadsClient(session).sync(state)) {
                 is GoodreadsResult.Success -> {
                     session.debug("Worker success: key=${state.localKey}, book=${result.bookId}")
                     Log.i(WORKER_TAG, "success key=${state.localKey} book=${result.bookId}")
-                    dao.upsert(state.copy(goodreadsBookId = result.bookId, syncedStatus = state.desiredStatus, attemptCount = 0, lastError = null, authenticationRequired = false))
-                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "MARKED", state.title, state.author, state.desiredStatus, "Goodreads book: ${result.bookId}")
+                    val latest = dao.get(state.localKey)
+                    val newerAction = latest != null && latest.hasNewerActionThan(state)
+                    val base = latest ?: state
+                    dao.upsert(base.copy(
+                        goodreadsBookId = result.bookId,
+                        syncedStatus = state.desiredStatus,
+                        syncedProgressPercent = state.desiredProgressPercent,
+                        attemptCount = if (newerAction) base.attemptCount else 0,
+                        lastError = if (newerAction) base.lastError else null,
+                        authenticationRequired = false
+                    ))
+                    ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "MARKED", state.title, state.author, action, "Goodreads book: ${result.bookId}")
                 }
                 is GoodreadsResult.AuthenticationRequired -> {
                     session.debug("Worker auth required: key=${state.localKey}, ${result.message}")
@@ -833,20 +1019,34 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
                     return Result.success()
                 }
                 is GoodreadsResult.Retryable -> {
+                    val latest = dao.get(state.localKey)
+                    if (latest != null && latest.hasNewerActionThan(state)) {
+                        dao.upsert(latest.copy(
+                            goodreadsBookId = result.bookId ?: latest.goodreadsBookId,
+                            syncedStatus = if (result.statusApplied) state.desiredStatus else latest.syncedStatus
+                        ))
+                        continue
+                    }
                     val attempts = state.attemptCount + 1
+                    val partiallyApplied = state.copy(
+                        goodreadsBookId = result.bookId ?: state.goodreadsBookId,
+                        syncedStatus = if (result.statusApplied) state.desiredStatus else state.syncedStatus
+                    )
                     session.debug("Worker retry: key=${state.localKey}, attempt=$attempts, ${result.message}")
                     Log.e(WORKER_TAG, "retry key=${state.localKey} attempt=$attempts: ${result.message}")
                     if (attempts >= MAX_SYNC_ATTEMPTS) {
                         val error = stoppedError(result.message)
-                        dao.upsert(state.copy(attemptCount = attempts, lastError = error))
-                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "CANCELLED", state.title, state.author, state.desiredStatus, error)
+                        dao.upsert(partiallyApplied.copy(attemptCount = attempts, lastError = error))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "CANCELLED", state.title, state.author, action, error)
                     } else {
-                        dao.upsert(state.copy(attemptCount = attempts, lastError = result.message))
-                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "FAILED", state.title, state.author, state.desiredStatus, "Attempt $attempts of $MAX_SYNC_ATTEMPTS: ${result.message}")
+                        dao.upsert(partiallyApplied.copy(attemptCount = attempts, lastError = result.message))
+                        ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "FAILED", state.title, state.author, action, "Attempt $attempts of $MAX_SYNC_ATTEMPTS: ${result.message}")
                         return Result.retry()
                     }
                 }
                 is GoodreadsResult.PermanentFailure -> {
+                    val latest = dao.get(state.localKey)
+                    if (latest != null && latest.hasNewerActionThan(state)) continue
                     session.debug("Worker permanent failure: key=${state.localKey}, ${result.message}")
                     Log.w(WORKER_TAG, "permanent failure key=${state.localKey}: ${result.message}")
                     val error = stoppedError("Permanent failure: ${result.message}")
@@ -859,7 +1059,7 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
         // for another pass so it cannot be stranded behind this successful worker run.
         val hasNewPending = dao.pending(MAX_SYNC_ATTEMPTS).any { latest ->
             val before = processed[latest.localKey]
-            before == null || before.desiredStatus != latest.desiredStatus || before.occurredAt != latest.occurredAt
+            before == null || before.desiredStatus != latest.desiredStatus || before.desiredProgressPercent != latest.desiredProgressPercent || before.occurredAt != latest.occurredAt
         }
         if (hasNewPending) { Log.d(WORKER_TAG, "new events arrived during sync; scheduling follow-up"); return Result.retry() }
         Log.d(WORKER_TAG, "worker completed")
@@ -871,3 +1071,16 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
 
     private companion object { const val WORKER_TAG = "GoodreadsWorker" }
 }
+
+private fun GoodreadsSyncState.progressAction(): String {
+    val statusPending = desiredStatus != syncedStatus
+    val progressPending = desiredStatus != GoodreadsStatus.READ.name && desiredProgressPercent != null && desiredProgressPercent != syncedProgressPercent
+    return when {
+        statusPending && progressPending -> "$desiredStatus + PROGRESS ${desiredProgressPercent}%"
+        progressPending -> "PROGRESS ${desiredProgressPercent}%"
+        else -> desiredStatus
+    }
+}
+
+private fun GoodreadsSyncState.hasNewerActionThan(other: GoodreadsSyncState): Boolean =
+    occurredAt != other.occurredAt || desiredStatus != other.desiredStatus || desiredProgressPercent != other.desiredProgressPercent

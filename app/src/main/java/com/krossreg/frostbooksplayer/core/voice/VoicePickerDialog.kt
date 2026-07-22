@@ -30,8 +30,6 @@ object VoicePickerDialog {
         voiceManager: VoiceManager,
         currentVoiceName: String,
         showDelete: Boolean,
-        isPremium: Boolean,
-        onPremiumRequired: () -> Unit,
         onVoiceSelected: (Voice) -> Unit
     ) {
         val catalogVoices = VoiceCatalog.byLanguage(languageCode)
@@ -74,15 +72,10 @@ object VoicePickerDialog {
             maleVoices.forEach { items.add(ITEM to it) }
         }
 
-        val adapter = VoiceAdapter(context, items, currentVoiceName, showDelete, isPremium,
+        val adapter = VoiceAdapter(context, items, currentVoiceName, showDelete,
             onItemClick = { voice ->
-                if (voice.isPremium && !isPremium) {
-                    dialog.dismiss()
-                    onPremiumRequired()
-                } else {
-                    dialog.dismiss()
-                    onVoiceSelected(voice)
-                }
+                dialog.dismiss()
+                onVoiceSelected(voice)
             },
             onDelete = { voice ->
                 AlertDialog.Builder(context)
@@ -91,7 +84,7 @@ object VoicePickerDialog {
                     .setPositiveButton(context.getString(R.string.btn_delete)) { _, _ ->
                         voiceManager.deleteVoice(voice)
                         dialog.dismiss()
-                        show(context, scope, languageCode, voiceManager, currentVoiceName, showDelete, isPremium, onPremiumRequired, onVoiceSelected)
+                        show(context, scope, languageCode, voiceManager, currentVoiceName, showDelete, onVoiceSelected)
                     }
                     .setNegativeButton(context.getString(R.string.btn_cancel), null)
                     .show()
@@ -107,7 +100,6 @@ object VoicePickerDialog {
         private val items: List<Pair<Int, Any>>,
         private val currentVoiceName: String,
         private val showDelete: Boolean,
-        private val isPremium: Boolean,
         private val onItemClick: (Voice) -> Unit,
         private val onDelete: (Voice) -> Unit
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -140,13 +132,13 @@ object VoicePickerDialog {
                 val btnDelete = holder.itemView.findViewById<View>(R.id.btn_delete_voice)
 
                 nameTv.text = voice.displayName
-                regionTv.text = if (voice.isPremium && !isPremium) "${voice.region}  ·  Premium" else voice.region
+                regionTv.text = voice.region
 
                 // Highlight current voice
                 val isCurrent = voice.name == currentVoiceName
                 nameTv.setTypeface(null, if (isCurrent) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
 
-                holder.itemView.alpha = if (voice.isPremium && !isPremium) 0.65f else 1f
+                holder.itemView.alpha = 1f
                 holder.itemView.setOnClickListener { onItemClick(voice) }
 
                 btnDelete.visibility = if (showDelete) View.VISIBLE else View.GONE

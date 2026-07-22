@@ -85,11 +85,11 @@ class Walkthrough2Fragment : Fragment() {
             (activity as? WalkthroughActivity)?.finishWalkthrough()
         }
 
-        // TTS setup is deferred until narration is first requested, so the
-        // library selection is now the final walkthrough step.
+        // TTS setup is deferred until narration is first requested. The final
+        // walkthrough page only confirms that onboarding is complete.
         val nextBtn = view.findViewById<TextView>(R.id.next2)
         nextBtn.setOnClickListener {
-            (activity as? WalkthroughActivity)?.finishWalkthrough()
+            (activity as? WalkthroughActivity)?.navigateToFinalStep()
         }
 
         selectAudiobooksBtn = view.findViewById(R.id.select_audiobooks_btn)

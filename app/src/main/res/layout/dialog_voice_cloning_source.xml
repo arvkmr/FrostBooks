@@ -20,16 +20,16 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/clone_voice_from_wav_option"
-            android:textAppearance="@style/TextStyleH3"
-            android:textColor="@color/colorNeutral100" />
+            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:textColor="?attr/colorOnSurface" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/desc_clone_voice"
-            android:textAppearance="@style/TextStyleLight"
-            android:textColor="@color/colorNeutral60" />
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorSecondary" />
     </LinearLayout>
 
     <LinearLayout
@@ -47,15 +47,15 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/clone_voice_from_audiobook_option"
-            android:textAppearance="@style/TextStyleH3"
-            android:textColor="@color/colorNeutral100" />
+            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:textColor="?attr/colorOnSurface" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/clone_voice_from_audiobook_desc"
-            android:textAppearance="@style/TextStyleLight"
-            android:textColor="@color/colorNeutral60" />
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorSecondary" />
     </LinearLayout>
 </LinearLayout>

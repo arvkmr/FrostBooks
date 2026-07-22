@@ -25,11 +25,13 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.frostbooksplayer.BuildConfig
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
+import com.krossreg.frostbooksplayer.cloning.VoiceCloningConsent
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.CoverArtBackfill
 import com.krossreg.frostbooksplayer.core.EbookScanner
@@ -50,6 +52,7 @@ import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.ui.SettingsViewModel
+import com.krossreg.frostbooksplayer.ui.PrivacyPolicyActivity
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -130,10 +133,14 @@ class SettingsFragment : Fragment() {
     }
 
     private fun cloneVoiceFromUri(uri: Uri) {
-        if (!premium.isPremium) {
-            premium.showPaywall(requireActivity(), "voice cloning")
+        if (!VoiceCloningConsent.hasAccepted(requireContext())) {
+            VoiceCloningConsent.requestAcceptance(
+                context = requireContext(),
+                onAccepted = { cloneVoiceFromUri(uri) },
+            )
             return
         }
+
         val context = requireContext()
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         if (!voicesDir.exists()) voicesDir.mkdirs()
@@ -206,6 +213,7 @@ class SettingsFragment : Fragment() {
         setupTtsSection(view)
         setupAppearanceSection(view)
         setupDebugSection(view)
+        setupPrivacySection(view)
         setupResetButton(view)
 
         observeViewModel(view)
@@ -243,7 +251,12 @@ class SettingsFragment : Fragment() {
         val status = view.findViewById<TextView>(R.id.premium_status)
         val button = view.findViewById<Button>(R.id.btn_premium)
         val debugSwitch = view.findViewById<SwitchMaterial>(R.id.switch_debug_premium)
-        debugSwitch.visibility = if (premium.canOverrideForDebugging) View.VISIBLE else View.GONE
+        button.visibility = if (PREMIUM_PRODUCTS_AVAILABLE) View.VISIBLE else View.GONE
+        debugSwitch.visibility = if (PREMIUM_PRODUCTS_AVAILABLE && premium.canOverrideForDebugging) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         debugSwitch.isChecked = premium.debugPremiumEnabled
         debugSwitch.setOnCheckedChangeListener { _, enabled ->
             premium.setDebugPremiumEnabled(enabled)
@@ -256,13 +269,11 @@ class SettingsFragment : Fragment() {
             premium.state.collectLatest { entitlement ->
                 if (!isAdded || !view.isAttachedToWindow) return@collectLatest
                 status.text = when (entitlement) {
-                    PremiumEntitlementManager.State.UNKNOWN -> "Checking Premium status…"
-                    PremiumEntitlementManager.State.FREE -> "Free plan"
-                    PremiumEntitlementManager.State.PREMIUM -> "Premium unlocked"
+                    PremiumEntitlementManager.State.PREMIUM -> getString(R.string.premium_products_unlocked_coming_soon)
+                    PremiumEntitlementManager.State.UNKNOWN,
+                    PremiumEntitlementManager.State.FREE -> getString(R.string.premium_products_coming_soon)
                 }
                 button.text = if (entitlement == PremiumEntitlementManager.State.PREMIUM) "Restore purchases" else "Get Premium"
-                updateStoryGraphUi(view)
-                updateGoodreadsUi(view)
             }
         }
     }
@@ -347,19 +358,21 @@ class SettingsFragment : Fragment() {
         }
 
         btnCloneVoice.setOnClickListener {
-            if (premium.isPremium) showVoiceCloningSourceDialog()
-            else premium.showPaywall(requireActivity(), "voice cloning")
+            VoiceCloningConsent.requestAcceptance(
+                context = requireContext(),
+                onAccepted = ::showVoiceCloningSourceDialog,
+            )
         }
 
-        btnChooseLanguage.setOnClickListener {
-            showLanguagePickerDialog()
-        }
+        btnChooseLanguage.text = getString(R.string.tts_english_only)
+        btnChooseLanguage.isEnabled = false
+        btnChooseLanguage.alpha = 0.6f
 
     }
 
     private fun showVoiceCloningSourceDialog() {
         val dialogView = layoutInflater.inflate(R.layout.dialog_voice_cloning_source, null)
-        val dialog = AlertDialog.Builder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.clone_voice_source_title)
             .setView(dialogView)
             .setNegativeButton(R.string.btn_cancel, null)
@@ -388,28 +401,11 @@ class SettingsFragment : Fragment() {
             voiceManager = voiceManager,
             currentVoiceName = currentVoice,
             showDelete = true,
-            isPremium = premium.isPremium,
-            onPremiumRequired = { premium.showPaywall(requireActivity(), "this AI voice") },
             onVoiceSelected = { voice ->
                 viewModel.setTtsVoice(voice.name)
                 testVoice(voice)
             }
         )
-    }
-
-    private fun showLanguagePickerDialog() {
-        val languages = PocketTtsLanguage.values()
-        val languageNames = languages.map { it.name.lowercase().replaceFirstChar { char -> char.uppercase() } }.toTypedArray()
-
-        AlertDialog.Builder(requireContext())
-            .setTitle(R.string.tts_choose_language_title)
-            .setItems(languageNames) { _, which ->
-                val selectedLanguage = languages[which]
-                // Store the preference only. The selected language model and
-                // voice are fetched when narration or a preview is requested.
-                viewModel.setTtsLanguage(selectedLanguage.code)
-            }
-            .show()
     }
 
     private fun testVoice(voice: Voice) {
@@ -549,23 +545,18 @@ class SettingsFragment : Fragment() {
             showSyncLogs(ReadingSyncLog.Provider.STORYGRAPH, R.string.storygraph_logs_title)
         }
         connect.setOnClickListener {
-            if (premium.isPremium) storyGraphLogin.launch(
+            storyGraphLogin.launch(
                 Intent(
                     requireContext(),
                     StoryGraphLoginActivity::class.java
                 )
             )
-            else premium.showPaywall(requireActivity(), "StoryGraph sync")
         }
         disconnect.setOnClickListener {
             storyGraphSyncCoordinator.disconnect()
             updateStoryGraphUi(view)
         }
         retry.setOnClickListener {
-            if (!premium.isPremium) {
-                premium.showPaywall(requireActivity(), "StoryGraph sync")
-                return@setOnClickListener
-            }
             storyGraphSyncCoordinator.retry()
             Toast.makeText(requireContext(), "StoryGraph sync queued", Toast.LENGTH_SHORT).show()
         }
@@ -577,23 +568,18 @@ class SettingsFragment : Fragment() {
             showSyncLogs(ReadingSyncLog.Provider.GOODREADS, R.string.goodreads_logs_title)
         }
         view.findViewById<Button>(R.id.btn_goodreads_connect).setOnClickListener {
-            if (premium.isPremium) goodreadsLogin.launch(
+            goodreadsLogin.launch(
                 Intent(
                     requireContext(),
                     GoodreadsLoginActivity::class.java
                 )
             )
-            else premium.showPaywall(requireActivity(), "Goodreads sync")
         }
         view.findViewById<Button>(R.id.btn_goodreads_disconnect).setOnClickListener {
             goodreadsSyncCoordinator.disconnect()
             updateGoodreadsUi(view)
         }
         view.findViewById<Button>(R.id.btn_goodreads_retry).setOnClickListener {
-            if (!premium.isPremium) {
-                premium.showPaywall(requireActivity(), "Goodreads sync")
-                return@setOnClickListener
-            }
             goodreadsSyncCoordinator.retry()
             Toast.makeText(requireContext(), "Goodreads sync queued", Toast.LENGTH_SHORT).show()
             view.postDelayed({ if (view.isAttachedToWindow) updateGoodreadsUi(view) }, 1_000)
@@ -626,13 +612,6 @@ class SettingsFragment : Fragment() {
     }
 
     private fun updateStoryGraphUi(view: View) {
-        if (!::premium.isInitialized || !premium.isPremium) {
-            view.findViewById<TextView>(R.id.storygraph_status).text = "Premium required for StoryGraph sync"
-            view.findViewById<Button>(R.id.btn_storygraph_connect).visibility = View.VISIBLE
-            view.findViewById<Button>(R.id.btn_storygraph_disconnect).visibility = View.GONE
-            view.findViewById<Button>(R.id.btn_storygraph_retry).visibility = View.GONE
-            return
-        }
         val connected = storyGraphSyncCoordinator.isConnected()
         view.findViewById<TextView>(R.id.storygraph_status).setText(
             if (connected) R.string.storygraph_status_connected else R.string.storygraph_status_disconnected
@@ -650,13 +629,6 @@ class SettingsFragment : Fragment() {
     }
 
     private fun updateGoodreadsUi(view: View) {
-        if (!::premium.isInitialized || !premium.isPremium) {
-            view.findViewById<TextView>(R.id.goodreads_status).text = "Premium required for Goodreads sync"
-            view.findViewById<Button>(R.id.btn_goodreads_connect).visibility = View.VISIBLE
-            view.findViewById<Button>(R.id.btn_goodreads_disconnect).visibility = View.GONE
-            view.findViewById<Button>(R.id.btn_goodreads_retry).visibility = View.GONE
-            return
-        }
         val connected = goodreadsSyncCoordinator.isConnected()
         view.findViewById<TextView>(R.id.goodreads_status).setText(
             if (connected) R.string.goodreads_status_connected else R.string.goodreads_status_disconnected
@@ -816,22 +788,35 @@ class SettingsFragment : Fragment() {
         }
     }
 
+    private fun setupPrivacySection(view: View) {
+        view.findViewById<Button>(R.id.btn_privacy_policy).setOnClickListener {
+            startActivity(Intent(requireContext(), PrivacyPolicyActivity::class.java))
+        }
+    }
+
     private fun setupResetButton(view: View) {
         val btnReset: Button = view.findViewById(R.id.btn_reset_data)
         btnReset.setOnClickListener {
             AlertDialog.Builder(requireContext())
-                .setTitle("Reset all app data?")
-                .setMessage("This will remove all books, collections, statistics, and settings. Your audio files will not be deleted.")
-                .setPositiveButton("Reset") { _, _ ->
-                    viewModel.resetAllData(requireContext()) {
-                        requireActivity().finish()
-                        val intent = requireActivity().packageManager.getLaunchIntentForPackage(requireActivity().packageName)
-                        intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        intent?.let { startActivity(it) }
+                .setTitle(R.string.reset_data_title)
+                .setMessage(R.string.reset_data_message)
+                .setPositiveButton(R.string.dialog_reset) { _, _ ->
+                    btnReset.isEnabled = false
+                    if (!viewModel.resetAllData(requireContext())) {
+                        btnReset.isEnabled = true
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.reset_data_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
                     }
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .show()
         }
+    }
+
+    private companion object {
+        const val PREMIUM_PRODUCTS_AVAILABLE = false
     }
 }

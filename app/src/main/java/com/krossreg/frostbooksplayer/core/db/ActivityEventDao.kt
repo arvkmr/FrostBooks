@@ -51,6 +51,15 @@ interface ActivityEventDao {
     )
     suspend fun getLatest(activityType: String, contentId: Long): ActivityEventEntity?
 
+    @Query(
+        """
+        SELECT COALESCE(SUM(activeDurationMs), 0)
+        FROM activity_events
+        WHERE activityType IN (:activityTypes) AND contentId = :contentId
+        """
+    )
+    suspend fun getActiveDurationMs(activityTypes: List<String>, contentId: Long): Long
+
     @Query("SELECT * FROM activity_events ORDER BY startedAtEpochMs ASC, id ASC")
     fun observeAll(): Flow<List<ActivityEventEntity>>
 

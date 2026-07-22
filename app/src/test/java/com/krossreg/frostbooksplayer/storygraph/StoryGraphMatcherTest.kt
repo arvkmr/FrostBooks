@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.storygraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.jsoup.Jsoup
 import java.time.LocalDate
 
 class StoryGraphMatcherTest {
@@ -80,6 +81,27 @@ class StoryGraphMatcherTest {
                 "Actus"
             )
         )
+    }
+
+    @Test
+    fun `progress form sends a percentage without changing its book id or csrf token`() {
+        val document = Jsoup.parse("""
+            <form action="/update-progress" method="post">
+              <input name="authenticity_token" value="secret">
+              <input name="read_status[progress_number]">
+              <select name="read_status[progress_type]">
+                <option value="pages">pages</option><option value="percentage">%</option>
+              </select>
+              <input name="book_id" value="book-42">
+            </form>
+        """.trimIndent())
+
+        val form = StoryGraphProgressForm.findAndApply(document, "book-42", 37)!!
+
+        assertEquals("37", form.getElementsByAttributeValue("name", "read_status[progress_number]").`val`())
+        assertEquals("percentage", form.getElementsByAttributeValue("name", "read_status[progress_type]").`val`())
+        assertEquals("secret", form.getElementsByAttributeValue("name", "authenticity_token").`val`())
+        assertEquals("book-42", form.getElementsByAttributeValue("name", "book_id").`val`())
     }
 
     @Test

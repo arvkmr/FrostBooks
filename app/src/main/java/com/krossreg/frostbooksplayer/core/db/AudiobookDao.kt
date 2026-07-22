@@ -33,6 +33,27 @@ interface AudiobookDao {
       @Update
       suspend fun updateFilesForBook(files: List<AudioBookFileEntity>)
 
+      @Query("DELETE FROM audiofiles WHERE audioBookId = :audioBookId")
+      suspend fun deleteFilesForBook(audioBookId: Long)
+
+      @Insert
+      suspend fun insertFilesForBook(files: List<AudioBookFileEntity>)
+
+      /**
+       * Replaces a book's chapter layout atomically after a deferred media re-index.
+       * The audiobook row (and therefore its identity, collection, and user state)
+       * remains intact while observers receive the new chapter list as one change.
+       */
+      @Transaction
+      suspend fun replaceBookMetadataAndFiles(
+          audioBookEntity: AudioBookEntity,
+          files: List<AudioBookFileEntity>
+      ) {
+          update(audioBookEntity)
+          deleteFilesForBook(audioBookEntity.audioBookId)
+          if (files.isNotEmpty()) insertFilesForBook(files)
+      }
+
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
 

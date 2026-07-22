@@ -11,6 +11,7 @@ import com.krossreg.frostbooksplayer.core.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -103,7 +104,6 @@ class EbookReaderViewModel @Inject constructor(
             // "currently listening" card, and mini-player all read.
             ebookDao.updateLastActivity(id, now)
             val book = ebookDao.getEbookById(id)
-            book?.let { readingActivitySyncCoordinator.recordStarted(it) }
             _ebook.postValue(book)
         }
     }
@@ -439,6 +439,21 @@ class EbookReaderViewModel @Inject constructor(
             if (!currentBook.isFinished && finished) readingActivitySyncCoordinator.recordFinished(updated)
             _ebook.postValue(updated)
         }
+    }
+
+    /** Uploads only the already-persisted reading position; callers invoke this on pause. */
+    fun recordPausedProgress(progress: Float? = null) {
+        val book = _ebook.value ?: return
+        if (book.isFinished) return
+        readingActivitySyncCoordinator.recordProgress(book, progress ?: book.progressPercent)
+    }
+
+    fun recordReadingActivityStarted(channel: String) {
+        _ebook.value?.let { readingActivitySyncCoordinator.recordActivityStarted(it, channel) }
+    }
+
+    fun recordReadingActivityStopped(channel: String) {
+        _ebook.value?.let { readingActivitySyncCoordinator.recordActivityStopped(it, channel) }
     }
 
     fun setCurrentParagraph(index: Int) {

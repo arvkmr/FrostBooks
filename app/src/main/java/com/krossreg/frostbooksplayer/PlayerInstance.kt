@@ -76,8 +76,9 @@ object PlayerInstance {
     private fun createReadingActivityCoordinator(context: Context): ReadingActivitySyncCoordinator? = try {
         val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(context)
         ReadingActivitySyncCoordinator(
-            StoryGraphSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getStoryGraphSyncDao()),
-            GoodreadsSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getGoodreadsSyncDao())
+            StoryGraphSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getStoryGraphSyncDao(), db.getActivityEventDao()),
+            GoodreadsSyncCoordinator(context, db.getAudioBookDao(), db.getEbookDao(), db.getGoodreadsSyncDao(), db.getActivityEventDao()),
+            db.getActivityEventDao()
         )
     } catch (e: Exception) {
         Log.w("PlayerInstance", "Could not initialize reading activity sync", e)

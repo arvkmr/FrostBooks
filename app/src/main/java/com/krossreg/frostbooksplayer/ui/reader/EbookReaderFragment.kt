@@ -50,6 +50,7 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.EpubParser
+import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
@@ -79,6 +80,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var readingIdleJob: Job? = null
     private var readerIsResumed = false
     private var readerContentReady = false
+    private var latestBookProgress: Float? = null
 
     // Queue of sentences currently in TTS engine's queue, in playback order.
     // Sentence locations are chapter-local, so prepending a chapter can never
@@ -115,6 +117,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             if (playWhenReady) {
                 if (!isTtsPlaying) startTts()
             } else {
+                if (isTtsPlaying) viewModel.recordPausedProgress(latestBookProgress)
                 if (isTtsPlaying || ttsStartJob?.isActive == true) stopTts()
             }
         }
@@ -588,6 +591,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val chapters = viewModel.chapters.value
                     val totalChapters = chapters?.size ?: 1
                     val bookProgress = (chapterIndex + chapterProgress.coerceIn(0f, 1f)) / totalChapters
+                    latestBookProgress = bookProgress
 
                     var topTv: TextView? = null
                     var topTvStartInChapter = 0
@@ -813,7 +817,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val context = requireContext()
         val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
-        val baseVoice = com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager.get(context).sanitizeSavedVoice(sharedPrefs)
+        val baseVoice = sharedPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
+            ?: VoiceCatalog.DEFAULT_VOICE_NAME
         val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
         val language = PocketTtsLanguage.fromCode(languageCode)
 
@@ -960,6 +965,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             override fun onPlaybackStateChanged(isPlaying: Boolean) {
                 lifecycleScope.launch(Dispatchers.Main) {
                     isTtsPlaying = isPlaying
+                    if (isPlaying) viewModel.recordReadingActivityStarted(ActivityTracker.CHANNEL_EBOOK_TTS)
+                    else viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_TTS)
                     playTtsButton.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
                     if (isPlaying) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1068,6 +1075,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     @OptIn(UnstableApi::class)
     private fun stopTts() {
+        viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_TTS)
         ttsStartJob?.cancel()
         ttsStartJob = null
         ttsManager?.stop()
@@ -1091,7 +1099,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             getString(R.string.preferences_open_books),
             Context.MODE_PRIVATE
         )
-        val baseVoice = com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager.get(requireContext()).sanitizeSavedVoice(sharedPrefs)
+        val baseVoice = sharedPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
+            ?: VoiceCatalog.DEFAULT_VOICE_NAME
         val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
@@ -1329,6 +1338,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     override fun onPause() {
         readerIsResumed = false
         stopSilentReading()
+        viewModel.recordPausedProgress(latestBookProgress)
         super.onPause()
     }
 
@@ -1348,10 +1358,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             ebookId.toLong(),
             1f
         )
+        viewModel.recordReadingActivityStarted(ActivityTracker.CHANNEL_EBOOK_READING)
         readingIdleJob?.cancel()
         readingIdleJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(ActivityTracker.READING_IDLE_TIMEOUT_MS)
             activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_READING)
+            viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_READING)
             readingIdleJob = null
         }
     }
@@ -1360,5 +1372,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         readingIdleJob?.cancel()
         readingIdleJob = null
         activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_READING)
+        viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_READING)
     }
 }

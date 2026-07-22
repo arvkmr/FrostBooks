@@ -22,7 +22,9 @@ data class StoryGraphSyncState(
     val occurredAt: Long,
     val attemptCount: Int = 0,
     val lastError: String? = null,
-    val authenticationRequired: Boolean = false
+    val authenticationRequired: Boolean = false,
+    val desiredProgressPercent: Int? = null,
+    val syncedProgressPercent: Int? = null
 )
 
 @Dao
@@ -30,10 +32,10 @@ interface StoryGraphSyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: StoryGraphSyncState)
 
-    @Query("SELECT * FROM storygraph_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 AND attemptCount < :maxAttempts ORDER BY occurredAt")
+    @Query("SELECT * FROM storygraph_sync_state WHERE (desiredStatus != IFNULL(syncedStatus, '') OR (desiredStatus != 'READ' AND desiredProgressPercent IS NOT NULL AND desiredProgressPercent != IFNULL(syncedProgressPercent, -1))) AND authenticationRequired = 0 AND attemptCount < :maxAttempts ORDER BY occurredAt")
     suspend fun pending(maxAttempts: Int): List<StoryGraphSyncState>
 
-    @Query("SELECT * FROM storygraph_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND authenticationRequired = 0 AND attemptCount >= :maxAttempts AND IFNULL(lastError, '') NOT LIKE 'Stopped after %'")
+    @Query("SELECT * FROM storygraph_sync_state WHERE (desiredStatus != IFNULL(syncedStatus, '') OR (desiredStatus != 'READ' AND desiredProgressPercent IS NOT NULL AND desiredProgressPercent != IFNULL(syncedProgressPercent, -1))) AND authenticationRequired = 0 AND attemptCount >= :maxAttempts AND IFNULL(lastError, '') NOT LIKE 'Stopped after %'")
     suspend fun newlyExhausted(maxAttempts: Int): List<StoryGraphSyncState>
 
     @Query("UPDATE storygraph_sync_state SET attemptCount = 0 WHERE attemptCount >= :maxAttempts AND authenticationRequired = 0")
@@ -42,13 +44,13 @@ interface StoryGraphSyncDao {
     @Query("SELECT * FROM storygraph_sync_state WHERE localKey = :localKey LIMIT 1")
     suspend fun get(localKey: String): StoryGraphSyncState?
 
-    @Query("UPDATE storygraph_sync_state SET authenticationRequired = 1, lastError = :message WHERE desiredStatus != IFNULL(syncedStatus, '')")
+    @Query("UPDATE storygraph_sync_state SET authenticationRequired = 1, lastError = :message WHERE desiredStatus != IFNULL(syncedStatus, '') OR (desiredStatus != 'READ' AND desiredProgressPercent IS NOT NULL AND desiredProgressPercent != IFNULL(syncedProgressPercent, -1))")
     suspend fun requireAuthentication(message: String)
 
     @Query("UPDATE storygraph_sync_state SET authenticationRequired = 0, lastError = NULL")
     suspend fun clearAuthenticationRequirement()
 
-    @Query("SELECT COUNT(*) FROM storygraph_sync_state WHERE desiredStatus != IFNULL(syncedStatus, '') AND attemptCount < :maxAttempts")
+    @Query("SELECT COUNT(*) FROM storygraph_sync_state WHERE (desiredStatus != IFNULL(syncedStatus, '') OR (desiredStatus != 'READ' AND desiredProgressPercent IS NOT NULL AND desiredProgressPercent != IFNULL(syncedProgressPercent, -1))) AND attemptCount < :maxAttempts")
     suspend fun pendingCount(maxAttempts: Int): Int
 
     @Query("SELECT lastError FROM storygraph_sync_state WHERE lastError IS NOT NULL ORDER BY occurredAt DESC LIMIT 1")

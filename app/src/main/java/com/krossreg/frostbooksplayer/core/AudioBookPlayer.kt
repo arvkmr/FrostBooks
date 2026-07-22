@@ -175,7 +175,6 @@ class AudioBookPlayer(
                 }
             }
             for (listener in mPlayListeners) listener.onBookStarted(play, activeBook!!)
-            activeBook?.let { readingActivitySyncCoordinator?.recordStarted(it) }
         }
         override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
             if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
@@ -239,9 +238,11 @@ class AudioBookPlayer(
                         book.audioBookId,
                         mPlayer.playbackRate
                     )
+                    readingActivitySyncCoordinator?.recordActivityStarted(book, ActivityTracker.CHANNEL_AUDIOBOOK)
                 }
             } else {
                 activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+                activeBook?.let { readingActivitySyncCoordinator?.recordActivityStopped(it, ActivityTracker.CHANNEL_AUDIOBOOK) }
             }
         }
     }
@@ -494,16 +495,28 @@ class AudioBookPlayer(
 
     fun pause() {
         activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
-        if (pausedAtElapsedRealtime == null &&
+        val wasPlaying = pausedAtElapsedRealtime == null &&
             (mState == State.PLAYING || mState == State.STALLED ||
                 mPlayer.state == State.PLAYING || mPlayer.state == State.STALLED)
-        ) {
+        if (wasPlaying) {
             pausedAtElapsedRealtime = SystemClock.elapsedRealtime()
         }
         focusManager.abandonFocus()
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
-        if (f != null) progressStore.persistProgress(f, t, force = true)
+        if (f != null) {
+            progressStore.persistProgress(f, t, force = true)
+            val book = activeBook
+            if (wasPlaying && book != null && !book.isFinished) {
+                val totalDuration = ChapterMath.calculateEffectiveTotalDuration(
+                    book.audioFileList, f, mPlayer.currentPlayDuration
+                )
+                if (totalDuration.isFinite() && totalDuration > 0f) {
+                    val totalElapsed = ChapterMath.calculateTotalElapsed(book.audioFileList, f, t)
+                    readingActivitySyncCoordinator?.recordProgress(book, totalElapsed / totalDuration)
+                }
+            }
+        }
         mPlayer.pause()
     }
 

@@ -21,7 +21,6 @@ lifecycleLivedataKtx = "2.10.0"
 lifecycleViewmodelKtx = "2.10.0"
 recyclerview = "1.4.0"
 cardview = "1.0.0"
-androidFileChooser = "v1.2.0-final"
 gson = "2.13.2"
 coroutinesGuava = "1.10.2"
 glance = "1.1.1"
@@ -29,7 +28,6 @@ billing = "9.1.0"
 
 [libraries]
 gradle = { module = "com.android.tools.build:gradle", version.ref = "agp" }
-android-file-chooser = { module = "com.github.hedzr:android-file-chooser", version.ref = "androidFileChooser" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }

@@ -83,6 +83,13 @@ class PocketTtsAssetManager(private val context: Context) {
         voice: Voice,
         listener: ProgressListener? = null,
     ): File? = withContext(Dispatchers.IO) {
+        if (voice.wavUrl.isBlank()) {
+            val error = IllegalStateException("No public source recording for ${voice.name}")
+            Log.w(TAG, error.message.orEmpty())
+            listener?.onError(voice.wavFileName, error)
+            return@withContext null
+        }
+
         val langDir = File(context.filesDir, "pocket_tts/voices/${voice.languageCode}")
         if (!langDir.exists() && !langDir.mkdirs()) {
             Log.e(TAG, "Could not create voice directory for ${voice.languageCode}")
@@ -148,7 +155,7 @@ class PocketTtsAssetManager(private val context: Context) {
         try {
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
-                throw Exception("Server returned code $responseCode")
+                throw Exception("Server returned code $responseCode for $urlStr")
             }
 
             val contentLength = connection.contentLength.toLong()

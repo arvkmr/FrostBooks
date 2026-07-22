@@ -74,8 +74,9 @@ object AppModule {
         @ApplicationContext context: Context,
         audiobookDao: AudiobookDao,
         ebookDao: EbookDao,
-        syncDao: StoryGraphSyncDao
-    ) = StoryGraphSyncCoordinator(context, audiobookDao, ebookDao, syncDao)
+        syncDao: StoryGraphSyncDao,
+        activityEventDao: ActivityEventDao
+    ) = StoryGraphSyncCoordinator(context, audiobookDao, ebookDao, syncDao, activityEventDao)
 
     @Provides
     @Singleton
@@ -83,15 +84,17 @@ object AppModule {
         @ApplicationContext context: Context,
         audiobookDao: AudiobookDao,
         ebookDao: EbookDao,
-        syncDao: GoodreadsSyncDao
-    ) = GoodreadsSyncCoordinator(context, audiobookDao, ebookDao, syncDao)
+        syncDao: GoodreadsSyncDao,
+        activityEventDao: ActivityEventDao
+    ) = GoodreadsSyncCoordinator(context, audiobookDao, ebookDao, syncDao, activityEventDao)
 
     @Provides
     @Singleton
     fun provideReadingActivitySyncCoordinator(
         storyGraph: StoryGraphSyncCoordinator,
-        goodreads: GoodreadsSyncCoordinator
-    ) = ReadingActivitySyncCoordinator(storyGraph, goodreads)
+        goodreads: GoodreadsSyncCoordinator,
+        activityEventDao: ActivityEventDao
+    ) = ReadingActivitySyncCoordinator(storyGraph, goodreads, activityEventDao)
 
     @Provides
     @Singleton

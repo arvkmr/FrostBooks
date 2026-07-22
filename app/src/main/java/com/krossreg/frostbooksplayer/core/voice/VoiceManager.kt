@@ -9,7 +9,6 @@ import com.example.pocket_tts_engine.PocketTtsManager
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.cloning.AudioSegmentExtractor
-import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -68,10 +67,6 @@ class VoiceManager(private val context: Context) {
         language: PocketTtsLanguage,
         listener: CloneListener
     ): Boolean = withContext(Dispatchers.IO) {
-        if (voice.isPremium && !PremiumEntitlementManager.get(context).isPremium) {
-            Log.w(TAG, "Premium voice generation blocked for ${voice.name}")
-            return@withContext false
-        }
         val sourceFile = getWavFile(voice)?.let { ensurePcmWav(it, voice.name) }
         if (sourceFile == null) {
             Log.e(TAG, "Voice source not downloaded for ${voice.name}")
@@ -102,12 +97,6 @@ class VoiceManager(private val context: Context) {
 
             val baseName = VoiceSpeedVariants.baseName(voiceName)
             val catalogVoice = VoiceCatalog[baseName]
-            if (catalogVoice?.isPremium == true &&
-                !PremiumEntitlementManager.get(context).isPremium
-            ) {
-                Log.w(TAG, "Premium voice generation blocked for $baseName")
-                return@withLock bestExistingVariant(voiceName, speed)
-            }
 
             val downloadedSource = when (catalogVoice) {
                 null -> findCustomVoiceSource(baseName)
