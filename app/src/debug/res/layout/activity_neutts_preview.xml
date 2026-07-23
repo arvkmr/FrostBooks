@@ -27,6 +27,15 @@
             android:text="Early-alpha, English-only CPU preview. Downloads 613 MB, uses four fixed speakers, and produces unwatermarked audio. PocketTTS remains the production engine."
             android:textColor="@color/colorNeutral60" />
 
+        <Button
+            android:id="@+id/neutts_emotion_classifier"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Emotion classifier and paragraph preview"
+            android:textAllCaps="false" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

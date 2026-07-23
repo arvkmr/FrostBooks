@@ -131,6 +131,70 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:text="Narration engine"
+            android:textAppearance="@style/TextStyleLight"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/reader_narration_engine"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:contentDescription="Narration engine" />
+
+        <LinearLayout
+            android:id="@+id/reader_neutts_options"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="NeuTTS speaker"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <Spinner
+                android:id="@+id/reader_neutts_speaker"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:contentDescription="NeuTTS speaker" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/reader_dialogue_emotion"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Automatic emotion for dialogue"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Dialogue is emotion-tagged; narration remains neutral. Synthesis runs ahead of playback."
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <TextView
+                android:id="@+id/reader_neutts_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Ready"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/reader_pocket_tts_options"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:text="TTS Speed"
             android:textAppearance="@style/TextStyleLight"
             android:textColor="@color/colorNeutral60" />
@@ -245,6 +309,7 @@
             android:stepSize="0.1"
             android:valueFrom="0.3"
             android:valueTo="0.9" />
+        </LinearLayout>
     </LinearLayout>
 
     <Button

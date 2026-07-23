@@ -57,9 +57,16 @@ import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
+import com.krossreg.frostbooksplayer.core.narration.NarrationCoordinator
+import com.krossreg.frostbooksplayer.core.narration.NarrationPreferences
+import com.krossreg.frostbooksplayer.core.narration.NeuTtsReaderNarrationEngine
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationEngineChoice
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationListener
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationSegment
 import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -73,6 +80,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var ebookId: Int = -1
     private val viewModel: EbookReaderViewModel by viewModels()
     private var ttsManager: PocketTtsManager? = null
+    private lateinit var neuTtsReader: NeuTtsReaderNarrationEngine
+    private lateinit var narrationCoordinator: NarrationCoordinator
+    private var activeNarrationEngine = ReaderNarrationEngineChoice.POCKET_TTS
     private var isTtsPlaying = false
     private var ttsNarrationActive = false
     private var ttsStartJob: Job? = null
@@ -87,6 +97,41 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     // invalidate a sentence that has already been handed to the engine.
     private val ttsSentenceQueue = ArrayDeque<EbookReaderViewModel.SentenceOffset>()
     private var pendingTtsHighlight: EbookReaderViewModel.SentenceOffset? = null
+
+    private val neuTtsListener = object : ReaderNarrationListener {
+        override fun onSegmentStarted(segment: ReaderNarrationSegment) {
+            view?.post {
+                val sentence = EbookReaderViewModel.SentenceOffset(
+                    text = segment.text,
+                    chapterIndex = segment.chapterIndex,
+                    start = segment.start,
+                    end = segment.end,
+                )
+                viewModel.ensureChapterAfterForNarration(segment.chapterIndex)
+                highlightAndScrollToSentence(sentence)
+            }
+        }
+
+        override fun onNarrationComplete() {
+            view?.post { stopTts() }
+        }
+
+        override fun onPlaybackStateChanged(isPlaying: Boolean) {
+            view?.post {
+                isTtsPlaying = isPlaying
+                if (isPlaying) viewModel.recordReadingActivityStarted(ActivityTracker.CHANNEL_EBOOK_TTS)
+                else viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_TTS)
+                playTtsButton.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
+            }
+        }
+
+        override fun onFailure(message: String) {
+            view?.post {
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                stopTts()
+            }
+        }
+    }
 
     private lateinit var readerTextView: TextView
     private lateinit var readerContentLayout: LinearLayout
@@ -118,7 +163,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 if (!isTtsPlaying) startTts()
             } else {
                 if (isTtsPlaying) viewModel.recordPausedProgress(latestBookProgress)
-                if (isTtsPlaying || ttsStartJob?.isActive == true) stopTts()
+                if (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS && neuTtsReader.isNarrating) {
+                    neuTtsReader.pause()
+                } else if (isTtsPlaying || ttsStartJob?.isActive == true) {
+                    stopTts()
+                }
             }
         }
 
@@ -155,8 +204,17 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         // Re-attach to TTS if it's already playing in the background
         ttsManager = PocketTtsManager.getInstance(requireContext())
+        neuTtsReader = NeuTtsReaderNarrationEngine.getInstance(requireContext())
+        narrationCoordinator = NarrationCoordinator.getInstance(requireContext())
         val ttsPlayer = PlayerInstance.getTtsPlayer()
-        if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
+        if (neuTtsReader.isNarrating && ttsPlayer.isReaderNarrationFor(ebookId)) {
+            activeNarrationEngine = ReaderNarrationEngineChoice.NEU_TTS
+            isTtsPlaying = neuTtsReader.isPlaying
+            ttsNarrationActive = true
+            playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
+            attachNeuTtsListener()
+        } else if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
+            activeNarrationEngine = ReaderNarrationEngineChoice.POCKET_TTS
             isTtsPlaying = ttsManager?.isPlaying() ?: false
             playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
             attachTtsListener()
@@ -263,7 +321,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         viewModel.newParagraphs.observe(viewLifecycleOwner) { event ->
-            if (isTtsPlaying && event != null) {
+            if ((isTtsPlaying || (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS && neuTtsReader.isNarrating)) && event != null) {
                 val ttsPlayer = PlayerInstance.getTtsPlayer()
                 if (
                     event.sentences.isNotEmpty() &&
@@ -271,25 +329,37 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 ) {
                     Log.d("EbookReaderFrag", "Enqueuing new chapter ${event.chapterIndex}. Sentences: ${event.sentences.size}")
 
-                    val sharedPrefs = requireContext().getSharedPreferences(
-                        getString(R.string.preferences_open_books),
-                        Context.MODE_PRIVATE
-                    )
-                    val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
-                    val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
+                    if (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS && !ttsPlayer.isCasting) {
+                        val automaticDialogueEmotion = NarrationPreferences.automaticDialogueEmotion(requireContext())
+                        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) {
+                            val prepared = narrationCoordinator.prepare(
+                                sentences = event.sentences,
+                                automaticDialogueEmotion = automaticDialogueEmotion,
+                            )
+                            neuTtsReader.enqueue(prepared)
+                            finishNarrationAtLastChapter(event.chapterIndex)
+                        }
+                    } else {
+                        val sharedPrefs = requireContext().getSharedPreferences(
+                            getString(R.string.preferences_open_books),
+                            Context.MODE_PRIVATE
+                        )
+                        val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
+                        val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
-                    ttsSentenceQueue.addAll(event.sentences)
-                    ttsManager?.enqueue(
-                        event.sentences.map { it.text },
-                        temp,
-                        lsdSteps,
-                        keepChannelOpen = true
-                    )
+                        ttsSentenceQueue.addAll(event.sentences)
+                        ttsManager?.enqueue(
+                            event.sentences.map { it.text },
+                            temp,
+                            lsdSteps,
+                            keepChannelOpen = true
+                        )
+                        finishNarrationAtLastChapter(event.chapterIndex)
+                    }
                 } else {
                     Log.d("EbookReaderFrag", "Skipping chapter ${event.chapterIndex}; it is empty, already queued, or belongs to another narration session")
                 }
 
-                finishNarrationAtLastChapter(event.chapterIndex)
                 if (event.sentences.isEmpty()) {
                     viewModel.ensureChapterAfterForNarration(event.chapterIndex)
                 }
@@ -793,6 +863,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     private fun toggleTts() {
+        if (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS && neuTtsReader.isNarrating) {
+            val player = PlayerInstance.getTtsPlayer()
+            if (neuTtsReader.isPlaying) player.pause() else player.play()
+            markReadingInteraction()
+            return
+        }
         if (ttsNarrationActive || isTtsPlaying || ttsStartJob?.isActive == true) {
             stopTts()
             markReadingInteraction()
@@ -805,17 +881,34 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private fun finishNarrationAtLastChapter(chapterIndex: Int) {
         val lastChapterIndex = viewModel.chapters.value?.lastIndex ?: return
         if (chapterIndex == lastChapterIndex && !PlayerInstance.getTtsPlayer().isCasting) {
-            ttsManager?.finishNarration()
+            if (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS) neuTtsReader.finishNarration()
+            else ttsManager?.finishNarration()
         }
     }
 
     @OptIn(UnstableApi::class)
     private fun startTts() {
+        val ttsPlayer = PlayerInstance.getTtsPlayer()
+        if (neuTtsReader.isNarrating && ttsPlayer.isReaderNarrationFor(ebookId)) {
+            neuTtsReader.resume()
+            return
+        }
+        if (neuTtsReader.isNarrating) neuTtsReader.stop()
         if (isTtsPlaying || ttsStartJob?.isActive == true) return
         stopSilentReading()
 
         val context = requireContext()
         val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+        val selectedEngine = if (ttsPlayer.isCasting) {
+            ReaderNarrationEngineChoice.POCKET_TTS
+        } else {
+            NarrationPreferences.engine(context)
+        }
+        activeNarrationEngine = selectedEngine
+        if (selectedEngine == ReaderNarrationEngineChoice.NEU_TTS) {
+            startNeuTtsNarration(context)
+            return
+        }
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val baseVoice = sharedPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
             ?: VoiceCatalog.DEFAULT_VOICE_NAME
@@ -866,10 +959,68 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     @OptIn(UnstableApi::class)
+    private fun startNeuTtsNarration(
+        context: Context,
+    ) {
+        ttsStartJob = viewLifecycleOwner.lifecycleScope.launch {
+            val preparing = TtsPreparationDialog(context)
+            preparing.show()
+            try {
+                val paragraphs = viewModel.paragraphs.value.orEmpty()
+                if (paragraphs.isEmpty()) return@launch
+                val startAt = paragraphs.getOrNull(getTtsStartIndex())
+                preparing.updateProcessing("Detecting dialogue and tagging emotion…")
+                val segments = withContext(Dispatchers.Default) {
+                    narrationCoordinator.prepare(
+                        sentences = paragraphs,
+                        startAt = startAt,
+                        automaticDialogueEmotion = NarrationPreferences.automaticDialogueEmotion(context),
+                    ) { completed, total ->
+                        preparing.updateProcessing("Tagging dialogue emotion: $completed / $total")
+                    }
+                }
+                if (segments.isEmpty()) {
+                    Toast.makeText(context, "No speakable NeuTTS segments were found", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                preparing.updateProcessing("Loading NeuTTS and buffering audio…")
+                attachNeuTtsListener()
+                ttsNarrationActive = true
+                isTtsPlaying = true
+                playTtsButton.setImageResource(R.drawable.ic_pause)
+                activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+                val ttsPlayer = PlayerInstance.getTtsPlayer()
+                val initiallyQueuedChapters = segments.mapTo(mutableSetOf()) { it.chapterIndex }
+                ttsPlayer.beginReaderNarration(ebookId, initiallyQueuedChapters)
+                viewModel.ebook.value?.let(ttsPlayer::setEbook)
+                ttsPlayer.setNarrationRate(1f)
+                neuTtsReader.start(segments, NarrationPreferences.speaker(context))
+                initiallyQueuedChapters.maxOrNull()?.let(::finishNarrationAtLastChapter)
+                viewModel.ebook.value?.let {
+                    ttsPlayer.onPlayStarted(1f)
+                    PlayerInstance.startService()
+                }
+            } catch (_: CancellationException) {
+                // The reader was closed or narration was stopped during preparation.
+            } catch (error: Throwable) {
+                ttsNarrationActive = false
+                isTtsPlaying = false
+                playTtsButton.setImageResource(R.drawable.ic_btn_play)
+                Toast.makeText(context, error.message ?: "NeuTTS narration failed", Toast.LENGTH_LONG).show()
+            } finally {
+                preparing.dismiss()
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     private fun beginTtsNarration(
         sharedPrefs: android.content.SharedPreferences,
         effectiveRate: Float
     ) {
+        activeNarrationEngine = ReaderNarrationEngineChoice.POCKET_TTS
         stopSilentReading()
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -973,6 +1124,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 }
             }
         })
+    }
+
+    private fun attachNeuTtsListener() {
+        neuTtsReader.removeListener(neuTtsListener)
+        neuTtsReader.addListener(neuTtsListener)
     }
 
     private fun getTtsStartIndex(): Int {
@@ -1079,6 +1235,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         ttsStartJob?.cancel()
         ttsStartJob = null
         ttsManager?.stop()
+        if (::neuTtsReader.isInitialized) neuTtsReader.stop()
         PlayerInstance.getTtsPlayer().let { ttsPlayer ->
             ttsPlayer.endReaderNarration(ebookId)
             ttsPlayer.stop()
@@ -1092,6 +1249,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     private fun refreshTtsVoice() {
+        if (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS) return
         val tts = ttsManager ?: return
         if (!tts.isNarrating()) return
 
@@ -1304,8 +1462,15 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     override fun onRestartNarration() {
-        isTtsPlaying = false
+        stopTts()
         startTts()
+    }
+
+    override fun onNarrationSettingsChanged() {
+        if (ttsNarrationActive || isTtsPlaying || ttsStartJob?.isActive == true) {
+            stopTts()
+            startTts()
+        }
     }
 
     override fun onChapterSelected(index: Int) {
@@ -1325,6 +1490,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         super.onDestroyView()
         PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)
         ttsManager?.setListener(null)
+        if (::neuTtsReader.isInitialized) neuTtsReader.removeListener(neuTtsListener)
         setImmersiveMode(false)
         activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, true) }
     }

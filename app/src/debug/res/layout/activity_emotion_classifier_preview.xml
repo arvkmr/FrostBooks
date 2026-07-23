@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/ic_bg_gradient"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Context-aware emotion classifier"
+            android:textAppearance="@style/TextStyleH1"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="26sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="English baseline. Downloads 84.0 MB; with NeuTTS the verified total is 697.0 MB. Reader testing is enabled by explicit override despite the failed literary quality gate. The classifier is applied only to dialogue; narration remains neutral. The upstream model has no declared license."
+            android:textColor="@color/colorNeutral60" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/emotion_model_link"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Model"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/emotion_license_link"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="License issue"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/emotion_acknowledge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="I understand this model has no declared license and is for my local evaluation only."
+            android:textColor="@color/colorNeutral100" />
+
+        <TextView
+            android:id="@+id/emotion_asset_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Assets: checking…"
+            android:textColor="@color/colorNeutral100" />
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/emotion_download_progress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/emotion_download"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Download / resume"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/emotion_cancel_download"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Cancel"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/emotion_verify"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Verify"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/emotion_delete"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Delete assets"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/emotion_engine_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Classifier: unloaded"
+            android:textColor="@color/colorNeutral100" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/emotion_load"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Load"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/emotion_unload"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Unload"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Reader integration (experimental; quality metrics are advisory)"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/emotion_reader_engine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/emotion_automatic_reader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Automatic emotion tagging for dialogue only"
+            android:textColor="@color/colorNeutral100" />
+
+        <EditText
+            android:id="@+id/emotion_paragraph"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="top|start"
+            android:inputType="textCapSentences|textMultiLine"
+            android:minLines="5"
+            android:text="“And apologies in advance. We’ve no idea what it is. Or where we are.” Scorio rose to his feet, turning to face the huge amber slash full on."
+            android:textColor="@color/colorNeutral100" />
+
+        <Button
+            android:id="@+id/emotion_classify"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Detect targets and classify"
+            android:textAllCaps="false" />
+
+        <Button
+            android:id="@+id/emotion_benchmark"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Run classifier benchmark"
+            android:textAllCaps="false" />
+
+        <TextView
+            android:id="@+id/emotion_results"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="No results yet."
+            android:textColor="@color/colorNeutral100"
+            android:textIsSelectable="true" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

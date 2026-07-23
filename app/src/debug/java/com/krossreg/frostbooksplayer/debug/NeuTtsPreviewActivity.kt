@@ -136,6 +136,9 @@ class NeuTtsPreviewActivity : AppCompatActivity() {
     }
 
     private fun configureActions() {
+        findViewById<Button>(R.id.neutts_emotion_classifier).setOnClickListener {
+            startActivity(Intent(this, EmotionClassifierPreviewActivity::class.java))
+        }
         findViewById<Button>(R.id.neutts_model_link).setOnClickListener {
             open("https://huggingface.co/neuphonic/neutts-2e-q4-gguf")
         }

@@ -11,7 +11,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +41,10 @@ import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
 import com.krossreg.frostbooksplayer.core.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.narration.NarrationPreferences
+import com.krossreg.frostbooksplayer.core.narration.NarrationCoordinator
+import com.krossreg.frostbooksplayer.core.narration.NeuTtsReaderNarrationEngine
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationEngineChoice
 import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
@@ -61,7 +68,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import javax.inject.Inject
+import com.krossreg.emotion.EmotionAssetRepository
+import com.krossreg.emotion.EmotionAssetState
+import com.krossreg.emotion.EmotionAssets
+import com.neuphonic.neutts.NeuTtsAssetRepository
+import com.neuphonic.neutts.NeuTtsAssetState
+import com.neuphonic.neutts.NeuTtsAssets
+import com.neuphonic.neutts.NeuTtsSpeaker
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -358,6 +373,7 @@ class SettingsFragment : Fragment() {
         val btnChooseVoice: Button = view.findViewById(R.id.btn_choose_voice)
         val btnCloneVoice: Button = view.findViewById(R.id.btn_clone_voice)
         val btnChooseLanguage: Button = view.findViewById(R.id.btn_choose_language)
+        setupNarrationEngineControls(view)
 
         viewModel.ttsTemperature.value?.let { sliderTemp.value = it }
         sliderTemp.addOnChangeListener { _, value, _ ->
@@ -380,6 +396,128 @@ class SettingsFragment : Fragment() {
         btnChooseLanguage.alpha = 0.6f
 
     }
+
+    private fun setupNarrationEngineControls(view: View) {
+        val preferences = NarrationPreferences.preferences(requireContext())
+        val engineSpinner = view.findViewById<Spinner>(R.id.spinner_narration_engine)
+        engineSpinner.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_item,
+            listOf("PocketTTS", "NeuTTS experimental"),
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        engineSpinner.setSelection(NarrationPreferences.engine(requireContext()).ordinal)
+        engineSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, selectedView: View?, position: Int, id: Long) {
+                preferences.edit { putString(NarrationPreferences.KEY_ENGINE, ReaderNarrationEngineChoice.entries[position].name) }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        val speakerSpinner = view.findViewById<Spinner>(R.id.spinner_neutts_speaker)
+        speakerSpinner.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_item,
+            NeuTtsSpeaker.entries.map { it.displayName },
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        speakerSpinner.setSelection(NarrationPreferences.speaker(requireContext()).ordinal)
+        speakerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, selectedView: View?, position: Int, id: Long) {
+                preferences.edit { putString(NarrationPreferences.KEY_NEUTTS_SPEAKER, NeuTtsSpeaker.entries[position].name) }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        view.findViewById<SwitchMaterial>(R.id.switch_dialogue_emotion).apply {
+            isChecked = NarrationPreferences.automaticDialogueEmotion(requireContext())
+            setOnCheckedChangeListener { _, enabled ->
+                preferences.edit { putBoolean(NarrationPreferences.KEY_AUTOMATIC_DIALOGUE_EMOTION, enabled) }
+            }
+        }
+
+        val neuRepository = NeuTtsAssetRepository(requireContext())
+        val emotionRepository = EmotionAssetRepository(requireContext())
+        val neuStatus = view.findViewById<TextView>(R.id.text_neutts_assets)
+        val emotionStatus = view.findViewById<TextView>(R.id.text_emotion_assets)
+        neuRepository.observeState().asLiveData().observe(viewLifecycleOwner) { state ->
+            neuStatus.text = renderNeuAssetState(state)
+        }
+        emotionRepository.observeState().asLiveData().observe(viewLifecycleOwner) { state ->
+            emotionStatus.text = renderEmotionAssetState(state)
+        }
+
+        fun enqueueDownloads() {
+            lifecycleScope.launch {
+                runCatching {
+                    neuRepository.enqueueDownload()
+                    emotionRepository.enqueueDownload()
+                }.onFailure { Toast.makeText(requireContext(), it.message ?: "Model download failed", Toast.LENGTH_LONG).show() }
+            }
+        }
+
+        view.findViewById<Button>(R.id.btn_narration_models_download).setOnClickListener {
+            if (preferences.getBoolean(NarrationPreferences.KEY_DOWNLOAD_ACKNOWLEDGED, false)) {
+                enqueueDownloads()
+            } else {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Download experimental narration models?")
+                    .setMessage(
+                        "This downloads 697 MB into app-private storage. NeuTTS is English-only, " +
+                            "uses four fixed voices, and produces unwatermarked output. The emotion " +
+                            "classifier has no declared license; release distribution remains your responsibility.",
+                    )
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton("Acknowledge and download") { _, _ ->
+                        preferences.edit { putBoolean(NarrationPreferences.KEY_DOWNLOAD_ACKNOWLEDGED, true) }
+                        enqueueDownloads()
+                    }
+                    .show()
+            }
+        }
+        view.findViewById<Button>(R.id.btn_narration_models_cancel).setOnClickListener {
+            neuRepository.cancelDownload()
+            emotionRepository.cancelDownload()
+        }
+        view.findViewById<Button>(R.id.btn_narration_models_verify).setOnClickListener {
+            lifecycleScope.launch {
+                neuStatus.text = "NeuTTS assets: verifying SHA-256…"
+                emotionStatus.text = "Emotion assets: verifying SHA-256…"
+                neuStatus.text = renderNeuAssetState(neuRepository.verify())
+                emotionStatus.text = renderEmotionAssetState(emotionRepository.verify())
+            }
+        }
+        view.findViewById<Button>(R.id.btn_narration_models_delete).setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Delete experimental narration models?")
+                .setMessage("Stops NeuTTS and removes only its model, codec, classifier, and tokenizer files.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Delete") { _, _ ->
+                    lifecycleScope.launch {
+                        NeuTtsReaderNarrationEngine.getInstance(requireContext()).unload()
+                        NarrationCoordinator.getInstance(requireContext()).unload()
+                        neuRepository.delete()
+                        emotionRepository.delete()
+                    }
+                }
+                .show()
+        }
+    }
+
+    private fun renderNeuAssetState(state: NeuTtsAssetState): String = when (state) {
+        NeuTtsAssetState.Checking -> "NeuTTS assets: checking…"
+        is NeuTtsAssetState.Missing -> "NeuTTS assets: ${formatModelBytes(state.presentBytes)} / ${formatModelBytes(state.totalBytes)}"
+        is NeuTtsAssetState.Downloading -> "NeuTTS: ${state.fileName} — ${formatModelBytes(state.downloadedBytes)} / ${formatModelBytes(state.totalBytes)}"
+        is NeuTtsAssetState.Ready -> "NeuTTS assets: verified (${formatModelBytes(NeuTtsAssets.TOTAL_BYTES)})"
+        is NeuTtsAssetState.Failed -> "NeuTTS asset error: ${state.message}"
+    }
+
+    private fun renderEmotionAssetState(state: EmotionAssetState): String = when (state) {
+        is EmotionAssetState.Missing -> "Emotion assets: ${formatModelBytes(state.presentBytes)} / ${formatModelBytes(state.totalBytes)}"
+        is EmotionAssetState.Downloading -> "Emotion: ${state.fileName} — ${formatModelBytes(state.downloadedBytes)} / ${formatModelBytes(state.totalBytes)}"
+        is EmotionAssetState.Ready -> "Emotion assets: verified (${formatModelBytes(EmotionAssets.TOTAL_BYTES)})"
+        is EmotionAssetState.Failed -> "Emotion asset error: ${state.message}"
+    }
+
+    private fun formatModelBytes(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
 
     private fun showVoiceCloningSourceDialog() {
         val dialogView = layoutInflater.inflate(R.layout.dialog_voice_cloning_source, null)

@@ -499,6 +499,122 @@
                 android:layout_marginTop="24dp"
                 android:layout_marginBottom="12dp" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Narration engine"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="NeuTTS is an experimental English-only engine. Cast always uses PocketTTS."
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <Spinner
+                android:id="@+id/spinner_narration_engine"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="NeuTTS speaker"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <Spinner
+                android:id="@+id/spinner_neutts_speaker"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/switch_dialogue_emotion"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Automatically tag dialogue emotion"
+                android:textColor="@color/colorNeutral100"
+                app:thumbTint="@color/color_accent"
+                app:trackTint="@color/colorNeutral60" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Narration is always neutral. Only complete quoted dialogue is sent to the seven-class classifier."
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <TextView
+                android:id="@+id/text_neutts_assets"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="NeuTTS assets: checking…"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:id="@+id/text_emotion_assets"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Emotion assets: checking…"
+                android:textColor="@color/colorNeutral100" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_narration_models_download"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Download / resume"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_narration_models_cancel"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:text="Cancel"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_narration_models_verify"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Verify"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_narration_models_delete"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:text="Delete models"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">

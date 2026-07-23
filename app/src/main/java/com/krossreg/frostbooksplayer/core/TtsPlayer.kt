@@ -24,6 +24,8 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
+import com.krossreg.frostbooksplayer.core.narration.NeuTtsReaderNarrationEngine
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +41,7 @@ import java.io.File
 class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private val ttsManager = PocketTtsManager.getInstance(context)
+    private val neuTtsReader = NeuTtsReaderNarrationEngine.getInstance(context)
     private val activityTracker = ActivityTracker.get(context)
     private var currentEbook: EbookEntity? = null
     private var mPlayWhenReady = false
@@ -82,21 +85,44 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         .build()
 
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val playerHandler = Handler(Looper.getMainLooper())
 
     init {
         ttsManager.addListener(object : PocketTtsListener {
             override fun onSentenceStarted(text: String, originalText: String) {}
 
             override fun onNarrationComplete() {
-                readerNarrationQueue.clear()
-                mPlayWhenReady = false
-                activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
-                invalidateState()
+                dispatchPlayerUpdate {
+                    readerNarrationQueue.clear()
+                    mPlayWhenReady = false
+                    activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
+                    invalidateState()
+                }
             }
 
             override fun onPlaybackStateChanged(isPlaying: Boolean) {
-                updateActivityTracking(isPlaying)
-                invalidateState()
+                dispatchPlayerUpdate {
+                    updateActivityTracking(isPlaying)
+                    invalidateState()
+                }
+            }
+        })
+
+        neuTtsReader.addListener(object : ReaderNarrationListener {
+            override fun onNarrationComplete() {
+                dispatchPlayerUpdate {
+                    readerNarrationQueue.clear()
+                    mPlayWhenReady = false
+                    activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
+                    invalidateState()
+                }
+            }
+
+            override fun onPlaybackStateChanged(isPlaying: Boolean) {
+                dispatchPlayerUpdate {
+                    updateActivityTracking(isPlaying)
+                    invalidateState()
+                }
             }
         })
 
@@ -131,12 +157,14 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                         override fun onSessionStarted(session: CastSession, sessionId: String) {
                             isCasting = true
                             ttsManager.stop() // Stop local playback immediately
+                            neuTtsReader.stop()
                             currentEbook?.let { updateMediaItem(it) }
                             invalidateState()
                         }
                         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
                             isCasting = true
                             ttsManager.stop() // Stop local playback immediately
+                            neuTtsReader.stop()
                             currentEbook?.let { updateMediaItem(it) }
                             invalidateState()
                         }
@@ -157,6 +185,10 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                 // Cast not available
             }
         }
+    }
+
+    private fun dispatchPlayerUpdate(update: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) update() else playerHandler.post(update)
     }
 
     /**
@@ -250,7 +282,11 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     fun onPlayStarted(effectiveRate: Float = narrationRate) {
         narrationRate = effectiveRate.takeIf { it.isFinite() && it > 0f } ?: 1f
         mPlayWhenReady = true
-        updateActivityTracking(if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying())
+        updateActivityTracking(
+            if (isCasting) castPlayer?.isPlaying == true
+            else if (neuTtsReader.isNarrating) neuTtsReader.isPlaying
+            else ttsManager.isPlaying(),
+        )
         invalidateState()
     }
 
@@ -273,7 +309,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                 .build()
         }
 
-        val playbackState = if (ttsManager.isNarrating()) Player.STATE_READY else Player.STATE_IDLE
+        val playbackState = if (ttsManager.isNarrating() || neuTtsReader.isNarrating) Player.STATE_READY else Player.STATE_IDLE
         
         return State.Builder()
             .setAvailableCommands(
@@ -301,7 +337,9 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     fun setNarrationRate(rate: Float) {
         narrationRate = rate.takeIf { it.isFinite() && it > 0f } ?: 1f
-        val playing = if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying()
+        val playing = if (isCasting) castPlayer?.isPlaying == true
+        else if (neuTtsReader.isNarrating) neuTtsReader.isPlaying
+        else ttsManager.isPlaying()
         if (playing) updateActivityTracking(true)
     }
 
@@ -314,6 +352,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         val mediaCastServer = PlayerInstance.mediaCastServer ?: return
 
         ttsManager.stop()
+        neuTtsReader.stop()
         stopProgressPolling()
 
         try { castPlayer?.stop() } catch (_: Exception) {}
@@ -415,7 +454,11 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         if (isCasting) {
             if (playWhenReady) castPlayer?.play() else castPlayer?.pause()
         } else {
-            if (playWhenReady) ttsManager.resume() else ttsManager.pause()
+            if (neuTtsReader.isNarrating) {
+                if (playWhenReady) neuTtsReader.resume() else neuTtsReader.pause()
+            } else {
+                if (playWhenReady) ttsManager.resume() else ttsManager.pause()
+            }
         }
         invalidateState()
         return Futures.immediateVoidFuture()
@@ -430,6 +473,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             stopProgressPolling()
         } else {
             ttsManager.stop()
+            neuTtsReader.stop()
         }
         invalidateState()
         return Futures.immediateVoidFuture()

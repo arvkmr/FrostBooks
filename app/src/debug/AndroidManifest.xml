@@ -5,5 +5,9 @@
             android:name=".debug.NeuTtsPreviewActivity"
             android:exported="false"
             android:label="NeuTTS-2E developer preview" />
+        <activity
+            android:name=".debug.EmotionClassifierPreviewActivity"
+            android:exported="false"
+            android:label="Emotion classifier preview" />
     </application>
 </manifest>

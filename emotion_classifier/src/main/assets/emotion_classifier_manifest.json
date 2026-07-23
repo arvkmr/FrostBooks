@@ -1,0 +1,34 @@
+{
+  "modelRevision": "f4407dc20b99ae081ab2e4f089595e70c1609f59",
+  "labels": ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"],
+  "maxSequenceLength": 128,
+  "batchSize": 8,
+  "contextWeight": 0.20,
+  "confidenceThreshold": 0.55,
+  "marginThreshold": 0.15,
+  "calibrated": false,
+  "automaticReaderTaggingEnabled": true,
+  "readerPolicy": "dialogue_only_narration_forced_neutral",
+  "gateEnforcement": "overridden_for_user_listening_trial",
+  "qualityGate": {
+    "fixtureRevision": 1,
+    "fixtureTargets": 140,
+    "contextContrastTargets": 28,
+    "bestUnconstrainedMacroF1": 0.4916,
+    "bestUnconstrainedNeutralPrecision": 0.2407,
+    "bestUnconstrainedContextContrastAccuracy": 0.1429,
+    "eligibleConfigurationFound": false,
+    "reason": "No configuration satisfied neutral precision >= 0.85 and context-contrast accuracy >= 0.70"
+  },
+  "physicalDiagnostic": {
+    "device": "SM-S928B",
+    "targetCount": 3,
+    "classificationMs": 108.262448,
+    "generatedAudioMs": 23820,
+    "classificationRtf": 0.004545,
+    "neuTtsComputeRtf": 1.065365,
+    "combinedRtf": 1.069910,
+    "combinedRtfGate": 0.9,
+    "gatePassed": false
+  }
+}

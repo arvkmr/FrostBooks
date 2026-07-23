@@ -7,10 +7,15 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
@@ -18,8 +23,13 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
 import com.google.android.material.tabs.TabLayout
+import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.narration.NarrationPreferences
+import com.krossreg.frostbooksplayer.core.narration.NeuTtsReaderNarrationEngine
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationEngineChoice
+import com.krossreg.frostbooksplayer.core.narration.ReaderNarrationState
 import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
@@ -30,12 +40,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.core.content.edit
+import com.neuphonic.neutts.NeuTtsSpeaker
 
 interface ReaderSettingsListener {
     fun onSettingsChanged()
     fun onVoiceChanged()
     /** Called when narration should restart after a full engine restart (e.g. voice generation). */
     fun onRestartNarration() {}
+    /** Called when engine, NeuTTS speaker, or automatic-dialogue settings change. */
+    fun onNarrationSettingsChanged() {}
 }
 
 class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
@@ -66,6 +79,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         val ttsPrefs = requireContext().getSharedPreferences(
             requireContext().getString(R.string.preferences_open_books), Context.MODE_PRIVATE
         )
+        val narrationPrefs = NarrationPreferences.preferences(requireContext())
 
         val readerSettingsContent = view.findViewById<View>(R.id.reader_settings_content)
         val readAloudContent = view.findViewById<View>(R.id.read_aloud_content)
@@ -81,6 +95,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
                 override fun onTabReselected(tab: TabLayout.Tab) = Unit
             })
+
+        setupNarrationEngineControls(view, narrationPrefs)
 
         // Font Size
         val sliderFontSize = view.findViewById<Slider>(R.id.slider_font_size)
@@ -188,6 +204,83 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {
             dismiss()
+        }
+    }
+
+    private fun setupNarrationEngineControls(view: View, preferences: SharedPreferences) {
+        val pocketOptions = view.findViewById<View>(R.id.reader_pocket_tts_options)
+        val neuOptions = view.findViewById<View>(R.id.reader_neutts_options)
+        val engineSpinner = view.findViewById<Spinner>(R.id.reader_narration_engine)
+        val speakerSpinner = view.findViewById<Spinner>(R.id.reader_neutts_speaker)
+        val dialogueEmotion = view.findViewById<SwitchMaterial>(R.id.reader_dialogue_emotion)
+        val status = view.findViewById<TextView>(R.id.reader_neutts_status)
+
+        fun showEngine(engine: ReaderNarrationEngineChoice) {
+            pocketOptions.visibility = if (engine == ReaderNarrationEngineChoice.POCKET_TTS) View.VISIBLE else View.GONE
+            neuOptions.visibility = if (engine == ReaderNarrationEngineChoice.NEU_TTS) View.VISIBLE else View.GONE
+        }
+
+        engineSpinner.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_item,
+            listOf("PocketTTS", "NeuTTS"),
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        val selectedEngine = NarrationPreferences.engine(requireContext())
+        engineSpinner.setSelection(selectedEngine.ordinal, false)
+        showEngine(selectedEngine)
+        engineSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, selectedView: View?, position: Int, id: Long) {
+                val engine = ReaderNarrationEngineChoice.entries[position]
+                showEngine(engine)
+                if (NarrationPreferences.engine(requireContext()) != engine) {
+                    preferences.edit { putString(NarrationPreferences.KEY_ENGINE, engine.name) }
+                    listener?.onNarrationSettingsChanged()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        speakerSpinner.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_item,
+            NeuTtsSpeaker.entries.map { it.displayName },
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        speakerSpinner.setSelection(NarrationPreferences.speaker(requireContext()).ordinal, false)
+        speakerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, selectedView: View?, position: Int, id: Long) {
+                val speaker = NeuTtsSpeaker.entries[position]
+                if (NarrationPreferences.speaker(requireContext()) != speaker) {
+                    preferences.edit { putString(NarrationPreferences.KEY_NEUTTS_SPEAKER, speaker.name) }
+                    listener?.onNarrationSettingsChanged()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        dialogueEmotion.isChecked = NarrationPreferences.automaticDialogueEmotion(requireContext())
+        dialogueEmotion.setOnCheckedChangeListener { _, enabled ->
+            if (NarrationPreferences.automaticDialogueEmotion(requireContext()) != enabled) {
+                preferences.edit { putBoolean(NarrationPreferences.KEY_AUTOMATIC_DIALOGUE_EMOTION, enabled) }
+                listener?.onNarrationSettingsChanged()
+            }
+        }
+
+        val engine = NeuTtsReaderNarrationEngine.getInstance(requireContext())
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                engine.state.collect { state ->
+                    status.text = when (state) {
+                        ReaderNarrationState.Idle -> "Ready · ${NeuTtsReaderNarrationEngine.PREBUFFER_SECONDS}s startup buffer"
+                        ReaderNarrationState.Loading -> "Loading NeuTTS…"
+                        is ReaderNarrationState.Buffering -> "Buffering · ${state.bufferedAudioMs / 1_000.0}s ready"
+                        is ReaderNarrationState.Playing -> "Playing · ${state.bufferedAudioMs / 1_000.0}s buffered"
+                        ReaderNarrationState.Paused -> "Paused · ${engine.bufferedAudioMs / 1_000.0}s buffered"
+                        is ReaderNarrationState.Failed -> "NeuTTS error: ${state.message}"
+                    }
+                }
+            }
         }
     }
 

@@ -1,0 +1,141 @@
+# label|contextContrast|contextBefore|target|contextAfter
+ANGRY|true|The council had ignored every warning he gave.|So that is your answer.|His fist struck the table hard enough to spill the ink.
+ANGRY|true|Mara read the forged order twice.|I see.|She tore it in half and marched toward the commander's office.
+ANGRY|true|The guard shoved the child aside.|Was that necessary?|Heat rose into Tovin's face as he stepped between them.
+ANGRY|true|For the third time, the merchant changed the price.|Fine. Keep it.|Nessa wheeled away, jaw clenched and hands shaking.
+ANGRY|false||How dare you speak to me like that!|
+ANGRY|false||Get out before I throw you out!|
+ANGRY|false||You lied to us, and people died because of it.|
+ANGRY|false||His temper snapped like a drawn bowstring.|
+ANGRY|false||She slammed the ledger shut and glared across the desk.|
+ANGRY|false||I will not tolerate another insult.|
+ANGRY|false||Rage burned through him until every careful word vanished.|
+ANGRY|false||The accusation made her blood boil.|
+ANGRY|false||You had no right to make that choice for me!|
+ANGRY|false||He kicked the broken chair away with a curse.|
+ANGRY|false||Her voice sharpened into a furious hiss.|
+ANGRY|false||Enough! I have listened to your excuses all night.|
+ANGRY|false||The betrayal left him trembling with fury.|
+ANGRY|false||She wanted to shout until the stone walls cracked.|
+ANGRY|false||I asked for honesty, not another convenient lie.|
+ANGRY|false||He stormed from the hall without waiting for an answer.|
+DISGUSTED|true|The cellar floor moved beneath a carpet of pale larvae.|Remarkable.|Ilyra covered her mouth and fought the urge to retch.
+DISGUSTED|true|A sour odor rolled from the opened jar.|That explains it.|He held it at arm's length, face twisted in revulsion.
+DISGUSTED|true|The noble wiped greasy fingers on a servant's sleeve.|Charming.|Sera looked away before her expression betrayed her.
+DISGUSTED|true|Black slime dripped from the thing's many teeth.|It's alive.|Dain's stomach lurched as it dragged itself closer.
+DISGUSTED|false||The stench made her gag the moment the door opened.|
+DISGUSTED|false||He recoiled from the rotting meal in disgust.|
+DISGUSTED|false||Something wet and many-legged crawled across his wrist.|
+DISGUSTED|false||That is the most revolting thing I have ever seen.|
+DISGUSTED|false||She scraped the foul paste from her boot with a grimace.|
+DISGUSTED|false||The rancid taste clung to his tongue.|
+DISGUSTED|false||Mold furred the bread in green and yellow patches.|
+DISGUSTED|false||He wrinkled his nose at the reeking drain.|
+DISGUSTED|false||The cruelty of the spectacle sickened her.|
+DISGUSTED|false||I cannot believe you expect anyone to eat that.|
+DISGUSTED|false||A greasy film covered every cup on the table.|
+DISGUSTED|false||She shuddered when the leech dropped into the basin.|
+DISGUSTED|false||His smile was as oily as the bargain he offered.|
+DISGUSTED|false||The corpse flower released another nauseating breath.|
+DISGUSTED|false||He picked a hair from the soup and pushed the bowl away.|
+DISGUSTED|false||Revulsion curled her lip as the creature began to feed.|
+FEARFUL|true|No footsteps had followed them, yet the locked door slowly opened.|Who's there?|Elian backed toward the stairs, barely daring to breathe.
+FEARFUL|true|The map ended at the ravine, but something huge moved below.|We go down there?|A distant roar sent loose stones dancing around their boots.
+FEARFUL|true|All the birds stopped singing at once.|Did you hear that?|The hunters raised their bows as branches cracked behind them.
+FEARFUL|true|The note contained only tomorrow's date and her name.|Very funny.|Her hands shook while she checked every window latch.
+FEARFUL|false||A cold dread settled over him as the shadow approached.|
+FEARFUL|false||Please do not leave me alone in this place.|
+FEARFUL|false||She heard claws scrape slowly along the other side of the door.|
+FEARFUL|false||His heart hammered when the lantern went out.|
+FEARFUL|false||Something was watching them from beyond the firelight.|
+FEARFUL|false||Run, before it realizes where we are!|
+FEARFUL|false||The narrow bridge groaned beneath their weight.|
+FEARFUL|false||He could not make himself look under the bed.|
+FEARFUL|false||Every instinct begged her to flee.|
+FEARFUL|false||The growl came again, much closer this time.|
+FEARFUL|false||I don't want to die here.|
+FEARFUL|false||Panic tightened his throat until he could barely speak.|
+FEARFUL|false||The empty suit of armor turned its head toward her.|
+FEARFUL|false||She froze at the sound of breathing behind her.|
+FEARFUL|false||There was nowhere left to hide.|
+FEARFUL|false||He stared into the dark water, terrified of what might surface.|
+HAPPY|true|The examiner unfolded the results with a solemn face.|You passed.|Lina laughed aloud and threw her arms around her brother.
+HAPPY|true|After years abroad, the gate opened onto his childhood garden.|It hasn't changed.|Warmth filled him as his family ran down the path.
+HAPPY|true|The final stitch held and the tiny mechanical bird fluttered.|There you are.|Pride brightened Orla's tired face.
+HAPPY|true|A small box waited beside her breakfast plate.|What's this?|Inside lay the compass she had wanted since childhood.
+HAPPY|false||Joy bubbled through the room when the bells began to ring.|
+HAPPY|false||We won! I cannot believe we actually won!|
+HAPPY|false||She smiled so widely that her cheeks hurt.|
+HAPPY|false||His daughter's laughter made the long journey worthwhile.|
+HAPPY|false||The friends danced beneath the summer lanterns.|
+HAPPY|false||At last, they were home and safe together.|
+HAPPY|false||He accepted the gift with delighted surprise.|
+HAPPY|false||Sunlight and music spilled through every open window.|
+HAPPY|false||This is the best news I have heard all year.|
+HAPPY|false||She hugged the letter to her chest, beaming.|
+HAPPY|false||Their reunion dissolved into laughter and happy tears.|
+HAPPY|false||The puppy bounded into his arms and licked his chin.|
+HAPPY|false||Hope lifted her steps as she crossed the square.|
+HAPPY|false||He grinned at the cheering crowd.|
+HAPPY|false||The first flowers opened, bright against the snow.|
+HAPPY|false||They raised their cups to friendship and better days.|
+NEUTRAL|true|The captain dictated the incident report without looking up.|Three buildings burned before dawn.|The clerk recorded the statement and turned to the next question.
+NEUTRAL|true|The medical lecturer pointed to the diagram.|Fear increases the heart rate.|Students copied the sentence into their notebooks.
+NEUTRAL|true|The actor rehearsed each line from the prompt card.|I hate you. Leave now.|The director asked him to repeat it with clearer diction.
+NEUTRAL|true|The archivist summarized the old testimony.|She was overjoyed by his return.|He indexed the quotation under the correct year.
+NEUTRAL|false||The road continued north for twelve miles.|
+NEUTRAL|false||She placed the blue folder beside the lamp.|
+NEUTRAL|false||The meeting began at nine and ended before noon.|
+NEUTRAL|false||He counted seven windows along the eastern wall.|
+NEUTRAL|false||The instructions required two measures of water.|
+NEUTRAL|false||A courier arrived with the weekly reports.|
+NEUTRAL|false||They crossed the courtyard and entered the library.|
+NEUTRAL|false||The second chapter described the coastal provinces.|
+NEUTRAL|false||Her room was on the third floor.|
+NEUTRAL|false||He signed his name at the bottom of the page.|
+NEUTRAL|false||The clock marked six minutes past four.|
+NEUTRAL|false||Rain fell steadily throughout the afternoon.|
+NEUTRAL|false||She rose to her feet and faced the amber opening.|
+NEUTRAL|false||The train stopped at every village on the line.|
+NEUTRAL|false||He returned the key to its wooden hook.|
+NEUTRAL|false||The parcel contained three books and a map.|
+SAD|true|Only one cup remained on the shelf they had shared.|I made tea.|Nora remembered that no one would answer from the other room.
+SAD|true|The old dog did not come running when the gate opened.|We're home.|Jon knelt beside the empty basket and touched the worn blanket.
+SAD|true|Everyone else had received a letter from home.|Nothing today.|She folded the empty envelope list and stared out at the rain.
+SAD|true|Music drifted from the ballroom where they once danced.|Do you remember?|He looked at the vacant chair and could not finish the question.
+SAD|false||Grief hollowed her voice until it was barely a whisper.|
+SAD|false||He missed them more with every passing winter.|
+SAD|false||Tears blurred the final lines of the farewell letter.|
+SAD|false||The abandoned house seemed smaller than she remembered.|
+SAD|false||I wish we had been given more time.|
+SAD|false||His shoulders sagged beneath the weight of the news.|
+SAD|false||She watched the last ship disappear beyond the gray horizon.|
+SAD|false||No one spoke as they covered the grave.|
+SAD|false||The broken music box played half of their favorite tune.|
+SAD|false||Loneliness followed him through every empty room.|
+SAD|false||Her brave smile failed when she said goodbye.|
+SAD|false||He found the child's lost mitten beneath the snow.|
+SAD|false||The celebration continued without the friend they had lost.|
+SAD|false||She pressed the faded photograph back into the book.|
+SAD|false||Regret settled over them in the quiet after the argument.|
+SAD|false||The unanswered letter remained on his desk for years.|
+SURPRISED|true|The sealed chamber had not been opened in a thousand years.|There's a light inside.|The stone doors parted to reveal a living garden.
+SURPRISED|true|Kellan expected another routine patrol report.|The moon is gone.|He looked up from the page, certain he had misheard.
+SURPRISED|true|The beggar removed her hood before the assembled court.|You know me.|The king lurched from his throne at the sight of his missing sister.
+SURPRISED|true|The empty pedestal began to hum.|Is that supposed to happen?|A miniature storm bloomed inside the glass above it.
+SURPRISED|false||To her astonishment, the statue answered.|
+SURPRISED|false||What? You were here the entire time?|
+SURPRISED|false||The floor vanished beneath them without warning.|
+SURPRISED|false||He opened the plain envelope and found a royal invitation.|
+SURPRISED|false||No one expected the dragon to speak perfect French.|
+SURPRISED|false||She gasped when the dead screen flickered to life.|
+SURPRISED|false||The tiny box unfolded into a full-sized doorway.|
+SURPRISED|false||Against every prediction, the comet changed direction.|
+SURPRISED|false||I thought you were on the other side of the world!|
+SURPRISED|false||A second sun rose above the western hills.|
+SURPRISED|false||His own face stared back from the stranger's portrait.|
+SURPRISED|false||The quiet apprentice lifted the impossible weight.|
+SURPRISED|false||She blinked as snow began falling inside the room.|
+SURPRISED|false||The final page contained a message addressed directly to him.|
+SURPRISED|false||They rounded the corner and found the city floating in the sky.|
+SURPRISED|false||The supposedly empty egg cracked from within.|
