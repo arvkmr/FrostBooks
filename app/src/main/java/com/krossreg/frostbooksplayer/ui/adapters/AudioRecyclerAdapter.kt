@@ -23,6 +23,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import androidx.constraintlayout.widget.ConstraintLayout
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
@@ -503,6 +504,8 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         private val swipeWidthPx = 80f * density
         private val openThreshold = swipeWidthPx / 2f
         private val touchSlop = ViewConfiguration.get(itemView.context).scaledTouchSlop
+        private val defaultCoverStartMarginPx = (35 * density).toInt()
+        private val selectionCoverStartMarginPx = (72 * density).toInt()
 
         private var downX = 0f
         private var downY = 0f
@@ -681,6 +684,26 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             }
         }
 
+        /**
+         * The selection checkbox occupies the leading 48dp touch target. Move the cover past
+         * that target while selecting so its left edge cannot obscure the checkbox.
+         */
+        private fun updateCoverStartMargin(selectionVisible: Boolean) {
+            // Home uses the same adapter with audio_item, whose covers must retain their
+            // grid-layout constraints. Only bookshelf_item contains this selection control.
+            if (itemView.findViewById<CheckBox>(R.id.selection_check) == null) return
+            val params = bookImage.layoutParams as? ConstraintLayout.LayoutParams ?: return
+            val margin = if (selectionVisible) {
+                selectionCoverStartMarginPx
+            } else {
+                defaultCoverStartMarginPx
+            }
+            if (params.marginStart != margin) {
+                params.marginStart = margin
+                bookImage.layoutParams = params
+            }
+        }
+
         fun bindBook(item: HomeItem, defaultImage: Int, showProgress: Boolean = false, isSwiped: Boolean = false) {
             bookAuthor.text = item.author
             bookTitle.text = item.name
@@ -705,6 +728,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             // Selection mode UI
             val selectionCheck = itemView.findViewById<CheckBox>(R.id.selection_check)
             val disabledOverlay = itemView.findViewById<View>(R.id.disabled_overlay)
+            updateCoverStartMargin(isSelectionMode)
             if (isSelectionMode) {
                 selectionCheck?.visibility = View.VISIBLE
                 when (item) {
@@ -919,6 +943,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             // Hide selection UI for collection tiles
             itemView.findViewById<CheckBox>(R.id.selection_check)?.visibility = View.GONE
             itemView.findViewById<View>(R.id.disabled_overlay)?.visibility = View.GONE
+            updateCoverStartMargin(selectionVisible = false)
 
             updateCollectionProgressOnly(collection)
 
