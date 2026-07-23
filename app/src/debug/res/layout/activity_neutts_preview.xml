@@ -1,0 +1,341 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/ic_bg_gradient"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="NeuTTS-2E developer preview"
+            android:textAppearance="@style/TextStyleH1"
+            android:textColor="@color/colorNeutral100"
+            android:textSize="26sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Early-alpha, English-only CPU preview. Downloads 613 MB, uses four fixed speakers, and produces unwatermarked audio. PocketTTS remains the production engine."
+            android:textColor="@color/colorNeutral60" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/neutts_model_link"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Model"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/neutts_codec_link"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Codec"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/neutts_license_link"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="License"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/neutts_acknowledge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="I understand the download size, fixed-speaker limitation, license notice, and unwatermarked output."
+            android:textColor="@color/colorNeutral100" />
+
+        <TextView
+            android:id="@+id/neutts_asset_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Assets: checking…"
+            android:textColor="@color/colorNeutral100" />
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/neutts_download_progress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/neutts_download"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Download / Resume"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/neutts_cancel_download"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Cancel"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/neutts_verify"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Verify"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/neutts_delete"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Delete assets"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/neutts_engine_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Engine: unloaded"
+            android:textColor="@color/colorNeutral100" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/neutts_load"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Load"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/neutts_unload"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Unload"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Speaker"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/neutts_speaker"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Emotion"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/neutts_emotion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Speaker reference"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/neutts_reference_profile"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <EditText
+            android:id="@+id/neutts_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="top|start"
+            android:hint="Text to speak (maximum 500 characters)"
+            android:inputType="textCapSentences|textMultiLine"
+            android:maxLength="500"
+            android:minLines="3"
+            android:text="I can't believe it's finally here!"
+            android:textColor="@color/colorNeutral100"
+            android:textColorHint="@color/colorNeutral60" />
+
+        <TextView
+            android:id="@+id/neutts_temperature_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Temperature: 1.0"
+            android:textColor="@color/colorNeutral60" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/neutts_temperature"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="0.1"
+            android:value="1.0"
+            android:valueFrom="0.1"
+            android:valueTo="2.0" />
+
+        <TextView
+            android:id="@+id/neutts_top_k_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Top-K: 50"
+            android:textColor="@color/colorNeutral60" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/neutts_top_k"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="1"
+            android:value="50"
+            android:valueFrom="1"
+            android:valueTo="100" />
+
+        <EditText
+            android:id="@+id/neutts_seed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Seed (blank = random)"
+            android:inputType="numberSigned"
+            android:textColor="@color/colorNeutral100"
+            android:textColorHint="@color/colorNeutral60" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Generation threads"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/neutts_threads"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Codec frames per window"
+            android:textColor="@color/colorNeutral60" />
+
+        <Spinner
+            android:id="@+id/neutts_codec_frames"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/neutts_synthesize"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Synthesize + Play"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/neutts_stop"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Stop"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/neutts_metrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="No synthesis metrics yet."
+            android:textColor="@color/colorNeutral100"
+            android:textIsSelectable="true" />
+
+        <Button
+            android:id="@+id/neutts_benchmark"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Run optimization benchmark"
+            android:textAllCaps="false" />
+
+        <TextView
+            android:id="@+id/neutts_benchmark_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:paddingBottom="24dp"
+            android:text="Benchmark has not run."
+            android:textColor="@color/colorNeutral60"
+            android:textIsSelectable="true" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

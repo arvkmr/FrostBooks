@@ -1,0 +1,83 @@
+{
+  "format": "int32-le-v1",
+  "sourceRepository": "https://github.com/neuphonic/neutts",
+  "sourceCommit": "ac69851f28fc63a487917e7c2e27f0d75c759cba",
+  "speakers": [
+    {
+      "id": "emily",
+      "file": "emily.bin",
+      "transcript": "What we need, helping us to develop the scope of work for a future procurement. Most important to this process is that you look at process changes.",
+      "codeCount": 402,
+      "sha256": "11fab8553c4e7d6d8a787321dbaf97c606620f8db21c07a8dc464429273f33e4",
+      "sourcePtSha256": "ec8e2c22f7859faa35d3e1bf7ce6e0546a4cee4fd1f6aa25264565ab0847cdca",
+      "short": {
+        "file": "emily_short.bin",
+        "transcript": "helping us to develop the scope of work for a future procurement.",
+        "codeCount": 153,
+        "sha256": "915049fffd41fe785889f8af6fe0f2466cc0deb44b97be432ababf6b57e197d3",
+        "sourceRange": [
+          54,
+          207
+        ],
+        "boundary": "pause-end-to-pause-start"
+      }
+    },
+    {
+      "id": "paul",
+      "file": "paul.bin",
+      "transcript": "Halloween came from the ancient Celtic festival Soin. Soin comes from Old Irish and means end of summer.",
+      "codeCount": 286,
+      "sha256": "4131a1a6cafad9d8ec6bec1e99d3b3d1b0b6cfc8344247391cb3cb9e7875a184",
+      "sourcePtSha256": "08170c582d84fbe6b908855722fefb81d367e59d301713ebd788c60e4d35a2a1",
+      "short": {
+        "file": "paul_short.bin",
+        "transcript": "Halloween came from the ancient Celtic festival Soin.",
+        "codeCount": 148,
+        "sha256": "4de1da1d6d772995117781c33456f8abb44aee293470ff96128c08f2bea8949b",
+        "sourceRange": [
+          0,
+          148
+        ],
+        "boundary": "start-to-pause"
+      }
+    },
+    {
+      "id": "sophie",
+      "file": "sophie.bin",
+      "transcript": "Last. So we just need to make the rest of the connection.",
+      "codeCount": 175,
+      "sha256": "f1aeea0c5a2911f5051bfdc274abebdf3f26d63579a68f40381e5683f2837561",
+      "sourcePtSha256": "7f4f973f3873a4a1432f5b0ebd257b6337b5c1d6885b9bb7e0ec8abfefa83371",
+      "short": {
+        "file": "sophie.bin",
+        "transcript": "Last. So we just need to make the rest of the connection.",
+        "codeCount": 175,
+        "sha256": "f1aeea0c5a2911f5051bfdc274abebdf3f26d63579a68f40381e5683f2837561",
+        "sourceRange": [
+          0,
+          175
+        ],
+        "boundary": "full-reference"
+      }
+    },
+    {
+      "id": "steven",
+      "file": "steven.bin",
+      "transcript": "Meaning that my relationship with the other factions has been getting better, but there is still a long way to go.",
+      "codeCount": 258,
+      "sha256": "e415ee5dc38892d2aaf6d78c7922fde1e66ece97f254109085c63714a6483d1c",
+      "sourcePtSha256": "9d35ddd0cfaa40fdad10161d5ae67cc31cd908d1a0455505e468f3df6d57ff43",
+      "short": {
+        "file": "steven_short.bin",
+        "transcript": "Meaning that my relationship with the other factions has been getting better,",
+        "codeCount": 174,
+        "sha256": "3287713891781a1e67d31ef0c332c6ae31a3e5d59963fb6dd3bd83ced05de97a",
+        "sourceRange": [
+          0,
+          174
+        ],
+        "boundary": "start-to-pause"
+      }
+    }
+  ]
+}

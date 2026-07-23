@@ -198,6 +198,16 @@
                 android:textAllCaps="false"
                 android:visibility="gone" />
 
+            <Button
+                android:id="@+id/btn_debug_neutts_preview"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="@string/debug_neutts_preview"
+                android:textAllCaps="false"
+                android:visibility="gone" />
+
             <!-- EBOOKS LIBRARY SECTION -->
             <TextView
                 android:layout_width="wrap_content"

@@ -221,7 +221,18 @@ class SettingsFragment : Fragment() {
 
     private fun setupDebugSection(view: View) {
         val rebuildButton = view.findViewById<Button>(R.id.btn_debug_rebuild_covers)
+        val neuTtsButton = view.findViewById<Button>(R.id.btn_debug_neutts_preview)
         rebuildButton.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        neuTtsButton.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        neuTtsButton.setOnClickListener {
+            if (!BuildConfig.DEBUG) return@setOnClickListener
+            startActivity(
+                Intent().setClassName(
+                    requireContext(),
+                    "com.krossreg.frostbooksplayer.debug.NeuTtsPreviewActivity",
+                ),
+            )
+        }
         rebuildButton.setOnClickListener {
             rebuildButton.isEnabled = false
             rebuildButton.text = getString(R.string.debug_rebuilding_covers)

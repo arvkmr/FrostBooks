@@ -3,5 +3,6 @@ plugins {
 }
 include ':app'
 include ':pocket_tts_engine'
+include ':neutts_engine'
 include ':sonos-controller'
 rootProject.name = "FrostBooks"

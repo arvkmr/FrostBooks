@@ -305,6 +305,7 @@
     <string name="debug_rebuild_covers">Debug: rebuild all square covers</string>
     <string name="debug_rebuilding_covers">Rebuilding square covers…</string>
     <string name="debug_rebuild_covers_result">Rebuilt %1$d covers; skipped %2$d without a recoverable non-square source.</string>
+    <string name="debug_neutts_preview">Debug: NeuTTS-2E preview</string>
 
     <!-- Statistics -->
     <string name="statistics_title">Statistics</string>

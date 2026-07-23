@@ -1,0 +1,16 @@
+NeuTTS-2E fixed speaker reference codes
+
+Source: https://github.com/neuphonic/neutts
+Pinned source commit: ac69851f28fc63a487917e7c2e27f0d75c759cba
+Speakers: Emily, Paul, Sophie, Steven
+
+The *_short.bin variants are boundary-aligned prefixes of the pinned reference
+codes. Their exact source ranges, transcripts, and checksums are recorded in
+manifest.json; tools/convert_neutts_refs.py regenerates both full and short assets.
+
+The downloaded NeuTTS-2E model is governed by the NeuTTS Open License v1.0:
+https://huggingface.co/neuphonic/neutts-2e-q4-gguf/blob/main/LICENSE
+
+The downloaded NeuCodec ONNX decoder is Apache-2.0. llama.cpp is MIT licensed.
+This developer preview does not apply the optional Perth watermark and labels its
+output accordingly. Review all applicable licenses before production distribution.
