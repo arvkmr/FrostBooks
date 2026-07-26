@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer
 import androidx.appcompat.app.AppCompatDelegate
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -30,14 +31,20 @@ import kotlinx.coroutines.withContext
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
+import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
+import androidx.activity.OnBackPressedCallback
+import androidx.drawerlayout.widget.DrawerLayout
 import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.ui.fragments.SKIP_REPEAT_WINDOW_MILLIS
 import com.krossreg.frostbooksplayer.ui.fragments.SkipTapSequence
@@ -54,6 +61,8 @@ import android.view.KeyEvent
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
+import com.google.android.material.navigation.NavigationView
 import com.krossreg.frostbooksplayer.core.PlayListener
 import com.krossreg.frostbooksplayer.core.State
 import com.krossreg.frostbooksplayer.core.StateListener
@@ -72,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private var stateListener: StateListener? = null
     private var libraryLoaded = false
     private var lastItemIsEbook: Boolean = false
+    private lateinit var drawerLayout: DrawerLayout
 
     // Miniplayer views
     private lateinit var miniPlayerContainer: View
@@ -109,25 +119,9 @@ class MainActivity : AppCompatActivity() {
             sharedPref.edit { putString("app_theme", "eink") }
         }
 
-        val theme = sharedPref.getString("app_theme", "system")
-        when (theme) {
-            "light" -> {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                setTheme(R.style.AppTheme)
-            }
-            "dark" -> {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                setTheme(R.style.AppTheme)
-            }
-            "eink" -> {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                setTheme(R.style.AppTheme_Eink)
-            }
-            "system" -> {
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-                setTheme(R.style.AppTheme)
-            }
-        }
+        val theme = sharedPref.getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)
+        AppCompatDelegate.setDefaultNightMode(AppThemeMode.nightMode(theme))
+        setTheme(if (theme == "eink") R.style.AppTheme_Eink else R.style.AppTheme)
 
         super.onCreate(savedInstanceState)
 
@@ -146,6 +140,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
+        setupNavigationDrawer()
         setupWindowInsets()
         applySystemBarIconColors()
         setupScanProgress()
@@ -379,6 +374,82 @@ class MainActivity : AppCompatActivity() {
      */
     private var readerIsActive = false
 
+    fun openNavigationDrawer() {
+        if (::drawerLayout.isInitialized) {
+            drawerLayout.openDrawer(GravityCompat.START)
+        }
+    }
+
+    private fun setupNavigationDrawer() {
+        drawerLayout = findViewById(R.id.drawer_layout)
+        val navigationView = findViewById<NavigationView>(R.id.navigation_drawer)
+        navigationView.setNavigationItemSelectedListener { item ->
+            val handled = when (item.itemId) {
+                R.id.drawer_discover -> {
+                    startActivity(Intent(this, DiscoverBooksActivity::class.java))
+                    true
+                }
+                R.id.drawer_bookmarks -> navigateToDrawerDestination(R.id.navigation_bookmark)
+                R.id.drawer_history -> navigateToDrawerDestination(R.id.navigation_history)
+                R.id.drawer_feedback -> {
+                    openFeedbackEmail()
+                    true
+                }
+                else -> false
+            }
+            if (handled) drawerLayout.closeDrawer(GravityCompat.START)
+            handled
+        }
+
+        val drawerBackCallback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                drawerLayout.closeDrawer(GravityCompat.START)
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, drawerBackCallback)
+        drawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+            override fun onDrawerOpened(drawerView: View) {
+                drawerBackCallback.isEnabled = true
+            }
+
+            override fun onDrawerClosed(drawerView: View) {
+                drawerBackCallback.isEnabled = false
+            }
+        })
+    }
+
+    private fun navigateToDrawerDestination(destinationId: Int): Boolean {
+        val navHostFragment =
+            supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+                ?: return false
+        val navController = navHostFragment.navController
+        if (navController.currentDestination?.id != destinationId) {
+            navController.navigate(destinationId)
+        }
+        return true
+    }
+
+    private fun openFeedbackEmail() {
+        val versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "unknown" }
+        val body = getString(
+            R.string.feedback_body,
+            versionName,
+            Build.VERSION.RELEASE,
+            "${Build.MANUFACTURER} ${Build.MODEL}"
+        )
+        val mailUri = "mailto:".toUri().buildUpon()
+            .appendQueryParameter("subject", getString(R.string.feedback_subject))
+            .appendQueryParameter("body", body)
+            .build()
+        try {
+            startActivity(Intent(Intent.ACTION_SENDTO, mailUri))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.feedback_no_email_app, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /**
      * Applies system-bar insets so content isn't drawn under the status bar or the
      * navigation (back/home) bar (the app targets SDK 36, where edge-to-edge is
@@ -391,12 +462,17 @@ class MainActivity : AppCompatActivity() {
         val container = findViewById<View>(R.id.container)
         val navHost = findViewById<View>(R.id.nav_host_fragment)
         val navView = findViewById<View>(R.id.nav_view)
+        val navigationDrawer = findViewById<View>(R.id.navigation_drawer)
 
         // Capture the layout-defined paddings as the base so the listener is idempotent.
         val containerBaseLeft = container.paddingLeft
         val containerBaseRight = container.paddingRight
         val navHostBaseTop = navHost.paddingTop
         val navViewBaseBottom = navView.paddingBottom
+        val drawerBaseLeft = navigationDrawer.paddingLeft
+        val drawerBaseTop = navigationDrawer.paddingTop
+        val drawerBaseRight = navigationDrawer.paddingRight
+        val drawerBaseBottom = navigationDrawer.paddingBottom
 
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
             val bars = insets.getInsets(
@@ -415,7 +491,20 @@ class MainActivity : AppCompatActivity() {
             navView.updatePadding(bottom = navViewBaseBottom + bars.bottom)
             insets
         }
+        ViewCompat.setOnApplyWindowInsetsListener(navigationDrawer) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.updatePadding(
+                left = drawerBaseLeft + bars.left,
+                top = drawerBaseTop + bars.top,
+                right = drawerBaseRight + bars.right,
+                bottom = drawerBaseBottom + bars.bottom
+            )
+            insets
+        }
         ViewCompat.requestApplyInsets(container)
+        ViewCompat.requestApplyInsets(navigationDrawer)
     }
 
     /**
@@ -547,7 +636,8 @@ class MainActivity : AppCompatActivity() {
                 item.itemId == R.id.navigation_home &&
                 navController.currentDestination?.id in setOf(
                     R.id.navigation_statistics,
-                    R.id.navigation_bookmark
+                    R.id.navigation_bookmark,
+                    R.id.navigation_history
                 )
             ) {
                 navController.popBackStack(R.id.navigation_home, false)
@@ -590,7 +680,8 @@ class MainActivity : AppCompatActivity() {
                 navView.menu.findItem(R.id.navigation_bookshelf)?.isChecked = true
             }
             if (destination.id == R.id.navigation_statistics ||
-                destination.id == R.id.navigation_bookmark
+                destination.id == R.id.navigation_bookmark ||
+                destination.id == R.id.navigation_history
             ) {
                 navView.menu.findItem(R.id.navigation_home)?.isChecked = true
             }

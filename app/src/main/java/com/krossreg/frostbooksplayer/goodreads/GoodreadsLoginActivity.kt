@@ -9,16 +9,17 @@ import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 
 /** Shows Goodreads' own sign-in page; FrostBooks never sees the submitted password. */
 class GoodreadsLoginActivity : AppCompatActivity() {
     private var completed = false
     override fun onCreate(savedInstanceState: Bundle?) {
-        when (getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE).getString("app_theme", "system")) {
-            "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-            "light", "eink" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-            else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        }
+        val preference = getSharedPreferences(
+            getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        ).getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)
+        AppCompatDelegate.setDefaultNightMode(AppThemeMode.nightMode(preference))
         super.onCreate(savedInstanceState)
         CookieManager.getInstance().setAcceptCookie(true)
         val webView = WebView(this).apply {

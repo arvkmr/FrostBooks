@@ -18,6 +18,12 @@
         tools:layout="@layout/statistics_fragment" />
 
     <fragment
+        android:id="@+id/navigation_history"
+        android:name="com.krossreg.frostbooksplayer.ui.history.HistoryFragment"
+        android:label="@string/history_title"
+        tools:layout="@layout/history_fragment" />
+
+    <fragment
         android:id="@+id/navigation_player"
         android:name="com.krossreg.frostbooksplayer.ui.fragments.PlayerFragment"
         android:label="player"

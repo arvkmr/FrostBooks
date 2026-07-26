@@ -54,6 +54,7 @@ import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.ui.SettingsViewModel
 import com.krossreg.frostbooksplayer.ui.PrivacyPolicyActivity
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
+import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -646,14 +647,8 @@ class SettingsFragment : Fragment() {
     private fun restoreThemeAfterStoryGraphLogin() {
         val selectedTheme = requireContext().getSharedPreferences(
             getString(R.string.preferences_open_books), Context.MODE_PRIVATE
-        ).getString("app_theme", "system")
-        AppCompatDelegate.setDefaultNightMode(
-            when (selectedTheme) {
-                "dark" -> AppCompatDelegate.MODE_NIGHT_YES
-                "light", "eink" -> AppCompatDelegate.MODE_NIGHT_NO
-                else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            }
-        )
+        ).getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)
+        AppCompatDelegate.setDefaultNightMode(AppThemeMode.nightMode(selectedTheme))
         if (isAdded) requireActivity().recreate()
     }
 
@@ -748,7 +743,7 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        val theme = sharedPrefs.getString("app_theme", "system")
+        val theme = sharedPrefs.getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)
         when (theme) {
             "system" -> toggleTheme.check(R.id.btn_theme_system)
             "light" -> toggleTheme.check(R.id.btn_theme_light)
@@ -768,13 +763,7 @@ class SettingsFragment : Fragment() {
                 sharedPrefs.edit { putString("app_theme", selectedTheme) }
 
                 val currentNightMode = AppCompatDelegate.getDefaultNightMode()
-                val newNightMode = when (selectedTheme) {
-                    "light" -> AppCompatDelegate.MODE_NIGHT_NO
-                    "dark" -> AppCompatDelegate.MODE_NIGHT_YES
-                    "eink" -> AppCompatDelegate.MODE_NIGHT_NO
-                    "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                    else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                }
+                val newNightMode = AppThemeMode.nightMode(selectedTheme)
 
                 AppCompatDelegate.setDefaultNightMode(newNightMode)
 

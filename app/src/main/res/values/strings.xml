@@ -117,8 +117,55 @@
     <string name="authors">Authors</string>
     <string name="started">Started</string>
     <string name="home_empty_title">Your next story starts here</string>
-    <string name="home_empty_message">Add a library folder to see your audiobooks, ebooks, collections, and listening progress.</string>
-    <string name="open_library">Open library</string>
+    <string name="home_empty_message">Discover a public-domain classic to download, or add your own library folders in Settings.</string>
+    <string name="discover_books">Discover books</string>
+    <string name="discover_back">Back</string>
+    <string name="discover_description">Download public-domain books into your FrostBooks library. Copyright rules vary by country.</string>
+    <string name="discover_audiobooks_heading">Audiobooks from LibriVox</string>
+    <string name="discover_ebooks_heading">Top 25 eBooks from Project Gutenberg</string>
+    <string name="discover_loading_top">Loading today’s most downloaded books…</string>
+    <string name="discover_book_metadata">%1$s • %2$s</string>
+    <string name="discover_download">Download</string>
+    <string name="discover_downloading">Downloading</string>
+    <string name="discover_downloaded">Downloaded</string>
+    <string name="discover_retry">Retry</string>
+    <string name="discover_queued">Queued</string>
+    <string name="discover_percent_short">%1$d%%</string>
+    <string name="discover_chapter_short">Chapter %1$d</string>
+    <string name="discover_choose_audiobook_folder">Choose the FrostBooks audiobook folder where this download should be saved.</string>
+    <string name="discover_choose_ebook_folder">Choose the FrostBooks eBook folder where this download should be saved.</string>
+    <string name="discover_folder_permission_failed">FrostBooks could not keep write access to that folder. Please choose another folder.</string>
+    <string name="discover_top_fallback">Project Gutenberg is temporarily unavailable. Showing the most recently saved top 25 list.</string>
+    <string name="discover_download_channel">Book downloads</string>
+    <string name="discover_download_preparing">Preparing download…</string>
+    <string name="discover_download_percent">Downloading • %1$d%%</string>
+    <string name="discover_extracting_chapters">Saving chapter %1$d…</string>
+    <string name="discover_download_invalid">This download request is incomplete.</string>
+    <string name="discover_download_failed">The book could not be downloaded.</string>
+
+    <!-- Navigation drawer and history -->
+    <string name="open_navigation_menu">Open navigation menu</string>
+    <string name="drawer_discover">Discover</string>
+    <string name="drawer_feedback">Feedback</string>
+    <string name="feedback_subject">FrostBooks feedback</string>
+    <string name="feedback_body">Tell us what you think:\n\n\nApp version: %1$s\nAndroid: %2$s\nDevice: %3$s</string>
+    <string name="feedback_no_email_app">No email app is available.</string>
+    <string name="history_title">History</string>
+    <string name="history_empty_title">No history yet</string>
+    <string name="history_empty_message">Your listening and reading sessions will appear here.</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
+    <string name="history_listening">Listening</string>
+    <string name="history_read_aloud">Read aloud</string>
+    <string name="history_reading">Reading</string>
+    <string name="history_in_progress">In progress</string>
+    <string name="history_unavailable_audiobook">Unavailable audiobook</string>
+    <string name="history_unavailable_ebook">Unavailable eBook</string>
+    <string name="history_session_metadata">%1$s • %2$s • %3$s</string>
+    <string name="history_duration_less_than_minute">&lt; 1m</string>
+    <string name="history_duration_hours_minutes">%1$dh %2$dm</string>
+    <string name="history_duration_hours">%1$dh</string>
+    <string name="history_duration_minutes">%1$dm</string>
 
     <!-- Bookshelf -->
     <string name="bookshel_title"> Bookshelf</string>
@@ -225,7 +272,7 @@
 
     <string name="section_appearance">APPEARANCE</string>
     <string name="label_theme">Theme</string>
-    <string name="theme_system">System</string>
+    <string name="theme_system">Automatic</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="label_cover_style">Collection covers</string>

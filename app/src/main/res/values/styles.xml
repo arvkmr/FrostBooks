@@ -126,4 +126,8 @@
         <item name="android:textColor">@color/colorNeutral100</item>
         <item name="android:textSize">20sp</item>
     </style>
+
+    <style name="DrawerMenuText" parent="TextStyleH3">
+        <item name="android:textSize">18sp</item>
+    </style>
 </resources>
