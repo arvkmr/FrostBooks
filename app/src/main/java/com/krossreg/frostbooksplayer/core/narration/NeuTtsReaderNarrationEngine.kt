@@ -165,8 +165,9 @@ class NeuTtsReaderNarrationEngine private constructor(context: Context) : Reader
         try {
             for (segment in items) {
                 if (stopRequested.get()) break
-                var pendingTail: ByteArray? = null
+                val pendingTails = ArrayDeque<ByteArray>(2)
                 var trimmedTailBytes = 0
+                var leadingSilenceSamplesRemaining = NeuTtsPcmBoundary.LEADING_SILENCE_SAMPLES
 
                 fun sendPacket(packet: PcmPacket): Boolean {
                     if (stopRequested.get()) return false
@@ -202,11 +203,22 @@ class NeuTtsReaderNarrationEngine private constructor(context: Context) : Reader
                     ),
                 ) { bytes ->
                     if (stopRequested.get()) return@synthesize false
-                    val previous = pendingTail
-                    pendingTail = bytes
-                    previous == null || queuePcm(previous)
+                    val silenceSamples = leadingSilenceSamplesRemaining.coerceAtMost(bytes.size / BYTES_PER_FRAME)
+                    val boundarySafeBytes = NeuTtsPcmBoundary.replaceLeadingWithSilence(bytes, silenceSamples)
+                    leadingSilenceSamplesRemaining -= silenceSamples
+                    pendingTails.addLast(boundarySafeBytes)
+                    // Keep enough final PCM to catch a click emitted just before a tiny final
+                    // codec callback. Earlier chunks can continue streaming immediately.
+                    pendingTails.size <= FINAL_PCM_CHUNKS_TO_PROCESS || queuePcm(pendingTails.removeFirst())
                 }
-                pendingTail?.let { tail ->
+                if (pendingTails.isNotEmpty()) {
+                    val tailBytes = pendingTails.sumOf { it.size }
+                    val tail = ByteArray(tailBytes)
+                    var offset = 0
+                    pendingTails.forEach { chunk ->
+                        chunk.copyInto(tail, destinationOffset = offset)
+                        offset += chunk.size
+                    }
                     val trimmed = NeuTtsPcmBoundary.trimTrailingSilence(tail)
                     trimmedTailBytes = tail.size - trimmed.size
                     if (trimmed.isNotEmpty()) queuePcm(trimmed)
@@ -476,6 +488,7 @@ class NeuTtsReaderNarrationEngine private constructor(context: Context) : Reader
         const val PREBUFFER_SECONDS = 10
         private const val PREBUFFER_BYTES = SAMPLE_RATE * BYTES_PER_FRAME * PREBUFFER_SECONDS
         private const val PCM_QUEUE_CHUNKS = 48
+        private const val FINAL_PCM_CHUNKS_TO_PROCESS = 2
         private const val TRACK_PREROLL_SECONDS = 2
         private const val TRACK_PREROLL_FRAMES = SAMPLE_RATE * TRACK_PREROLL_SECONDS.toLong()
         private const val BYTES_PER_MILLISECOND = SAMPLE_RATE * BYTES_PER_FRAME / 1_000

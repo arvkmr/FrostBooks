@@ -15,31 +15,75 @@ internal object NeuTtsReaderText {
 }
 
 internal object NeuTtsPcmBoundary {
+    const val LEADING_SILENCE_SAMPLES = 1_200 // 50 ms at 24 kHz
     private const val SILENCE_AMPLITUDE = 96
     private const val TAIL_MARGIN_SAMPLES = 960 // 40 ms at 24 kHz
+    private const val FIXED_END_CUT_SAMPLES = 2_400 // 100 ms at 24 kHz
+    private const val FADE_OUT_SAMPLES = 480 // 20 ms click-free final edge
 
-    /** Trims silence only from the final codec window while preserving a short natural tail. */
+    fun replaceLeadingWithSilence(pcm16Le: ByteArray, samples: Int): ByteArray {
+        if (samples <= 0 || pcm16Le.isEmpty()) return pcm16Le
+        val result = pcm16Le.copyOf()
+        val bytesToClear = (samples.coerceAtMost(result.size / 2) * 2)
+        result.fill(0, fromIndex = 0, toIndex = bytesToClear)
+        return result
+    }
+
+    /**
+     * Removes the final 100 ms of generated PCM unconditionally, trims any remaining silence,
+     * and fades the new audible endpoint before the reader's explicit boundary silence.
+     */
     fun trimTrailingSilence(pcm16Le: ByteArray): ByteArray {
         val sampleCount = pcm16Le.size / 2
-        if (sampleCount <= TAIL_MARGIN_SAMPLES) return pcm16Le
+        if (sampleCount == 0) return pcm16Le
+        val choppedSampleCount = (sampleCount - FIXED_END_CUT_SAMPLES).coerceAtLeast(0)
+        if (choppedSampleCount == 0) return ByteArray(0)
+        val chopped = pcm16Le.copyOf(choppedSampleCount * 2)
 
         var lastAudibleSample = -1
-        for (sample in sampleCount - 1 downTo 0) {
-            val byteIndex = sample * 2
-            val value = ((pcm16Le[byteIndex].toInt() and 0xff) or
-                (pcm16Le[byteIndex + 1].toInt() shl 8)).toShort().toInt()
-            if (abs(value) > SILENCE_AMPLITUDE) {
+        for (sample in choppedSampleCount - 1 downTo 0) {
+            if (abs(sampleAt(chopped, sample)) > SILENCE_AMPLITUDE) {
                 lastAudibleSample = sample
                 break
             }
         }
 
         val keptSamples = if (lastAudibleSample < 0) {
-            TAIL_MARGIN_SAMPLES
+            TAIL_MARGIN_SAMPLES.coerceAtMost(choppedSampleCount)
         } else {
-            (lastAudibleSample + 1 + TAIL_MARGIN_SAMPLES).coerceAtMost(sampleCount)
+            (lastAudibleSample + 1 + TAIL_MARGIN_SAMPLES).coerceAtMost(choppedSampleCount)
         }
-        return if (keptSamples == sampleCount) pcm16Le else pcm16Le.copyOf(keptSamples * 2)
+        val fadeEndSample = when {
+            lastAudibleSample >= 0 -> (lastAudibleSample + 1).coerceAtMost(keptSamples)
+            else -> keptSamples
+        }
+        return fadeOut(
+            bytes = chopped.copyOf(keptSamples * 2),
+            fadeEndSample = fadeEndSample,
+        )
+    }
+
+    private fun fadeOut(bytes: ByteArray, fadeEndSample: Int): ByteArray {
+        val fadeSamples = FADE_OUT_SAMPLES.coerceAtMost(fadeEndSample)
+        val fadeStart = fadeEndSample - fadeSamples
+        for (sample in fadeStart until fadeEndSample) {
+            val remaining = fadeEndSample - sample - 1
+            val faded = sampleAt(bytes, sample) * remaining / fadeSamples
+            putSample(bytes, sample, faded)
+        }
+        return bytes
+    }
+
+    private fun sampleAt(bytes: ByteArray, sample: Int): Int {
+        val byteIndex = sample * 2
+        return ((bytes[byteIndex].toInt() and 0xff) or
+            (bytes[byteIndex + 1].toInt() shl 8)).toShort().toInt()
+    }
+
+    private fun putSample(bytes: ByteArray, sample: Int, value: Int) {
+        val byteIndex = sample * 2
+        bytes[byteIndex] = (value and 0xff).toByte()
+        bytes[byteIndex + 1] = (value shr 8).toByte()
     }
 }
 
@@ -47,8 +91,8 @@ internal object ReaderNarrationBatcher {
     const val TARGET_MIN_WORDS = 24
     const val PREFERRED_MAX_WORDS = 30
     const val SHORT_SENTENCE_WORDS = 6
-    const val SENTENCE_PAUSE_MS = 180
-    const val PARAGRAPH_PAUSE_MS = 420
+    const val SENTENCE_PAUSE_MS = 260
+    const val PARAGRAPH_PAUSE_MS = 600
     private const val MAX_CHARACTERS = 500
 
     /**

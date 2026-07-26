@@ -1,7 +1,6 @@
 package com.krossreg.frostbooksplayer.core.narration
 
 import com.neuphonic.neutts.NeuTtsEmotion
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,21 +16,53 @@ class NeuTtsReaderAudioTest {
 
     @Test
     fun finalCodecWindowKeepsSpeechAndFortyMillisecondTail() {
-        val pcm = ByteArray(4_000)
-        putSample(pcm, 100, 2_000)
+        val pcm = ByteArray(10_000)
+        putSample(pcm, 1_000, 2_000)
 
         val trimmed = NeuTtsPcmBoundary.trimTrailingSilence(pcm)
 
-        assertEquals((101 + 960) * 2, trimmed.size)
+        assertEquals((1_001 + 960) * 2, trimmed.size)
         assertTrue(trimmed.size < pcm.size)
     }
 
     @Test
-    fun audibleWindowEndIsNotChanged() {
-        val pcm = ByteArray(4_000)
-        putSample(pcm, 1_999, 2_000)
+    fun audibleWindowChopsOneHundredMillisecondsAndFadesToZero() {
+        val pcm = ByteArray(10_000)
+        for (sample in 1_000..4_999) putSample(pcm, sample, 2_000)
 
-        assertArrayEquals(pcm, NeuTtsPcmBoundary.trimTrailingSilence(pcm))
+        val processed = NeuTtsPcmBoundary.trimTrailingSilence(pcm)
+
+        assertEquals(pcm.size - 2_400 * 2, processed.size)
+        assertEquals(2_000, sampleAt(processed, 2_119))
+        assertEquals(0, sampleAt(processed, 2_599))
+    }
+
+    @Test
+    fun isolatedTrailingCodecClickAfterQuietGapIsRemoved() {
+        val pcm = ByteArray(8_000)
+        for (sample in 800..1_100) putSample(pcm, sample, 2_000)
+        putSample(pcm, 3_650, 8_000)
+
+        val processed = NeuTtsPcmBoundary.trimTrailingSilence(pcm)
+
+        assertTrue(processed.size < 3_650 * 2)
+        assertTrue(processed.size > 1_100 * 2)
+    }
+
+    @Test
+    fun firstFiftyMillisecondsAreReplacedWithSilence() {
+        val pcm = ByteArray(3_000 * 2)
+        for (sample in 0 until 3_000) putSample(pcm, sample, 2_000)
+
+        val processed = NeuTtsPcmBoundary.replaceLeadingWithSilence(
+            pcm,
+            NeuTtsPcmBoundary.LEADING_SILENCE_SAMPLES,
+        )
+
+        assertEquals(0, sampleAt(processed, 0))
+        assertEquals(0, sampleAt(processed, 1_199))
+        assertEquals(2_000, sampleAt(processed, 1_200))
+        assertEquals(2_000, sampleAt(pcm, 0))
     }
 
     @Test
@@ -154,6 +185,11 @@ class NeuTtsReaderAudioTest {
         val index = sample * 2
         bytes[index] = (value.toInt() and 0xff).toByte()
         bytes[index + 1] = (value.toInt() shr 8).toByte()
+    }
+
+    private fun sampleAt(bytes: ByteArray, sample: Int): Int {
+        val index = sample * 2
+        return ((bytes[index].toInt() and 0xff) or (bytes[index + 1].toInt() shl 8)).toShort().toInt()
     }
 
     private fun segment(
