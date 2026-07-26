@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -33,6 +35,11 @@ class LibraryBuilderSAF(
     private val context: android.content.Context,
     private val repository: AudioRepository
 ) {
+    companion object {
+        /** All builder instances share the database, so imports must not overlap. */
+        private val scanMutex = Mutex()
+    }
+
     private val TAG = "KROSS_SCAN"
     private val MEDIA_EXTRACTION_ATTEMPTS = 3
     private val MEDIA_EXTRACTION_RETRY_DELAY_MS = 250L
@@ -77,9 +84,11 @@ class LibraryBuilderSAF(
         ScanState.start()
         var added = 0
         try {
-            Log.d(TAG, "Starting library scan for URI: $rootUri")
-            added = dumpDirData(rootUri, context)
-            Log.d(TAG, "Scan call finished, added $added book(s)")
+            scanMutex.withLock {
+                Log.d(TAG, "Starting library scan for URI: $rootUri")
+                added = dumpDirData(rootUri, context)
+                Log.d(TAG, "Scan call finished, added $added book(s)")
+            }
         } catch (e: SecurityException) {
             Log.e(TAG, "Permission denied for URI: $rootUri", e)
         } catch (e: Exception) {
@@ -92,6 +101,14 @@ class LibraryBuilderSAF(
         }
         return added
     }
+
+    private fun needsMediaRefresh(
+        bookAndFiles: com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles,
+    ): Boolean = needsMediaReindex(bookAndFiles.book.audioBookId) ||
+        bookAndFiles.bookFiles.isEmpty() ||
+        bookAndFiles.bookFiles.any { file ->
+            file.path.isBlank() || !file.durationInSecs.isFinite() || file.durationInSecs <= 0F
+        }
 
     private suspend fun dumpDirData(uri: Uri?, context: Context): Int {
         if (uri == null) return 0
@@ -549,7 +566,7 @@ class LibraryBuilderSAF(
         val folderSource = DocumentsContract.buildChildDocumentsUriUsingTree(baseUri, docId).toString()
         val existingFolderBook = repository.getAudioBookBySourceSync(folderSource)
         if (existingFolderBook != null) {
-            if (needsMediaReindex(existingFolderBook.book.audioBookId) && !existingFolderBook.book.isExcluded) {
+            if (needsMediaRefresh(existingFolderBook) && !existingFolderBook.book.isExcluded) {
                 Log.d(TAG, "  - Re-indexing incomplete media extraction for '$dirName'")
                 refreshExistingBook(
                     context = context,
@@ -887,7 +904,7 @@ class LibraryBuilderSAF(
             .any { !it.isNullOrBlank() }
         val metadataExtractionFailed = fallbackMetadataFailed &&
             (media3MetadataFailed || !hasUsableMetadata)
-        val noUsableMediaResult = durationUs <= 0L && !hasUsableMetadata && chapters.isEmpty()
+        val noUsableMediaTimeline = durationUs <= 0L && chapters.isEmpty()
 
         return MediaInfo(
             title = title,
@@ -905,7 +922,7 @@ class LibraryBuilderSAF(
             hasAttemptedArtwork = hasAttemptedArtwork,
             hasExtractionFailure = metadataExtractionFailed ||
                 manualChapterExtractionFailed ||
-                noUsableMediaResult,
+                noUsableMediaTimeline,
         )
     }
 
@@ -999,7 +1016,12 @@ class LibraryBuilderSAF(
         val imageUrl: String,
         val files: List<AudioBookFileEntity>,
         val hasExtractionFailure: Boolean,
-    )
+    ) {
+        val hasUsableTimeline: Boolean
+            get() = files.isNotEmpty() && files.all { file ->
+                file.path.isNotBlank() && file.durationInSecs.isFinite() && file.durationInSecs > 0F
+            }
+    }
 
     private suspend fun extractBook(
         context: Context,
@@ -1135,9 +1157,23 @@ class LibraryBuilderSAF(
         existingBook: com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles,
         parentCollectionId: Long?,
     ) {
-        if (filesToProcess.isEmpty()) return
-
         val oldBook = existingBook.book
+        val existingHasUsableTimeline = existingBook.bookFiles.isNotEmpty() &&
+            existingBook.bookFiles.all { file ->
+                file.path.isNotBlank() && file.durationInSecs.isFinite() && file.durationInSecs > 0F
+            }
+        if (filesToProcess.isEmpty()) {
+            if (existingHasUsableTimeline) {
+                markMediaReindexNeeded(oldBook.audioBookId)
+                Log.w(TAG, "    - Cannot refresh '$displayName': no audio files were visible")
+            } else {
+                repository.deleteAudioBookAndFiles(oldBook)
+                clearMediaReindexNeeded(oldBook.audioBookId)
+                Log.e(TAG, "    - Deleted unusable book '$displayName': no audio files were visible")
+            }
+            return
+        }
+
         val extracted = extractBook(
             context = context,
             baseUri = baseUri,
@@ -1151,7 +1187,18 @@ class LibraryBuilderSAF(
             genreFallback = oldBook.genre,
             imageUrlFallback = oldBook.imageURL,
         )
-        if (extracted.hasExtractionFailure) {
+        if (!extracted.hasUsableTimeline) {
+            if (existingHasUsableTimeline) {
+                markMediaReindexNeeded(oldBook.audioBookId)
+                Log.w(TAG, "    - Keeping valid existing chapters after failed re-index for '$displayName'")
+            } else {
+                repository.deleteAudioBookAndFiles(oldBook)
+                clearMediaReindexNeeded(oldBook.audioBookId)
+                Log.e(TAG, "    - Deleted unusable book '$displayName' after media extraction failed")
+            }
+            return
+        }
+        if (extracted.hasExtractionFailure && existingHasUsableTimeline) {
             markMediaReindexNeeded(oldBook.audioBookId)
             Log.w(TAG, "    - Deferred media re-index for '$displayName' still could not be completed")
             return
@@ -1183,7 +1230,11 @@ class LibraryBuilderSAF(
         if (wasUnassigned) {
             updateCollectionSummariesForAddedBook(parentCollectionId, extracted.imageUrl)
         }
-        clearMediaReindexNeeded(oldBook.audioBookId)
+        if (extracted.hasExtractionFailure) {
+            markMediaReindexNeeded(oldBook.audioBookId)
+        } else {
+            clearMediaReindexNeeded(oldBook.audioBookId)
+        }
         Log.d(TAG, "    - Re-indexed book '$displayName' with ${reindexedFiles.size} chapter(s)")
     }
 
@@ -1209,7 +1260,7 @@ class LibraryBuilderSAF(
                 Log.d(TAG, "    - Book '$displayName' is excluded, skipping.")
                 return false
             }
-            if (needsMediaReindex(existingBook.book.audioBookId)) {
+            if (needsMediaRefresh(existingBook)) {
                 refreshExistingBook(
                     context,
                     baseUri,
@@ -1240,14 +1291,16 @@ class LibraryBuilderSAF(
             filesToProcess = filesToProcess,
             audioBookId = audioBookId,
         )
+        if (!extracted.hasUsableTimeline) {
+            clearMediaReindexNeeded(audioBookId)
+            Log.e(TAG, "    - Skipping unusable book '$displayName': no valid chapter timeline")
+            return false
+        }
         // Persist the marker before adding the DB row so a process death cannot
         // leave a degraded import that future scans regard as healthy.
         if (extracted.hasExtractionFailure) markMediaReindexNeeded(audioBookId)
-        for (file in extracted.files) {
-            repository.insertAudioFile(file)
-        }
-        repository.insertAudioBook(
-            AudioBookEntity(
+        repository.insertAudioBookAndFiles(
+            audioBookEntity = AudioBookEntity(
                 id = 0,
                 name = extracted.title,
                 author = extracted.author,
@@ -1264,6 +1317,7 @@ class LibraryBuilderSAF(
                 addedOn = System.currentTimeMillis(),
                 isFinished = false,
             ),
+            files = extracted.files,
         )
         updateCollectionSummariesForAddedBook(parentCollectionId, extracted.imageUrl)
         if (extracted.hasExtractionFailure) {

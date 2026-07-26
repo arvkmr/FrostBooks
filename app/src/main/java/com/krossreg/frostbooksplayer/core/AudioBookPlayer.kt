@@ -463,8 +463,7 @@ class AudioBookPlayer(
 
     fun play(files: List<AudioFile>) { mPlayer.addAudioAssets(files); play() }
     fun play(book: AudioBook) {
-        if (activeBook?.audioBookId == book.audioBookId) { play(); return }
-        setBook(book); play()
+        if (setBook(book)) play()
     }
 
     fun play() {
@@ -557,8 +556,15 @@ class AudioBookPlayer(
         playerThread.quitSafely()
     }
 
-    fun setBook(book: AudioBook) {
-        if (activeBook?.audioBookId == book.audioBookId) return
+    fun setBook(book: AudioBook): Boolean {
+        if (book.audioFileList.isEmpty()) {
+            Log.e(
+                "AudioBookPlayer",
+                "Refusing to load audiobook ${book.audioBookId} (${book.name}): no chapters",
+            )
+            return false
+        }
+        if (activeBook?.audioBookId == book.audioBookId) return true
         activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         pausedAtElapsedRealtime = null
         activeBook = book
@@ -583,6 +589,7 @@ class AudioBookPlayer(
         mPlayer.addAudioAssets(book.audioFileList)
         mPlayer.seekToFile(index)
         if (position >= 0) mPlayer.seekTo(position)
+        return true
     }
 
     fun seekCurrentBookBy(seconds: Float) {

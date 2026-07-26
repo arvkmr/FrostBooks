@@ -98,6 +98,13 @@ class AudioRepository(
         audioBookDao.insert(audioBookEntity)
     }
 
+    suspend fun insertAudioBookAndFiles(
+        audioBookEntity: AudioBookEntity,
+        files: List<AudioBookFileEntity>
+    ) {
+        audioBookDao.insertBookAndFiles(audioBookEntity, files)
+    }
+
     suspend fun updateAudioBook(audioBookEntity: AudioBookEntity) {
         audioBookDao.update(audioBookEntity)
     }
@@ -135,6 +142,14 @@ class AudioRepository(
     suspend fun deleteAudioBook(audioBookEntity: AudioBookEntity)
     {
         audioBookDao.delete(audioBookEntity)
+    }
+
+    suspend fun deleteDuplicateAudioBook(audioBookEntity: AudioBookEntity) {
+        audioBookDao.deleteDuplicateBook(audioBookEntity)
+    }
+
+    suspend fun deleteAudioBookAndFiles(audioBookEntity: AudioBookEntity) {
+        audioBookDao.deleteBookAndFiles(audioBookEntity)
     }
 
     suspend fun excludeAudioBook(audioBookId: Long) {

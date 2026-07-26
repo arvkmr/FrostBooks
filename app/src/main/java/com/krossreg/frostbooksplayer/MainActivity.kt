@@ -262,14 +262,29 @@ class MainActivity : AppCompatActivity() {
 
         // First check if database already has books - if so, library is already loaded
         lifecycleScope.launch {
-            val bookCount = withContext(Dispatchers.IO) { repository.getBookCount() }
-            if (bookCount > 0) {
-                android.util.Log.d("MainActivity", "Database already has $bookCount books, library is loaded")
+            val storedBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
+            val unusableBooks = storedBooks.filter { book ->
+                book.bookFiles.isEmpty() || book.bookFiles.any { file ->
+                    file.path.isBlank() || !file.durationInSecs.isFinite() || file.durationInSecs <= 0F
+                }
+            }
+            if (unusableBooks.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    unusableBooks.forEach { repository.deleteAudioBookAndFiles(it.book) }
+                }
+                android.util.Log.w(
+                    "MainActivity",
+                    "Deleted ${unusableBooks.size} unusable audiobook record(s); starting a clean scan",
+                )
+            }
+
+            if (storedBooks.isNotEmpty() && unusableBooks.isEmpty()) {
+                android.util.Log.d("MainActivity", "Database already has ${storedBooks.size} books, library is loaded")
                 libraryLoaded = true
                 return@launch
             }
 
-            // Database is empty, try to load from stored URI
+            // The database is empty or contains an incomplete import; load from the stored URI.
             if (!baseUri.isNullOrEmpty()) {
                 val base: Uri = Uri.parse(baseUri)
                 android.util.Log.d("MainActivity", "Checking library URI: $baseUri")
@@ -322,8 +337,7 @@ class MainActivity : AppCompatActivity() {
         if (duplicates.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 for (duplicate in duplicates) {
-                    repository.deleteAudioFile(duplicate.book.audioBookId.toString())
-                    repository.deleteAudioBook(duplicate.book)
+                    repository.deleteDuplicateAudioBook(duplicate.book)
                 }
             }
         }
