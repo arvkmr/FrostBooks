@@ -5,6 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+
 // ── ORT AAR extraction ──────────────────────────────────────────────────────
 // Resolves the QNN AAR without pulling its transitive deps into the main
 // compile classpath, then unzips headers + .so for each ABI into
@@ -19,6 +21,7 @@ val extractOrt by tasks.registering {
     // Declare inputs/outputs so Gradle skips the task on subsequent builds
     // if nothing has changed (standard up-to-date checking).
     inputs.property("ortVersion", "1.25.0")
+    inputs.property("supportedAbis", supportedAbis)
     outputs.dir(outDir)
 
     doLast {
@@ -29,10 +32,12 @@ val extractOrt by tasks.registering {
 
         copy {
             from(zipTree(aar)) {
-                // Pull headers and both ABIs; CMake picks the right ABI at
+                // Pull headers and every supported ABI; CMake picks the right one at
                 // configure time via ANDROID_ABI.
                 include("headers/**")
-                include("jni/arm64-v8a/libonnxruntime.so")
+                supportedAbis.forEach { abi ->
+                    include("jni/$abi/libonnxruntime.so")
+                }
             }
             into(outDir)
             eachFile {
@@ -40,7 +45,7 @@ val extractOrt by tasks.registering {
                     // headers/onnxruntime_cxx_api.h → include/onnxruntime_cxx_api.h
                     path.startsWith("headers/") ->
                         "include/" + path.removePrefix("headers/")
-                    // jni/arm64-v8a/libonnxruntime.so → lib/arm64-v8a/libonnxruntime.so
+                    // jni/<abi>/libonnxruntime.so → lib/<abi>/libonnxruntime.so
                     path.startsWith("jni/") ->
                         "lib/" + path.removePrefix("jni/")
                     else -> path
@@ -74,7 +79,7 @@ android {
         }
 
         ndk {
-            abiFilters.add("arm64-v8a")
+            abiFilters.addAll(supportedAbis)
         }
     }
 
@@ -101,8 +106,7 @@ android {
 
     packaging {
         jniLibs {
-            pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
-
+            pickFirsts.addAll(supportedAbis.map { abi -> "lib/$abi/libonnxruntime.so" })
         }
     }
 

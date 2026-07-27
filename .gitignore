@@ -15,7 +15,7 @@
 /pocket_tts_engine/src/main/assets/pocket_tts/models
 pocket_tts_engine/src/main/assets/pocket_tts/models/flow_lm_main.onnx
 ort_build/
-src/main/cpp/ort/
+/pocket_tts_engine/src/main/cpp/ort/
 /.artifacts
 /.idea
 .idea

@@ -29,5 +29,6 @@ version; do not restore destructive migration fallback in a release build.
 
 ## Native packaging
 
-The app is intentionally arm64-only because PocketTTS does not ship another ABI.
+The app ships PocketTTS for armeabi-v7a, arm64-v8a, x86, and x86_64. Keep the
+app ABI filters, PocketTTS filters, and extracted ONNX Runtime ABIs in sync.
 The QNN runtime is excluded because the engine selects XNNPACK exclusively.
