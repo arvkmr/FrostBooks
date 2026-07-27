@@ -18,7 +18,7 @@ class HistoryViewModel @Inject constructor(
     audiobookDao: AudiobookDao,
     ebookDao: EbookDao
 ) : ViewModel() {
-    val sessions: LiveData<List<HistorySession>> = combine(
+    val days: LiveData<List<HistoryDay>> = combine(
         activityEventDao.observeAll(),
         audiobookDao.getAudioBooksFlow(),
         ebookDao.getAllEbooks()
@@ -35,6 +35,8 @@ class HistoryViewModel @Inject constructor(
                 author = ebook.author
             )
         }
-        HistorySessionMapper.map(events, audiobookMetadata, ebookMetadata)
+        HistoryDayMapper.map(
+            HistorySessionMapper.map(events, audiobookMetadata, ebookMetadata)
+        )
     }.flowOn(Dispatchers.Default).asLiveData()
 }

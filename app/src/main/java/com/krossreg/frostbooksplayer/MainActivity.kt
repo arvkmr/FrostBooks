@@ -439,7 +439,7 @@ class MainActivity : AppCompatActivity() {
             Build.VERSION.RELEASE,
             "${Build.MANUFACTURER} ${Build.MODEL}"
         )
-        val mailUri = "mailto:".toUri().buildUpon()
+        val mailUri = "mailto:${getString(R.string.feedback_email)}".toUri().buildUpon()
             .appendQueryParameter("subject", getString(R.string.feedback_subject))
             .appendQueryParameter("body", body)
             .build()

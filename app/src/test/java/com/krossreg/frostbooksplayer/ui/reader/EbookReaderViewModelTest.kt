@@ -11,16 +11,22 @@ import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
 
 class EbookReaderViewModelTest {
 
-    @Test
-    fun `test splitToSentences maps offsets correctly`() {
-        val text = "This is a long sentence that should not be split but it is long enough to be a chunk. And another one here."
-
+    private fun createViewModel(): EbookReaderViewModel {
         val dummyDao = Proxy.newProxyInstance(
             EbookDao::class.java.classLoader,
             arrayOf(EbookDao::class.java)
         ) { _, _, _ -> null } as EbookDao
 
-        val viewModel = EbookReaderViewModel(dummyDao, mockk<ReadingActivitySyncCoordinator>(relaxed = true))
+        return EbookReaderViewModel(
+            dummyDao,
+            mockk<ReadingActivitySyncCoordinator>(relaxed = true)
+        )
+    }
+
+    @Test
+    fun `test splitToSentences maps offsets correctly`() {
+        val text = "This is a long sentence that should not be split but it is long enough to be a chunk. And another one here."
+        val viewModel = createViewModel()
 
         // Use reflection to access private splitToSentences
         val method: Method = EbookReaderViewModel::class.java.getDeclaredMethod(
@@ -48,13 +54,7 @@ class EbookReaderViewModelTest {
     @Test
     fun `test splitToSentences with newlines`() {
         val text = "Sentence one.\nSentence two that is long enough to be its own chunk if we include whitespace."
-
-        val dummyDao = Proxy.newProxyInstance(
-            EbookDao::class.java.classLoader,
-            arrayOf(EbookDao::class.java)
-        ) { _, _, _ -> null } as EbookDao
-
-        val viewModel = EbookReaderViewModel(dummyDao, mockk<ReadingActivitySyncCoordinator>(relaxed = true))
+        val viewModel = createViewModel()
 
         val method: Method = EbookReaderViewModel::class.java.getDeclaredMethod(
             "splitToSentences",
@@ -76,5 +76,43 @@ class EbookReaderViewModelTest {
             assertEquals("Sentence must retain its chapter-local identity", 3, res.chapterIndex)
         }
         assertTrue("Newline should be preserved in sentences", foundNewline)
+    }
+
+    @Test
+    fun `narration queue retains chapter-local identity across view recreation`() {
+        val viewModel = createViewModel()
+        val chapterFour = EbookReaderViewModel.SentenceOffset(
+            text = "The final sentence in chapter four.",
+            chapterIndex = 4,
+            start = 120,
+            end = 155
+        )
+        val chapterFive = EbookReaderViewModel.SentenceOffset(
+            text = "The first sentence in chapter five.",
+            chapterIndex = 5,
+            start = 0,
+            end = 35
+        )
+
+        viewModel.beginNarration(listOf(chapterFour, chapterFive))
+
+        assertEquals(chapterFour, viewModel.consumeNarrationSentence(chapterFour.text))
+        // The Fragment view is destroyed and recreated here. Its retained
+        // ViewModel must still map the next callback to chapter five.
+        assertEquals(chapterFive, viewModel.consumeNarrationSentence(chapterFive.text))
+        assertEquals(chapterFive, viewModel.activeNarrationSentence())
+    }
+
+    @Test
+    fun `clearing narration removes retained highlight state`() {
+        val viewModel = createViewModel()
+        val sentence = EbookReaderViewModel.SentenceOffset("Sentence", 3, 10, 18)
+        viewModel.beginNarration(listOf(sentence))
+        viewModel.consumeNarrationSentence(sentence.text)
+
+        viewModel.clearNarration()
+
+        assertEquals(null, viewModel.activeNarrationSentence())
+        assertTrue(viewModel.pendingNarrationSentences().isEmpty())
     }
 }

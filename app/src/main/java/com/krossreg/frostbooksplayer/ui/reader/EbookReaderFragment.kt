@@ -82,11 +82,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var readerContentReady = false
     private var latestBookProgress: Float? = null
 
-    // Queue of sentences currently in TTS engine's queue, in playback order.
-    // Sentence locations are chapter-local, so prepending a chapter can never
-    // invalidate a sentence that has already been handed to the engine.
-    private val ttsSentenceQueue = ArrayDeque<EbookReaderViewModel.SentenceOffset>()
     private var pendingTtsHighlight: EbookReaderViewModel.SentenceOffset? = null
+    private var pendingTtsChapterLoadIndex: Int? = null
+    private var contentRenderGeneration: Int = 0
 
     private lateinit var readerTextView: TextView
     private lateinit var readerContentLayout: LinearLayout
@@ -125,11 +123,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
             if (PlayerInstance.getTtsPlayer().isCasting) {
                 lifecycleScope.launch(Dispatchers.Main) {
-                    val head = ttsSentenceQueue.firstOrNull()
-                    if (head != null) {
-                        ttsSentenceQueue.removeFirst()
-                        highlightAndScrollToSentence(head)
-                    }
+                    viewModel.consumeNextNarrationSentence()?.let(::highlightAndScrollToSentence)
                 }
             }
         }
@@ -157,6 +151,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         ttsManager = PocketTtsManager.getInstance(requireContext())
         val ttsPlayer = PlayerInstance.getTtsPlayer()
         if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
+            ttsNarrationActive = true
             isTtsPlaying = ttsManager?.isPlaying() ?: false
             playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
             attachTtsListener()
@@ -263,7 +258,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         viewModel.newParagraphs.observe(viewLifecycleOwner) { event ->
-            if (isTtsPlaying && event != null) {
+            if (ttsNarrationActive && event != null) {
                 val ttsPlayer = PlayerInstance.getTtsPlayer()
                 if (
                     event.sentences.isNotEmpty() &&
@@ -278,7 +273,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
                     val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
-                    ttsSentenceQueue.addAll(event.sentences)
+                    viewModel.appendNarrationSentences(event.sentences)
                     ttsManager?.enqueue(
                         event.sentences.map { it.text },
                         temp,
@@ -297,21 +292,37 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             if (event != null) viewModel.consumeNewParagraphs()
         }
 
-        viewModel.content.observe(viewLifecycleOwner) { content ->
+        viewModel.content.observe(viewLifecycleOwner) { chapterContent ->
+            val content = chapterContent.content
+            val currentIndex = chapterContent.chapterIndex
+            val activeSentence = if (ttsNarrationActive) {
+                viewModel.activeNarrationSentence()
+            } else {
+                null
+            }
+
+            // A retained content value can belong to the chapter that originally
+            // anchored the scrolling window even though TTS has since advanced.
+            // Rebuild around the active sentence before rendering so rotation can
+            // never label the old chapter's text with the new chapter's index.
+            if (activeSentence != null && activeSentence.chapterIndex != currentIndex) {
+                pendingTtsHighlight = activeSentence
+                requestTtsChapter(activeSentence.chapterIndex)
+                return@observe
+            }
+
+            if (activeSentence != null) {
+                pendingTtsHighlight = activeSentence
+            }
+            val renderGeneration = ++contentRenderGeneration
             isInitialChapterReady = false
             readerContentReady = false
             stopSilentReading()
-            val currentIndex = viewModel.currentChapterIndex.value ?: 0
             val lastChapterIndex = (viewModel.chapters.value?.size ?: 0) - 1
             // loadChapter() preloads available neighbors after publishing the
             // main content. Keep each guard active until that side is attached.
             isLoadingPrevious = currentIndex > 0
             isLoadingNext = currentIndex < lastChapterIndex
-            // Reset the in-flight TTS queue when the rendered chapter context
-            // is rebuilt.
-            ttsSentenceQueue.clear()
-            pendingTtsHighlight = null
-
             // Clear synchronously before rendering suspends. Append/prepend
             // callbacks are allowed to finish in any order, but must never be
             // removed by a late completion of this chapter's render.
@@ -320,6 +331,10 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             
             lifecycleScope.launch {
                 val (container, ranges) = renderChapter(content, currentIndex)
+                if (renderGeneration != contentRenderGeneration) return@launch
+                if (pendingTtsChapterLoadIndex == currentIndex) {
+                    pendingTtsChapterLoadIndex = null
+                }
                 val chapter = attachChapter(currentIndex, container, ranges)
 
                 // Do not grow the surrounding chapter window until this chapter
@@ -879,9 +894,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val startIndex = getTtsStartIndex()
         val sentencesToNarrate = paragraphs.subList(startIndex, paragraphs.size)
         
-        // Seed the queue with exactly the sentences we hand to the engine, in order.
-        ttsSentenceQueue.clear()
-        ttsSentenceQueue.addAll(sentencesToNarrate)
+        // Seed the retained queue with exactly the sentences we hand to the engine.
+        viewModel.beginNarration(sentencesToNarrate)
 
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
@@ -929,30 +943,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             override fun onSentenceStarted(text: String, originalText: String) {
                 if (snackbar.isShown) snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
-                    // Fast path: the head of our queue matches what the engine
-                    // just started. This is the common case and keeps us in
-                    // lockstep with the engine regardless of any prepend/append
-                    // that mutated the paragraphs list.
-                    val head = ttsSentenceQueue.firstOrNull()
-                    val sentence = if (head != null && head.text == originalText) {
-                        ttsSentenceQueue.removeFirst()
-                    } else {
-                        // Slow path / re-attach: queue is empty or out of sync
-                        // (e.g. fragment was recreated mid-TTS, or an event
-                        // was dropped). Re-anchor by text-matching against
-                        // the current paragraphs, then rebuild the tail of
-                        // the queue from there. Sentences are long enough
-                        // (>= minChunkLength) that exact duplicates are
-                        // extremely unlikely.
-                        val paragraphs = viewModel.paragraphs.value ?: return@launch
-                        val matchIdx = paragraphs.indexOfFirst { it.text == originalText }
-                        if (matchIdx < 0) return@launch
-                        ttsSentenceQueue.clear()
-                        if (matchIdx + 1 < paragraphs.size) {
-                            ttsSentenceQueue.addAll(paragraphs.subList(matchIdx + 1, paragraphs.size))
-                        }
-                        paragraphs[matchIdx]
-                    }
+                    val sentence = viewModel.consumeNarrationSentence(originalText)
+                        ?: return@launch
                     viewModel.ensureChapterAfterForNarration(sentence.chapterIndex)
                     highlightAndScrollToSentence(sentence)
                 }
@@ -1031,6 +1023,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val foundChapter = loadedChapters.firstOrNull { it.index == sentence.chapterIndex }
             ?: run {
                 pendingTtsHighlight = sentence
+                requestTtsChapter(sentence.chapterIndex)
                 return
             }
         val foundRange = foundChapter.ranges.find {
@@ -1073,6 +1066,14 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
     }
 
+    private fun requestTtsChapter(chapterIndex: Int) {
+        val chapterCount = viewModel.chapters.value?.size ?: return
+        if (chapterIndex !in 0 until chapterCount) return
+        if (pendingTtsChapterLoadIndex == chapterIndex) return
+        pendingTtsChapterLoadIndex = chapterIndex
+        viewModel.restoreChapterWindow(chapterIndex)
+    }
+
     @OptIn(UnstableApi::class)
     private fun stopTts() {
         viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_TTS)
@@ -1085,8 +1086,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
         ttsNarrationActive = false
         isTtsPlaying = false
-        ttsSentenceQueue.clear()
+        viewModel.clearNarration()
         pendingTtsHighlight = null
+        pendingTtsChapterLoadIndex = null
         playTtsButton.setImageResource(R.drawable.ic_btn_play)
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -1131,9 +1133,10 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 VoiceSpeedVariants.multiplierForFileName(voice)
             )
 
-            // 5. Re-enqueue all future sentences that aren't already in hardware
-            // Use the fragment's queue as the source of truth for pending sentences.
-            val toReenqueue = ttsSentenceQueue.filter { it.text !in inHardwareBuffer }
+            // 5. Re-enqueue all future sentences that aren't already in hardware.
+            // The retained ViewModel keeps this queue stable across rotation.
+            val toReenqueue = viewModel.pendingNarrationSentences()
+                .filter { it.text !in inHardwareBuffer }
             if (toReenqueue.isNotEmpty()) {
                 Log.d("EbookReaderFrag", "Re-enqueuing ${toReenqueue.size} sentences for seamless voice switch.")
                 tts.enqueue(toReenqueue.map { it.text }, temp, lsdSteps)

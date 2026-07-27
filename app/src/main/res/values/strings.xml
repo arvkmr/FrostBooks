@@ -154,6 +154,7 @@
     <string name="open_navigation_menu">Open navigation menu</string>
     <string name="drawer_discover">Discover</string>
     <string name="drawer_feedback">Feedback</string>
+    <string name="feedback_email" translatable="false">arveenkb@gmail.com</string>
     <string name="feedback_subject">FrostBooks feedback</string>
     <string name="feedback_body">Tell us what you think:\n\n\nApp version: %1$s\nAndroid: %2$s\nDevice: %3$s</string>
     <string name="feedback_no_email_app">No email app is available.</string>
@@ -168,11 +169,22 @@
     <string name="history_in_progress">In progress</string>
     <string name="history_unavailable_audiobook">Unavailable audiobook</string>
     <string name="history_unavailable_ebook">Unavailable eBook</string>
-    <string name="history_session_metadata">%1$s • %2$s • %3$s</string>
+    <string name="history_day_summary">%1$s • %2$s • %3$s</string>
+    <string name="history_day_entry_metadata">%1$s • %2$s • %3$s • %4$s</string>
+    <string name="history_time_range">%1$s–%2$s</string>
+    <string name="history_duration_in_progress">%1$s (in progress)</string>
     <string name="history_duration_less_than_minute">&lt; 1m</string>
     <string name="history_duration_hours_minutes">%1$dh %2$dm</string>
     <string name="history_duration_hours">%1$dh</string>
     <string name="history_duration_minutes">%1$dm</string>
+    <plurals name="history_session_count">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
+    <plurals name="history_book_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
 
     <!-- Bookshelf -->
     <string name="bookshel_title"> Bookshelf</string>

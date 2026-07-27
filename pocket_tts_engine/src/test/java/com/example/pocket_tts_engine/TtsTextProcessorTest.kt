@@ -54,6 +54,97 @@ class TtsTextProcessorTest {
         assertTrue(result.contains("Great job"))
     }
 
+    @Test
+    fun `stripUnspokenCharacters verbalizes whole numbers`() {
+        assertEquals(
+            "The book has six hundred ninety eight pages.",
+            TtsTextProcessor.stripUnspokenCharacters("The book has 698 pages.")
+        )
+        assertEquals(
+            "The total is five thousand five hundred sixty six.",
+            TtsTextProcessor.stripUnspokenCharacters("The total is 5566.")
+        )
+    }
+
+    @Test
+    fun `stripUnspokenCharacters removes grouped number separators`() {
+        assertEquals(
+            "one million two hundred thirty four thousand five hundred sixty seven",
+            TtsTextProcessor.stripUnspokenCharacters("1,234,567")
+        )
+    }
+
+    @Test
+    fun `number verbalization handles signs decimals and zeroes`() {
+        assertEquals(
+            "minus twelve point zero five",
+            TtsTextProcessor.verbalizeNumbers("-12.05")
+        )
+        assertEquals("zero", TtsTextProcessor.verbalizeNumbers("0"))
+        assertEquals("zero zero seven", TtsTextProcessor.verbalizeNumbers("007"))
+    }
+
+    @Test
+    fun `number verbalization handles scale boundaries`() {
+        assertEquals("one hundred", TtsTextProcessor.verbalizeNumbers("100"))
+        assertEquals("one hundred one", TtsTextProcessor.verbalizeNumbers("101"))
+        assertEquals("one thousand", TtsTextProcessor.verbalizeNumbers("1000"))
+        assertEquals(
+            "one billion one",
+            TtsTextProcessor.verbalizeNumbers("1,000,000,001")
+        )
+    }
+
+    @Test
+    fun `number verbalization handles numeric ordinals`() {
+        assertEquals(
+            "The twenty first chapter and one thousandth page",
+            TtsTextProcessor.verbalizeNumbers("The 21st chapter and 1000th page")
+        )
+    }
+
+    @Test
+    fun `number verbalization does not expose digits from removed URLs`() {
+        assertEquals(
+            "Archive has twelve items.",
+            TtsTextProcessor.stripUnspokenCharacters(
+                "Archive https://example.com/releases/2026 has 12 items."
+            )
+        )
+    }
+
+    @Test
+    fun `number verbalization expands digits embedded in identifiers`() {
+        assertEquals(
+            "H two hundred sixty four and B two B use twelve examples",
+            TtsTextProcessor.verbalizeNumbers("H264 and B2B use 12 examples")
+        )
+    }
+
+    @Test
+    fun `number verbalization expands dotted numeric sequences`() {
+        assertEquals(
+            "Version one point two point three",
+            TtsTextProcessor.verbalizeNumbers("Version 1.2.3")
+        )
+    }
+
+    @Test
+    fun `number verbalization expands Unicode decimal digits`() {
+        assertEquals(
+            "six hundred ninety eight",
+            TtsTextProcessor.verbalizeNumbers("٦٩٨")
+        )
+    }
+
+    @Test
+    fun `very large numbers fall back to individual digits without overflow`() {
+        val result = TtsTextProcessor.verbalizeNumbers("1234567890123456789012345678901234567")
+
+        assertFalse(result.any(Char::isDigit))
+        assertTrue(result.startsWith("one two three four"))
+    }
+
     // ── preprocessText ───────────────────────────────────────────────────
 
     @Test

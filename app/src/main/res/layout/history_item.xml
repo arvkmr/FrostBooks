@@ -22,86 +22,43 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
-        android:clickable="true"
-        android:focusable="true"
         app:cardBackgroundColor="@color/colorSurfacePrimary"
         app:cardCornerRadius="12dp"
         app:cardElevation="1dp"
-        app:rippleColor="@color/colorDivider"
         app:strokeColor="@color/colorDivider"
         app:strokeWidth="1dp">
 
-        <androidx.constraintlayout.widget.ConstraintLayout
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="92dp"
-            android:padding="14dp">
-
-            <FrameLayout
-                android:id="@+id/history_item_icon_container"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:background="@drawable/history_icon_background"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent">
-
-                <ImageView
-                    android:id="@+id/history_item_icon"
-                    android:layout_width="25dp"
-                    android:layout_height="25dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_audiobooks"
-                    app:tint="@color/colorAccentBlue" />
-            </FrameLayout>
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="4dp">
 
             <TextView
-                android:id="@+id/history_item_title"
-                android:layout_width="0dp"
+                android:id="@+id/history_day_summary"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
-                android:ellipsize="end"
-                android:maxLines="2"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100"
-                android:textSize="17sp"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toEndOf="@id/history_item_icon_container"
-                app:layout_constraintTop_toTopOf="parent"
-                tools:text="Pride and Prejudice" />
+                android:textSize="16sp"
+                tools:text="2h 12m • 3 sessions • 2 books" />
 
-            <TextView
-                android:id="@+id/history_item_author"
-                android:layout_width="0dp"
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="12dp"
+                android:background="@color/colorDivider" />
+
+            <LinearLayout
+                android:id="@+id/history_day_entries"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="@style/TextStyleH4"
-                android:textColor="@color/colorTextSecondary"
-                android:textSize="14sp"
-                app:layout_constraintEnd_toEndOf="@id/history_item_title"
-                app:layout_constraintStart_toStartOf="@id/history_item_title"
-                app:layout_constraintTop_toBottomOf="@id/history_item_title"
-                tools:text="Jane Austen" />
+                android:orientation="vertical"
+                tools:layout_height="180dp" />
 
-            <TextView
-                android:id="@+id/history_item_metadata"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorTextSecondary"
-                android:textSize="13sp"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toEndOf="@id/history_item_title"
-                app:layout_constraintStart_toStartOf="@id/history_item_title"
-                app:layout_constraintTop_toBottomOf="@id/history_item_author"
-                tools:text="Listening • 14:32 • 42m" />
-
-        </androidx.constraintlayout.widget.ConstraintLayout>
+        </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 </LinearLayout>

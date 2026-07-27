@@ -7,6 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class HistorySessionMapperTest {
     @Test
@@ -65,6 +68,55 @@ class HistorySessionMapperTest {
         assertTrue(sessions.single().isOpen)
     }
 
+    @Test
+    fun `history is one item per day with repeated book sessions combined`() {
+        val events = listOf(
+            event(
+                id = 1,
+                sessionId = "morning",
+                start = epoch("2026-07-26T08:00:00Z"),
+                duration = 60_000
+            ),
+            event(
+                id = 2,
+                sessionId = "afternoon",
+                start = epoch("2026-07-26T15:00:00Z"),
+                duration = 120_000
+            ),
+            event(
+                id = 3,
+                sessionId = "reading",
+                start = epoch("2026-07-26T18:00:00Z"),
+                duration = 30_000,
+                type = ActivityTypes.EBOOK_READING,
+                contentId = 7
+            ),
+            event(
+                id = 4,
+                sessionId = "next-day",
+                start = epoch("2026-07-27T09:00:00Z"),
+                duration = 45_000
+            )
+        )
+        val sessions = HistorySessionMapper.map(
+            events = events,
+            audiobooks = mapOf(42L to HistoryContentMetadata("Dracula", "Bram Stoker")),
+            ebooks = mapOf(7L to HistoryContentMetadata("Frankenstein", "Mary Shelley"))
+        )
+
+        val days = HistoryDayMapper.map(sessions, ZoneId.of("UTC"))
+
+        assertEquals(listOf(LocalDate.of(2026, 7, 27), LocalDate.of(2026, 7, 26)), days.map { it.date })
+        val july26 = days.last()
+        assertEquals(3, july26.sessionCount)
+        assertEquals(2, july26.bookCount)
+        assertEquals(210_000L, july26.activeDurationMs)
+        assertEquals(2, july26.entries.size)
+        val dracula = july26.entries.single { it.contentId == 42L }
+        assertEquals(2, dracula.sessionCount)
+        assertEquals(180_000L, dracula.activeDurationMs)
+    }
+
     private fun event(
         id: Long,
         sessionId: String,
@@ -85,4 +137,6 @@ class HistorySessionMapperTest {
         playbackRate = 1f,
         isOpen = isOpen
     )
+
+    private fun epoch(value: String): Long = Instant.parse(value).toEpochMilli()
 }

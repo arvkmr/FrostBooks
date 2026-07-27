@@ -62,8 +62,12 @@ class EbookReaderViewModel @Inject constructor(
     private val _currentChapterIndex = MutableLiveData<Int>(0)
     val currentChapterIndex: LiveData<Int> = _currentChapterIndex
 
-    private val _content = MutableLiveData<String>()
-    val content: LiveData<String> = _content
+    // Keep the rendered text and its chapter identity in one immutable value.
+    // currentChapterIndex can advance independently when TTS enters a chapter
+    // that was appended to the reader window, so it must never be used to infer
+    // which chapter a retained content value belongs to after view recreation.
+    private val _content = MutableLiveData<ChapterContent>()
+    val content: LiveData<ChapterContent> = _content
 
     private val _paragraphs = MutableLiveData<List<SentenceOffset>>()
     val paragraphs: LiveData<List<SentenceOffset>> = _paragraphs
@@ -79,6 +83,14 @@ class EbookReaderViewModel @Inject constructor(
 
     private val _currentParagraphIndex = MutableLiveData<Int>(0)
     val currentParagraphIndex: LiveData<Int> = _currentParagraphIndex
+
+    /**
+     * The sentence queue belongs to the retained ViewModel rather than a Fragment
+     * view. This preserves the engine-to-sentence mapping across rotations while
+     * PocketTTS continues playing in the background.
+     */
+    private val narrationSentenceQueue = ArrayDeque<SentenceOffset>()
+    private var activeNarrationSentence: SentenceOffset? = null
 
     /**
      * Highest chapter index currently appended into the visible text view. Used
@@ -130,7 +142,7 @@ class EbookReaderViewModel @Inject constructor(
             if (chapterIndex != null) {
                 _currentChapterIndex.value = chapterIndex
             }
-            _content.value = displayContent
+            _content.value = ChapterContent(displayContent, index)
             _appendContent.value = null
             _prependContent.value = null
 
@@ -189,6 +201,63 @@ class EbookReaderViewModel @Inject constructor(
         if (highestLoadedChapter <= chapterIndex) {
             nextChapter(append = true, tag = "ttsLowWatermark")
         }
+    }
+
+    fun beginNarration(sentences: List<SentenceOffset>) {
+        narrationSentenceQueue.clear()
+        narrationSentenceQueue.addAll(sentences)
+        activeNarrationSentence = null
+    }
+
+    fun appendNarrationSentences(sentences: List<SentenceOffset>) {
+        narrationSentenceQueue.addAll(sentences)
+    }
+
+    /**
+     * Resolves a PocketTTS callback to its immutable chapter-local location.
+     * The fast path survives configuration changes because this queue is retained.
+     * If callbacks were missed while no reader view was attached, rebuild the
+     * pending tail from the current paragraph window and prefer the active chapter
+     * when identical text appears more than once in the book.
+     */
+    fun consumeNarrationSentence(originalText: String): SentenceOffset? {
+        val head = narrationSentenceQueue.firstOrNull()
+        val sentence = if (head != null && head.text == originalText) {
+            narrationSentenceQueue.removeFirst()
+        } else {
+            val currentParagraphs = _paragraphs.value ?: return null
+            val preferredChapter = activeNarrationSentence?.chapterIndex
+                ?: _currentChapterIndex.value
+            val matchIndex = currentParagraphs.indexOfFirst {
+                it.chapterIndex == preferredChapter && it.text == originalText
+            }.takeIf { it >= 0 }
+                ?: currentParagraphs.indexOfFirst { it.text == originalText }
+                    .takeIf { it >= 0 }
+                ?: return null
+
+            narrationSentenceQueue.clear()
+            if (matchIndex + 1 < currentParagraphs.size) {
+                narrationSentenceQueue.addAll(
+                    currentParagraphs.subList(matchIndex + 1, currentParagraphs.size)
+                )
+            }
+            currentParagraphs[matchIndex]
+        }
+
+        activeNarrationSentence = sentence
+        return sentence
+    }
+
+    fun consumeNextNarrationSentence(): SentenceOffset? =
+        narrationSentenceQueue.removeFirstOrNull()?.also { activeNarrationSentence = it }
+
+    fun activeNarrationSentence(): SentenceOffset? = activeNarrationSentence
+
+    fun pendingNarrationSentences(): List<SentenceOffset> = narrationSentenceQueue.toList()
+
+    fun clearNarration() {
+        narrationSentenceQueue.clear()
+        activeNarrationSentence = null
     }
 
     fun prevChapter(prepend: Boolean = false) {
@@ -310,6 +379,20 @@ class EbookReaderViewModel @Inject constructor(
 
                 updateChapterProgress(index, initialCharOffset)
             }
+        }
+    }
+
+    /** Rebuilds the visual chapter window without treating recreation as navigation. */
+    fun restoreChapterWindow(index: Int) {
+        val chapterList = _chapters.value ?: return
+        if (index !in chapterList.indices) return
+
+        highestLoadedChapter = index
+        lowestLoadedChapter = index
+        viewModelScope.launch {
+            val content = getChapterContent(index)
+            setContentInternal(content, index)
+            preloadAdjacentChapters(index)
         }
     }
 

@@ -37,23 +37,23 @@ class HistoryFragment : Fragment() {
             findNavController().popBackStack()
         }
 
-        viewModel.sessions.observe(viewLifecycleOwner) { sessions ->
-            adapter.submitList(sessions)
-            recyclerView.isVisible = sessions.isNotEmpty()
-            emptyState.isVisible = sessions.isEmpty()
+        viewModel.days.observe(viewLifecycleOwner) { days ->
+            adapter.submitList(days)
+            recyclerView.isVisible = days.isNotEmpty()
+            emptyState.isVisible = days.isEmpty()
         }
     }
 
-    private fun openSession(session: HistorySession) {
-        if (!session.isAvailable) return
-        when (session.kind) {
+    private fun openSession(entry: HistoryDayEntry) {
+        if (!entry.isAvailable) return
+        when (entry.kind) {
             HistoryActivityKind.AUDIOBOOK -> {
-                val args = Bundle().apply { putLong("bookId", session.contentId) }
+                val args = Bundle().apply { putLong("bookId", entry.contentId) }
                 findNavController().navigate(R.id.navigation_tracks, args)
             }
             HistoryActivityKind.EBOOK_TTS,
             HistoryActivityKind.EBOOK_READING -> {
-                val args = Bundle().apply { putInt("ebook_id", session.contentId.toInt()) }
+                val args = Bundle().apply { putInt("ebook_id", entry.contentId.toInt()) }
                 findNavController().navigate(R.id.navigation_ebook_reader, args)
             }
         }

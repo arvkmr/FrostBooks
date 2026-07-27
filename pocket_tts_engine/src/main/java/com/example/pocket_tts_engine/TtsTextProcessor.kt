@@ -4,7 +4,7 @@ package com.example.pocket_tts_engine
  * Stateless, Android-free text processing for TTS input.
  *
  * Handles URL stripping, Markdown cleanup, contraction expansion,
- * and sentence chunking — all pure functions operating on strings.
+ * number verbalization, and sentence chunking — all pure functions operating on strings.
  */
 object TtsTextProcessor {
 
@@ -68,7 +68,9 @@ object TtsTextProcessor {
     private val UNAMBIGUOUS_CONTRACTIONS = mapOf(
         "i'm" to "I am",
         "it's" to "its",
-        "we're" to "we are", "you're" to "you are", "they're" to "they are",
+        "he's" to "he is",
+        "she's" to "she is",
+         "we're" to "we are", "you're" to "you are", "they're" to "they are",
         "who're" to "who are", "what're" to "what are", "where're" to "where are",
         "there're" to "there are", "how're" to "how are",
         "i've" to "I have", "we've" to "we have", "you've" to "you have",
@@ -110,6 +112,51 @@ object TtsTextProcessor {
     private val POSSESSIVE_S_APOSTROPHE = Regex("""([A-Za-z])s'\b""")
     private val POSSESSIVE_APOSTROPHE_S = Regex("""([A-Za-z])'s\b""")
 
+    // Match every number expression after Unicode decimal digits are normalized
+    // to ASCII. Signs are consumed only when they are not acting as a hyphen in
+    // an identifier or range (for example, 10-12).
+    private val ORDINAL_NUMBER = Regex(
+        """((?:(?<![\p{L}\p{N}])[+-])?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+)|[0-9]+))(?:st|nd|rd|th)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CARDINAL_NUMBER = Regex(
+        """((?:(?<![\p{L}\p{N}])[+-])?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+)|[0-9]+)(?:\.[0-9]+)*)"""
+    )
+
+    private val SMALL_NUMBERS = arrayOf(
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+        "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+        "sixteen", "seventeen", "eighteen", "nineteen"
+    )
+    private val TENS = arrayOf(
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+        "eighty", "ninety"
+    )
+    private val THOUSAND_SCALES = arrayOf(
+        "", "thousand", "million", "billion", "trillion", "quadrillion",
+        "quintillion", "sextillion", "septillion", "octillion", "nonillion",
+        "decillion"
+    )
+    private val ORDINAL_WORDS = mapOf(
+        "zero" to "zeroth", "one" to "first", "two" to "second",
+        "three" to "third", "four" to "fourth", "five" to "fifth",
+        "six" to "sixth", "seven" to "seventh", "eight" to "eighth",
+        "nine" to "ninth", "ten" to "tenth", "eleven" to "eleventh",
+        "twelve" to "twelfth", "thirteen" to "thirteenth",
+        "fourteen" to "fourteenth", "fifteen" to "fifteenth",
+        "sixteen" to "sixteenth", "seventeen" to "seventeenth",
+        "eighteen" to "eighteenth", "nineteen" to "nineteenth",
+        "twenty" to "twentieth", "thirty" to "thirtieth", "forty" to "fortieth",
+        "fifty" to "fiftieth", "sixty" to "sixtieth", "seventy" to "seventieth",
+        "eighty" to "eightieth", "ninety" to "ninetieth",
+        "hundred" to "hundredth", "thousand" to "thousandth",
+        "million" to "millionth", "billion" to "billionth",
+        "trillion" to "trillionth", "quadrillion" to "quadrillionth",
+        "quintillion" to "quintillionth", "sextillion" to "sextillionth",
+        "septillion" to "septillionth", "octillion" to "octillionth",
+        "nonillion" to "nonillionth", "decillion" to "decillionth"
+    )
+
     // ---- Public API ---------------------------------------------------------
 
     /**
@@ -131,6 +178,9 @@ object TtsTextProcessor {
         out = out.replace(HORIZONTAL_RULE, "")
         out = out.replace(ELLIPSIS, ",")
         out = out.replace(EM_EN_DASH, ", ")
+        // URLs and Markdown destinations must be removed first. Expanding a digit
+        // inside a URL would introduce spaces and leave part of that URL audible.
+        out = verbalizeNumbers(out)
         out = out.replace(NON_SPEAKABLE, " ")
         out = out.replace(REPEATED_PUNCT, "$1")
         out = out.replace(SPACE_BEFORE_PUNCT, "$1")
@@ -202,6 +252,39 @@ object TtsTextProcessor {
     }
 
     /**
+     * Converts English number expressions into speech-friendly words, including
+     * numeric runs embedded in identifiers so no unsupported decimal digits remain.
+     *
+     * Uses the American style expected by the bundled voices (no "and" and no
+     * hyphens): `698` becomes `six hundred ninety eight`. Comma-grouped integers,
+     * signs, decimals, and numeric ordinals are supported. Values through decillion
+     * use scale names; still-larger values and leading-zero identifiers are read one
+     * digit at a time instead of overflowing a machine integer.
+     */
+    fun verbalizeNumbers(text: String): String {
+        if (text.none(Char::isDigit)) return text
+
+        val normalizedDigits = buildString(text.length) {
+            text.forEach { character ->
+                val digit = Character.digit(character, 10)
+                if (digit >= 0) append(digit) else append(character)
+            }
+        }
+
+        val withOrdinals = ORDINAL_NUMBER.replace(normalizedDigits) { match ->
+            val cardinal = numberExpressionToWords(match.groupValues[1])
+            padForAdjacentLetters(normalizedDigits, match, cardinalToOrdinal(cardinal))
+        }
+        return CARDINAL_NUMBER.replace(withOrdinals) { match ->
+            padForAdjacentLetters(
+                withOrdinals,
+                match,
+                numberExpressionToWords(match.groupValues[1])
+            )
+        }
+    }
+
+    /**
      * Splits [text] into sentence groups of at least 5 words each, using
      * sentence-ending punctuation as split points.
      */
@@ -245,6 +328,94 @@ object TtsTextProcessor {
         if (word.isBlank()) return false
         val w = word.lowercase()
         return w in PAST_PARTICIPLES || (w.length > 2 && w.endsWith("ed"))
+    }
+
+    private fun numberExpressionToWords(expression: String): String {
+        val sign = when (expression.firstOrNull()) {
+            '-' -> "minus "
+            '+' -> "plus "
+            else -> ""
+        }
+        val unsigned = expression.removePrefix("-").removePrefix("+").replace(",", "")
+        val components = unsigned.split('.')
+        val integerDigits = components.first()
+
+        val integerWords = integerDigitsToWords(integerDigits)
+        val decimalWords = if (components.size > 1) {
+            components.drop(1).joinToString(separator = " point ", prefix = " point ") {
+                digitsToWords(it)
+            }
+        } else {
+            ""
+        }
+        return sign + integerWords + decimalWords
+    }
+
+    private fun integerDigitsToWords(digits: String): String {
+        if (digits.isEmpty()) return "zero"
+        if (digits.length > 1 && digits.startsWith('0')) return digitsToWords(digits)
+
+        val significantDigits = digits.trimStart('0').ifEmpty { "0" }
+        val groupCount = (significantDigits.length + 2) / 3
+        if (groupCount > THOUSAND_SCALES.size) return digitsToWords(digits)
+
+        val words = mutableListOf<String>()
+        var end = significantDigits.length
+        var scaleIndex = 0
+        while (end > 0) {
+            val start = (end - 3).coerceAtLeast(0)
+            val group = significantDigits.substring(start, end).toInt()
+            if (group != 0) {
+                val groupWords = underOneThousandToWords(group)
+                val scale = THOUSAND_SCALES[scaleIndex]
+                words.add(0, if (scale.isEmpty()) groupWords else "$groupWords $scale")
+            }
+            end = start
+            scaleIndex++
+        }
+        return words.joinToString(" ").ifEmpty { SMALL_NUMBERS[0] }
+    }
+
+    private fun underOneThousandToWords(number: Int): String {
+        require(number in 0..999)
+        if (number < 20) return SMALL_NUMBERS[number]
+
+        val words = mutableListOf<String>()
+        var remainder = number
+        if (remainder >= 100) {
+            words += "${SMALL_NUMBERS[remainder / 100]} hundred"
+            remainder %= 100
+        }
+        if (remainder >= 20) {
+            words += TENS[remainder / 10]
+            remainder %= 10
+        }
+        if (remainder > 0) words += SMALL_NUMBERS[remainder]
+        return words.joinToString(" ")
+    }
+
+    private fun digitsToWords(digits: String): String =
+        digits.map { SMALL_NUMBERS[it.digitToInt()] }.joinToString(" ")
+
+    private fun cardinalToOrdinal(cardinal: String): String {
+        val lastSpace = cardinal.lastIndexOf(' ')
+        val prefix = if (lastSpace >= 0) cardinal.substring(0, lastSpace + 1) else ""
+        val finalWord = cardinal.substring(lastSpace + 1)
+        return prefix + (ORDINAL_WORDS[finalWord] ?: "${finalWord}th")
+    }
+
+    private fun padForAdjacentLetters(
+        source: String,
+        match: MatchResult,
+        replacement: String
+    ): String {
+        val needsLeadingSpace = source.getOrNull(match.range.first - 1)?.isLetterOrDigit() == true
+        val needsTrailingSpace = source.getOrNull(match.range.last + 1)?.isLetterOrDigit() == true
+        return buildString {
+            if (needsLeadingSpace) append(' ')
+            append(replacement)
+            if (needsTrailingSpace) append(' ')
+        }
     }
 
     private fun applyCase(original: String, replacement: String): String {
