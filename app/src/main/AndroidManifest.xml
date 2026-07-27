@@ -25,15 +25,33 @@
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.krossreg.frostbooksplayer.core.cast.CastOptionsProvider" />
 
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/ic_car_attribution" />
+
         <service
             android:name=".core.Media3PlayerService"
             android:foregroundServiceType="mediaPlayback"
+            android:label="@string/android_auto_label"
             android:exported="true">
             <intent-filter>
-                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
             </intent-filter>
         </service>
+
+        <provider
+            android:name=".core.AndroidAutoArtworkProvider"
+            android:authorities="${applicationId}.androidauto.artwork"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <grant-uri-permission android:pathPrefix="/book" />
+        </provider>
 
         <service
             android:name=".core.LibraryOrganizerService"
