@@ -785,7 +785,8 @@ class LibraryBuilderSAF(
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            durationUs = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L) * 1000L
+            durationUs = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L) * 1000L
             fallbackTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
             fallbackArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
             fallbackAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
@@ -815,8 +816,27 @@ class LibraryBuilderSAF(
 
         val metadataBuilder = MediaMetadata.Builder()
         var media3MetadataFailed = false
+        val mediaItem = MediaItem.fromUri(uri)
+        val media3Retriever = MetadataRetriever.Builder(context, mediaItem).build()
         try {
-            val trackGroups = MetadataRetriever.retrieveMetadata(context, MediaItem.fromUri(uri)).await()
+            // Both requests share one Media3 preparation. Unlike the legacy static
+            // retrieveMetadata() helper, the builder API exposes the parsed timeline,
+            // which is a reliable duration fallback when the platform retriever cannot
+            // parse a large or otherwise unusual M4B through its SAF descriptor.
+            val trackGroupsFuture = media3Retriever.retrieveTrackGroups()
+            val durationFuture = media3Retriever.retrieveDurationUs()
+            val trackGroups = trackGroupsFuture.await()
+            val media3DurationUs = try {
+                durationFuture.await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Media3 duration retrieval failed for $uri", e)
+                0L
+            }
+            val resolvedDurationUs = resolveMediaDurationUs(durationUs, media3DurationUs)
+            if (durationUs <= 0L && resolvedDurationUs > 0L) {
+                Log.d(TAG, "Using Media3 duration fallback (${resolvedDurationUs / 1000} ms) for $uri")
+            }
+            durationUs = resolvedDurationUs
             Log.d(TAG, "MetadataRetriever returned ${trackGroups.length} track groups for $uri")
             for (i in 0 until trackGroups.length) {
                 val group = trackGroups.get(i)
@@ -880,6 +900,8 @@ class LibraryBuilderSAF(
         } catch (e: Exception) {
             media3MetadataFailed = true
             Log.e(TAG, "MetadataRetriever failed for $uri", e)
+        } finally {
+            media3Retriever.close()
         }
 
         var manualChapterExtractionFailed = false
@@ -1341,6 +1363,13 @@ class LibraryBuilderSAF(
         }
     }
 }
+
+internal fun resolveMediaDurationUs(platformDurationUs: Long, media3DurationUs: Long): Long =
+    when {
+        platformDurationUs > 0L -> platformDurationUs
+        media3DurationUs > 0L -> media3DurationUs
+        else -> 0L
+    }
 
 data class ChapterInfo(val title: String, val startTimeMs: Long, val endTimeMs: Long)
 

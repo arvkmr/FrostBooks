@@ -20,6 +20,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+/**
+ * Produces the one canonical chapter-local string used by rendering, sentence
+ * splitting, appending, prepending, and restoration. Inter-chapter whitespace
+ * lives at the end so it never shifts the first sentence's local offsets.
+ */
+internal fun formatReaderChapter(title: String, text: String): String =
+    if (title.isNotEmpty()) "$title\n\n$text\n\n" else text
+
 @HiltViewModel
 class EbookReaderViewModel @Inject constructor(
     private val ebookDao: EbookDao,
@@ -137,7 +145,7 @@ class EbookReaderViewModel @Inject constructor(
             val index = chapterIndex ?: _currentChapterIndex.value ?: 0
             val title = if (chapterList != null && index in chapterList.indices) chapterList[index].title else ""
 
-            val displayContent = if (title.isNotEmpty()) "$title\n\n$text" else text
+            val displayContent = formatReaderChapter(title, text)
 
             if (chapterIndex != null) {
                 _currentChapterIndex.value = chapterIndex
@@ -171,7 +179,7 @@ class EbookReaderViewModel @Inject constructor(
                     android.util.Log.d("EbookReaderVM", "nextChapter(append=true) processing index $next inside mutex")
                     val title = chapterList[next].title
                     val newContent = getChapterContent(next)
-                    val formattedContent = "\n\n$title\n\n$newContent"
+                    val formattedContent = formatReaderChapter(title, newContent)
 
                     _appendContent.value = ChapterContent(formattedContent, next)
 
@@ -277,7 +285,7 @@ class EbookReaderViewModel @Inject constructor(
         viewModelScope.launch {
             val title = chapterList[prev].title
             val newContent = getChapterContent(prev)
-            val formattedContent = "$title\n\n$newContent\n\n"
+            val formattedContent = formatReaderChapter(title, newContent)
 
             if (prepend) {
                 _prependContent.value = ChapterContent(formattedContent, prev)

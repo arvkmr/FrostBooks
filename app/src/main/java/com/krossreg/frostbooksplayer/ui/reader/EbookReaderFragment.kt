@@ -103,6 +103,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var highlightColor: Int = "#ADD8E6".toColorInt()
 
     private data class TextViewRange(val textView: TextView, val startInChapter: Int, val endInChapter: Int)
+    private data class HighlightTarget(
+        val range: TextViewRange,
+        val resolved: ResolvedHighlightRange,
+        val distanceFromPrediction: Int
+    )
     private data class ChapterBoundary(
         val index: Int,
         val container: View,
@@ -1026,19 +1031,35 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 requestTtsChapter(sentence.chapterIndex)
                 return
             }
-        val foundRange = foundChapter.ranges.find {
-            it.startInChapter <= sentence.start && it.endInChapter >= sentence.end
-        } ?: run {
+        val target = foundChapter.ranges.mapNotNull { range ->
+            val predictedStart = sentence.start - range.startInChapter
+            val predictedEnd = sentence.end - range.startInChapter
+            val resolved = ReaderHighlightResolver.resolve(
+                renderedText = range.textView.text.toString(),
+                sentenceText = sentence.text,
+                predictedStart = predictedStart,
+                predictedEndExclusive = predictedEnd
+            ) ?: return@mapNotNull null
+            HighlightTarget(
+                range = range,
+                resolved = resolved,
+                distanceFromPrediction = kotlin.math.abs(
+                    range.startInChapter + resolved.start - sentence.start
+                )
+            )
+        }.minByOrNull { it.distanceFromPrediction } ?: run {
             pendingTtsHighlight = sentence
             return
         }
         pendingTtsHighlight = null
 
+        val foundRange = target.range
         val textView = foundRange.textView
-        val startInTv = sentence.start - foundRange.startInChapter
-        val endInTv = sentence.end - foundRange.startInChapter
+        val startInTv = target.resolved.start
+        val endInTv = target.resolved.endExclusive
+        val correctedStartInChapter = foundRange.startInChapter + startInTv
 
-        viewModel.saveCurrentPosition(sentence.start, sentence.chapterIndex)
+        viewModel.saveCurrentPosition(correctedStartInChapter, sentence.chapterIndex)
 
         for (chapter in loadedChapters) {
             for (range in chapter.ranges) {

@@ -1,10 +1,16 @@
 package com.krossreg.frostbooksplayer.core
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.SessionCommand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class AndroidAutoCatalogTest {
     @Test
     fun page_returnsRequestedSlice() {
@@ -27,5 +33,17 @@ class AndroidAutoCatalogTest {
         assertFalse(AndroidAutoCatalog.isBookId("frostbooks:book:"))
         assertFalse(AndroidAutoCatalog.isBookId("book_42_chapter_0"))
         assertFalse(AndroidAutoCatalog.isBookId(AndroidAutoCatalog.LIBRARY_ID))
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun sessionCommands_allowAndroidAutoToBrowseTheLibrary() {
+        val commands = androidAutoSessionCommands()
+
+        assertTrue(commands.contains(SessionCommand.COMMAND_CODE_LIBRARY_GET_LIBRARY_ROOT))
+        assertTrue(commands.contains(SessionCommand.COMMAND_CODE_LIBRARY_GET_CHILDREN))
+        assertTrue(commands.contains(SessionCommand.COMMAND_CODE_LIBRARY_GET_ITEM))
+        assertTrue(commands.contains(Media3PlayerService.CMD_PREV_CHAPTER))
+        assertTrue(commands.contains(Media3PlayerService.CMD_NEXT_CHAPTER))
     }
 }

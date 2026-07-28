@@ -105,13 +105,8 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            // Grant all default player commands plus our two custom ones.
-            // Without this, the notification buttons for custom commands are ignored.
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                .buildUpon()
-                .add(CMD_PREV_CHAPTER)
-                .add(CMD_NEXT_CHAPTER)
-                .build()
+            // Keep Media3's session + library command set and add our chapter controls.
+            val sessionCommands = androidAutoSessionCommands()
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -813,3 +808,18 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
         }
     }
 }
+
+/**
+ * Keeps Media3's browse commands when adding FrostBooks' chapter controls.
+ *
+ * [MediaSession.ConnectionResult.AcceptedResultBuilder] supplies library commands by default for a
+ * [MediaLibrarySession]. Replacing that default with `DEFAULT_SESSION_COMMANDS` prevents Android
+ * Auto from requesting the root and children, leaving its browse screen loading indefinitely.
+ */
+@OptIn(UnstableApi::class)
+internal fun androidAutoSessionCommands() =
+    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+        .buildUpon()
+        .add(Media3PlayerService.CMD_PREV_CHAPTER)
+        .add(Media3PlayerService.CMD_NEXT_CHAPTER)
+        .build()

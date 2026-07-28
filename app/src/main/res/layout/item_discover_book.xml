@@ -96,6 +96,13 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="@id/discover_cover" />
 
+    <androidx.constraintlayout.widget.Barrier
+        android:id="@+id/discover_content_bottom"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:barrierDirection="bottom"
+        app:constraint_referenced_ids="discover_cover,discover_book_metadata,discover_download_button" />
+
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/discover_download_progress"
         android:layout_width="0dp"
@@ -105,7 +112,7 @@
         app:indicatorColor="@color/colorAccentGold"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="@id/discover_cover"
-        app:layout_constraintTop_toBottomOf="@id/discover_cover"
+        app:layout_constraintTop_toBottomOf="@id/discover_content_bottom"
         app:trackColor="@color/colorDivider"
         app:trackCornerRadius="2dp"
         app:trackThickness="3dp" />
