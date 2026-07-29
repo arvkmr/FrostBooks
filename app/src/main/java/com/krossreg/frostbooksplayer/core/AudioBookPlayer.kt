@@ -161,25 +161,34 @@ class AudioBookPlayer(
         readingActivitySyncCoordinator = coordinator
     }
 
+    private fun activeLayoutFile(play: AudioFile): AudioFile? {
+        val candidate = activeBook?.audioFileList?.firstOrNull {
+            it.path == play.path && it.startTimeMs == play.startTimeMs
+        } ?: return null
+        return candidate.takeIf {
+            it === play || ChapterMath.representsSameChapter(it, play)
+        }
+    }
+
     // ── Event listener bridge ────────────────────────────────────────────
     private val mixingAudioPlayerEventListener = object : MixingAudioPlayer.EventListener {
         override fun onPlayItemReadyForPlayback(play: AudioFile) {}
         override fun onPlayItemBeganPlayback(play: AudioFile) {
-            activeBook?.let { book ->
-                val index = book.audioFileList.indexOfFirst { it.path == play.path && it.startTimeMs == play.startTimeMs }
-                if (index != -1) {
-                    book.currentIndex = index
-                    progressStore.persistBookIndex(book.audioBookId, index)
-                    progressStore.markPreviousChaptersComplete(book, index)
-                    progressStore.persistProgress(play, play.elapsedSeconds, force = true)
-                }
-            }
-            for (listener in mPlayListeners) listener.onBookStarted(play, activeBook!!)
+            val book = activeBook ?: return
+            val activeFile = activeLayoutFile(play) ?: return
+            val index = book.audioFileList.indexOf(activeFile)
+            if (index == -1) return
+            book.currentIndex = index
+            progressStore.persistBookIndex(book.audioBookId, index)
+            progressStore.markPreviousChaptersComplete(book, index)
+            progressStore.persistProgress(activeFile, activeFile.elapsedSeconds, force = true)
+            for (listener in mPlayListeners) listener.onBookStarted(activeFile, book)
         }
         override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
             if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
-                play.elapsedSeconds = play.durationinSecs
-                progressStore.persistProgress(play, play.durationinSecs, force = true)
+                val activeFile = activeLayoutFile(play) ?: return
+                activeFile.elapsedSeconds = activeFile.durationinSecs
+                progressStore.persistProgress(activeFile, activeFile.durationinSecs, force = true)
 
                 activeBook?.let { book ->
                     if (ChapterMath.allChaptersFinished(book.audioFileList)) {
@@ -198,12 +207,16 @@ class AudioBookPlayer(
         }
         override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {}
         override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
-            play.elapsedSeconds = elapsedTime
             val book = activeBook ?: return
+            val activeFile = activeLayoutFile(play) ?: return
+            activeFile.elapsedSeconds = elapsedTime
+            val chapterDuration = activeFile.durationinSecs
+                .takeIf { it.isFinite() && it > 0F }
+                ?: duration
             val totalDuration = ChapterMath.calculateEffectiveTotalDuration(
                 book.audioFileList,
-                play,
-                duration,
+                activeFile,
+                chapterDuration,
             )
 
             // Some single-chapter M4Bs scan with a zero duration even though
@@ -217,16 +230,23 @@ class AudioBookPlayer(
                 totalDuration > 0f
             ) {
                 soleChapter.durationinSecs = totalDuration
-                play.durationinSecs = totalDuration
+                activeFile.durationinSecs = totalDuration
                 progressStore.persistDuration(soleChapter, totalDuration)
             }
 
-            sleepTimer.onPlaybackProgress(elapsedTime, duration)
-            val totalElapsed = calculateTotalElapsed(book, play, elapsedTime)
+            sleepTimer.onPlaybackProgress(elapsedTime, chapterDuration)
+            val totalElapsed = calculateTotalElapsed(book, activeFile, elapsedTime)
             for (listener in mPlayListeners) {
-                listener.onProgressUpdate(play, book, elapsedTime, duration, totalElapsed, totalDuration)
+                listener.onProgressUpdate(
+                    activeFile,
+                    book,
+                    elapsedTime,
+                    chapterDuration,
+                    totalElapsed,
+                    totalDuration,
+                )
             }
-            progressStore.persistProgress(play, elapsedTime)
+            progressStore.persistProgress(activeFile, elapsedTime)
         }
         override fun onPlayerStateChanged(playerState: State) {
             state = playerState
@@ -564,7 +584,10 @@ class AudioBookPlayer(
             )
             return false
         }
-        if (activeBook?.audioBookId == book.audioBookId) return true
+        if (activeBook?.audioBookId == book.audioBookId) {
+            refreshActiveBookIfChanged(book)
+            return true
+        }
         activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         pausedAtElapsedRealtime = null
         activeBook = book
@@ -589,6 +612,41 @@ class AudioBookPlayer(
         mPlayer.addAudioAssets(book.audioFileList)
         mPlayer.seekToFile(index)
         if (position >= 0) mPlayer.seekTo(position)
+        return true
+    }
+
+    /**
+     * Rebuilds the player queue when a scan changes the logical chapter layout of the active
+     * physical file. The old book-global playback position is mapped onto the new layout, so
+     * enabling or disabling automatic chapters does not restart the book.
+     */
+    fun refreshActiveBookIfChanged(book: AudioBook): Boolean {
+        val previousBook = activeBook ?: return false
+        if (previousBook.audioBookId != book.audioBookId) return false
+        if (ChapterMath.hasSameChapterLayout(previousBook.audioFileList, book.audioFileList)) {
+            return false
+        }
+        if (book.audioFileList.isEmpty()) return false
+
+        val wasPlaying = mState == State.PLAYING || mState == State.STALLED ||
+            mPlayer.state == State.PLAYING || mPlayer.state == State.STALLED
+        val globalPosition = currentPlaybackTime.coerceAtLeast(0F)
+        val target = ChapterMath.seekToChapter(book.audioFileList, globalPosition)
+            ?: (0 to 0F)
+
+        mPlayer.pause()
+        mPlayer.flushAndIncludeCurrent(true)
+        activeBook = book
+        book.currentIndex = target.first
+        book.audioFileList[target.first].elapsedSeconds = target.second
+        mPlayer.addAudioAssets(book.audioFileList)
+        mPlayer.seekToFile(target.first)
+        mPlayer.seekTo(target.second)
+        if (wasPlaying) {
+            mPlayer.play()
+        } else {
+            state = State.PAUSED
+        }
         return true
     }
 

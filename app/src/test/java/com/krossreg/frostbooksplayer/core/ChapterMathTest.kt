@@ -37,6 +37,19 @@ class ChapterMathTest {
     }
 
     @Test
+    fun `same physical file with new automatic boundaries is a different chapter layout`() {
+        val soleFile = listOf(makeFile(0, "book.m4b", 5_400F, startTimeMs = 0L))
+        val automaticChapters = listOf(
+            makeFile(0, "book.m4b", 1_800F, startTimeMs = 0L),
+            makeFile(1, "book.m4b", 1_800F, startTimeMs = 1_800_000L),
+            makeFile(2, "book.m4b", 1_800F, startTimeMs = 3_600_000L),
+        )
+
+        assertFalse(ChapterMath.hasSameChapterLayout(soleFile, automaticChapters))
+        assertTrue(ChapterMath.hasSameChapterLayout(automaticChapters, automaticChapters.map { it.copy() }))
+    }
+
+    @Test
     fun `calculateTotalDuration returns zero for empty list`() {
         assertEquals(0f, ChapterMath.calculateTotalDuration(emptyList()))
     }

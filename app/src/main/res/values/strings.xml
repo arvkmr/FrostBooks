@@ -210,6 +210,8 @@
     <string name="btn_change_folder">Change Folder</string>
     <string name="label_remove_missing">Remove missing books</string>
     <string name="desc_remove_missing">Automatically remove books whose files no longer exist when syncing</string>
+    <string name="label_automatic_chapters">Automatic 30-minute chapters</string>
+    <string name="desc_automatic_chapters">Split single-file audiobooks without embedded chapters into 30-minute chapters</string>
     <string name="label_create_collections">Create collections for new books</string>
     <string name="desc_create_collections">Automatically create collections based on folder structure when new books are imported</string>
     <string name="label_organize_files_by_collection">Organize files by collection</string>

@@ -17,6 +17,7 @@ class AudiobookDaoTest {
     private lateinit var database: AudioDatabase
     private lateinit var dao: AudiobookDao
     private lateinit var fileDao: AudioFileDao
+    private lateinit var bookmarkDao: BookmarkDao
 
     @Before
     fun setUp() {
@@ -26,6 +27,7 @@ class AudiobookDaoTest {
             .build()
         dao = database.getAudioBookDao()
         fileDao = database.getAudioFileDao()
+        bookmarkDao = database.getBookmarkDao()
     }
 
     @After
@@ -73,6 +75,37 @@ class AudiobookDaoTest {
 
         assertEquals(emptyList<AudioBookAndFiles>(), dao.getAllAudioBooksSync())
         assertEquals(emptyList<AudioBookFileEntity>(), fileDao.getAudioFilesSync("7"))
+    }
+
+    @Test
+    fun `replacing chapter layout updates bookmarks in the same transaction`() = runBlocking {
+        val audioBookId = 9L
+        dao.insertBookAndFiles(book(audioBookId), listOf(file(audioBookId, "content://library/book.m4b")))
+        val bookmarkId = bookmarkDao.insert(
+            BookmarkEntity(
+                audioBookId = audioBookId,
+                audioFileId = "content://library/book.m4b",
+                timestamp = 2_000F,
+            ),
+        )
+        val replacementFiles = listOf(
+            file(audioBookId, "content://library/book.m4b").copy(index = 0, durationInSecs = 1_800F),
+            file(audioBookId, "content://library/book.m4b").copy(index = 1, durationInSecs = 1_800F),
+        )
+        val remappedBookmark = bookmarkDao.getBookmarksForBookSync(audioBookId).single().copy(
+            id = bookmarkId,
+            chapterIndex = 1,
+            timestamp = 200F,
+        )
+
+        dao.replaceBookMetadataFilesAndBookmarks(
+            audioBookEntity = dao.getAudioBookSync(audioBookId)!!.book,
+            files = replacementFiles,
+            bookmarks = listOf(remappedBookmark),
+        )
+
+        assertEquals(2, dao.getAudioBookSync(audioBookId)!!.bookFiles.size)
+        assertEquals(remappedBookmark, bookmarkDao.getBookmarksForBookSync(audioBookId).single())
     }
 
     private fun book(audioBookId: Long) = AudioBookEntity(

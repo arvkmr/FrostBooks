@@ -5,6 +5,22 @@ package com.krossreg.frostbooksplayer.core
  */
 object ChapterMath {
 
+    fun representsSameChapter(first: AudioFile, second: AudioFile): Boolean =
+        first.path == second.path &&
+            first.startTimeMs == second.startTimeMs &&
+            first.durationinSecs == second.durationinSecs &&
+            first.name == second.name
+
+    /** True when both lists describe the same logical chapter boundaries and labels. */
+    fun hasSameChapterLayout(first: List<AudioFile>, second: List<AudioFile>): Boolean {
+        if (first.size != second.size) return false
+        return first.indices.all { index ->
+            val left = first[index]
+            val right = second[index]
+            representsSameChapter(left, right)
+        }
+    }
+
     /** Sum of all chapter durations in seconds. */
     fun calculateTotalDuration(files: List<AudioFile>): Float {
         return files.sumOf { it.durationinSecs.toDouble() }.toFloat()

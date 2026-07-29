@@ -30,4 +30,17 @@ class ChapterProgressRemapperTest {
         assertEquals(3, result.currentIndex)
         assertEquals(listOf(180f, 120f, 300f, 300f), result.elapsedSeconds)
     }
+
+    @Test
+    fun `maps a generated chapter position back to the sole physical file`() {
+        val result = ChapterProgressRemapper.remapPosition(
+            oldChapterDurations = listOf(1_800F, 1_800F, 1_800F),
+            oldChapterIndex = 2,
+            oldChapterElapsedSeconds = 400F,
+            newChapterDurations = listOf(5_400F),
+        )
+
+        assertEquals(0, result.chapterIndex)
+        assertEquals(4_000F, result.elapsedSeconds)
+    }
 }

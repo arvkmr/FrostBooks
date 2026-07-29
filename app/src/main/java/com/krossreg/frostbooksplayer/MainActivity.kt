@@ -31,7 +31,6 @@ import kotlinx.coroutines.withContext
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -439,12 +438,18 @@ class MainActivity : AppCompatActivity() {
             Build.VERSION.RELEASE,
             "${Build.MANUFACTURER} ${Build.MODEL}"
         )
-        val mailUri = "mailto:${getString(R.string.feedback_email)}".toUri().buildUpon()
-            .appendQueryParameter("subject", getString(R.string.feedback_subject))
-            .appendQueryParameter("body", body)
-            .build()
+        val recipient = getString(R.string.feedback_email)
+        val subject = getString(R.string.feedback_subject)
+        val mailUri = buildFeedbackMailtoUri(recipient, subject, body)
+        val emailIntent = Intent(Intent.ACTION_SENDTO, mailUri).apply {
+            // Some email clients read mailto fields, while others prefer extras.
+            // Supplying both keeps the To field populated across clients.
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(recipient))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
         try {
-            startActivity(Intent(Intent.ACTION_SENDTO, mailUri))
+            startActivity(emailIntent)
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, R.string.feedback_no_email_app, Toast.LENGTH_SHORT).show()
         }
@@ -849,4 +854,13 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+}
+
+internal fun buildFeedbackMailtoUri(recipient: String, subject: String, body: String): Uri {
+    val encodedRecipient = Uri.encode(recipient, "@,")
+    return Uri.parse(
+        "mailto:$encodedRecipient" +
+            "?subject=${Uri.encode(subject)}" +
+            "&body=${Uri.encode(body)}"
+    )
 }

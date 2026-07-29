@@ -39,6 +39,9 @@ interface AudiobookDao {
       @Insert
       suspend fun insertFilesForBook(files: List<AudioBookFileEntity>)
 
+      @Update
+      suspend fun updateBookmarksForBook(bookmarks: List<BookmarkEntity>)
+
       /**
        * Publishes a newly scanned book and its chapters as one database change.
        * Observers must never receive a playable book row before its chapter rows exist.
@@ -90,6 +93,19 @@ interface AudiobookDao {
           update(audioBookEntity)
           deleteFilesForBook(audioBookEntity.audioBookId)
           if (files.isNotEmpty()) insertFilesForBook(files)
+      }
+
+      /** Replaces a chapter layout and its remapped bookmarks as one observable change. */
+      @Transaction
+      suspend fun replaceBookMetadataFilesAndBookmarks(
+          audioBookEntity: AudioBookEntity,
+          files: List<AudioBookFileEntity>,
+          bookmarks: List<BookmarkEntity>,
+      ) {
+          update(audioBookEntity)
+          deleteFilesForBook(audioBookEntity.audioBookId)
+          if (files.isNotEmpty()) insertFilesForBook(files)
+          if (bookmarks.isNotEmpty()) updateBookmarksForBook(bookmarks)
       }
 
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")

@@ -375,6 +375,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 val totalDuration = player.currentPlayDuration
                 onProgressUpdate(currentFile, currentBook, elapsedTime, duration, totalElapsed, totalDuration)
             }
+            refreshActiveChapterLayout(currentBook.audioBookId)
         } else {
             // Handle case where player is opened without a book
             bookTitle.text = getString(R.string.no_book_selected)
@@ -386,6 +387,34 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
         sleepUpdateHandler.post(sleepUpdateRunnable)
         Log.d("PERF", "PlayerFragment.onResume finished in ${System.currentTimeMillis() - start}ms")
+    }
+
+    /** Picks up chapter layouts changed by a settings-triggered background library scan. */
+    private fun refreshActiveChapterLayout(audioBookId: Long) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val storedBook = withContext(Dispatchers.IO) {
+                repository.getAudioBookById(audioBookId)
+            }?.toAudioBook() ?: return@launch
+            if (!player.refreshActiveBookIfChanged(storedBook)) return@launch
+
+            val refreshedBook = player.getCurrentBook() ?: return@launch
+            updateUI(refreshedBook, player.state)
+            val currentFile = refreshedBook.audioFileList
+                .getOrNull(refreshedBook.currentIndex) ?: return@launch
+            val elapsedTime = currentFile.elapsedSeconds
+            onProgressUpdate(
+                file = currentFile,
+                book = refreshedBook,
+                elapsedTime = elapsedTime,
+                duration = currentFile.durationinSecs,
+                totalElapsedTime = player.calculateTotalElapsed(
+                    refreshedBook,
+                    currentFile,
+                    elapsedTime,
+                ),
+                totalDuration = player.calculateTotalDuration(refreshedBook),
+            )
+        }
     }
 
     private fun updateUI(book: AudioBook?, state: State) {
@@ -1065,6 +1094,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
         activity?.runOnUiThread {
             updateUI(book, player.state)
+            chapterTitle.text = file.name
+            chapterProgressBar.max = file.durationinSecs.toInt()
         }
     }
 
