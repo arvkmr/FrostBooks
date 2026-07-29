@@ -321,7 +321,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
 
         viewModel.newParagraphs.observe(viewLifecycleOwner) { event ->
-            if (isTtsPlaying && event != null) {
+            if ((ttsNarrationActive || (activeNarrationEngine == ReaderNarrationEngineChoice.NEU_TTS && neuTtsReader.isNarrating)) && event != null) {
                 val ttsPlayer = PlayerInstance.getTtsPlayer()
                 if (
                     event.sentences.isNotEmpty() &&
@@ -347,13 +347,15 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
                         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
-                    ttsSentenceQueue.addAll(event.sentences)
-                    ttsManager?.enqueue(
-                        event.sentences.map { it.text },
-                        temp,
-                        lsdSteps,
-                        keepChannelOpen = true
-                    )
+                        viewModel.appendNarrationSentences(event.sentences)
+                        ttsManager?.enqueue(
+                            event.sentences.map { it.text },
+                            temp,
+                            lsdSteps,
+                            keepChannelOpen = true
+                        )
+                        finishNarrationAtLastChapter(event.chapterIndex)
+                    }
                 } else {
                     Log.d("EbookReaderFrag", "Skipping chapter ${event.chapterIndex}; it is empty, already queued, or belongs to another narration session")
                 }
