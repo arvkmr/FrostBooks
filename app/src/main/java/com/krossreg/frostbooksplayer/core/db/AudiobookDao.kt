@@ -39,6 +39,47 @@ interface AudiobookDao {
       @Insert
       suspend fun insertFilesForBook(files: List<AudioBookFileEntity>)
 
+      @Update
+      suspend fun updateBookmarksForBook(bookmarks: List<BookmarkEntity>)
+
+      /**
+       * Publishes a newly scanned book and its chapters as one database change.
+       * Observers must never receive a playable book row before its chapter rows exist.
+       */
+      @Transaction
+      suspend fun insertBookAndFiles(
+          audioBookEntity: AudioBookEntity,
+          files: List<AudioBookFileEntity>
+      ) {
+          insert(audioBookEntity)
+          if (files.isNotEmpty()) insertFilesForBook(files)
+      }
+
+      @Query("SELECT COUNT(*) FROM audiobooks WHERE audioBookId = :audioBookId AND id != :bookRowId")
+      suspend fun countOtherRowsWithAudioBookId(audioBookId: Long, bookRowId: Int): Int
+
+      /**
+       * Removes one duplicate audiobook row without deleting chapters still referenced
+       * by another row. Stable scan IDs mean concurrent legacy imports can produce two
+       * book rows that share the same audioBookId and therefore the same chapter rows.
+       */
+      @Transaction
+      suspend fun deleteDuplicateBook(audioBookEntity: AudioBookEntity) {
+          val chaptersAreShared = countOtherRowsWithAudioBookId(
+              audioBookEntity.audioBookId,
+              audioBookEntity.id,
+          ) > 0
+          delete(audioBookEntity)
+          if (!chaptersAreShared) deleteFilesForBook(audioBookEntity.audioBookId)
+      }
+
+      /** Removes an unusable import and all of its chapter rows atomically. */
+      @Transaction
+      suspend fun deleteBookAndFiles(audioBookEntity: AudioBookEntity) {
+          deleteFilesForBook(audioBookEntity.audioBookId)
+          delete(audioBookEntity)
+      }
+
       /**
        * Replaces a book's chapter layout atomically after a deferred media re-index.
        * The audiobook row (and therefore its identity, collection, and user state)
@@ -52,6 +93,19 @@ interface AudiobookDao {
           update(audioBookEntity)
           deleteFilesForBook(audioBookEntity.audioBookId)
           if (files.isNotEmpty()) insertFilesForBook(files)
+      }
+
+      /** Replaces a chapter layout and its remapped bookmarks as one observable change. */
+      @Transaction
+      suspend fun replaceBookMetadataFilesAndBookmarks(
+          audioBookEntity: AudioBookEntity,
+          files: List<AudioBookFileEntity>,
+          bookmarks: List<BookmarkEntity>,
+      ) {
+          update(audioBookEntity)
+          deleteFilesForBook(audioBookEntity.audioBookId)
+          if (files.isNotEmpty()) insertFilesForBook(files)
+          if (bookmarks.isNotEmpty()) updateBookmarksForBook(bookmarks)
       }
 
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")

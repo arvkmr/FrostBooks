@@ -20,13 +20,13 @@ import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookShelfViewModel
 import com.krossreg.frostbooksplayer.ui.HomeItem
@@ -58,7 +58,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private var recyclerView: RecyclerView? = null
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
-    private var swipeRefresh: SwipeRefreshLayout? = null
+    private var pullToRescan: PullToRescanLayout? = null
     private var currentItems: List<HomeItem> = emptyList()
 
     override fun onCreateView(
@@ -81,7 +81,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
-        swipeRefresh = view.findViewById(R.id.swipe_refresh)
+        pullToRescan = view.findViewById(R.id.pull_to_rescan)
         // Restore saved sort order
             val sortPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             val savedSort = sortPref.getString("audiobooks_sort_order", "date_added")
@@ -142,7 +142,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
             setupSearch()
             setupSort()
-            setupSwipeRefresh()
+            setupPullToRescan()
 
             backButton?.setOnClickListener {
                 onBackClicked()
@@ -182,11 +182,11 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 adapter.setCollectionProgress(progress)
             }
 
-            // The app-wide scan bar lives in MainActivity; here we just clear
-            // the pull-to-refresh spinner once a scan (incl. this tab's pull)
-            // finishes.
+            // The app-wide scan bar lives in MainActivity. Disable another rescan gesture while
+            // any scan is active, and clear any remaining pull offset when it finishes.
             viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
-                if (!scanning) swipeRefresh?.isRefreshing = false
+                pullToRescan?.setRescanEnabled(!scanning)
+                if (!scanning) pullToRescan?.finishRescan()
                 if (scanning) viewModel.exitSelectionMode()
             }
 
@@ -334,22 +334,23 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             .edit().putString("audiobooks_sort_order", value).apply()
     }
 
-    private fun setupSwipeRefresh() {
-        swipeRefresh?.setOnRefreshListener {
+    private fun setupPullToRescan() {
+        pullToRescan?.setOnRescanListener {
             triggerLibrarySync()
         }
     }
 
-    private fun triggerLibrarySync() {
+    private fun triggerLibrarySync(): Boolean {
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
         if (!baseUri.isNullOrEmpty()) {
-            // The app-wide scan bar (MainActivity) + ScanState handle progress
-            // and the completion snackbar; the swipe spinner is cleared by the
-            // isScanning observer when the scan ends.
+            // The app-wide scan bar (MainActivity) + ScanState handle progress and the
+            // completion snackbar. The pull offset has already closed on release.
             LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository).scanAsync()
+            return true
         } else {
-            swipeRefresh?.isRefreshing = false
+            pullToRescan?.finishRescan()
+            return false
         }
     }
 

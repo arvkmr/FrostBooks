@@ -207,9 +207,14 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
         if (currentEbook?.id != ebook.id) {
             activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
+            // Never show the previous book's cover while the new cover is loading.
+            artworkData = null
         }
 
         currentEbook = ebook
+        // Publish the title/author synchronously. Artwork is added by the async refresh below,
+        // but the notification should identify the book as soon as narration is requested.
+        updateMediaItem(ebook)
         
         // Resolve artwork asynchronously.
         ioScope.launch {
@@ -260,6 +265,8 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             .setTitle(ebook.name)
             .setArtist(ebook.author)
             .setAlbumTitle(ebook.name)
+            .setAlbumArtist(ebook.author)
+            .setDisplayTitle(ebook.name)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
 
@@ -269,7 +276,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         
         // For Cast, metadata with URL art is more reliable.
         val artUrl = PlayerInstance.mediaCastServer?.getArtUrl(ebook.id.toLong()) ?: ""
-        metadataBuilder.setArtworkUri(Uri.parse(artUrl))
+        if (artUrl.isNotBlank()) metadataBuilder.setArtworkUri(Uri.parse(artUrl))
 
         currentMediaItem = MediaItem.Builder()
             .setMediaId("tts_ebook_${ebook.id}")
@@ -292,8 +299,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     override fun getState(): State {
         val cast = castPlayer
-        val currentMediaItemData = MediaItemData.Builder(currentMediaItem)
-            .build()
+        val currentMediaItemData = currentMediaItem.toTtsMediaItemData()
 
         if (isCasting && cast != null) {
             return State.Builder()
@@ -513,3 +519,15 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         )
     }
 }
+
+/**
+ * [MediaItemData.Builder]'s constructor parameter is only a timeline UID; it does not populate
+ * the media item or its metadata. Set both explicitly so MediaSession notifications can read the
+ * narrated ebook's title, author, and artwork from [Player.getMediaMetadata].
+ */
+@OptIn(UnstableApi::class)
+internal fun MediaItem.toTtsMediaItemData(): SimpleBasePlayer.MediaItemData =
+    SimpleBasePlayer.MediaItemData.Builder(mediaId)
+        .setMediaItem(this)
+        .setMediaMetadata(mediaMetadata)
+        .build()

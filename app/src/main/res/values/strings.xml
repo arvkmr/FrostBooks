@@ -22,6 +22,13 @@
     <string name="widget_pause">Pause</string>
     <string name="widget_rewind_30">Rewind 30 seconds</string>
 
+    <!-- Android Auto / Android Automotive OS -->
+    <string name="android_auto_label">FrostBooks</string>
+    <string name="android_auto_browse_title">FrostBooks audiobooks</string>
+    <string name="android_auto_continue">Continue</string>
+    <string name="android_auto_library">Library</string>
+    <string name="android_auto_recently_added">Recently added</string>
+
 
 
     <!-- Bookmarks Fragment -->
@@ -40,6 +47,7 @@
         <item quantity="other">%1$d bookmarks</item>
     </plurals>
     <string name="title_ebooks">Ebooks</string>
+    <string name="swipe_down_to_rescan_library">Swipe down to rescan library</string>
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
     <string name="play_button_desc">Play</string>
@@ -117,8 +125,67 @@
     <string name="authors">Authors</string>
     <string name="started">Started</string>
     <string name="home_empty_title">Your next story starts here</string>
-    <string name="home_empty_message">Add a library folder to see your audiobooks, ebooks, collections, and listening progress.</string>
-    <string name="open_library">Open library</string>
+    <string name="home_empty_message">Discover a public-domain classic to download, or add your own library folders in Settings.</string>
+    <string name="discover_books">Discover books</string>
+    <string name="discover_back">Back</string>
+    <string name="discover_description">Download public-domain books into your FrostBooks library. Copyright rules vary by country.</string>
+    <string name="discover_audiobooks_heading">Audiobooks from LibriVox</string>
+    <string name="discover_ebooks_heading">Top 25 eBooks from Project Gutenberg</string>
+    <string name="discover_loading_top">Loading today’s most downloaded books…</string>
+    <string name="discover_book_metadata">%1$s • %2$s</string>
+    <string name="discover_download">Download</string>
+    <string name="discover_downloading">Downloading</string>
+    <string name="discover_downloaded">Downloaded</string>
+    <string name="discover_retry">Retry</string>
+    <string name="discover_queued">Queued</string>
+    <string name="discover_percent_short">%1$d%%</string>
+    <string name="discover_chapter_short">Chapter %1$d</string>
+    <string name="discover_choose_audiobook_folder">Choose the FrostBooks audiobook folder where this download should be saved.</string>
+    <string name="discover_choose_ebook_folder">Choose the FrostBooks eBook folder where this download should be saved.</string>
+    <string name="discover_folder_permission_failed">FrostBooks could not keep write access to that folder. Please choose another folder.</string>
+    <string name="discover_top_fallback">Project Gutenberg is temporarily unavailable. Showing the most recently saved top 25 list.</string>
+    <string name="discover_download_channel">Book downloads</string>
+    <string name="discover_download_preparing">Preparing download…</string>
+    <string name="discover_download_percent">Downloading • %1$d%%</string>
+    <string name="discover_extracting_chapters">Saving chapter %1$d…</string>
+    <string name="discover_download_invalid">This download request is incomplete.</string>
+    <string name="discover_download_failed">The book could not be downloaded.</string>
+
+    <!-- Navigation drawer and history -->
+    <string name="open_navigation_menu">Open navigation menu</string>
+    <string name="drawer_discover">Discover</string>
+    <string name="drawer_feedback">Feedback</string>
+    <string name="feedback_email" translatable="false">arveenkb@gmail.com</string>
+    <string name="feedback_subject">FrostBooks feedback</string>
+    <string name="feedback_body">Tell us what you think:\n\n\nApp version: %1$s\nAndroid: %2$s\nDevice: %3$s</string>
+    <string name="feedback_no_email_app">No email app is available.</string>
+    <string name="history_title">History</string>
+    <string name="history_empty_title">No history yet</string>
+    <string name="history_empty_message">Your listening and reading sessions will appear here.</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
+    <string name="history_listening">Listening</string>
+    <string name="history_read_aloud">Read aloud</string>
+    <string name="history_reading">Reading</string>
+    <string name="history_in_progress">In progress</string>
+    <string name="history_unavailable_audiobook">Unavailable audiobook</string>
+    <string name="history_unavailable_ebook">Unavailable eBook</string>
+    <string name="history_day_summary">%1$s • %2$s • %3$s</string>
+    <string name="history_day_entry_metadata">%1$s • %2$s • %3$s • %4$s</string>
+    <string name="history_time_range">%1$s–%2$s</string>
+    <string name="history_duration_in_progress">%1$s (in progress)</string>
+    <string name="history_duration_less_than_minute">&lt; 1m</string>
+    <string name="history_duration_hours_minutes">%1$dh %2$dm</string>
+    <string name="history_duration_hours">%1$dh</string>
+    <string name="history_duration_minutes">%1$dm</string>
+    <plurals name="history_session_count">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
+    <plurals name="history_book_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
 
     <!-- Bookshelf -->
     <string name="bookshel_title"> Bookshelf</string>
@@ -144,6 +211,8 @@
     <string name="btn_change_folder">Change Folder</string>
     <string name="label_remove_missing">Remove missing books</string>
     <string name="desc_remove_missing">Automatically remove books whose files no longer exist when syncing</string>
+    <string name="label_automatic_chapters">Automatic 30-minute chapters</string>
+    <string name="desc_automatic_chapters">Split single-file audiobooks without embedded chapters into 30-minute chapters</string>
     <string name="label_create_collections">Create collections for new books</string>
     <string name="desc_create_collections">Automatically create collections based on folder structure when new books are imported</string>
     <string name="label_organize_files_by_collection">Organize files by collection</string>
@@ -225,7 +294,7 @@
 
     <string name="section_appearance">APPEARANCE</string>
     <string name="label_theme">Theme</string>
-    <string name="theme_system">System</string>
+    <string name="theme_system">Automatic</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="label_cover_style">Collection covers</string>

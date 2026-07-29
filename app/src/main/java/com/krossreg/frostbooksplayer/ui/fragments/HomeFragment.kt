@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -19,9 +20,9 @@ import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.MainActivity
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.CoverRef
@@ -30,6 +31,7 @@ import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeSections
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -322,12 +324,10 @@ class HomeFragment : Fragment() {
         currentlyPlayingContainer.setOnClickListener { openDisplayedItem() }
 
         view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
-            // Select the real bottom-navigation destination instead of navigating to
-            // the fragment directly. This keeps the Settings tab selected and lets
-            // the user return here with the Home tab as expected.
-            requireActivity()
-                .findViewById<BottomNavigationView>(R.id.nav_view)
-                .selectedItemId = R.id.navigation_settings
+            startActivity(Intent(requireContext(), DiscoverBooksActivity::class.java))
+        }
+        view.findViewById<View>(R.id.home_menu_button).setOnClickListener {
+            (activity as? MainActivity)?.openNavigationDrawer()
         }
         view.findViewById<View>(R.id.home_bookmarks_button).setOnClickListener {
             findNavController().navigate(R.id.navigation_bookmark)

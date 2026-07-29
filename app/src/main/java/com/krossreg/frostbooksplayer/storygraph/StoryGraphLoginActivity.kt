@@ -9,6 +9,7 @@ import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 
 /** Shows StoryGraph's own sign-in experience; FrostBooks never receives a password. */
 class StoryGraphLoginActivity : AppCompatActivity() {
@@ -16,12 +17,11 @@ class StoryGraphLoginActivity : AppCompatActivity() {
         // This activity is opened on top of MainActivity. Apply the same explicit user
         // choice before AppCompat creates its resources so it cannot fall back to the
         // device's light configuration while the rest of FrostBooks remains dark.
-        when (getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-            .getString("app_theme", "system")) {
-            "dark" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-            "light", "eink" -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-            else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        }
+        val preference = getSharedPreferences(
+            getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE
+        ).getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)
+        AppCompatDelegate.setDefaultNightMode(AppThemeMode.nightMode(preference))
         super.onCreate(savedInstanceState)
         CookieManager.getInstance().setAcceptCookie(true)
         val webView = WebView(this).apply {

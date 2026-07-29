@@ -98,6 +98,13 @@ class AudioRepository(
         audioBookDao.insert(audioBookEntity)
     }
 
+    suspend fun insertAudioBookAndFiles(
+        audioBookEntity: AudioBookEntity,
+        files: List<AudioBookFileEntity>
+    ) {
+        audioBookDao.insertBookAndFiles(audioBookEntity, files)
+    }
+
     suspend fun updateAudioBook(audioBookEntity: AudioBookEntity) {
         audioBookDao.update(audioBookEntity)
     }
@@ -120,6 +127,14 @@ class AudioRepository(
         audioBookDao.replaceBookMetadataAndFiles(book, files)
     }
 
+    suspend fun replaceAudioBookMetadataFilesAndBookmarks(
+        book: AudioBookEntity,
+        files: List<AudioBookFileEntity>,
+        bookmarks: List<BookmarkEntity>,
+    ) {
+        audioBookDao.replaceBookMetadataFilesAndBookmarks(book, files, bookmarks)
+    }
+
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
         return audioBookDao.getAllAudioBooksSync()
     }
@@ -135,6 +150,14 @@ class AudioRepository(
     suspend fun deleteAudioBook(audioBookEntity: AudioBookEntity)
     {
         audioBookDao.delete(audioBookEntity)
+    }
+
+    suspend fun deleteDuplicateAudioBook(audioBookEntity: AudioBookEntity) {
+        audioBookDao.deleteDuplicateBook(audioBookEntity)
+    }
+
+    suspend fun deleteAudioBookAndFiles(audioBookEntity: AudioBookEntity) {
+        audioBookDao.deleteBookAndFiles(audioBookEntity)
     }
 
     suspend fun excludeAudioBook(audioBookId: Long) {
@@ -216,6 +239,10 @@ class AudioRepository(
 
     fun getBookmarksForBook(audioBookId: Long): LiveData<List<BookmarkEntity>> {
         return bookmarkDao.getBookmarksForBook(audioBookId)
+    }
+
+    suspend fun getBookmarksForBookSync(audioBookId: Long): List<BookmarkEntity> {
+        return bookmarkDao.getBookmarksForBookSync(audioBookId)
     }
 
     fun getAllBookmarks(): LiveData<List<BookmarkEntity>> {

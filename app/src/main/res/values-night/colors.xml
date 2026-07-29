@@ -3,6 +3,7 @@
     <!-- FrostBooks dark palette -->
     <color name="colorAppBackground">#070B16</color>
     <color name="colorSurfacePrimary">#0D1324</color>
+    <color name="colorDrawerSurface">#202A44</color>
     <color name="colorSurfaceElevated">#131B31</color>
     <color name="colorNavSurface">#080F2A</color>
     <color name="colorMiniPlayerSurface">#12366F</color>

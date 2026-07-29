@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="112dp"
+    android:paddingStart="32dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="12dp">
+
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/discover_cover"
+        android:layout_width="72dp"
+        android:layout_height="72dp"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:src="@drawable/book_default"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:shapeAppearanceOverlay="@style/ShapeAppearance.FrostBooks.Cover" />
+
+    <TextView
+        android:id="@+id/discover_book_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="12dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textAppearance="@style/TextStyleH2"
+        android:textColor="@color/colorTextPrimary"
+        android:textSize="17sp"
+        app:layout_constraintEnd_toStartOf="@id/discover_download_button"
+        app:layout_constraintStart_toEndOf="@id/discover_cover"
+        app:layout_constraintTop_toTopOf="@id/discover_cover"
+        tools:text="The Adventures of Sherlock Holmes" />
+
+    <TextView
+        android:id="@+id/discover_book_author"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginTop="2dp"
+        android:layout_marginEnd="12dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorTextSecondary"
+        android:textSize="14sp"
+        app:layout_constraintEnd_toStartOf="@id/discover_download_button"
+        app:layout_constraintStart_toEndOf="@id/discover_cover"
+        app:layout_constraintTop_toBottomOf="@id/discover_book_title"
+        tools:text="Arthur Conan Doyle" />
+
+    <TextView
+        android:id="@+id/discover_book_metadata"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginTop="2dp"
+        android:layout_marginEnd="12dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textAppearance="@style/TextStyleLight"
+        android:textColor="@color/colorTextTertiary"
+        android:textSize="11sp"
+        app:layout_constraintEnd_toStartOf="@id/discover_download_button"
+        app:layout_constraintStart_toEndOf="@id/discover_cover"
+        app:layout_constraintTop_toBottomOf="@id/discover_book_author"
+        tools:text="LibriVox • Narrated by Ruth Golding • 13h 29m" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/discover_download_button"
+        style="@style/Widget.MaterialComponents.Button"
+        android:layout_width="112dp"
+        android:layout_height="48dp"
+        android:contentDescription="@string/discover_download"
+        android:insetTop="2dp"
+        android:insetBottom="2dp"
+        android:minWidth="0dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:text="@string/discover_download"
+        android:textAllCaps="false"
+        android:textSize="12sp"
+        app:backgroundTint="@color/colorAccentBlue"
+        app:cornerRadius="10dp"
+        app:icon="@drawable/ic_download"
+        app:iconGravity="textStart"
+        app:iconPadding="5dp"
+        app:iconSize="18dp"
+        app:iconTint="@color/button_text_color"
+        app:layout_constraintBottom_toBottomOf="@id/discover_cover"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/discover_cover" />
+
+    <androidx.constraintlayout.widget.Barrier
+        android:id="@+id/discover_content_bottom"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:barrierDirection="bottom"
+        app:constraint_referenced_ids="discover_cover,discover_book_metadata,discover_download_button" />
+
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/discover_download_progress"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:visibility="invisible"
+        app:indicatorColor="@color/colorAccentGold"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="@id/discover_cover"
+        app:layout_constraintTop_toBottomOf="@id/discover_content_bottom"
+        app:trackColor="@color/colorDivider"
+        app:trackCornerRadius="2dp"
+        app:trackThickness="3dp" />
+
+    <TextView
+        android:id="@+id/discover_download_error"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:maxLines="2"
+        android:textColor="#B3261E"
+        android:textSize="11sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="@id/discover_cover"
+        app:layout_constraintTop_toBottomOf="@id/discover_download_progress"
+        tools:text="Download failed. Check your connection and retry."
+        tools:visibility="visible" />
+
+    <View
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:background="@color/colorDivider"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="@id/discover_cover"
+        app:layout_constraintTop_toBottomOf="@id/discover_download_error" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

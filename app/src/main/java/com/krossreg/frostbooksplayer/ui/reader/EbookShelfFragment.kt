@@ -15,10 +15,9 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import android.graphics.Canvas
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.PopupMenu
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import com.krossreg.frostbooksplayer.ui.showEbookOptionsDialog
 import android.net.Uri
@@ -42,8 +41,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     private var btnSort: ImageButton? = null
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
-    private var swipeRefresh: SwipeRefreshLayout? = null
-    //private var syncProgress: LinearProgressIndicator? = null
+    private var pullToRescan: PullToRescanLayout? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -69,8 +67,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         btnSort = view.findViewById(R.id.btn_sort)
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
-        swipeRefresh = view.findViewById(R.id.swipe_refresh)
-        //syncProgress = view.findViewById(R.id.sync_progress)
+        pullToRescan = view.findViewById(R.id.pull_to_rescan)
 
         recyclerView = view.findViewById(R.id.bookshelfrecyclerview)
         recyclerView?.layoutManager = LinearLayoutManager(context)
@@ -83,7 +80,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
 
         setupSearch()
         setupSort()
-        setupSwipeRefresh()
+        setupPullToRescan()
 
 
         // Restore saved sort order
@@ -92,9 +89,14 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         val initialSort = if (savedSort == "name") EbookShelfViewModel.SortOrder.NAME else EbookShelfViewModel.SortOrder.DATE_ADDED
         viewModel.setSortOrder(initialSort)
 
-            viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
-                adapter.setEbooks(ebooks)
-            }
+        viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
+            adapter.setEbooks(ebooks)
+        }
+
+        viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
+            pullToRescan?.setRescanEnabled(!scanning)
+            if (!scanning) pullToRescan?.finishRescan()
+        }
     }
 
     private fun setupSearch() {
@@ -161,24 +163,26 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
             .edit().putString("ebooks_sort_order", value).apply()
     }
 
-    private fun setupSwipeRefresh() {
-        swipeRefresh?.setOnRefreshListener {
+    private fun setupPullToRescan() {
+        pullToRescan?.setOnRescanListener {
             triggerEbookSync()
         }
     }
 
-    private fun triggerEbookSync() {
+    private fun triggerEbookSync(): Boolean {
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val path = sharedPref.getString("ebooks_directory", "")
         if (!path.isNullOrEmpty()) {
             viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                 EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao).scan()
                 withContext(Dispatchers.Main) {
-                    swipeRefresh?.isRefreshing = false
+                    pullToRescan?.finishRescan()
                 }
             }
+            return true
         } else {
-            swipeRefresh?.isRefreshing = false
+            pullToRescan?.finishRescan()
+            return false
         }
     }
 

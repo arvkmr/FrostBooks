@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -13,6 +12,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -20,10 +20,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaNotification
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -39,18 +43,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
-class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
+class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
 
-    private var mediaSession: MediaSession? = null
-    private var ttsMediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
+    private var ttsMediaSession: MediaLibrarySession? = null
     private var mediaCastServer: MediaCastServer? = null
-
-    // Track which session was most recently playing to keep the notification sticky.
-    private var lastActiveSession: MediaSession? = null
+    private lateinit var androidAutoCatalog: AndroidAutoCatalog
+    private var lastActiveSession: MediaLibrarySession? = null
 
     // Cached player state — avoids calling ExoPlayer getters from main thread
     // (e.g. in onTaskRemoved). Updated from listener callbacks on the correct threads.
@@ -62,7 +66,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     private var lastArtworkHash = -1
 
     // ── Home-screen widget refresh ───────────────────────────────────────────
-    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var widgetUpdateJob: Job? = null
 
     /** Mirrors TTS playback state into the widget (the audiobook side is covered
@@ -95,19 +99,14 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
     // MediaSession callback
     // ─────────────────────────────────────────────────────────────────────────
 
-    private inner class SessionCallback : MediaSession.Callback {
+    private inner class SessionCallback : MediaLibrarySession.Callback {
 
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            // Grant all default player commands plus our two custom ones.
-            // Without this, the notification buttons for custom commands are ignored.
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                .buildUpon()
-                .add(CMD_PREV_CHAPTER)
-                .add(CMD_NEXT_CHAPTER)
-                .build()
+            // Keep Media3's session + library command set and add our chapter controls.
+            val sessionCommands = androidAutoSessionCommands()
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -141,6 +140,143 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            androidAutoCatalog.grantArtworkAccess(browser.packageName)
+            return Futures.immediateFuture(
+                LibraryResult.ofItem(androidAutoCatalog.rootItem(), androidAutoCatalog.rootParams(params))
+            )
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = serviceScope.future(Dispatchers.IO) {
+            try {
+                androidAutoCatalog.grantArtworkAccess(browser.packageName)
+                // Android Auto and AAOS don't support paging through a browse level. Return
+                // the complete driver-safe level and let the host apply its distraction limit.
+                LibraryResult.ofItemList(androidAutoCatalog.children(parentId), params)
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to load Android Auto children for $parentId", e)
+                LibraryResult.ofError(SessionError.ERROR_IO, params)
+            }
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> = serviceScope.future(Dispatchers.IO) {
+            try {
+                androidAutoCatalog.grantArtworkAccess(browser.packageName)
+                androidAutoCatalog.item(mediaId)?.let { LibraryResult.ofItem(it, null) }
+                    ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to load Android Auto item $mediaId", e)
+                LibraryResult.ofError(SessionError.ERROR_IO)
+            }
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> = serviceScope.future(Dispatchers.IO) {
+            try {
+                val count = androidAutoCatalog.search(query).size
+                session.notifySearchResultChanged(browser, query, count, params)
+                LibraryResult.ofVoid(params)
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to search Android Auto library", e)
+                LibraryResult.ofError(SessionError.ERROR_IO, params)
+            }
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = serviceScope.future(Dispatchers.IO) {
+            try {
+                androidAutoCatalog.grantArtworkAccess(browser.packageName)
+                LibraryResult.ofItemList(
+                    AndroidAutoCatalog.page(androidAutoCatalog.search(query), page, pageSize),
+                    params
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to return Android Auto search results", e)
+                LibraryResult.ofError(SessionError.ERROR_IO, params)
+            }
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val requestedItem = mediaItems.getOrNull(startIndex.takeIf { it in mediaItems.indices } ?: 0)
+                ?: return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                )
+            val query = requestedItem.requestMetadata.searchQuery?.toString()
+
+            if (!AndroidAutoCatalog.isBookId(requestedItem.mediaId) && query.isNullOrBlank()) {
+                return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                )
+            }
+
+            return serviceScope.future(Dispatchers.IO) {
+                val selection = androidAutoCatalog.playableSelection(requestedItem.mediaId, query)
+                    ?: throw IllegalArgumentException("Unknown audiobook request: ${requestedItem.mediaId}")
+
+                // setBook() queues the complete logical chapter list on ExoPlayer's looper and
+                // restores the saved chapter/position. Media3 then calls play() on our forwarding
+                // player, which routes through AudioBookPlayer and its progress/audio-focus path.
+                check(PlayerInstance.getInstance().setBook(selection.book)) {
+                    "Audiobook has no playable chapters"
+                }
+                MediaSession.MediaItemsWithStartPosition(
+                    listOf(selection.mediaItem),
+                    C.INDEX_UNSET,
+                    C.TIME_UNSET
+                )
+            }
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future(Dispatchers.IO) {
+            val selection = androidAutoCatalog.resumeSelection()
+                ?: throw UnsupportedOperationException("No audiobook is available to resume")
+            if (isForPlayback) {
+                check(PlayerInstance.getInstance().setBook(selection.book)) {
+                    "Audiobook has no playable chapters"
+                }
+            }
+            MediaSession.MediaItemsWithStartPosition(
+                listOf(selection.mediaItem),
+                C.INDEX_UNSET,
+                C.TIME_UNSET
+            )
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -152,6 +288,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         Log.d(TAG, "onCreate")
 
         createNotificationChannel()
+
+        val database = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(this)
+        androidAutoCatalog = AndroidAutoCatalog(this, database.getAudioBookDao())
 
         // Point Media3's built-in notification provider at our channel and ID.
         // Without this, DefaultMediaNotificationProvider uses channel ID
@@ -167,12 +306,11 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         } catch (e: Exception) {
             Log.w(TAG, "PlayerInstance not initialized, attempting auto-initialization")
             try {
-                val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(this)
                 PlayerInstance.initialize(
                     applicationContext,
-                    db.getBookmarkDao(),
-                    db.getAudioFileDao(),
-                    db.getAudioBookDao()
+                    database.getBookmarkDao(),
+                    database.getAudioFileDao(),
+                    database.getAudioBookDao()
                 )
                 PlayerInstance.getInstance()
             } catch (initException: Exception) {
@@ -227,8 +365,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         // from the notification never saved progress — losing position on app death.
         val sessionPlayer = AudioBookSessionPlayer(exoPlayer, audioBookPlayer)
 
-        mediaSession = MediaSession.Builder(this, sessionPlayer)
-            .setCallback(SessionCallback())
+        mediaSession = MediaLibrarySession.Builder(this, sessionPlayer, SessionCallback())
             .setMediaButtonPreferences(
                 ImmutableList.of( seekBackButton, seekForwardButton  )
             )
@@ -284,7 +421,11 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             )
         }
 
-        ttsMediaSession = MediaSession.Builder(this, ttsPlayer)
+        ttsMediaSession = MediaLibrarySession.Builder(
+            this,
+            ttsPlayer,
+            object : MediaLibrarySession.Callback {},
+        )
             .setId("TtsSession")
             .apply { pendingIntent?.let { setSessionActivity(it) } }
             .build()
@@ -342,24 +483,18 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         return super.onStartCommand(intent, flags, startId)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        // 1. If TTS is actively playing, it owns the notification.
-        if (isTtsPlaying) {
-            lastActiveSession = ttsMediaSession
-            return ttsMediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        val isFallbackMediaButton = controllerInfo.connectionHints.getString(
+            CONNECTION_HINT_KEY_CONTROLLER_INFO_TYPE
+        ) == Intent.ACTION_MEDIA_BUTTON
+        return if (isFallbackMediaButton) {
+            lastActiveSession ?: mediaSession
+        } else {
+            // Media browsers (including Android Auto and AAOS) always need the session that
+            // exposes the audiobook tree. The TTS session remains independently discoverable
+            // to the platform through its token and notification.
+            mediaSession
         }
-
-        // 2. If the Audiobook player is actively playing, it owns the notification.
-        if (isAudiobookPlaying) {
-            lastActiveSession = mediaSession
-            return mediaSession
-        }
-
-        // 3. If both are paused, return the one that was last playing.
-        // This fixes the issue where the notification would switch back to the
-        // audiobook player when TTS was paused, making the "Play" button
-        // restart the book instead of TTS.
-        return lastActiveSession ?: mediaSession ?: ttsMediaSession
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -379,7 +514,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
             abp.removeStateListener(this)
         } catch (_: Exception) {}
         try { ttsMediaSession?.player?.removeListener(ttsWidgetListener) } catch (_: Exception) {}
-        widgetScope.cancel()
+        serviceScope.cancel()
         mediaSession?.run { release(); mediaSession = null }
         ttsMediaSession?.run { release(); ttsMediaSession = null }
         super.onDestroy()
@@ -427,7 +562,7 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
      */
     private fun refreshWidget() {
         widgetUpdateJob?.cancel()
-        widgetUpdateJob = widgetScope.launch {
+        widgetUpdateJob = serviceScope.launch {
             delay(250)
             try {
                 WidgetUpdater.pushPlayingState(applicationContext)
@@ -578,6 +713,9 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         private val audioBookPlayer: AudioBookPlayer
     ) : ForwardingPlayer(wrapped) {
 
+        private fun isCatalogSelection(items: List<MediaItem>): Boolean =
+            items.isNotEmpty() && items.all { AndroidAutoCatalog.isBookId(it.mediaId) }
+
         override fun play() { audioBookPlayer.play() }
 
         override fun pause() { audioBookPlayer.pause() }
@@ -589,6 +727,43 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         override fun seekBack() { audioBookPlayer.seekCurrentBookBy(-30f) }
 
         override fun seekForward() { audioBookPlayer.seekCurrentBookBy(30f) }
+
+        // onSetMediaItems() has already loaded the full logical audiobook through
+        // AudioBookPlayer. Suppress Media3's follow-up replacement of that queue with the
+        // single catalog leaf; physical-file items created by ExoAudioPlayer still pass through.
+        override fun setMediaItems(mediaItems: List<MediaItem>) {
+            if (!isCatalogSelection(mediaItems)) super.setMediaItems(mediaItems)
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
+            if (!isCatalogSelection(mediaItems)) super.setMediaItems(mediaItems, resetPosition)
+        }
+
+        override fun setMediaItems(
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ) {
+            if (!isCatalogSelection(mediaItems)) {
+                super.setMediaItems(mediaItems, startIndex, startPositionMs)
+            }
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem) {
+            if (!AndroidAutoCatalog.isBookId(mediaItem.mediaId)) super.setMediaItem(mediaItem)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+            if (!AndroidAutoCatalog.isBookId(mediaItem.mediaId)) {
+                super.setMediaItem(mediaItem, resetPosition)
+            }
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+            if (!AndroidAutoCatalog.isBookId(mediaItem.mediaId)) {
+                super.setMediaItem(mediaItem, startPositionMs)
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -633,3 +808,18 @@ class Media3PlayerService : MediaSessionService(), PlayListener, StateListener {
         }
     }
 }
+
+/**
+ * Keeps Media3's browse commands when adding FrostBooks' chapter controls.
+ *
+ * [MediaSession.ConnectionResult.AcceptedResultBuilder] supplies library commands by default for a
+ * [MediaLibrarySession]. Replacing that default with `DEFAULT_SESSION_COMMANDS` prevents Android
+ * Auto from requesting the root and children, leaving its browse screen loading indefinitely.
+ */
+@OptIn(UnstableApi::class)
+internal fun androidAutoSessionCommands() =
+    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+        .buildUpon()
+        .add(Media3PlayerService.CMD_PREV_CHAPTER)
+        .add(Media3PlayerService.CMD_NEXT_CHAPTER)
+        .build()

@@ -29,8 +29,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
 # ── ONNX Runtime (extracted from AAR by Gradle's extractOrt task) ────────────
 # The Gradle task extracts to src/main/cpp/ort/
 #   include/   ← ORT C/C++ headers
-#   lib/arm64-v8a/libonnxruntime.so
-#   lib/armeabi-v7a/libonnxruntime.so
+#   lib/<abi>/libonnxruntime.so for armeabi-v7a, arm64-v8a, x86, and x86_64
 # ANDROID_ABI is injected by the NDK toolchain, so this picks the right ABI.
 set(ORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ort")
 
