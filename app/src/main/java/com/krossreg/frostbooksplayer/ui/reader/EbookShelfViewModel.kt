@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.*
 import com.krossreg.frostbooksplayer.core.FileDeleter
 import com.krossreg.frostbooksplayer.core.NaturalOrder
+import com.krossreg.frostbooksplayer.core.ScanState
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
@@ -28,6 +29,8 @@ class EbookShelfViewModel @Inject constructor(
 
     private val _searchQuery = MutableStateFlow("")
     private val _sortOrder = MutableStateFlow(SortOrder.DATE_ADDED)
+
+    val isScanning: LiveData<Boolean> = ScanState.isScanning.asLiveData()
 
     enum class SortOrder {
         NAME, DATE_ADDED

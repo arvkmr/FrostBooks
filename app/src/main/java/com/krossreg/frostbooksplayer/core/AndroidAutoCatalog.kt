@@ -15,6 +15,7 @@ import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
+import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import java.util.LinkedList
 import java.util.Locale
@@ -79,9 +80,9 @@ internal class AndroidAutoCatalog(
                 icon = R.drawable.ic_car_library,
             ),
             browsableItem(
-                mediaId = FAVORITES_ID,
-                title = context.getString(R.string.android_auto_favorites),
-                icon = R.drawable.ic_car_favorite,
+                mediaId = RECENTLY_ADDED_ID,
+                title = context.getString(R.string.android_auto_recently_added),
+                icon = R.drawable.ic_car_recent,
             ),
         )
 
@@ -96,12 +97,9 @@ internal class AndroidAutoCatalog(
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.book.name })
             .map(::playableItem)
 
-        FAVORITES_ID -> allBooks()
-            .asSequence()
-            .filter { it.book.isLiked }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.book.name })
+        RECENTLY_ADDED_ID, LEGACY_FAVORITES_ID -> allBooks()
+            .sortedByDescending { it.book.addedOn }
             .map(::playableItem)
-            .toList()
 
         else -> emptyList()
     }
@@ -118,10 +116,15 @@ internal class AndroidAutoCatalog(
             context.getString(R.string.android_auto_library),
             R.drawable.ic_car_library,
         )
-        FAVORITES_ID -> browsableItem(
-            FAVORITES_ID,
-            context.getString(R.string.android_auto_favorites),
-            R.drawable.ic_car_favorite,
+        RECENTLY_ADDED_ID -> browsableItem(
+            RECENTLY_ADDED_ID,
+            context.getString(R.string.android_auto_recently_added),
+            R.drawable.ic_car_recent,
+        )
+        LEGACY_FAVORITES_ID -> browsableItem(
+            LEGACY_FAVORITES_ID,
+            context.getString(R.string.android_auto_recently_added),
+            R.drawable.ic_car_recent,
         )
         else -> parseBookId(mediaId)?.let { audiobookDao.getAudioBookSync(it) }?.let(::playableItem)
     }
@@ -232,7 +235,7 @@ internal class AndroidAutoCatalog(
             .setSubtitle(book.author)
             .setAlbumTitle(book.name)
             .setAlbumArtist(book.author)
-            .setArtworkUri(artworkUri(book.audioBookId))
+            .setArtworkUri(artworkUri(book))
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
@@ -284,11 +287,16 @@ internal class AndroidAutoCatalog(
         lastActivity = book.lastActivity,
     )
 
-    private fun artworkUri(audioBookId: Long): Uri = Uri.Builder()
+    private fun artworkUri(book: AudioBookEntity): Uri = Uri.Builder()
         .scheme(ContentResolver.SCHEME_CONTENT)
         .authority("${context.packageName}.androidauto.artwork")
         .appendPath("book")
-        .appendPath(audioBookId.toString())
+        .appendPath(book.audioBookId.toString())
+        // Bust Android Auto's image cache when artwork changes (and after this provider fix).
+        .appendQueryParameter(
+            "v",
+            "${book.image.contentHashCode()}-${book.imageURL.hashCode()}",
+        )
         .build()
 
     private fun artworkRootUri(): Uri = Uri.Builder()
@@ -299,7 +307,7 @@ internal class AndroidAutoCatalog(
 
     private fun resourceUri(@DrawableRes resourceId: Int): Uri = Uri.Builder()
         .scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
-        .authority(context.packageName)
+        .authority(context.resources.getResourcePackageName(resourceId))
         .appendPath(context.resources.getResourceTypeName(resourceId))
         .appendPath(context.resources.getResourceEntryName(resourceId))
         .build()
@@ -308,7 +316,9 @@ internal class AndroidAutoCatalog(
         const val ROOT_ID = "frostbooks:root"
         const val CONTINUE_ID = "frostbooks:continue"
         const val LIBRARY_ID = "frostbooks:library"
-        const val FAVORITES_ID = "frostbooks:favorites"
+        const val RECENTLY_ADDED_ID = "frostbooks:recently-added"
+        // Kept as a browse alias so an Android Auto cache created by an older build still resolves.
+        private const val LEGACY_FAVORITES_ID = "frostbooks:favorites"
         private const val BOOK_PREFIX = "frostbooks:book:"
 
         fun isBookId(mediaId: String): Boolean = parseBookId(mediaId) != null

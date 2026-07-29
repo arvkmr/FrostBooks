@@ -128,8 +128,8 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipe_refresh"
+    <com.krossreg.frostbooksplayer.ui.PullToRescanLayout
+        android:id="@+id/pull_to_rescan"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@+id/bookshelf">
@@ -138,13 +138,27 @@
             android:id="@+id/bookshelfrecyclerview"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:overScrollMode="always"
+            android:overScrollMode="never"
             android:scrollbars="none"
             android:paddingBottom="80dp"
             android:clipToPadding="false"
             tools:listitem="@layout/bookshelf_item"
             />
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+        <!-- Drawn above the moving shelf so it is readable as soon as overscroll begins. Once
+             the shelf has moved by one line height, the prompt naturally sits in the gap. -->
+        <TextView
+            android:id="@+id/rescan_prompt"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:importantForAccessibility="no"
+            android:text="@string/swipe_down_to_rescan_library"
+            android:textAppearance="@style/TextStyleH1"
+            android:textColor="@color/colorNeutral80"
+            android:textSize="14sp"
+            android:visibility="invisible" />
+    </com.krossreg.frostbooksplayer.ui.PullToRescanLayout>
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fab_selection_actions"

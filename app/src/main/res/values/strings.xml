@@ -27,7 +27,7 @@
     <string name="android_auto_browse_title">FrostBooks audiobooks</string>
     <string name="android_auto_continue">Continue</string>
     <string name="android_auto_library">Library</string>
-    <string name="android_auto_favorites">Favorites</string>
+    <string name="android_auto_recently_added">Recently added</string>
 
 
 
@@ -47,6 +47,7 @@
         <item quantity="other">%1$d bookmarks</item>
     </plurals>
     <string name="title_ebooks">Ebooks</string>
+    <string name="swipe_down_to_rescan_library">Swipe down to rescan library</string>
     <string name="title_book">Pride and Prejudice </string>
     <string name="author">Jane Austen </string>
     <string name="play_button_desc">Play</string>

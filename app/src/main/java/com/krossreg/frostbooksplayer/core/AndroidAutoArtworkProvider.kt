@@ -1,12 +1,15 @@
 package com.krossreg.frostbooksplayer.core
 
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -14,10 +17,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FileNotFoundException
+import java.io.InputStream
 
-/** Streams locally stored cover art to trusted media hosts without Binder-sized byte arrays. */
+/**
+ * Streams locally stored cover art without putting large bitmaps in MediaBrowser Binder results.
+ *
+ * Android Auto can fetch artwork from a renderer process whose UID differs from the browser that
+ * requested the catalog. The manifest therefore exposes this provider, while this implementation
+ * remains strictly read-only and accepts only `/book/{numericId}` paths.
+ */
 class AndroidAutoArtworkProvider : ContentProvider() {
+    private companion object {
+        const val TAG = "AndroidAutoArtwork"
+    }
+
     private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate(): Boolean = context != null
@@ -35,19 +51,26 @@ class AndroidAutoArtworkProvider : ContentProvider() {
             ?: throw FileNotFoundException("Provider is unavailable")
         val pipe = ParcelFileDescriptor.createPipe()
         providerScope.launch {
-            ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { output ->
-                val bytes = AudioDatabase.getDatabase(appContext)
-                    .getAudioBookDao()
-                    .getAudioBookSync(bookId)
-                    ?.book
-                    ?.image
-                    ?.takeIf { it.isNotEmpty() }
-                if (bytes != null) {
-                    output.write(bytes)
-                } else {
-                    BitmapFactory.decodeResource(appContext.resources, R.drawable.book_default)
-                        ?.compress(Bitmap.CompressFormat.PNG, 100, output)
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { output ->
+                    val book = AudioDatabase.getDatabase(appContext)
+                        .getAudioBookDao()
+                        .getAudioBookSync(bookId)
+                        ?.book
+
+                    val bytesWritten = book?.let {
+                        openStoredAudiobookArtwork(appContext, it.image, it.imageURL)
+                            ?.use { artwork -> artwork.copyTo(output) }
+                    } ?: 0L
+                    if (bytesWritten == 0L) {
+                        BitmapFactory.decodeResource(appContext.resources, R.drawable.book_default)
+                            ?.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    }
                 }
+            } catch (error: Exception) {
+                // A car host may abandon an image request while scrolling; don't cancel the
+                // provider scope or affect subsequent cover requests when its pipe closes early.
+                Log.d(TAG, "Unable to stream artwork for book $bookId", error)
             }
         }
         return pipe[0]
@@ -76,4 +99,26 @@ class AndroidAutoArtworkProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int = 0
+}
+
+/** Opens either of the two artwork representations used by the audiobook database. */
+internal fun openStoredAudiobookArtwork(
+    context: Context,
+    inlineBytes: ByteArray,
+    location: String,
+): InputStream? {
+    if (inlineBytes.isNotEmpty()) return ByteArrayInputStream(inlineBytes)
+    if (location.isBlank()) return null
+
+    return try {
+        val uri = Uri.parse(location)
+        when (uri.scheme?.lowercase()) {
+            ContentResolver.SCHEME_CONTENT,
+            ContentResolver.SCHEME_FILE -> context.contentResolver.openInputStream(uri)
+            null -> File(location).takeIf(File::isFile)?.inputStream()
+            else -> null // Network artwork is intentionally never fetched on the browse path.
+        }
+    } catch (_: Exception) {
+        null
+    }
 }
