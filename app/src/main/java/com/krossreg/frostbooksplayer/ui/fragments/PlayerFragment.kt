@@ -582,7 +582,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     }
                 }
 
-                CastTarget.Disconnect -> player.switchBackFromSonos()
+                CastTarget.Disconnect -> player.disconnectRemotePlayback()
             }
             dialog?.dismiss()
         }
@@ -594,7 +594,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         fun refreshList() {
             val merged = mutableListOf<CastTarget>()
-            if (player.isCastingToSonos()) merged.add(CastTarget.Disconnect)
+            if (player.isCastingToSonos() || player.isCastingToGoogleCast()) {
+                merged.add(CastTarget.Disconnect)
+            }
             merged.addAll(sonosTargets)
             merged.addAll(castRoutes())
             adapter.submit(merged)

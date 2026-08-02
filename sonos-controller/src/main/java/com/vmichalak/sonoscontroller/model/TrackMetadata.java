@@ -63,7 +63,7 @@ public class TrackMetadata {
                     "<item>" +
                         "<dc:title>" + title + "</dc:title>" +
                         "<dc:creator>" + creator + "</dc:creator>" +
-                        "<dc:albumArtist>" + albumArtist + "</dc:albumArtist>" +
+                        "<r:albumArtist>" + albumArtist + "</r:albumArtist>" +
                         "<upnp:album>" + album + "</upnp:album>" +
                         "<upnp:albumArtURI>" + albumArtURI + "</upnp:albumArtURI>" +
                     "</item>" +

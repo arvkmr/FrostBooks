@@ -1,5 +1,7 @@
 package com.vmichalak.sonoscontroller;
 
+import android.os.SystemClock;
+import android.util.Log;
 import com.vmichalak.sonoscontroller.exception.SonosControllerException;
 import com.vmichalak.sonoscontroller.exception.UPnPSonosControllerException;
 import okhttp3.*;
@@ -11,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 class CommandBuilder {
+    private static final String TAG = "SonosController";
     private static final int    SOAP_PORT                    = 1400;
     private static final String TRANSPORT_ENDPOINT           = "/MediaRenderer/AVTransport/Control";
     private static final String TRANSPORT_SERVICE            = "urn:schemas-upnp-org:service:AVTransport:1";
@@ -53,6 +56,7 @@ class CommandBuilder {
         ERROR_DESCRIPTION_MAP.put(702, "No content");
         ERROR_DESCRIPTION_MAP.put(712, "Unsupported Play Mode");
         ERROR_DESCRIPTION_MAP.put(714, "Illegal MIME-Type");
+        ERROR_DESCRIPTION_MAP.put(1023, "Transport locked / read-only transport");
     }
 
     private static OkHttpClient httpClient;
@@ -115,10 +119,90 @@ class CommandBuilder {
         RequestBody body = RequestBody.create(MediaType.parse("application/text"), content.getBytes("UTF-8"));
         Request request = new Request.Builder().url(uri).addHeader("Content-Type", "text/xml")
                 .addHeader("SOAPACTION", this.service + "#" + this.action).post(body).build();
-        String response = getHttpClient().newCall(request).execute().body().string();
-        response = unescape(response);
-        handleError(ip, response);
-        return response;
+        long startedAt = SystemClock.elapsedRealtime();
+        logCommand("→", ip, describeArguments(), -1, 0);
+        try (Response httpResponse = getHttpClient().newCall(request).execute()) {
+            ResponseBody responseBody = httpResponse.body();
+            String response = responseBody == null ? "" : responseBody.string();
+            response = unescape(response);
+            long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
+            try {
+                handleError(ip, response);
+            } catch (UPnPSonosControllerException error) {
+                Log.w(TAG, "← " + ip + " " + action + " UPnP " + error.getErrorCode()
+                        + " (" + error.getErrorDescription() + "), HTTP " + httpResponse.code()
+                        + ", " + elapsedMs + "ms");
+                throw error;
+            }
+            if (!httpResponse.isSuccessful()) {
+                Log.w(TAG, "← " + ip + " " + action + " HTTP " + httpResponse.code()
+                        + " without UPnP fault, " + elapsedMs + "ms, responseBytes=" + response.length());
+                throw new SonosControllerException(
+                        "HTTP " + httpResponse.code() + " received for Sonos " + action + " from " + ip);
+            }
+            logCommand("←", ip, describeResponse(response), httpResponse.code(), elapsedMs);
+            return response;
+        } catch (IOException error) {
+            long elapsedMs = SystemClock.elapsedRealtime() - startedAt;
+            Log.e(TAG, "× " + ip + " " + action + " network failure after " + elapsedMs
+                    + "ms: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            throw error;
+        }
+    }
+
+    private void logCommand(String direction, String ip, String details, int httpCode, long elapsedMs) {
+        String message = direction + " " + ip + " " + action
+                + (details.isEmpty() ? "" : " " + details)
+                + (httpCode < 0 ? "" : " HTTP " + httpCode + " " + elapsedMs + "ms");
+        if (isPollingAction()) Log.v(TAG, message); else Log.d(TAG, message);
+    }
+
+    private boolean isPollingAction() {
+        return "GetTransportInfo".equals(action)
+                || "GetPositionInfo".equals(action)
+                || "GetVolume".equals(action);
+    }
+
+    private String describeArguments() {
+        StringBuilder summary = new StringBuilder();
+        for (Map.Entry<String, String> entry : bodyEntries.entrySet()) {
+            String key = entry.getKey();
+            if ("InstanceID".equals(key) || "Channel".equals(key) || "Speed".equals(key)) continue;
+            if (summary.length() > 0) summary.append(' ');
+            summary.append(key).append('=');
+            if ("CurrentURIMetaData".equals(key)) {
+                summary.append("<metadata:").append(entry.getValue().length()).append(" chars>");
+            } else if (key.toUpperCase().contains("URI")) {
+                summary.append(redactUri(entry.getValue()));
+            } else {
+                String value = entry.getValue();
+                summary.append(value.length() > 120 ? value.substring(0, 120) + "…" : value);
+            }
+        }
+        return summary.toString();
+    }
+
+    private String describeResponse(String response) {
+        try {
+            if ("GetTransportInfo".equals(action)) {
+                return "state=" + ParserHelper.findOne(
+                        "<CurrentTransportState>(.*)</CurrentTransportState>", response);
+            }
+            if ("GetPositionInfo".equals(action)) {
+                String position = ParserHelper.findOne("<RelTime>(.*)</RelTime>", response);
+                String track = ParserHelper.findOne("<Track>(.*)</Track>", response);
+                return "track=" + track + " position=" + position;
+            }
+        } catch (RuntimeException ignored) {
+            // A concise byte count is still useful when an OEM response differs.
+        }
+        return "responseBytes=" + response.length();
+    }
+
+    private static String redactUri(String value) {
+        int query = value.indexOf('?');
+        if (query < 0) return value.length() > 160 ? value.substring(0, 160) + "…" : value;
+        return value.substring(0, query) + "?<redacted>";
     }
 
     protected static void handleError(String ip, String response) throws SonosControllerException {

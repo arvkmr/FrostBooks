@@ -147,6 +147,7 @@ dependencies {
     implementation libs.media3.exoplayer
     implementation libs.media3.session
     implementation libs.media3.cast
+    implementation "androidx.media3:media3-muxer:1.10.0"
     implementation libs.play.services.cast.framework
 
     // Jetpack Glance — home-screen player widget.

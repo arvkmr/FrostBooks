@@ -7,6 +7,7 @@ import android.util.Log
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.sonos.SonosTime
 import com.vmichalak.sonoscontroller.SonosDevice
+import com.vmichalak.sonoscontroller.exception.UPnPSonosControllerException
 import com.vmichalak.sonoscontroller.model.PlayState
 import com.vmichalak.sonoscontroller.model.TrackMetadata
 
@@ -51,10 +52,20 @@ class SonosMixingAudioPlayer(
         private const val STOPPED_END_TOLERANCE = 3f
         // Reload attempts before giving up and falling back to local playback.
         private const val MAX_RELOAD_ATTEMPTS = 2
+        private const val PAUSE_RETRY_ATTEMPTS = 20
+        private const val PAUSE_RETRY_DELAY_MS = 150L
+        // A Sonos coordinator can temporarily make AVTransport read-only while
+        // another source is active. Selecting a Sonos route is an explicit
+        // takeover request, so stop that source and wait briefly for STOPPED
+        // before replacing its URI.
+        private const val TAKEOVER_STOP_ATTEMPTS = 15
+        private const val TAKEOVER_STOP_DELAY_MS = 150L
     }
 
     private val cmdHandler = Handler(playerLooper)
     private val callbackHandler = Handler(Looper.getMainLooper())
+    private var transportDevice: SonosDevice = device
+    private var transportCoordinatorResolved = false
 
     private val mTrackList = mutableListOf<AudioFile>()
     private var currentIndex = 0
@@ -76,6 +87,7 @@ class SonosMixingAudioPlayer(
     private var isPlayingReported = false
     private var consecutiveErrors = 0
     private var poller: Runnable? = null
+    private var lastLoggedRemoteState: PlayState? = null
 
     // Resume/load verification: after issuing play()/playUri we expect the device
     // to actually be PLAYING within a few polls. If not, the stream URI was likely
@@ -89,6 +101,7 @@ class SonosMixingAudioPlayer(
     private var lastProgressRelative = 0f
 
     private var cachedVolume = 1f
+    private var transportCommandGeneration = 0
 
     /** Invoked (on the main thread) when the speaker becomes unreachable so the
      *  owner can fall back to local playback. Set by [AudioBookPlayer]. */
@@ -169,16 +182,31 @@ class SonosMixingAudioPlayer(
             pendingPositionSec = seconds
             targetPosition = seconds
             val current = currentPlay ?: return@post
+            if (usesHls(current)) {
+                // The next play must load a playlist anchored at this offset even
+                // when the user seeks while paused.
+                loadedIndex = -1
+                loadedPath = null
+                if (state == State.PLAYING) loadChapter(currentIndex, seconds, autoPlay = true)
+                return@post
+            }
             if (state == State.PLAYING && loadedIndex == currentIndex) {
                 val absolute = current.startTimeMs / 1000f + seconds
-                safeCall { device.seek(SonosTime.format(absolute)) }
+                safeCall { transportDevice.seek(SonosTime.format(absolute)) }
             }
         }
     }
 
     override fun play() {
         cmdHandler.post {
+            transportCommandGeneration++ // cancel a delayed pause from TRANSITIONING
             val file = currentPlay ?: return@post
+            ensureTransportCoordinator()
+            Log.d(
+                TAG,
+                "Play requested: chapter=$currentIndex loaded=$loadedIndex " +
+                    "state=$state position=${"%.2f".format(currentPlayTime)}s hls=${usesHls(file)}"
+            )
             if (loadedIndex == currentIndex && loadedPath == file.path) {
                 // Resume an already-loaded chapter. A quick pause/resume works with a
                 // plain play(), but after a long pause Sonos may have dropped the
@@ -186,7 +214,7 @@ class SonosMixingAudioPlayer(
                 // service), so play() silently no-ops. Optimistically resume, then
                 // have the poller verify it actually started — reloading if not.
                 val resumePos = currentPlayTime
-                if (safeCall { device.play() }) updateState(State.PLAYING)
+                if (safeCall { transportDevice.play() }) updateState(State.PLAYING)
                 awaitingResume = true
                 resumeTargetSec = resumePos
                 resumeGracePolls = 0
@@ -201,8 +229,15 @@ class SonosMixingAudioPlayer(
         cmdHandler.post {
             awaitingResume = false
             reloadAttempts = 0
-            if (safeCall { device.pause() }) updateState(State.PAUSED)
+            val generation = ++transportCommandGeneration
+            ensureTransportCoordinator()
+            Log.d(TAG, "Pause requested: state=$state generation=$generation")
+            // Reflect the user's intent immediately. Sonos rejects Pause with
+            // UPnP 701 while SetAVTransportURI is still TRANSITIONING, so the
+            // command itself is issued once the speaker reaches PLAYING.
+            updateState(State.PAUSED)
             stopPoller()
+            pauseRemoteWhenReady(generation, 0)
         }
     }
 
@@ -231,8 +266,9 @@ class SonosMixingAudioPlayer(
 
     override fun destroy() {
         cmdHandler.post {
+            transportCommandGeneration++
             stopPoller()
-            safeCall { device.stop() }
+            safeCall { transportDevice.stop() }
         }
     }
 
@@ -245,6 +281,7 @@ class SonosMixingAudioPlayer(
      */
     private fun loadChapter(index: Int, relativeSec: Float, autoPlay: Boolean) {
         val file = mTrackList.getOrNull(index) ?: return
+        ensureTransportCoordinator()
         val absolute = file.startTimeMs / 1000f + relativeSec
         currentIndex = index
         targetPosition = relativeSec
@@ -252,14 +289,23 @@ class SonosMixingAudioPlayer(
         awaitingResume = false
         lastProgressRelative = relativeSec
 
-        val sameFile = loadedPath == file.path && loadedIndex >= 0
+        // M4B playback uses a short HLS timeline anchored at this chapter offset,
+        // so it must reload on each chapter jump rather than seek in the original
+        // file's absolute timeline.
+        val sameFile = !usesHls(file) && loadedPath == file.path && loadedIndex >= 0
+        Log.d(
+            TAG,
+            "Loading chapter: index=$index name='${file.name}' relative=${"%.2f".format(relativeSec)}s " +
+                "autoPlay=$autoPlay hls=${usesHls(file)} sameFile=$sameFile"
+        )
+        if (autoPlay) transportCommandGeneration++
         val ok = if (sameFile) {
             // Same physical M4B already streaming — just jump within it.
-            val seeked = safeCall { device.seek(SonosTime.format(absolute)) }
-            if (autoPlay) safeCall { device.play() }
+            val seeked = safeCall { transportDevice.seek(SonosTime.format(absolute)) }
+            if (autoPlay) safeCall { transportDevice.play() }
             seeked
         } else {
-            val url = resolveFileUrl(file)
+            val url = resolveFileUrl(file, relativeSec)
             if (url == null) {
                 // Couldn't even build a URL (server unrecoverable) — give up casting
                 // and hand playback back to the phone.
@@ -271,9 +317,13 @@ class SonosMixingAudioPlayer(
                 }
                 return
             }
-            val played = safeCall { device.playUri(url, buildMetadata(file)) } // auto-plays
-            if (played && absolute > 0f) safeCall { device.seek(SonosTime.format(absolute)) }
-            if (played && !autoPlay) safeCall { device.pause() }
+            Log.d(TAG, "Sending playUri: ${url.substringBefore('?')}?<redacted>")
+            val played = playUriWithCoordinatorRetry(url, file) // auto-plays
+            if (played && absolute > 0f && !usesHls(file)) safeCall { transportDevice.seek(SonosTime.format(absolute)) }
+            if (played && !autoPlay) {
+                val generation = ++transportCommandGeneration
+                pauseRemoteWhenReady(generation, 0)
+            }
             played
         }
 
@@ -281,12 +331,24 @@ class SonosMixingAudioPlayer(
             loadedIndex = index
             loadedPath = file.path
             updateState(if (autoPlay) State.PLAYING else State.READY_TO_PLAY)
+            Log.d(TAG, "Chapter handoff accepted: index=$index autoPlay=$autoPlay")
             callbackHandler.post { mEventListener?.onPlayItemReadyForPlayback(file) }
             if (autoPlay) {
                 // Verify on the next polls that the stream really started.
                 awaitingResume = true
                 resumeTargetSec = relativeSec
                 resumeGracePolls = 0
+            }
+        } else {
+            val error = IllegalStateException(
+                "Sonos rejected chapter handoff on ${transportDevice.ipAddress}"
+            )
+            Log.e(TAG, "Chapter handoff failed: index=$index name='${file.name}'")
+            updateState(State.STALLED)
+            stopPoller()
+            callbackHandler.post {
+                mEventListener?.onPlayFailedToPrepare(file, error)
+                onConnectionLost?.invoke()
             }
         }
     }
@@ -308,21 +370,80 @@ class SonosMixingAudioPlayer(
         poller = null
     }
 
+    /**
+     * Sonos reports UPnP 701 when Pause is sent during a URI transition (and on
+     * some firmware when it is already paused/stopped). Querying the transport
+     * state and retrying only TRANSITIONING/701 makes Pause idempotent while a
+     * generation token prevents a stale retry from pausing a later Play command.
+     */
+    private fun pauseRemoteWhenReady(generation: Int, attempt: Int) {
+        if (generation != transportCommandGeneration) return
+        val remoteState = try {
+            transportDevice.playState
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read Sonos state before pause", e)
+            return
+        }
+
+        when (remoteState) {
+            PlayState.PLAYING -> {
+                Log.d(TAG, "Pausing Sonos after $attempt transition checks")
+                try {
+                    transportDevice.pause()
+                } catch (e: UPnPSonosControllerException) {
+                    if (e.errorCode == 701) schedulePauseRetry(generation, attempt)
+                    else Log.w(TAG, "Sonos pause failed", e)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Sonos pause failed", e)
+                }
+            }
+            PlayState.TRANSITIONING -> {
+                if (attempt == 0 || attempt % 5 == 0) {
+                    Log.d(TAG, "Pause waiting for Sonos transition (attempt=$attempt)")
+                }
+                schedulePauseRetry(generation, attempt)
+            }
+            PlayState.PAUSED_PLAYBACK, PlayState.STOPPED, PlayState.ERROR ->
+                Log.d(TAG, "Pause already satisfied by remote state=$remoteState")
+        }
+    }
+
+    private fun schedulePauseRetry(generation: Int, attempt: Int) {
+        if (attempt >= PAUSE_RETRY_ATTEMPTS) {
+            Log.w(TAG, "Sonos did not leave TRANSITIONING before pause timeout")
+            return
+        }
+        cmdHandler.postDelayed(
+            { pauseRemoteWhenReady(generation, attempt + 1) },
+            PAUSE_RETRY_DELAY_MS
+        )
+    }
+
     private fun pollOnce() {
         val current = currentPlay ?: return
         val playState: PlayState
         val positionSec: Float
         try {
-            playState = device.playState
-            positionSec = SonosTime.parseToSeconds(device.currentTrackInfo.position)
+            playState = transportDevice.playState
+            positionSec = SonosTime.parseToSeconds(transportDevice.currentTrackInfo.position)
             consecutiveErrors = 0
         } catch (e: Exception) {
             onPollError(e)
             return
         }
 
-        mCachedPositionMs = (positionSec * 1000).toLong()
-        val relative = positionSec - current.startTimeMs / 1000f
+        if (playState != lastLoggedRemoteState) {
+            Log.d(
+                TAG,
+                "Remote state: ${lastLoggedRemoteState ?: "UNKNOWN"} → $playState " +
+                    "position=${"%.2f".format(positionSec)}s chapter=$currentIndex " +
+                    "awaitingStart=$awaitingResume reloads=$reloadAttempts"
+            )
+            lastLoggedRemoteState = playState
+        }
+
+        mCachedPositionMs = ((positionSec + if (usesHls(current)) current.startTimeMs / 1000f else 0f) * 1000).toLong()
+        val relative = if (usesHls(current)) positionSec else positionSec - current.startTimeMs / 1000f
         val chapterDuration = current.durationinSecs
 
         // ── Resume / load verification ───────────────────────────────────────
@@ -463,6 +584,189 @@ class SonosMixingAudioPlayer(
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
+    private fun ensureTransportCoordinator(force: Boolean = false): SonosDevice {
+        if (transportCoordinatorResolved && !force) return transportDevice
+        transportDevice = try {
+            device.coordinator.also { coordinator ->
+                Log.d(
+                    TAG,
+                    "Transport routing: selected=${device.ipAddress} coordinator=${coordinator.ipAddress}"
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not resolve Sonos group coordinator; using selected speaker", e)
+            device
+        }
+        transportCoordinatorResolved = true
+        return transportDevice
+    }
+
+    private fun playUriWithCoordinatorRetry(url: String, file: AudioFile): Boolean {
+        val metadata = buildMetadata(file)
+        return try {
+            transportDevice.playUri(url, metadata)
+            true
+        } catch (e: UPnPSonosControllerException) {
+            if (e.errorCode != 1023) {
+                Log.w(TAG, "Sonos playUri failed with UPnP ${e.errorCode}", e)
+                false
+            } else {
+                Log.w(
+                    TAG,
+                    "AVTransport is locked (UPnP 1023); refreshing the coordinator before takeover"
+                )
+                val previousIp = transportDevice.ipAddress
+                val coordinator = ensureTransportCoordinator(force = true)
+                if (coordinator.ipAddress != previousIp) {
+                    try {
+                        coordinator.playUri(url, metadata)
+                        Log.d(TAG, "playUri accepted by coordinator ${coordinator.ipAddress}")
+                        true
+                    } catch (retryError: UPnPSonosControllerException) {
+                        if (retryError.errorCode != 1023) {
+                            Log.w(TAG, "Sonos coordinator playUri retry failed", retryError)
+                            false
+                        } else {
+                            Log.w(TAG, "Coordinator ${coordinator.ipAddress} is also transport-locked")
+                            takeOverLockedTransportAndPlay(url, metadata)
+                        }
+                    } catch (retryError: Exception) {
+                        Log.w(TAG, "Sonos coordinator playUri retry failed", retryError)
+                        false
+                    }
+                } else {
+                    takeOverLockedTransportAndPlay(url, metadata)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Sonos playUri failed", e)
+            false
+        }
+    }
+
+    /**
+     * Replace a coordinator source which has made AVTransport read-only. This is
+     * deliberately only reached after SetAVTransportURI returned 1023; normal
+     * paused audiobook playback is never stopped just to reload a chapter.
+     */
+    private fun takeOverLockedTransportAndPlay(url: String, metadata: TrackMetadata): Boolean {
+        var remoteState = try {
+            transportDevice.playState
+        } catch (stateError: Exception) {
+            Log.w(TAG, "Could not read locked Sonos transport state", stateError)
+            null
+        }
+        val remoteUri = try {
+            transportDevice.currentTrackInfo.uri
+        } catch (trackError: Exception) {
+            Log.w(TAG, "Could not read locked Sonos source URI", trackError)
+            null
+        }
+        Log.w(
+            TAG,
+            "Taking over locked transport: device=${transportDevice.ipAddress} " +
+                "state=${remoteState ?: "UNKNOWN"} source=${redactUri(remoteUri)}"
+        )
+
+        var reachedStopped = remoteState == PlayState.STOPPED
+        var stopAccepted = reachedStopped
+        if (!reachedStopped) {
+            try {
+                transportDevice.stop()
+                stopAccepted = true
+                Log.d(TAG, "Stop accepted for locked transport; waiting for STOPPED")
+            } catch (stopError: UPnPSonosControllerException) {
+                // TRANSITIONING commonly returns 701. Keep polling; if it settles
+                // into PLAYING/PAUSED we issue one more Stop below.
+                Log.w(
+                    TAG,
+                    "Initial takeover Stop returned UPnP ${stopError.errorCode}; waiting for a stable state"
+                )
+            } catch (stopError: Exception) {
+                Log.w(TAG, "Initial takeover Stop failed", stopError)
+            }
+
+            var retriedStop = stopAccepted
+            for (attempt in 0 until TAKEOVER_STOP_ATTEMPTS) {
+                try {
+                    Thread.sleep(TAKEOVER_STOP_DELAY_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+                remoteState = try {
+                    transportDevice.playState
+                } catch (stateError: Exception) {
+                    Log.w(TAG, "Takeover state check ${attempt + 1} failed", stateError)
+                    null
+                }
+                if (remoteState == PlayState.STOPPED) {
+                    reachedStopped = true
+                    break
+                }
+                if (!retriedStop && remoteState != null && remoteState != PlayState.TRANSITIONING) {
+                    retriedStop = true
+                    try {
+                        transportDevice.stop()
+                        stopAccepted = true
+                        Log.d(TAG, "Takeover Stop accepted after state settled to $remoteState")
+                    } catch (stopError: Exception) {
+                        Log.w(TAG, "Takeover Stop retry failed in state $remoteState", stopError)
+                    }
+                }
+            }
+        }
+
+        if (!reachedStopped) {
+            Log.w(
+                TAG,
+                "Transport did not report STOPPED after takeover wait " +
+                    "(state=${remoteState ?: "UNKNOWN"}, stopAccepted=$stopAccepted); trying URI replacement once"
+            )
+        } else {
+            Log.d(TAG, "Transport takeover ready: state=STOPPED")
+        }
+
+        // First preserve rich Now Playing information. Some sources keep their
+        // metadata fields read-only even after Stop; an empty DIDL payload is a
+        // valid SetAVTransportURI request and is the most compatible fallback.
+        try {
+            transportDevice.playUri(url, metadata)
+            Log.d(TAG, "playUri accepted after transport takeover")
+            return true
+        } catch (retryError: UPnPSonosControllerException) {
+            if (retryError.errorCode != 1023) {
+                Log.w(TAG, "playUri after transport takeover failed", retryError)
+                return false
+            }
+            Log.w(TAG, "Transport still rejects metadata; retrying SetAVTransportURI without DIDL metadata")
+        } catch (retryError: Exception) {
+            Log.w(TAG, "playUri after transport takeover failed", retryError)
+            return false
+        }
+
+        return try {
+            transportDevice.playUri(url, null)
+            Log.d(TAG, "Metadata-free playUri accepted after transport takeover")
+            true
+        } catch (finalError: Exception) {
+            Log.e(
+                TAG,
+                "Sonos refused metadata-free playUri after takeover: " +
+                    "device=${transportDevice.ipAddress} state=${remoteState ?: "UNKNOWN"}",
+                finalError
+            )
+            false
+        }
+    }
+
+    private fun redactUri(uri: String?): String {
+        if (uri.isNullOrBlank()) return "<none>"
+        val queryIndex = uri.indexOf('?')
+        val redacted = if (queryIndex >= 0) uri.substring(0, queryIndex) + "?<redacted>" else uri
+        return if (redacted.length > 180) redacted.take(180) + "…" else redacted
+    }
+
     private fun updateState(newState: State) {
         if (newState == state) return
         state = newState
@@ -482,10 +786,20 @@ class SonosMixingAudioPlayer(
 
     /** The cast server may still be binding its socket; retry briefly. Runs on
      *  the player looper thread, so a short blocking wait here is acceptable. */
-    private fun resolveFileUrl(file: AudioFile): String? {
+    private fun resolveFileUrl(file: AudioFile, relativeSec: Float): String? {
         repeat(URL_RETRY_ATTEMPTS) { attempt ->
-            val url = PlayerInstance.mediaCastServer?.getFileUrl(file.path, file.index)
-            if (!url.isNullOrEmpty()) return url
+            val url = PlayerInstance.mediaCastServer?.let { server ->
+                if (usesHls(file)) {
+                    val start = file.startTimeMs + (relativeSec * 1000).toLong()
+                    val remaining = (file.durationinSecs * 1000).toLong() - (relativeSec * 1000).toLong()
+                    server.getHlsUrl(file.path, start, remaining)
+                } else server.getFileUrl(file.path, file.index)
+            }
+            if (!url.isNullOrEmpty()) {
+                if (attempt > 0) Log.d(TAG, "Media server URL ready after ${attempt + 1} attempts")
+                return url
+            }
+            Log.d(TAG, "Waiting for media server URL (attempt=${attempt + 1}/$URL_RETRY_ATTEMPTS)")
             // Server missing or not yet bound (e.g. torn down during a long pause) —
             // (re)start the playback service, which recreates and starts it.
             if (attempt == 0) PlayerInstance.startService()
@@ -493,6 +807,8 @@ class SonosMixingAudioPlayer(
         }
         return null
     }
+
+    private fun usesHls(file: AudioFile): Boolean = file.path.substringBefore('?').endsWith(".m4b", true)
 
     /** Run a blocking Sonos SOAP call, swallowing errors. Returns true on success. */
     private inline fun safeCall(block: () -> Unit): Boolean {

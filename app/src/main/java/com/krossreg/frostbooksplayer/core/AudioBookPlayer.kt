@@ -337,6 +337,9 @@ class AudioBookPlayer(
     fun removePlayListener(listener: PlayListener) { mPlayListeners.remove(listener) }
     internal fun setNotificationDataListener(listener: NotificationDataListener) { mNotificationDataListener = listener }
     fun getCurrentPlayer(): MixingAudioPlayer = mPlayer
+    /** The Media3 service always publishes the phone player's session, even when
+     *  [mPlayer] temporarily points at a remote Cast/Sonos controller. */
+    internal fun getLocalPlayer(): ExoAudioPlayer = mExoAudioPlayer
 
     // ── Cast switching ───────────────────────────────────────────────────
     private fun switchToCastPlayer() {
@@ -358,6 +361,7 @@ class AudioBookPlayer(
         val currentFile = mPlayer.currentPlay
         val currentPos = mPlayer.currentPlayTime
         val isPlaying = mPlayer.state == State.PLAYING
+        castMixingPlayer.onConnectionLost = { switchBackFromCast() }
         activeBook?.let { book ->
             val index = currentFile?.let { f -> book.audioFileList.indexOfFirst { it.id == f.id } } ?: 0
             castMixingPlayer.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
@@ -366,6 +370,35 @@ class AudioBookPlayer(
             if (isPlaying) mPlayer.play()
         }
         previousSonos?.let { it.destroy(); mSonosMixingAudioPlayer = null }
+    }
+
+    /** Return to local playback when a Cast receiver cannot fetch the phone-hosted
+     * media stream. This prevents a failed hand-off from leaving the app stalled
+     * after its local player has already been paused. */
+    private fun switchBackFromCast() {
+        val cast = mCastMixingAudioPlayer ?: return
+        if (mPlayer !== cast) return
+
+        val currentFile = cast.currentPlay
+        val currentPos = cast.currentPlayTime
+        val shouldResume = cast.state == State.PLAYING || cast.state == State.STALLED
+
+        cast.pause()
+        focusManager.disableAudioFocus = false
+        mPlayer = mExoAudioPlayer
+        activeBook?.let { book ->
+            if (currentFile != null) {
+                val index = book.audioFileList.indexOfFirst { it.id == currentFile.id }
+                mExoAudioPlayer.seekToFile(if (index != -1) index else 0)
+                mExoAudioPlayer.seekTo(currentPos)
+            }
+        }
+        if (shouldResume) {
+            // Force play() through the normal audio-focus path rather than retaining
+            // the stale remote PLAYING state from the failed Cast hand-off.
+            state = State.READY_TO_PLAY
+            play()
+        }
     }
 
     /**
@@ -466,6 +499,24 @@ class AudioBookPlayer(
     }
 
     fun isCastingToSonos(): Boolean = mSonosMixingAudioPlayer != null
+
+    fun isCastingToGoogleCast(): Boolean = mPlayer === mCastMixingAudioPlayer
+
+    /** End the active remote session and restore the phone player at its last
+     * remote position. Used by the unified device picker for both Sonos and Cast. */
+    fun disconnectRemotePlayback() {
+        if (mSonosMixingAudioPlayer != null) {
+            switchBackFromSonos()
+            return
+        }
+
+        if (mPlayer === mCastMixingAudioPlayer) switchBackFromCast()
+        try {
+            CastContext.getSharedInstance(mContext).sessionManager.endCurrentSession(true)
+        } catch (e: Exception) {
+            Log.w(CAST_TAG, "Could not end Cast session", e)
+        }
+    }
 
     fun setPlayer(player: MixingAudioPlayer) { mPlayer = player }
     fun switchToDefaultPlayer() {

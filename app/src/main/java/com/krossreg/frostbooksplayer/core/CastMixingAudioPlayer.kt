@@ -7,13 +7,18 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.DefaultMediaItemConverter
+import androidx.media3.cast.MediaItemConverter
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.HlsSegmentFormat
+import com.google.android.gms.cast.MediaQueueItem
 import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 
 @OptIn(UnstableApi::class)
 class CastMixingAudioPlayer(
@@ -24,6 +29,9 @@ class CastMixingAudioPlayer(
 
     companion object {
         private const val TAG = "CastMixingPlayer"
+        private const val HLS_MIME_TYPE = "application/vnd.apple.mpegurl"
+        private const val SERVER_READY_MAX_ATTEMPTS = 20
+        private const val SERVER_READY_RETRY_DELAY_MS = 150L
     }
 
     private lateinit var castPlayer: CastPlayer
@@ -35,6 +43,11 @@ class CastMixingAudioPlayer(
     @Volatile private var mCachedVolume: Float = 1f
     @Volatile private var mCachedSpeed: Float = 1f
     @Volatile private var mCachedCurrentIndex: Int = 0
+    // Absolute source-file position represented by position zero in the current
+    // Cast item. Direct files use zero; an offset-anchored HLS playlist uses the
+    // requested M4B position. This keeps the phone UI on the original chapter
+    // timeline even though the receiver sees every HLS reload start at 00:00.
+    @Volatile private var remoteTimelineOriginMs: Long = 0L
     
     override var volume: Float
         get() = mCachedVolume
@@ -87,10 +100,44 @@ class CastMixingAudioPlayer(
     
     private val mTrackList = java.util.concurrent.CopyOnWriteArrayList<AudioFile>()
     private var isPlayingReported = false
+    private var playWhenReadyRequested = false
+    private var mediaRequestGeneration = 0
+    private var remoteFailureReported = false
+    // The receiver queue deliberately contains one physical file at a time. A full
+    // audiobook queue can contain hundreds of logical chapters and delays the first
+    // LOAD request to a Google Home by tens of seconds.
+    private var loadedPath: String? = null
+    // AudioBookPlayer normally calls seekToFile(index) immediately followed by
+    // seekTo(position). Defer the zero-position file selection by one main-loop
+    // turn so those two calls become one HLS LOAD at the actual requested offset.
+    private var deferredFileSelection: Runnable? = null
+
+    /**
+     * Cast's receiver assumes MPEG-TS for HLS unless the sender explicitly marks
+     * packed AAC segments. MIME type and the .aac extension alone are not enough
+     * for the Default Media Receiver.
+     */
+    private class PackedAacHlsMediaItemConverter : MediaItemConverter {
+        private val delegate = DefaultMediaItemConverter()
+
+        override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem {
+            return delegate.toMediaQueueItem(mediaItem).also { queueItem ->
+                if (mediaItem.localConfiguration?.mimeType == HLS_MIME_TYPE) {
+                    queueItem.media?.writer?.setHlsSegmentFormat(HlsSegmentFormat.AAC)
+                }
+            }
+        }
+
+        override fun toMediaItem(mediaQueueItem: MediaQueueItem): MediaItem =
+            delegate.toMediaItem(mediaQueueItem)
+    }
+
+    /** Invoked when the receiver cannot obtain the phone-hosted media stream. */
+    var onConnectionLost: (() -> Unit)? = null
 
     init {
         val constructAction = {
-            castPlayer = CastPlayer(castContext)
+            castPlayer = CastPlayer(castContext, PackedAacHlsMediaItemConverter())
             castPlayer.addListener(this)
         }
 
@@ -117,9 +164,15 @@ class CastMixingAudioPlayer(
         mainHandler.post {
             Log.d(TAG, "Seeking to file index: $fileIndex")
             if (fileIndex in 0 until mTrackList.size) {
-                val nextFile = mTrackList[fileIndex]
+                mCachedCurrentIndex = fileIndex
                 targetPosition = 0f
-                castPlayer.seekTo(fileIndex, nextFile.startTimeMs)
+                deferredFileSelection?.let(mainHandler::removeCallbacks)
+                val selection = Runnable {
+                    deferredFileSelection = null
+                    selectChapter(fileIndex, 0f)
+                }
+                deferredFileSelection = selection
+                mainHandler.post(selection)
             }
         }
     }
@@ -127,16 +180,12 @@ class CastMixingAudioPlayer(
     override fun addAudioAsset(play: AudioFile) {
         mainHandler.post {
             mTrackList.add(play)
-            castPlayer.addMediaItem(convertToMediaItem(play))
-            castPlayer.prepare()
         }
     }
 
     override fun addAudioAssets(play: List<AudioFile>) {
         mainHandler.post {
             mTrackList.addAll(play)
-            castPlayer.addMediaItems(play.map { convertToMediaItem(it) })
-            castPlayer.prepare()
         }
     }
 
@@ -145,32 +194,58 @@ class CastMixingAudioPlayer(
             Log.d(TAG, "setMediaItems: size=${play.size}, startIdx=$startIndex, pos=$positionMs")
             mTrackList.clear()
             mTrackList.addAll(play)
-            
-            val current = play.getOrNull(startIndex)
-            val absolutePos = (current?.startTimeMs ?: 0L) + positionMs
-            targetPosition = positionMs / 1000f
-            
-            castPlayer.setMediaItems(play.map { convertToMediaItem(it) }, startIndex, absolutePos)
-            castPlayer.prepare()
+            deferredFileSelection?.let(mainHandler::removeCallbacks)
+            deferredFileSelection = null
+            loadedPath = null
+            remoteTimelineOriginMs = 0L
+            remoteFailureReported = false
+            if (play.isEmpty()) {
+                mediaRequestGeneration++
+                castPlayer.clearMediaItems()
+                state = State.READY_TO_PLAY
+                return@post
+            }
+            selectChapter(startIndex, positionMs / 1000f)
         }
     }
 
     override fun play() {
-        mainHandler.post { castPlayer.play() }
+        mainHandler.post {
+            playWhenReadyRequested = true
+            castPlayer.play()
+        }
     }
 
     override fun pause() {
-        mainHandler.post { castPlayer.pause() }
+        mainHandler.post {
+            playWhenReadyRequested = false
+            castPlayer.pause()
+        }
     }
 
     override fun skip() {
-        mainHandler.post { castPlayer.seekToNext() }
+        mainHandler.post {
+            val nextIndex = mCachedCurrentIndex + 1
+            if (nextIndex in mTrackList.indices) selectChapter(nextIndex, 0f)
+        }
     }
 
     override fun seekTo(seconds: Float) {
         mainHandler.post {
+            // Cancels the zero-position load queued by seekToFile(). The chapter
+            // index was updated immediately, so this selects the same chapter at
+            // the actual requested position.
+            deferredFileSelection?.let(mainHandler::removeCallbacks)
+            deferredFileSelection = null
             targetPosition = seconds
             val current = currentPlay
+            if (current != null && usesHls(current)) {
+                // HLS has a fresh timeline for every chapter/seek; reload a short
+                // playlist at the requested offset instead of making the receiver
+                // scan a huge M4B's byte ranges.
+                selectChapter(mCachedCurrentIndex, seconds)
+                return@post
+            }
             val absoluteMs = (seconds * 1000).toLong() + (current?.startTimeMs ?: 0L)
             castPlayer.seekTo(absoluteMs)
         }
@@ -178,9 +253,14 @@ class CastMixingAudioPlayer(
 
     override fun flush() {
         mainHandler.post {
+            mediaRequestGeneration++
+            deferredFileSelection?.let(mainHandler::removeCallbacks)
+            deferredFileSelection = null
             mTrackList.clear()
             castPlayer.clearMediaItems()
             targetPosition = null
+            loadedPath = null
+            remoteTimelineOriginMs = 0L
         }
     }
 
@@ -190,29 +270,121 @@ class CastMixingAudioPlayer(
 
     override fun destroy() {
         mainHandler.post {
+            mediaRequestGeneration++
+            deferredFileSelection?.let(mainHandler::removeCallbacks)
+            deferredFileSelection = null
             castPlayer.removeListener(this)
             castPlayer.release()
         }
     }
 
-    private fun convertToMediaItem(file: AudioFile): MediaItem {
+    /**
+     * Wait asynchronously for [MediaCastServer] to bind. Starting the Android
+     * service is asynchronous, so building a playlist immediately used to put a
+     * content:// URI into the Cast queue. That URI is only readable by this app and
+     * makes a Google Home remain in BUFFERING forever after local playback pauses.
+     */
+    private fun loadChapterWhenServerReady(
+        file: AudioFile,
+        chapterIndex: Int,
+        relativePositionSec: Float,
+        requestGeneration: Int,
+        attempt: Int
+    ) {
+        if (requestGeneration != mediaRequestGeneration) return
+
+        val server = PlayerInstance.mediaCastServer
+        val mediaItem = server
+            ?.takeIf { it.isReady() }
+            ?.let { buildMediaItem(file, relativePositionSec, it) }
+
+        if (mediaItem == null) {
+            if (attempt == 0) PlayerInstance.startService()
+            if (playWhenReadyRequested && state != State.STALLED) {
+                state = State.STALLED
+                callbackHandler.post { mEventListener?.onPlayerStateChanged(state) }
+            }
+            if (attempt < SERVER_READY_MAX_ATTEMPTS) {
+                mainHandler.postDelayed(
+                    { loadChapterWhenServerReady(file, chapterIndex, relativePositionSec, requestGeneration, attempt + 1) },
+                    SERVER_READY_RETRY_DELAY_MS
+                )
+            } else {
+                reportRemoteFailure(file, IllegalStateException("Cast media server did not become reachable"))
+            }
+            return
+        }
+
+        val absolutePos = file.startTimeMs + (relativePositionSec * 1000).toLong()
+        mCachedCurrentIndex = chapterIndex
+        mCachedPositionMs = absolutePos
+        remoteTimelineOriginMs = if (usesHls(file)) absolutePos else 0L
+        loadedPath = file.path
+        // An HLS playlist starts at the requested chapter offset. Direct files
+        // retain the source's absolute M4B timeline for normal range seeking.
+        castPlayer.setMediaItems(listOf(mediaItem), 0, if (usesHls(file)) 0L else absolutePos)
+        castPlayer.prepare()
+        if (playWhenReadyRequested) castPlayer.play()
+    }
+
+    private fun selectChapter(chapterIndex: Int, relativePositionSec: Float) {
+        deferredFileSelection?.let(mainHandler::removeCallbacks)
+        deferredFileSelection = null
+        val file = mTrackList.getOrNull(chapterIndex) ?: return
+        val chapterDuration = file.durationinSecs
+        val relative = if (chapterDuration.isFinite() && chapterDuration > 0f) {
+            relativePositionSec.coerceIn(0f, chapterDuration)
+        } else {
+            relativePositionSec.coerceAtLeast(0f)
+        }
+        val absolutePositionMs = file.startTimeMs + (relative * 1000).toLong()
+        mCachedCurrentIndex = chapterIndex
+        mCachedPositionMs = absolutePositionMs
+        targetPosition = relative
+        isPlayingReported = false
+        val requestGeneration = ++mediaRequestGeneration
+        Log.d(
+            TAG,
+            "Selecting chapter=$chapterIndex relative=${"%.2f".format(relative)}s " +
+                "source=${absolutePositionMs}ms hls=${usesHls(file)} generation=$requestGeneration"
+        )
+
+        // Adjacent logical chapters in an M4B share the same served file, so seek
+        // in place rather than asking the Cast receiver to load another item.
+        if (!usesHls(file) && loadedPath == file.path && castPlayer.mediaItemCount > 0) {
+            mCachedPositionMs = absolutePositionMs
+            castPlayer.seekTo(absolutePositionMs)
+            if (playWhenReadyRequested) castPlayer.play()
+            callbackHandler.post {
+                mEventListener?.onPlayItemReadyForPlayback(file)
+                if (castPlayer.isPlaying) {
+                    mEventListener?.onPlayItemBeganPlayback(file)
+                    isPlayingReported = true
+                }
+            }
+            return
+        }
+
+        loadChapterWhenServerReady(file, chapterIndex, relative, requestGeneration, 0)
+    }
+
+    private fun buildMediaItem(file: AudioFile, relativePositionSec: Float, server: MediaCastServer): MediaItem? {
+        val httpUrl = if (usesHls(file)) {
+            val start = file.startTimeMs + (relativePositionSec * 1000).toLong()
+            val remaining = (file.durationinSecs * 1000).toLong() - (relativePositionSec * 1000).toLong()
+            server.getHlsUrl(file.path, start, remaining)
+        } else server.getFileUrl(file.path, file.index)
+        if (httpUrl.isEmpty()) return null
+        return convertToMediaItem(file, httpUrl, server.getArtUrl(file.audioBookId), usesHls(file))
+    }
+
+    private fun convertToMediaItem(file: AudioFile, httpUrl: String, artUrl: String, hls: Boolean): MediaItem {
         // The Chromecast is a separate device on the LAN and cannot read the
         // phone's local content:// / file URIs, so stream each chapter's physical
         // file over the embedded HTTP server — exactly as SonosMixingAudioPlayer
         // does. Without this the receiver enters "casting mode" but can never load
         // the media, so audio stays on the phone.
-        // Resolve the HTTP URL without blocking — this runs on the CastPlayer's own
-        // looper, and stalling it during session setup wedges the hand-off (the
-        // receiver never finishes entering cast mode). The LAN server is started in
-        // AudioBookPlayer.switchToCastPlayer and is normally already up during
-        // playback; if it isn't ready yet we fall back to the local path.
-        val server = PlayerInstance.mediaCastServer
-        val httpUrl = server?.getFileUrl(file.path, file.index)?.takeIf { it.isNotEmpty() }
-        if (httpUrl == null) {
-            Log.w(TAG, "Cast media server not ready for ${file.name} — using local path (may not play)")
-        }
-        val mediaUri = httpUrl ?: file.path
-        val artUri = server?.getArtUrl(file.audioBookId)?.takeIf { it.isNotEmpty() }
+        val artUri = artUrl.takeIf { it.isNotEmpty() }
 
         val metadata = MediaMetadata.Builder()
             .setTitle(file.name)
@@ -224,11 +396,24 @@ class CastMixingAudioPlayer(
             .build()
 
         return MediaItem.Builder()
-            .setUri(Uri.parse(mediaUri))
+            .setUri(Uri.parse(httpUrl))
             .setMediaId(file.id.toString())
-            .setMimeType(mimeTypeFor(file.path))
+            .setMimeType(if (hls) HLS_MIME_TYPE else mimeTypeFor(file.path))
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    private fun reportRemoteFailure(file: AudioFile?, error: Exception) {
+        if (remoteFailureReported) return
+        remoteFailureReported = true
+        mediaRequestGeneration++
+        Log.e(TAG, "Cast hand-off failed", error)
+        state = State.STALLED
+        callbackHandler.post {
+            file?.let { mEventListener?.onPlayFailedToPrepare(it, error) }
+            mEventListener?.onPlayerStateChanged(state)
+            onConnectionLost?.invoke()
+        }
     }
 
     /** MIME the receiver should use, matching the extension [MediaCastServer]
@@ -237,6 +422,8 @@ class CastMixingAudioPlayer(
         path.endsWith(".mp3", true) -> "audio/mpeg"
         else -> "audio/mp4" // .m4b / .m4a / .mp4 and content URIs without an extension
     }
+
+    private fun usesHls(file: AudioFile): Boolean = file.path.substringBefore('?').endsWith(".m4b", true)
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         val newState = when (playbackState) {
@@ -274,17 +461,8 @@ class CastMixingAudioPlayer(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         isPlayingReported = false
-        if (::castPlayer.isInitialized) {
-            mCachedCurrentIndex = castPlayer.currentMediaItemIndex
-        }
         val current = currentPlay
         if (current != null) {
-            targetPosition = 0f
-            if (castPlayer.currentPosition < current.startTimeMs) {
-                Log.d(TAG, "Transitioned to ${current.name}, performing absolute seek to ${current.startTimeMs}")
-                castPlayer.seekTo(current.startTimeMs)
-            }
-            
             callbackHandler.post {
                 mEventListener?.onPlayItemReadyForPlayback(current)
             }
@@ -303,13 +481,14 @@ class CastMixingAudioPlayer(
         reason: Int
     ) {
         val current = currentPlay
-        if (current != null && newPosition.positionMs >= current.startTimeMs) {
+        if (current != null && (usesHls(current) || newPosition.positionMs >= current.startTimeMs)) {
             targetPosition = null
         }
     }
 
     override fun onPlayerError(error: PlaybackException) {
         Log.e(TAG, "CastPlayer ERROR [${error.errorCodeName}]: ${error.message}", error)
+        reportRemoteFailure(currentPlay, error)
     }
 
     private fun startProgressUpdates() {
@@ -320,13 +499,12 @@ class CastMixingAudioPlayer(
                     return
                 }
                 if (::castPlayer.isInitialized) {
-                    mCachedCurrentIndex = castPlayer.currentMediaItemIndex
                     mCachedVolume = castPlayer.volume
                     mCachedSpeed = castPlayer.playbackParameters.speed
                     
                     val current = currentPlay
                     if (current != null && (state == State.PLAYING || state == State.STALLED)) {
-                        mCachedPositionMs = castPlayer.currentPosition
+                        mCachedPositionMs = castPlayer.currentPosition + remoteTimelineOriginMs
                         mCachedDurationMs = castPlayer.duration
                         
                         val rawPos = mCachedPositionMs
@@ -342,10 +520,13 @@ class CastMixingAudioPlayer(
                                 mEventListener?.onProgressUpdate(current, duration, duration)
                             }
                             
-                            // Force transition to next chapter if available
-                            if (castPlayer.hasNextMediaItem()) {
-                                Log.d(TAG, "Transitioning to next media item automatically.")
-                                castPlayer.seekToNext()
+                            // The receiver queue has only the current physical file
+                            // so first playback is not blocked on sending hundreds of
+                            // chapter entries. Advance the logical chapter ourselves.
+                            val nextIndex = mCachedCurrentIndex + 1
+                            if (nextIndex in mTrackList.indices) {
+                                Log.d(TAG, "Advancing to chapter index $nextIndex.")
+                                selectChapter(nextIndex, 0f)
                             } else {
                                 Log.d(TAG, "No more chapters, marking as completed.")
                                 state = State.COMPLETED

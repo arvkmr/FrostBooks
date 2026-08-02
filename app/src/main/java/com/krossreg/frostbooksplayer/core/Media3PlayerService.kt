@@ -60,6 +60,11 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
     // (e.g. in onTaskRemoved). Updated from listener callbacks on the correct threads.
     private var isAudiobookPlaying: Boolean = false
     private var isTtsPlaying: Boolean = false
+    // Media3 derives foreground state from the local ExoPlayer session. During
+    // Cast/Sonos playback that session is paused, but this service still hosts
+    // the LAN stream the receiver is actively consuming, so we must explicitly
+    // remain foreground for the lifetime of the remote session.
+    private var remoteForegroundActive: Boolean = false
 
     // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
     private var lastMediaId = ""
@@ -319,11 +324,7 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             }
         }
 
-        val exoPlayer = (audioBookPlayer.getCurrentPlayer() as? ExoAudioPlayer)?.exoPlayer
-        if (exoPlayer == null) {
-            Log.e(TAG, "ExoPlayer not found")
-            abortWithForeground(); return
-        }
+        val exoPlayer = audioBookPlayer.getLocalPlayer().exoPlayer
 
         // Playback can start before this service is created. Seed the cache before
         // registering listeners so onGetSession() never needs to query ExoPlayer
@@ -453,6 +454,16 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
      */
     override fun onUpdateNotification(session: MediaSession, startInForeground: Boolean) {
         super.onUpdateNotification(session, startInForeground)
+        // A metadata refresh on the paused local session can make Media3 demote
+        // the service. Restore the remote-stream notification immediately.
+        if (remoteForegroundActive) {
+            val audioBookPlayer = runCatching { PlayerInstance.getInstance() }.getOrNull()
+            if (audioBookPlayer != null && isRemotePlaybackActive(audioBookPlayer)) {
+                startRemoteStreamingForeground(audioBookPlayer)
+            } else {
+                remoteForegroundActive = false
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -473,6 +484,13 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             }
         }
         
+        if (abp != null && isRemotePlaybackActive(abp)) {
+            remoteForegroundActive = true
+            // Satisfy startForegroundService() before artwork/metadata work. The
+            // attached crash was Android's five-second FGS deadline expiring here.
+            startRemoteStreamingForeground(abp)
+        }
+
         abp?.let { updateMetadataIfChanged(it) }
         
         // Ensure TTS session is also initialized if it was missed in onCreate
@@ -500,7 +518,7 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Use cached flags to avoid calling ExoPlayer getters from main thread.
         // ExoPlayer.verifyApplicationThread() throws if accessed outside ExoPlayerThread.
-        if (!isAudiobookPlaying && !isTtsPlaying) {
+        if (!isAudiobookPlaying && !isTtsPlaying && !remoteForegroundActive) {
             stopSelf()
         }
     }
@@ -551,7 +569,71 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
         // additionally refresh the home-screen widget's play/pause state.
         isAudiobookPlaying = state == State.PLAYING
         if (isAudiobookPlaying) lastActiveSession = mediaSession
+        val audioBookPlayer = runCatching { PlayerInstance.getInstance() }.getOrNull()
+        val isRemote = audioBookPlayer?.let(::isRemotePlaybackActive) == true
+        if (isRemote) {
+            remoteForegroundActive = true
+            audioBookPlayer?.let(::startRemoteStreamingForeground)
+        } else if (remoteForegroundActive) {
+            remoteForegroundActive = false
+            // When local playback is active Media3 owns the foreground slot and
+            // will replace our notification. If playback ended, remove ours.
+            if (state != State.PLAYING) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            }
+        }
         refreshWidget()
+    }
+
+    private fun isRemotePlaybackActive(audioBookPlayer: AudioBookPlayer): Boolean =
+        audioBookPlayer.isCastingToGoogleCast() || audioBookPlayer.isCastingToSonos()
+
+    /**
+     * Foreground notification used while this process is the HTTP origin for a
+     * remote receiver. The regular Media3 notification follows local ExoPlayer,
+     * which is intentionally paused during a hand-off and therefore cannot meet
+     * Android's foreground-service contract by itself.
+     */
+    private fun startRemoteStreamingForeground(audioBookPlayer: AudioBookPlayer) {
+        val bookTitle = audioBookPlayer.activeBook?.name ?: getString(R.string.app_name)
+        val destination = when {
+            audioBookPlayer.isCastingToGoogleCast() -> "Google Cast"
+            audioBookPlayer.isCastingToSonos() -> "Sonos"
+            else -> "remote speaker"
+        }
+        val pendingIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(
+                this,
+                2,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(bookTitle)
+            .setContentText("Streaming to $destination")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .apply { pendingIntent?.let(::setContentIntent) }
+            .build()
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     /**

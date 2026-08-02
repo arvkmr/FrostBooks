@@ -1,15 +1,20 @@
 package com.vmichalak.sonoscontroller;
 
+import android.util.Log;
 import com.vmichalak.sonoscontroller.exception.SonosControllerException;
 import com.vmichalak.sonoscontroller.model.*;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 
 public class SonosDevice {
+
+    private static final String TAG = "SonosController";
 
     private final String ip;
 
@@ -660,6 +665,69 @@ public class SonosDevice {
         // If zone have the same UID as the speaker -> speaker is the coordinator of the zone.
         String uid = this.getSpeakerInfo().getLocalUID();
         return getZoneGroupState().getId().startsWith(uid);
+    }
+
+    /**
+     * Resolve the AVTransport coordinator for this speaker's current group.
+     * Group members expose transport state but reject mutations such as
+     * SetAVTransportURI with Sonos error 1023.
+     */
+    public SonosDevice getCoordinator() throws IOException, SonosControllerException {
+        String response = CommandBuilder.zoneGroupTopology("GetZoneGroupState").executeOn(this.ip);
+        Matcher groups = Pattern.compile(
+                "<ZoneGroup\\b([^>]*)>(.*?)</ZoneGroup>", Pattern.DOTALL).matcher(response);
+        int groupCount = 0;
+        while (groups.find()) {
+            groupCount++;
+            String groupAttributes = groups.group(1);
+            String members = groups.group(2);
+            boolean containsSelectedSpeaker = false;
+            Matcher endpoints = Pattern.compile(
+                    "<(?:ZoneGroupMember|Satellite)\\b([^>]*)/?>", Pattern.DOTALL).matcher(members);
+            while (endpoints.find()) {
+                String location = attribute(endpoints.group(1), "Location");
+                String memberIp = location.isEmpty() ? null : URI.create(location).getHost();
+                if (memberIp != null && memberIp.equalsIgnoreCase(ip)) {
+                    containsSelectedSpeaker = true;
+                    break;
+                }
+            }
+            if (!containsSelectedSpeaker) continue;
+
+            String coordinatorUid = attribute(groupAttributes, "Coordinator");
+            if (coordinatorUid.isEmpty()) break;
+
+            Matcher memberMatcher = Pattern.compile(
+                    "<ZoneGroupMember\\b([^>]*)/?>", Pattern.DOTALL).matcher(members);
+            while (memberMatcher.find()) {
+                String attributes = memberMatcher.group(1);
+                if (!coordinatorUid.equalsIgnoreCase(attribute(attributes, "UUID"))) continue;
+                String location = attribute(attributes, "Location");
+                String coordinatorIp = location.isEmpty() ? null : URI.create(location).getHost();
+                if (coordinatorIp == null || coordinatorIp.isEmpty()) {
+                    throw new SonosControllerException(
+                            "Coordinator " + coordinatorUid + " has no usable Location in topology");
+                }
+                if (coordinatorIp.equalsIgnoreCase(ip)) {
+                    Log.d(TAG, "AVTransport coordinator: " + ip + " (selected speaker)");
+                    return this;
+                }
+                Log.d(TAG, "AVTransport coordinator: selected=" + ip + " coordinator="
+                        + coordinatorIp + " uid=" + coordinatorUid);
+                return new SonosDevice(coordinatorIp);
+            }
+            throw new SonosControllerException(
+                    "Coordinator " + coordinatorUid + " is missing from selected speaker's group members");
+        }
+        throw new SonosControllerException(
+                "Selected speaker " + ip + " was not found in GetZoneGroupState (groups="
+                        + groupCount + ", responseBytes=" + response.length() + ")");
+    }
+
+    private static String attribute(String attributes, String name) {
+        Matcher matcher = Pattern.compile(
+                "(?:^|\\s)" + Pattern.quote(name) + "=\"([^\"]*)\"").matcher(attributes);
+        return matcher.find() ? matcher.group(1) : "";
     }
 
     //</editor-fold>
