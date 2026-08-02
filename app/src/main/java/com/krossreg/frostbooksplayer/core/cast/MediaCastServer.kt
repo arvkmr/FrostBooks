@@ -19,6 +19,7 @@ import java.io.OutputStream
 import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.WritableByteChannel
@@ -841,9 +842,16 @@ class MediaCastServer(private val context: Context) {
             )
             if (data.isEmpty()) throw IOException("No AAC samples in HLS segment")
             writeStaticResponse(output, "audio/aac", data, isHead)
+        } catch (e: SocketException) {
+            // The Cast receiver may cancel an in-flight segment request when its
+            // route/session ends. That is a normal downstream disconnect, not a
+            // media extraction failure, and the socket can no longer accept a 500.
+            Log.d(TAG, "Receiver disconnected while sending HLS segment $sequence: ${e.message}")
         } catch (e: Exception) {
             Log.w(TAG, "Unable to create HLS segment $sequence", e)
-            output.write("HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n".toByteArray())
+            runCatching {
+                output.write("HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n".toByteArray())
+            }
         }
     }
 

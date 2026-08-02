@@ -294,7 +294,16 @@ class AudioBookPlayer(
             Log.d(CAST_TAG, "onSessionResumed wasSuspended=$wasSuspended"); switchToCastPlayer()
         }
         override fun onSessionEnded(session: CastSession, error: Int) {
-            Log.d(CAST_TAG, "onSessionEnded error=$error"); switchToDefaultPlayer()
+            val mappedReason = runCatching {
+                CastContext.getSharedInstance(mContext)
+                    .getCastReasonCodeForCastStatusCode(error)
+            }.getOrNull()
+            Log.w(CAST_TAG, "onSessionEnded status=$error mappedReason=$mappedReason")
+            if (mPlayer === mCastMixingAudioPlayer) {
+                switchBackFromCast("Cast session ended (status=$error, reason=$mappedReason)")
+            } else {
+                switchToDefaultPlayer()
+            }
         }
         override fun onSessionStarting(session: CastSession) { Log.d(CAST_TAG, "onSessionStarting") }
         override fun onSessionStartFailed(session: CastSession, error: Int) { Log.w(CAST_TAG, "onSessionStartFailed error=$error") }
@@ -361,7 +370,9 @@ class AudioBookPlayer(
         val currentFile = mPlayer.currentPlay
         val currentPos = mPlayer.currentPlayTime
         val isPlaying = mPlayer.state == State.PLAYING
-        castMixingPlayer.onConnectionLost = { switchBackFromCast() }
+        castMixingPlayer.onConnectionLost = {
+            switchBackFromCast("Cast receiver media connection failed")
+        }
         activeBook?.let { book ->
             val index = currentFile?.let { f -> book.audioFileList.indexOfFirst { it.id == f.id } } ?: 0
             castMixingPlayer.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
@@ -375,13 +386,33 @@ class AudioBookPlayer(
     /** Return to local playback when a Cast receiver cannot fetch the phone-hosted
      * media stream. This prevents a failed hand-off from leaving the app stalled
      * after its local player has already been paused. */
-    private fun switchBackFromCast() {
+    private fun switchBackFromCast(reason: String = "Cast disconnected") {
         val cast = mCastMixingAudioPlayer ?: return
         if (mPlayer !== cast) return
 
         val currentFile = cast.currentPlay
         val currentPos = cast.currentPlayTime
-        val shouldResume = cast.state == State.PLAYING || cast.state == State.STALLED
+        val shouldResume = cast.shouldResumeAfterDisconnect
+        Log.w(
+            CAST_TAG,
+            "$reason; restoring local chapter=${currentFile?.index} " +
+                "position=${"%.2f".format(currentPos)}s resume=$shouldResume state=${cast.state}",
+        )
+
+        // Persist the receiver's last known position before changing players. The
+        // old session-ended path merely replaced mPlayer, leaving both ExoPlayer
+        // and Room parked at the position where the original hand-off began.
+        currentFile?.let { file ->
+            file.elapsedSeconds = currentPos
+            progressStore.persistProgress(file, currentPos, force = true)
+            activeBook?.let { book ->
+                val index = book.audioFileList.indexOfFirst { it.id == file.id }
+                if (index >= 0) {
+                    book.currentIndex = index
+                    progressStore.persistBookIndex(book.audioBookId, index)
+                }
+            }
+        }
 
         cast.pause()
         focusManager.disableAudioFocus = false

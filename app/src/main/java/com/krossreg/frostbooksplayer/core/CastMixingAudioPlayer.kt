@@ -100,16 +100,25 @@ class CastMixingAudioPlayer(
     
     private val mTrackList = java.util.concurrent.CopyOnWriteArrayList<AudioFile>()
     private var isPlayingReported = false
-    private var playWhenReadyRequested = false
+    @Volatile private var playWhenReadyRequested = false
+    /**
+     * Preserve the user's play intent across an abrupt Cast-session shutdown.
+     * CastPlayer can report READY/idle while the session is tearing down, so its
+     * final [state] alone is not sufficient to decide whether local playback
+     * should resume.
+     */
+    internal val shouldResumeAfterDisconnect: Boolean
+        get() = playWhenReadyRequested && state != State.COMPLETED
     private var mediaRequestGeneration = 0
     // Both the 500 ms progress poll and Cast's STATE_ENDED callback can observe
     // EOF. Remember which LOAD generation was advanced so a close race cannot
     // skip two logical chapters.
     private var advancedMediaRequestGeneration = -1
     private var remoteFailureReported = false
-    // The receiver queue deliberately contains one physical file at a time. A full
-    // audiobook queue can contain hundreds of logical chapters and delays the first
-    // LOAD request to a Google Home by tens of seconds.
+    // Use a rolling receiver queue. Loading the whole book delays Google Home
+    // startup, while loading only one HLS item makes chapter advancement depend on
+    // a STATE_ENDED callback that some receivers omit. Start with two items and
+    // append one more after each native transition.
     private var loadedPath: String? = null
     // AudioBookPlayer normally calls seekToFile(index) immediately followed by
     // seekTo(position). Defer the zero-position file selection by one main-loop
@@ -297,10 +306,8 @@ class CastMixingAudioPlayer(
     ) {
         if (requestGeneration != mediaRequestGeneration) return
 
-        val server = PlayerInstance.mediaCastServer
-        val mediaItem = server
-            ?.takeIf { it.isReady() }
-            ?.let { buildMediaItem(file, relativePositionSec, it) }
+        val server = PlayerInstance.mediaCastServer?.takeIf { it.isReady() }
+        val mediaItem = server?.let { buildMediaItem(file, relativePositionSec, it) }
 
         if (mediaItem == null) {
             if (attempt == 0) PlayerInstance.startService()
@@ -326,7 +333,16 @@ class CastMixingAudioPlayer(
         loadedPath = file.path
         // An HLS playlist starts at the requested chapter offset. Direct files
         // retain the source's absolute M4B timeline for normal range seeking.
-        castPlayer.setMediaItems(listOf(mediaItem), 0, if (usesHls(file)) 0L else absolutePos)
+        val queue = mutableListOf(mediaItem)
+        mTrackList.getOrNull(chapterIndex + 1)?.let { next ->
+            buildMediaItem(next, 0f, server)?.let(queue::add)
+        }
+        Log.d(
+            TAG,
+            "Loading rolling Cast queue: chapter=$chapterIndex items=${queue.size} " +
+                "generation=$requestGeneration"
+        )
+        castPlayer.setMediaItems(queue, 0, if (usesHls(file)) 0L else absolutePos)
         castPlayer.prepare()
         if (playWhenReadyRequested) castPlayer.play()
     }
@@ -380,6 +396,29 @@ class CastMixingAudioPlayer(
         } else server.getFileUrl(file.path, file.index)
         if (httpUrl.isEmpty()) return null
         return convertToMediaItem(file, httpUrl, server.getArtUrl(file.audioBookId), usesHls(file))
+    }
+
+    /** Keep one chapter queued ahead without making initial Cast startup scale
+     * with the number of chapters in the audiobook. */
+    private fun appendChapterAfter(chapterIndex: Int) {
+        val nextIndex = chapterIndex + 1
+        val next = mTrackList.getOrNull(nextIndex) ?: return
+        val alreadyQueued = (0 until castPlayer.mediaItemCount).any { queueIndex ->
+            castPlayer.getMediaItemAt(queueIndex).mediaId == next.id.toString()
+        }
+        if (alreadyQueued) return
+
+        val server = PlayerInstance.mediaCastServer?.takeIf { it.isReady() }
+        if (server == null) {
+            Log.w(TAG, "Cannot prequeue chapter=$nextIndex: media server is unavailable")
+            return
+        }
+        val item = buildMediaItem(next, 0f, server) ?: run {
+            Log.w(TAG, "Cannot prequeue chapter=$nextIndex: no playable URL")
+            return
+        }
+        castPlayer.addMediaItem(item)
+        Log.d(TAG, "Appended chapter=$nextIndex to rolling Cast queue")
     }
 
     private fun convertToMediaItem(file: AudioFile, httpUrl: String, artUrl: String, hls: Boolean): MediaItem {
@@ -469,6 +508,35 @@ class CastMixingAudioPlayer(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         isPlayingReported = false
+        val previousIndex = mCachedCurrentIndex
+        val transitionedIndex = mediaItem?.mediaId?.let { id ->
+            mTrackList.indexOfFirst { it.id.toString() == id }
+        } ?: -1
+        if (transitionedIndex >= 0 && transitionedIndex != previousIndex) {
+            mTrackList.getOrNull(previousIndex)?.let { finished ->
+                val duration = finished.durationinSecs
+                callbackHandler.post {
+                    mEventListener?.onProgressUpdate(finished, duration, duration)
+                    mEventListener?.onPlayItemFinishedPlayback(
+                        finished,
+                        MixingAudioPlayer.PLAY_COMPLETION_REACHED_END,
+                        null,
+                    )
+                }
+            }
+
+            val transitioned = mTrackList[transitionedIndex]
+            mCachedCurrentIndex = transitionedIndex
+            mCachedPositionMs = transitioned.startTimeMs
+            remoteTimelineOriginMs = if (usesHls(transitioned)) transitioned.startTimeMs else 0L
+            targetPosition = null
+            loadedPath = transitioned.path
+            Log.d(
+                TAG,
+                "Native Cast transition: chapter=$previousIndex -> $transitionedIndex reason=$reason"
+            )
+            appendChapterAfter(transitionedIndex)
+        }
         val current = currentPlay
         if (current != null) {
             callbackHandler.post {
