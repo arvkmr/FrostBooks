@@ -102,6 +102,10 @@ class CastMixingAudioPlayer(
     private var isPlayingReported = false
     private var playWhenReadyRequested = false
     private var mediaRequestGeneration = 0
+    // Both the 500 ms progress poll and Cast's STATE_ENDED callback can observe
+    // EOF. Remember which LOAD generation was advanced so a close race cannot
+    // skip two logical chapters.
+    private var advancedMediaRequestGeneration = -1
     private var remoteFailureReported = false
     // The receiver queue deliberately contains one physical file at a time. A full
     // audiobook queue can contain hundreds of logical chapters and delays the first
@@ -426,6 +430,10 @@ class CastMixingAudioPlayer(
     private fun usesHls(file: AudioFile): Boolean = file.path.substringBefore('?').endsWith(".m4b", true)
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED && playWhenReadyRequested) {
+            advanceChapterAtRemoteEnd("STATE_ENDED")
+            return
+        }
         val newState = when (playbackState) {
             Player.STATE_BUFFERING -> State.STALLED
             Player.STATE_READY -> if (castPlayer.isPlaying) State.PLAYING else State.READY_TO_PLAY
@@ -491,6 +499,42 @@ class CastMixingAudioPlayer(
         reportRemoteFailure(currentPlay, error)
     }
 
+    /** Advance the single-item receiver queue to the next logical chapter. */
+    private fun advanceChapterAtRemoteEnd(source: String) {
+        val generation = mediaRequestGeneration
+        if (advancedMediaRequestGeneration == generation) {
+            Log.d(TAG, "Ignoring duplicate chapter end from $source for generation=$generation")
+            return
+        }
+        val finished = currentPlay ?: return
+        advancedMediaRequestGeneration = generation
+        val duration = finished.durationinSecs
+        mCachedPositionMs = finished.startTimeMs + (duration * 1000).toLong()
+        callbackHandler.post {
+            mEventListener?.onProgressUpdate(finished, duration, duration)
+        }
+
+        val nextIndex = mCachedCurrentIndex + 1
+        if (nextIndex in mTrackList.indices) {
+            Log.d(
+                TAG,
+                "Chapter '${finished.name}' ended via $source — advancing to index $nextIndex"
+            )
+            selectChapter(nextIndex, 0f)
+        } else {
+            Log.d(TAG, "Last chapter '${finished.name}' ended via $source — completed")
+            state = State.COMPLETED
+            callbackHandler.post {
+                mEventListener?.onPlayerStateChanged(state)
+                mEventListener?.onPlayItemFinishedPlayback(
+                    finished,
+                    MixingAudioPlayer.PLAY_COMPLETION_REACHED_END,
+                    null
+                )
+            }
+        }
+    }
+
     private fun startProgressUpdates() {
         mainHandler.post(object : Runnable {
             override fun run() {
@@ -514,26 +558,17 @@ class CastMixingAudioPlayer(
                         // Check for Chapter Overflow (Virtual End of Chapter)
                         if (relativePos >= duration - 0.1f) {
                             Log.d(TAG, "Chapter '${current.name}' finished (overflow detected).")
-                            
-                            // Stop reporting progress for this item
-                            callbackHandler.post {
-                                mEventListener?.onProgressUpdate(current, duration, duration)
-                            }
-                            
-                            // The receiver queue has only the current physical file
-                            // so first playback is not blocked on sending hundreds of
-                            // chapter entries. Advance the logical chapter ourselves.
-                            val nextIndex = mCachedCurrentIndex + 1
-                            if (nextIndex in mTrackList.indices) {
-                                Log.d(TAG, "Advancing to chapter index $nextIndex.")
-                                selectChapter(nextIndex, 0f)
-                            } else {
-                                Log.d(TAG, "No more chapters, marking as completed.")
-                                state = State.COMPLETED
+                            if (usesHls(current)) {
+                                // The receiver owns the finite playlist boundary.
+                                // Wait for STATE_ENDED instead of replacing the
+                                // item here; otherwise the old item's delayed end
+                                // callback can arrive after the next LOAD and skip
+                                // that new chapter as well.
                                 callbackHandler.post {
-                                    mEventListener?.onPlayerStateChanged(state)
-                                    mEventListener?.onPlayItemFinishedPlayback(current, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                                    mEventListener?.onProgressUpdate(current, duration, duration)
                                 }
+                            } else {
+                                advanceChapterAtRemoteEnd("progress overflow")
                             }
                         } else {
                             callbackHandler.post {

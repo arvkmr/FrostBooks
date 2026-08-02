@@ -78,6 +78,9 @@ class SonosMixingAudioPlayer(
     // What the device currently has loaded (so play() can resume vs reload).
     private var loadedIndex = -1
     private var loadedPath: String? = null
+    // Absolute position zero on an HLS receiver is the offset used to build the
+    // current playlist, not necessarily the start of the logical chapter.
+    private var hlsTimelineOriginRelativeSec = 0f
 
     // Relative chapter seconds we expect to be at; masks seek/buffer jitter in
     // currentPlayTime, like CastMixingAudioPlayer.targetPosition.
@@ -283,6 +286,7 @@ class SonosMixingAudioPlayer(
         val file = mTrackList.getOrNull(index) ?: return
         ensureTransportCoordinator()
         val absolute = file.startTimeMs / 1000f + relativeSec
+        hlsTimelineOriginRelativeSec = if (usesHls(file)) relativeSec else 0f
         currentIndex = index
         targetPosition = relativeSec
         isPlayingReported = false
@@ -442,8 +446,16 @@ class SonosMixingAudioPlayer(
             lastLoggedRemoteState = playState
         }
 
-        mCachedPositionMs = ((positionSec + if (usesHls(current)) current.startTimeMs / 1000f else 0f) * 1000).toLong()
-        val relative = if (usesHls(current)) positionSec else positionSec - current.startTimeMs / 1000f
+        mCachedPositionMs = (
+            (positionSec + if (usesHls(current)) {
+                current.startTimeMs / 1000f + hlsTimelineOriginRelativeSec
+            } else 0f) * 1000
+        ).toLong()
+        val relative = if (usesHls(current)) {
+            positionSec + hlsTimelineOriginRelativeSec
+        } else {
+            positionSec - current.startTimeMs / 1000f
+        }
         val chapterDuration = current.durationinSecs
 
         // ── Resume / load verification ───────────────────────────────────────
@@ -504,7 +516,23 @@ class SonosMixingAudioPlayer(
                 return
             }
             if (playState == PlayState.STOPPED) {
-                if (lastProgressRelative >= chapterDuration - STOPPED_END_TOLERANCE) {
+                if (usesHls(current)) {
+                    // The finite VOD playlist has no next receiver item. Sonos
+                    // commonly resets RelTime to zero at EOF, so position cannot
+                    // distinguish this from a dropped stream after STOPPED. A
+                    // user pause stops this poller before issuing Pause, and a
+                    // load failure is handled by awaitingResume above; reaching
+                    // STOPPED here after genuine PLAYING is therefore natural EOF.
+                    Log.d(
+                        TAG,
+                        "HLS transport stopped after playback — treating as chapter EOF " +
+                            "(lastProgress=$lastProgressRelative/$chapterDuration)"
+                    )
+                    callbackHandler.post {
+                        mEventListener?.onProgressUpdate(current, chapterDuration, chapterDuration)
+                    }
+                    advanceChapter(current)
+                } else if (lastProgressRelative >= chapterDuration - STOPPED_END_TOLERANCE) {
                     // STOP near the end ⇒ a single-file (multi-file book) chapter
                     // finished naturally.
                     callbackHandler.post { mEventListener?.onProgressUpdate(current, chapterDuration, chapterDuration) }
