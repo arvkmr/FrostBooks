@@ -12,24 +12,22 @@ import android.widget.Toast
 import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
-import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.core.tts.TtsNarrationManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
 import com.google.android.material.tabs.TabLayout
-import com.krossreg.frostbooksplayer.PlayerInstance
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.core.content.edit
+import com.krossreg.tts.api.TtsAccelerator
+import com.krossreg.tts.api.TtsEngineId
 
 interface ReaderSettingsListener {
     fun onSettingsChanged()
@@ -42,6 +40,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
     private var listener: ReaderSettingsListener? = null
     private lateinit var voiceManager: VoiceManager
+    private var suppressEngineToggle = false
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
@@ -118,6 +117,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             }
         }
 
+        setupEngineSelector(view)
+
         // Voice Speed
         val toggleSpeed = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_reader_speed)
         when (ttsPrefs.getString("tts_speed", "normal")) {
@@ -175,7 +176,10 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             ttsPrefs.edit { putFloat("tts_temperature", value) }
             // In reader we don't need to restart engine just to update temp if we pass it to speak()
             // But we can update the manager's cached value
-            PocketTtsManager.getInstance(requireContext()).updateParameters(value, ttsPrefs.getInt("tts_lsd_steps", 1))
+            TtsNarrationManager.getInstance(requireContext()).updateParameters(
+                value,
+                ttsPrefs.getInt("tts_lsd_steps", 1),
+            )
         }
 
         // Volume Page Turn
@@ -188,6 +192,73 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {
             dismiss()
+        }
+    }
+
+    private fun setupEngineSelector(view: View) {
+        val manager = TtsNarrationManager.getInstance(requireContext())
+        val toggle = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_reader_tts_engine)
+        val qwen = view.findViewById<Button>(R.id.btn_reader_engine_qwen)
+        val availability = manager.availability(TtsEngineId.QWEN3_TTS)
+        qwen.isEnabled = availability.available
+        qwen.alpha = if (availability.available) 1f else 0.5f
+        setEngineToggle(toggle, manager.selectedEngineId())
+        updateReaderEngineStatus(view, manager.selectedEngineId())
+        toggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || suppressEngineToggle) return@addOnButtonCheckedListener
+            val requested = if (checkedId == R.id.btn_reader_engine_qwen) {
+                TtsEngineId.QWEN3_TTS
+            } else {
+                TtsEngineId.POCKET_TTS
+            }
+            if (requested == manager.selectedEngineId()) return@addOnButtonCheckedListener
+
+            val applyChange = {
+                lifecycleScope.launch {
+                    manager.selectEngine(requested).onSuccess {
+                        updateReaderEngineStatus(view, requested)
+                    }.onFailure { error ->
+                        Toast.makeText(requireContext(), error.message, Toast.LENGTH_LONG).show()
+                        setEngineToggle(toggle, manager.selectedEngineId())
+                    }
+                }
+            }
+            if (manager.isNarrating()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.tts_engine_change_title)
+                    .setMessage(R.string.tts_engine_change_message)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> applyChange() }
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        setEngineToggle(toggle, manager.selectedEngineId())
+                    }
+                    .show()
+            } else {
+                applyChange()
+            }
+        }
+    }
+
+    private fun setEngineToggle(
+        toggle: MaterialButtonToggleGroup,
+        engine: TtsEngineId,
+    ) {
+        suppressEngineToggle = true
+        toggle.check(
+            if (engine == TtsEngineId.QWEN3_TTS) R.id.btn_reader_engine_qwen
+            else R.id.btn_reader_engine_pocket,
+        )
+        suppressEngineToggle = false
+    }
+
+    private fun updateReaderEngineStatus(view: View, engine: TtsEngineId) {
+        val availability = TtsNarrationManager.getInstance(requireContext()).availability(engine)
+        view.findViewById<TextView>(R.id.text_reader_tts_engine_status).text = when {
+            !availability.available -> availability.reason.orEmpty()
+            engine == TtsEngineId.POCKET_TTS -> getString(R.string.tts_engine_pocket)
+            availability.accelerator == TtsAccelerator.NPU ->
+                "${getString(R.string.tts_engine_qwen)} · ${getString(R.string.tts_engine_npu)}"
+            else ->
+                "${getString(R.string.tts_engine_qwen)} · ${getString(R.string.tts_engine_cpu)}"
         }
     }
 
@@ -206,81 +277,45 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         lifecycleScope.launch {
             try {
-                val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-                val language = PocketTtsLanguage.fromCode(languageCode)
-                val tts = PocketTtsManager.getInstance(requireContext())
+                val tts = TtsNarrationManager.getInstance(requireContext())
                 val wasNarrating = tts.isNarrating()
-
-                if (voiceManager.isSpeedVariantAvailable(cleanBaseName, speed)) {
-                    // ── Fast path: variant already exists, seamless switch ──
-                    val fullVoiceName = voiceManager.resolveSpeedVariant(
-                        cleanBaseName,
-                        speed,
-                        language,
-                        preparationDialog.listener,
-                    ) ?: return@launch
-                    preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
-                    if (wasNarrating) {
-                        listener?.onVoiceChanged()
-                    } else {
-                        withContext(Dispatchers.Default) {
-                            tts.restart(language, fullVoiceName)
-                        }
-                        var timeout = 0
-                        while (!tts.isInitialized() && timeout < 100) {
-                            delay(100)
-                            timeout++
-                        }
-                    }
-                    val voice = VoiceCatalog[cleanBaseName]
-                    val displayName = voice?.displayName ?: Voice.nameToDisplay(fullVoiceName)
-                    if (tts.isInitialized()) {
-                        if (!wasNarrating)
-                            Toast.makeText(requireContext(), "Voice loaded: $displayName", Toast.LENGTH_SHORT).show()
-                        else
-                            Toast.makeText(requireContext(), "Voice loaded: $displayName\nNext sentence will be in the new voice", Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    // ── Slow path: generate speed variants from WAV first ──
-                    if (wasNarrating) {
-                        tts.stop()
-                        PlayerInstance.peekTtsPlayer()?.stop()
-                        var wait = 0
-                        while (tts.isNarrating() && wait < 50) { delay(100); wait++ }
-                    }
-
-                    val fullVoiceName = voiceManager.resolveSpeedVariant(
-                        cleanBaseName,
-                        speed,
-                        language,
-                        preparationDialog.listener,
-                    )
-                    if (fullVoiceName == null) {
-                        Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
-                        return@launch
-                    }
-
-                    preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
-                    withContext(Dispatchers.Default) {
-                        tts.restart(language, fullVoiceName)
-                    }
-                    var timeout = 0
-                    while (!tts.isInitialized() && timeout < 100) {
-                        delay(100)
-                        timeout++
-                    }
-
-                    val voice = VoiceCatalog[cleanBaseName]
-                    val displayName = voice?.displayName ?: Voice.nameToDisplay(fullVoiceName)
-                    if (tts.isInitialized()) {
-                        Toast.makeText(requireContext(), "Voice loaded: $displayName", Toast.LENGTH_SHORT).show()
-                        if (wasNarrating) {
-                            listener?.onRestartNarration()
-                        }
-                    } else {
-                        Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
-                    }
+                val prepared = tts.prepareSelectedVoice(
+                    cleanBaseName,
+                    speed,
+                    preparationDialog.listener,
+                ).getOrElse {
+                    Toast.makeText(
+                        requireContext(),
+                        it.message ?: getString(R.string.tts_generation_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
                 }
+                preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
+
+                if (wasNarrating) {
+                    listener?.onVoiceChanged()
+                } else {
+                    val result = if (tts.isInitialized()) {
+                        tts.switchVoice(prepared)
+                    } else {
+                        tts.initialize(prepared)
+                    }
+                    result.getOrThrow()
+                    val voice = VoiceCatalog[cleanBaseName]
+                    val displayName = voice?.displayName ?: Voice.nameToDisplay(cleanBaseName)
+                    Toast.makeText(
+                        requireContext(),
+                        "Voice loaded: $displayName",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (error: Throwable) {
+                Toast.makeText(
+                    requireContext(),
+                    error.message ?: getString(R.string.tts_generation_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
             } finally {
                 progress?.visibility = View.GONE
                 preparationDialog.dismiss()

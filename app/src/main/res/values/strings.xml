@@ -73,6 +73,7 @@
     <string name="pref_key_tts_temperature">tts_temperature</string>
     <string name="pref_key_tts_voice">tts_voice</string>
     <string name="pref_key_tts_language">tts_language</string>
+    <string name="pref_key_tts_engine">tts_engine</string>
 
     <string name="format_temp">%.1f</string>
     <string name="format_speed">%1$.1fx</string>
@@ -266,6 +267,14 @@
     <string name="desc_fade_out">Gradually lower volume before the sleep timer pauses</string>
 
     <string name="section_tts">READ ALOUD (TTS)</string>
+    <string name="label_tts_engine">Narration engine</string>
+    <string name="desc_tts_engine">Choose the on-device engine used for voice preparation and narration.</string>
+    <string name="tts_engine_pocket">Pocket-TTS</string>
+    <string name="tts_engine_qwen">Qwen3-TTS</string>
+    <string name="tts_engine_cpu">CPU fallback · slower and may buffer</string>
+    <string name="tts_engine_npu">NPU</string>
+    <string name="tts_engine_change_title">Change narration engine?</string>
+    <string name="tts_engine_change_message">Changing engine will stop the current narration. Your voice and speed selections will be kept.</string>
     <string name="tab_reader_settings">Reader Settings</string>
     <string name="tab_read_aloud_tts">Read Aloud (TTS)</string>
     <string name="label_tts_temperature">TTS Temperature</string>

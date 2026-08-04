@@ -15,6 +15,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import com.krossreg.tts.api.TtsPreparationListener as EnginePreparationListener
 
 class VoiceManager(private val context: Context) {
 
@@ -50,6 +53,42 @@ class VoiceManager(private val context: Context) {
 
     /** True if the WAV for [voice] has been downloaded. */
     fun isWavDownloaded(voice: Voice): Boolean = getWavFile(voice) != null
+
+    /** Resolves the one source WAV shared by every installed TTS engine. */
+    suspend fun resolveSourceWav(
+        voiceName: String,
+        listener: EnginePreparationListener? = null,
+    ): File? = withContext(Dispatchers.IO) {
+        val baseName = VoiceSpeedVariants.baseName(voiceName)
+        val catalogVoice = VoiceCatalog[baseName]
+        val source = if (catalogVoice == null) {
+            findCustomVoiceSource(baseName)
+        } else {
+            getWavFile(catalogVoice) ?: run {
+                listener?.onProgress("Downloading ${catalogVoice.displayName} voice…")
+                PocketTtsAssetManager(context).downloadVoiceSource(
+                    catalogVoice,
+                    object : PocketTtsAssetManager.ProgressListener {
+                        override fun onProgress(
+                            fileName: String,
+                            progress: Int,
+                            totalFiles: Int,
+                            currentFileIndex: Int,
+                        ) {
+                            listener?.onProgress("Downloading $fileName ($progress%)")
+                        }
+
+                        override fun onAllCompleted() = Unit
+
+                        override fun onError(fileName: String, e: Exception) {
+                            listener?.onProgress("Could not download $fileName")
+                        }
+                    },
+                )
+            }
+        }
+        source?.let { ensurePcmWav(it, baseName) }
+    }
 
     /**
      * Returns voices that have their WAV downloaded for [languageCode].
@@ -146,10 +185,22 @@ class VoiceManager(private val context: Context) {
             .firstOrNull { it.isFile && it.length() > 0 }
 
     private fun ensurePcmWav(sourceFile: File, baseName: String): File? {
-        if (sourceFile.extension.equals("wav", ignoreCase = true)) return sourceFile
-
         val convertedFile = File(sourceFile.parentFile, "$baseName.wav")
-        if (convertedFile.isFile && convertedFile.length() > 0) return convertedFile
+        if (sourceFile.extension.equals("wav", ignoreCase = true) &&
+            isPcm16Mono24Khz(sourceFile)
+        ) {
+            return sourceFile
+        }
+        if (convertedFile != sourceFile && convertedFile.isFile &&
+            convertedFile.length() > 0 && isPcm16Mono24Khz(convertedFile)
+        ) {
+            return convertedFile
+        }
+
+        // Decode into a sibling first so a malformed/unsupported WAV never
+        // gets overwritten before MediaCodec has finished reading it.
+        val temporaryFile = File(sourceFile.parentFile, "$baseName.normalizing.wav")
+        temporaryFile.delete()
 
         val convertedPath = AudioSegmentExtractor.extractSegment(
             context = context,
@@ -157,9 +208,63 @@ class VoiceManager(private val context: Context) {
             startSeconds = 0f,
             durationSeconds = 60f,
             outputDir = requireNotNull(sourceFile.parentFile),
-            outputFileName = convertedFile.name
+            outputFileName = temporaryFile.name
         )
-        return convertedPath?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
+        val normalized = convertedPath?.let(::File)?.takeIf {
+            it.isFile && it.length() > 0 && isPcm16Mono24Khz(it)
+        } ?: run {
+            temporaryFile.delete()
+            return null
+        }
+        if (convertedFile.exists() && convertedFile != sourceFile) convertedFile.delete()
+        if (convertedFile == sourceFile && sourceFile.exists()) sourceFile.delete()
+        if (!normalized.renameTo(convertedFile)) {
+            Log.e(TAG, "Could not install normalized WAV ${convertedFile.absolutePath}")
+            normalized.delete()
+            return null
+        }
+        return convertedFile
+    }
+
+    private fun isPcm16Mono24Khz(file: File): Boolean {
+        return try {
+        val bytes = file.inputStream().use { input ->
+            val prefix = ByteArray(minOf(file.length(), 64 * 1024L).toInt())
+            val count = input.read(prefix)
+            if (count <= 0) ByteArray(0) else prefix.copyOf(count)
+        }
+        if (bytes.size < 44 || String(bytes, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+            String(bytes, 8, 4, Charsets.US_ASCII) != "WAVE"
+        ) return false
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        var offset = 12
+        var validFormat = false
+        var hasData = false
+        while (offset + 8 <= bytes.size) {
+            val chunk = String(bytes, offset, 4, Charsets.US_ASCII)
+            val size = buffer.getInt(offset + 4)
+            if (size < 0) return false
+            val content = offset + 8
+            if (content + size > bytes.size) {
+                // A data chunk normally extends beyond our header prefix.
+                if (chunk == "data" && size > 0) hasData = true
+                break
+            }
+            when (chunk) {
+                "fmt " -> if (size >= 16) {
+                    validFormat = (buffer.getShort(content).toInt() and 0xffff) == 1 &&
+                        (buffer.getShort(content + 2).toInt() and 0xffff) == 1 &&
+                        buffer.getInt(content + 4) == 24_000 &&
+                        (buffer.getShort(content + 14).toInt() and 0xffff) == 16
+                }
+                "data" -> if (size > 0) hasData = true
+            }
+            offset = content + size + (size and 1)
+        }
+        validFormat && hasData
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private suspend fun generateSafetensors(
@@ -275,6 +380,13 @@ class VoiceManager(private val context: Context) {
         // Try .wav extension variant if the stored one is .mp3
         val wavAlt = File(langDir, "${voice.name}.wav")
         if (wavAlt.exists() && wavAlt.delete()) deleted = true
+        File(voicesDir, "${voice.name}.wav").let {
+            if (it.exists() && it.delete()) deleted = true
+        }
+        val safeName = voice.name.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        File(context.filesDir, "qwen_tts/voices/$safeName.npy").let {
+            if (it.exists() && it.delete()) deleted = true
+        }
         return deleted
     }
 

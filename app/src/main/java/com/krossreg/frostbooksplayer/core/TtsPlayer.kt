@@ -19,7 +19,8 @@ import androidx.media3.cast.CastPlayer
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
-import com.example.pocket_tts_engine.PocketTtsListener
+import com.krossreg.tts.api.TtsNarrationListener
+import com.krossreg.tts.api.TtsEngineId
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
@@ -29,7 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.core.tts.TtsNarrationManager
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
@@ -38,7 +39,7 @@ import java.io.File
 @OptIn(UnstableApi::class)
 class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
 
-    private val ttsManager = PocketTtsManager.getInstance(context)
+    private val ttsManager = TtsNarrationManager.getInstance(context)
     private val activityTracker = ActivityTracker.get(context)
     private var currentEbook: EbookEntity? = null
     private var mPlayWhenReady = false
@@ -84,7 +85,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     init {
-        ttsManager.addListener(object : PocketTtsListener {
+        ttsManager.addListener(object : TtsNarrationListener {
             override fun onSentenceStarted(text: String, originalText: String) {}
 
             override fun onNarrationComplete() {
@@ -307,6 +308,10 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     fun setNarrationRate(rate: Float) {
         narrationRate = rate.takeIf { it.isFinite() && it > 0f } ?: 1f
+        if (isCasting && ttsManager.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+            castPlaybackRate = narrationRate
+            castPlayer?.setPlaybackSpeed(castPlaybackRate)
+        }
         val playing = if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying()
         if (playing) updateActivityTracking(true)
     }
@@ -357,6 +362,10 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
         castPlayer?.setMediaItems(listOf(mediaItem), 0, 0L)
         castPlayer?.prepare()
+        if (ttsManager.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+            castPlaybackRate = narrationRate
+            castPlayer?.setPlaybackSpeed(castPlaybackRate)
+        }
         castPlayer?.play()
 
         startProgressPolling()
@@ -466,7 +475,13 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
             return
         }
-        val effectiveRate = narrationRate * if (isCasting) castPlaybackRate else 1f
+        val effectiveRate = if (!isCasting) {
+            narrationRate
+        } else if (ttsManager.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+            castPlaybackRate
+        } else {
+            narrationRate * castPlaybackRate
+        }
         activityTracker.start(
             ActivityTracker.CHANNEL_EBOOK_TTS,
             ActivityTypes.EBOOK_TTS,

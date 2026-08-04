@@ -2,6 +2,8 @@ plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
 }
 include ':app'
+include ':tts_engine_api'
 include ':pocket_tts_engine'
+include ':qwen_tts_engine'
 include ':sonos-controller'
 rootProject.name = "FrostBooks"

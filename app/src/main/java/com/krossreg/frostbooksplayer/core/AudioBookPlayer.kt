@@ -297,11 +297,29 @@ class AudioBookPlayer(
             Log.d(CAST_TAG, "onSessionEnded error=$error"); switchToDefaultPlayer()
         }
         override fun onSessionStarting(session: CastSession) { Log.d(CAST_TAG, "onSessionStarting") }
-        override fun onSessionStartFailed(session: CastSession, error: Int) { Log.w(CAST_TAG, "onSessionStartFailed error=$error") }
+        override fun onSessionStartFailed(session: CastSession, error: Int) {
+            handleTerminalCastFailure("session start failed", error)
+        }
         override fun onSessionEnding(session: CastSession) { Log.d(CAST_TAG, "onSessionEnding") }
         override fun onSessionResuming(session: CastSession, sessionId: String) { Log.d(CAST_TAG, "onSessionResuming") }
-        override fun onSessionResumeFailed(session: CastSession, error: Int) { Log.w(CAST_TAG, "onSessionResumeFailed error=$error") }
+        override fun onSessionResumeFailed(session: CastSession, error: Int) {
+            handleTerminalCastFailure("session resume failed", error)
+        }
         override fun onSessionSuspended(session: CastSession, reason: Int) { Log.d(CAST_TAG, "onSessionSuspended reason=$reason") }
+    }
+
+    /** Cast can return to the local route through start/resume failure without
+     * delivering onSessionEnded. Treat those callbacks as definitive only after
+     * the SDK has exhausted its automatic reconnection attempts. */
+    private fun handleTerminalCastFailure(stage: String, error: Int) {
+        val mappedReason = runCatching {
+            CastContext.getSharedInstance(mContext)
+                .getCastReasonCodeForCastStatusCode(error)
+        }.getOrNull()
+        Log.w(CAST_TAG, "$stage: status=$error mappedReason=$mappedReason")
+        if (mPlayer === mCastMixingAudioPlayer) {
+            switchBackFromCast("Cast $stage (status=$error, reason=$mappedReason)")
+        }
     }
 
     /**
@@ -384,6 +402,8 @@ class AudioBookPlayer(
         val shouldResume = cast.state == State.PLAYING || cast.state == State.STALLED
 
         cast.pause()
+        com.krossreg.frostbooksplayer.PlayerInstance.mediaCastServer
+            ?.releaseStreamingWifiLock()
         focusManager.disableAudioFocus = false
         mPlayer = mExoAudioPlayer
         activeBook?.let { book ->
@@ -484,6 +504,8 @@ class AudioBookPlayer(
         sonos.pause()
         sonos.destroy()
         mSonosMixingAudioPlayer = null
+        com.krossreg.frostbooksplayer.PlayerInstance.mediaCastServer
+            ?.releaseStreamingWifiLock()
 
         // Back on local audio — restore normal audio-focus handling.
         focusManager.disableAudioFocus = false

@@ -202,10 +202,15 @@ object VoiceCatalog {
         val seen = mutableSetOf<String>()
 
         return voicesDir.listFiles()
-            ?.filter { it.name.endsWith(".safetensors") && it.length() > 0 }
+            ?.filter {
+                it.length() > 0 && (it.name.endsWith(".safetensors") ||
+                    it.extension.equals("wav", ignoreCase = true))
+            }
             ?.mapNotNull { file ->
                 val base = file.name
                     .removeSuffix(".safetensors")
+                    .removeSuffix(".wav")
+                    .removeSuffix(".WAV")
                     .removeSuffix("_very_fast")
                     .removeSuffix("_brisk")
                     .removeSuffix("_fast")

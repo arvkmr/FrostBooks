@@ -8,8 +8,9 @@ plugins {
 val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
 // ── ORT AAR extraction ──────────────────────────────────────────────────────
-// Resolves the QNN AAR without pulling its transitive deps into the main
-// compile classpath, then unzips headers + .so for each ABI into
+// Resolves the ONNX Runtime AAR without putting the whole AAR (including its
+// optional execution-provider libraries) on the app runtime classpath, then
+// unzips headers + the one required .so for each ABI into
 // src/main/cpp/ort/ so CMake can IMPORT it at a stable local path.
 val ortAarConfig: Configuration by configurations.creating {
     isTransitive = false
@@ -107,6 +108,10 @@ android {
     packaging {
         jniLibs {
             pickFirsts.addAll(supportedAbis.map { abi -> "lib/$abi/libonnxruntime.so" })
+            // These legacy optional-provider binaries are checked into the
+            // Pocket module but Pocket runs XNNPACK exclusively. Exclude them
+            // so Qwen alone supplies its pinned QAIRT/QNN 2.44 runtime.
+            excludes += "**/libQnn*.so"
         }
     }
 
@@ -119,11 +124,9 @@ android {
 }
 
 dependencies {
-    // The QNN AAR — used both as a runtime dependency AND resolved by
-    // ortAarConfig above to extract native files for CMake.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.25.0") {
-        //exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
-    }
+    // Pocket's JNI bridge links the manually extracted libonnxruntime.so.
+    // Do not also package the full AAR: its optional QNN libraries would
+    // conflict with Qwen's deliberately pinned QAIRT/QNN 2.44 runtime.
     ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.25.0")
 
     implementation(libs.androidx.core.ktx)

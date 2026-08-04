@@ -8,9 +8,10 @@ import android.media.MediaCodecInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
 import android.util.Log
-import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.core.tts.TtsNarrationManager
 import java.io.File
 import java.io.Closeable
 import java.io.FileInputStream
@@ -49,7 +50,9 @@ import kotlin.math.ceil
 class MediaCastServer(private val context: Context) {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var isRunning = false
-    private val ttsManager = PocketTtsManager.getInstance(context)
+    private val wifiLockGuard = Any()
+    private var streamingWifiLock: WifiManager.WifiLock? = null
+    private val ttsManager = TtsNarrationManager.getInstance(context)
     private val pcmCache = mutableMapOf<String, CompletableDeferred<ByteArray>>()
     private val cacheLock = Any()
     private val prefetchScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -129,6 +132,7 @@ class MediaCastServer(private val context: Context) {
             } finally {
                 isRunning = false
                 serverSocket = null
+                releaseStreamingWifiLock()
             }
         }.start()
     }
@@ -143,6 +147,53 @@ class MediaCastServer(private val context: Context) {
             Log.e(TAG, "Error closing server", e)
         } finally {
             serverSocket = null
+            releaseStreamingWifiLock()
+        }
+    }
+
+    /**
+     * Keep Wi-Fi fully awake while a LAN receiver depends on this phone as its
+     * media origin. A foreground service keeps the process alive, but does not
+     * prevent Android from power-saving the Wi-Fi radio while the screen is idle.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireStreamingWifiLock() {
+        synchronized(wifiLockGuard) {
+            val existing = streamingWifiLock
+            if (existing?.isHeld == true) return
+            try {
+                val wifiManager = context.applicationContext
+                    .getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val lock = existing ?: wifiManager?.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                    "FrostBooks:remote-stream",
+                )?.apply { setReferenceCounted(false) }
+                if (lock == null) {
+                    Log.w(TAG, "Could not create streaming Wi-Fi lock")
+                    return
+                }
+                streamingWifiLock = lock
+                lock.acquire()
+                Log.d(TAG, "Streaming Wi-Fi lock acquired")
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Could not acquire streaming Wi-Fi lock", e)
+            }
+        }
+    }
+
+    fun releaseStreamingWifiLock() {
+        synchronized(wifiLockGuard) {
+            val lock = streamingWifiLock ?: return
+            try {
+                if (lock.isHeld) {
+                    lock.release()
+                    Log.d(TAG, "Streaming Wi-Fi lock released")
+                }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Could not release streaming Wi-Fi lock", e)
+            } finally {
+                streamingWifiLock = null
+            }
         }
     }
 
@@ -152,6 +203,7 @@ class MediaCastServer(private val context: Context) {
     fun getTtsUrl(text: String): String {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
+        acquireStreamingWifiLock()
         val encodedText = java.net.URLEncoder.encode(text, "UTF-8")
         return "http://$ip:$port/tts.wav?text=$encodedText"
     }
@@ -159,6 +211,7 @@ class MediaCastServer(private val context: Context) {
     fun getFileUrl(filePath: String, chapterIndex: Int): String {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
+        acquireStreamingWifiLock()
         val ext = when {
             filePath.endsWith(".m4b", true) -> ".m4b"
             filePath.endsWith(".mp3", true) -> ".mp3"
@@ -172,6 +225,7 @@ class MediaCastServer(private val context: Context) {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
         if (durationMs <= 0L) return ""
+        acquireStreamingWifiLock()
         val token = UUID.randomUUID().toString()
         // A new token is generated for each seek/load; keep the server bounded
         // when users skip around a long book for an extended session.
@@ -186,6 +240,7 @@ class MediaCastServer(private val context: Context) {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
         if (durationMs <= 0L) return ""
+        acquireStreamingWifiLock()
         val token = UUID.randomUUID().toString()
         if (hlsSessions.size > 128) hlsSessions.keys.take(32).forEach(hlsSessions::remove)
         hlsSessions[token] = HlsSession(filePath, startMs.coerceAtLeast(0), durationMs)
@@ -1026,7 +1081,7 @@ class MediaCastServer(private val context: Context) {
         // so lsdSteps=0 leaves x as random noise — that was the original
         // "garbled audio on cast" bug).
         val steps = lsdSteps.coerceAtLeast(1)
-        return ttsManager.synthesizeAudioChunk(text, temperature, steps) ?: ByteArray(0)
+        return ttsManager.synthesizeAudioChunk(text, temperature, steps)
     }
 
     /**

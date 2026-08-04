@@ -52,9 +52,15 @@ android {
 
     packaging {
         jniLibs {
-            // The engine selects XNNPACK exclusively. ONNX Runtime's optional
-            // QNN backends add ~150 MB and several are only 4 KB ELF-aligned.
-            excludes += ['**/libQnn*.so']
+            // Pocket uses XNNPACK, while the ARM64 Qwen codec uses the pinned
+            // QNN HTP runtime. Keep the HTP/System/Stub/Skel libraries and
+            // discard only accelerators and generations Qwen never dispatches.
+            excludes += [
+                    '**/libQnnDsp*.so',
+                    '**/libQnnGpu.so',
+                    '**/libQnnHtpV68*.so',
+                    '**/libQnnHtpPrepare.so'
+            ]
         }
     }
 
@@ -181,4 +187,6 @@ dependencies {
     implementation 'org.jsoup:jsoup:1.18.3' // For cleaning HTML from EPUBs
     implementation 'androidx.work:work-runtime-ktx:2.11.2'
     implementation libs.play.billing
+    implementation project(':tts_engine_api')
+    implementation project(':qwen_tts_engine')
 }

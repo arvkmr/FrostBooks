@@ -988,6 +988,20 @@ class PocketTtsManager private constructor(context: Context) {
         trackingExecutor.shutdown()
     }
 
+    /**
+     * Releases only the native model sessions so the singleton can be started
+     * again after another TTS backend has been selected. Coroutine executors
+     * remain alive; [release] is still the terminal application shutdown path.
+     */
+    fun unloadEngine() {
+        stop()
+        releaseEngine()
+        isInitialized = false
+        isEngineReady = false
+        isStarting = false
+        engineLanguage = null
+    }
+
     fun copyAssetsToInternalStorage() {
         val assetManager = appContext.assets
         val folders = arrayOf("pocket_tts/models", "pocket_tts/voices")

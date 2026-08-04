@@ -24,8 +24,7 @@ import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
-import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.krossreg.frostbooksplayer.core.voice.VoiceManager
+import com.krossreg.frostbooksplayer.core.tts.TtsNarrationManager
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -345,23 +344,20 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                                     getString(R.string.preferences_open_books),
                                     Context.MODE_PRIVATE,
                                 )
-                                val language = PocketTtsLanguage.fromCode(
-                                    sharedPrefs.getString("tts_language", "en") ?: "en"
-                                )
                                 val generatedVoice = try {
-                                    VoiceManager(applicationContext).resolveSpeedVariant(
+                                    TtsNarrationManager.getInstance(applicationContext)
+                                        .prepareSelectedVoice(
                                         safeVoiceName,
                                         "normal",
-                                        language,
                                         preparationDialog.listener,
-                                    )
+                                    ).getOrNull()
                                 } catch (e: Exception) {
                                     Log.e("AudiobookVoiceSource", "Voice preparation failed", e)
                                     null
                                 }
 
-                                // The native layer has finished reading the temporary source.
-                                File(wavPath).delete()
+                                // Keep this normalized WAV as the shared source for
+                                // Pocket-TTS and Qwen3-TTS derived voice profiles.
 
                                 runOnUiThread {
                                     preparationDialog.dismiss()

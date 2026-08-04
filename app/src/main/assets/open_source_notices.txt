@@ -1,0 +1,23 @@
+FrostBooks text-to-speech notices
+================================
+
+Qwen3-TTS
+---------
+FrostBooks can use converted weights from Qwen3-TTS-12Hz-0.6B-Base by the
+Qwen team. Qwen3-TTS model code and weights are provided under the Apache
+License 2.0. The model artifacts are installed separately and are not bundled
+in the FrostBooks APK/AAB.
+
+LiteRT
+------
+The Qwen3-TTS module uses Google LiteRT and portions derived from the Google
+AI Edge Qwen3-TTS sample. LiteRT and the sample are provided under the Apache
+License 2.0.
+
+Qualcomm AI Runtime
+-------------------
+Optional on-device NPU execution uses Qualcomm AI Runtime (QAIRT/QNN) runtime
+libraries, subject to Qualcomm's applicable license terms. Devices without a
+compatible precompiled codec artifact use the LiteRT CPU path.
+
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

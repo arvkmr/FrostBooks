@@ -23,7 +23,6 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.lifecycleScope
 import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
@@ -47,6 +46,7 @@ import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
+import com.krossreg.frostbooksplayer.core.tts.TtsNarrationManager
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsLoginActivity
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
@@ -58,12 +58,13 @@ import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
+import com.krossreg.tts.api.TtsAccelerator
+import com.krossreg.tts.api.TtsEngineId
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -81,6 +82,7 @@ class SettingsFragment : Fragment() {
     lateinit var audioBookPlayer: AudioBookPlayer
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
+    private var suppressEngineToggle = false
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
@@ -161,13 +163,11 @@ class SettingsFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 val baseName = destFile.nameWithoutExtension
-                val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
-                val preparedVoice = voiceManager.resolveSpeedVariant(
+                val preparedVoice = TtsNarrationManager.getInstance(context).prepareSelectedVoice(
                     baseName,
                     "normal",
-                    language,
                     preparationDialog.listener,
-                )
+                ).getOrNull()
                 if (preparedVoice != null) {
                     viewModel.setTtsVoice(baseName)
                 } else {
@@ -336,6 +336,17 @@ class SettingsFragment : Fragment() {
             val language = PocketTtsLanguage.Companion.fromCode(code)
             currentLanguageText.text = language.name.lowercase().replaceFirstChar { it.uppercase() }
         }
+
+        val engineToggle = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_tts_engine)
+        viewModel.ttsEngine.observe(viewLifecycleOwner) { engine ->
+            suppressEngineToggle = true
+            engineToggle.check(
+                if (engine == TtsEngineId.QWEN3_TTS) R.id.btn_tts_engine_qwen
+                else R.id.btn_tts_engine_pocket,
+            )
+            suppressEngineToggle = false
+            updateEngineStatus(view, engine)
+        }
     }
 
     private fun voiceDisplayText(name: String): String {
@@ -349,6 +360,31 @@ class SettingsFragment : Fragment() {
         val btnChooseVoice: Button = view.findViewById(R.id.btn_choose_voice)
         val btnCloneVoice: Button = view.findViewById(R.id.btn_clone_voice)
         val btnChooseLanguage: Button = view.findViewById(R.id.btn_choose_language)
+        val engineToggle = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_tts_engine)
+        val qwenButton = view.findViewById<Button>(R.id.btn_tts_engine_qwen)
+        val tts = TtsNarrationManager.getInstance(requireContext())
+        val qwenAvailability = tts.availability(TtsEngineId.QWEN3_TTS)
+        qwenButton.isEnabled = qwenAvailability.available
+        qwenButton.alpha = if (qwenAvailability.available) 1f else 0.5f
+        engineToggle.check(
+            if (tts.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+                R.id.btn_tts_engine_qwen
+            } else {
+                R.id.btn_tts_engine_pocket
+            },
+        )
+        updateEngineStatus(view, tts.selectedEngineId())
+        engineToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || suppressEngineToggle) return@addOnButtonCheckedListener
+            val requested = if (checkedId == R.id.btn_tts_engine_qwen) {
+                TtsEngineId.QWEN3_TTS
+            } else {
+                TtsEngineId.POCKET_TTS
+            }
+            if (requested != tts.selectedEngineId()) {
+                requestEngineChange(view, engineToggle, requested)
+            }
+        }
 
         viewModel.ttsTemperature.value?.let { sliderTemp.value = it }
         sliderTemp.addOnChangeListener { _, value, _ ->
@@ -370,6 +406,66 @@ class SettingsFragment : Fragment() {
         btnChooseLanguage.isEnabled = false
         btnChooseLanguage.alpha = 0.6f
 
+    }
+
+    private fun requestEngineChange(
+        view: View,
+        toggle: MaterialButtonToggleGroup,
+        engine: TtsEngineId,
+    ) {
+        val manager = TtsNarrationManager.getInstance(requireContext())
+        val applyChange = {
+            lifecycleScope.launch {
+                manager.selectEngine(engine).onSuccess {
+                    viewModel.setTtsEngine(engine)
+                    updateEngineStatus(view, engine)
+                }.onFailure { error ->
+                    Toast.makeText(requireContext(), error.message, Toast.LENGTH_LONG).show()
+                    suppressEngineToggle = true
+                    toggle.check(
+                        if (manager.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+                            R.id.btn_tts_engine_qwen
+                        } else {
+                            R.id.btn_tts_engine_pocket
+                        },
+                    )
+                    suppressEngineToggle = false
+                }
+            }
+        }
+        if (manager.isNarrating()) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.tts_engine_change_title)
+                .setMessage(R.string.tts_engine_change_message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> applyChange() }
+                .setNegativeButton(android.R.string.cancel) { _, _ ->
+                    suppressEngineToggle = true
+                    toggle.check(
+                        if (manager.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+                            R.id.btn_tts_engine_qwen
+                        } else {
+                            R.id.btn_tts_engine_pocket
+                        },
+                    )
+                    suppressEngineToggle = false
+                }
+                .show()
+        } else {
+            applyChange()
+        }
+    }
+
+    private fun updateEngineStatus(view: View, engine: TtsEngineId) {
+        val status = view.findViewById<TextView>(R.id.text_tts_engine_status)
+        val availability = TtsNarrationManager.getInstance(requireContext()).availability(engine)
+        status.text = when {
+            !availability.available -> availability.reason.orEmpty()
+            engine == TtsEngineId.POCKET_TTS -> getString(R.string.tts_engine_pocket)
+            availability.accelerator == TtsAccelerator.NPU ->
+                "${getString(R.string.tts_engine_qwen)} · ${getString(R.string.tts_engine_npu)}"
+            else ->
+                "${getString(R.string.tts_engine_qwen)} · ${getString(R.string.tts_engine_cpu)}"
+        }
     }
 
     private fun showVoiceCloningSourceDialog() {
@@ -411,44 +507,42 @@ class SettingsFragment : Fragment() {
     }
 
     private fun testVoice(voice: Voice) {
-        val language = PocketTtsLanguage.Companion.fromCode(viewModel.ttsLanguage.value ?: "en")
         val preparationDialog = TtsPreparationDialog(requireContext())
         preparationDialog.show()
 
         lifecycleScope.launch {
             try {
-                val ttsManager = PocketTtsManager.Companion.getInstance(requireContext())
+                val ttsManager = TtsNarrationManager.getInstance(requireContext())
                 val temp = viewModel.ttsTemperature.value ?: 0.7f
 
                 val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                 val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
-                val fullVoiceName = voiceManager.resolveSpeedVariant(
+                val preparedVoice = ttsManager.prepareSelectedVoice(
                     voice.name,
                     speed,
-                    language,
                     preparationDialog.listener,
-                )
-                if (fullVoiceName == null) {
+                ).getOrNull()
+                if (preparedVoice == null) {
                     Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
                 preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
-                withContext(Dispatchers.Default) {
-                    ttsManager.restart(language, fullVoiceName, null)
+                val initialized = if (ttsManager.isInitialized()) {
+                    ttsManager.switchVoice(preparedVoice)
+                } else {
+                    ttsManager.initialize(preparedVoice)
                 }
 
-                var timeout = 0
-                while (!ttsManager.isInitialized() && timeout < 100) {
-                    delay(100)
-                    timeout++
-                }
-
-                if (ttsManager.isInitialized()) {
+                if (initialized.isSuccess && ttsManager.isInitialized()) {
                     Toast.makeText(requireContext(), "Voice loaded: ${voice.displayName}", Toast.LENGTH_SHORT).show()
                     ttsManager.speak(getString(R.string.tts_test_message), temp, 8)
                 } else {
-                    Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        requireContext(),
+                        initialized.exceptionOrNull()?.message ?: "Voice loading timed out",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             } finally {
                 preparationDialog.dismiss()

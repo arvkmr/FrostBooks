@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.voice.TtsLanguageAvailability
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
+import com.krossreg.tts.api.TtsEngineId
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -38,6 +39,9 @@ class SettingsViewModel @Inject constructor(
     private val _ttsLanguage = MutableLiveData<String>()
     val ttsLanguage: LiveData<String> = _ttsLanguage
 
+    private val _ttsEngine = MutableLiveData<TtsEngineId>()
+    val ttsEngine: LiveData<TtsEngineId> = _ttsEngine
+
 
     init {
         updateBookCount()
@@ -47,6 +51,9 @@ class SettingsViewModel @Inject constructor(
         _ttsVoice.value = sharedPreferences.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
             ?: VoiceCatalog.DEFAULT_VOICE_NAME
         _ttsLanguage.value = normalizedTtsLanguage()
+        _ttsEngine.value = TtsEngineId.fromPreference(
+            sharedPreferences.getString("tts_engine", null),
+        )
     }
 
     fun setTtsTemperature(temp: Float) {
@@ -66,11 +73,19 @@ class SettingsViewModel @Inject constructor(
         _ttsLanguage.value = normalized
     }
 
+    fun setTtsEngine(engine: TtsEngineId) {
+        sharedPreferences.edit().putString("tts_engine", engine.preferenceValue).apply()
+        _ttsEngine.value = engine
+    }
+
     fun refreshTtsSettings() {
         _ttsTemperature.value = sharedPreferences.getFloat("tts_temperature", 0.7f)
         _ttsVoice.value = sharedPreferences.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
             ?: VoiceCatalog.DEFAULT_VOICE_NAME
         _ttsLanguage.value = normalizedTtsLanguage()
+        _ttsEngine.value = TtsEngineId.fromPreference(
+            sharedPreferences.getString("tts_engine", null),
+        )
     }
 
     private fun normalizedTtsLanguage(): String {
