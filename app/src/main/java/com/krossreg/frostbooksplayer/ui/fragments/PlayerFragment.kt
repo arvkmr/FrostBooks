@@ -559,6 +559,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 }
 
                 is CastTarget.Cast -> {
+                    // Explicit user action: a fresh hand-off is intended even if a
+                    // previous Cast session was abandoned after a failure — clear
+                    // the flag so onSessionStarted hands off instead of stopping it.
+                    player.onCastUserInitiated()
                     val sameAsSelected = router.selectedRoute.id == target.route.id
                     Log.d(
                         "CASTDBG",

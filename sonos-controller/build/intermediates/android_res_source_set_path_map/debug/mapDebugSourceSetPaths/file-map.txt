@@ -6,3 +6,4 @@ com.vmichalak.sonoscontroller.sonos-controller-debug-4 /Users/arveenk/Documents/
 com.vmichalak.sonoscontroller.sonos-controller-debug-5 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/build/intermediates/packaged_res/debug/packageDebugResources
 com.vmichalak.sonoscontroller.sonos-controller-debug-6 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/src/debug/res
 com.vmichalak.sonoscontroller.sonos-controller-main-7 /Users/arveenk/Documents/GitHub/KrossBooks/sonos-controller/src/main/res
+gradleHome-0 /Users/arveenk/.gradle

@@ -88,18 +88,25 @@ object PlayerInstance {
     /**
      * Starts [Media3PlayerService] as a foreground service. Safe to call from the
      * background (e.g. a widget tap, which grants a temporary FGS-start exemption);
-     * any failure is swallowed rather than crashing the player thread. Only called
-     * once audiobook playback is already PLAYING, so the service can satisfy
-     * Android's 5 s startForeground() deadline immediately.
+     * any failure is swallowed rather than crashing the player thread.
+     *
+     * @return true when the start was permitted (the service is running or will
+     *   start), false when Android rejected it — e.g. a background start without
+     *   an exemption. Callers that are about to start playback from the background
+     *   must check this: if it is false, Media3's own unguarded
+     *   startForegroundService() (MediaNotificationManager, media3 1.10.0) would
+     *   throw ForegroundServiceStartNotAllowedException and crash the process.
      */
-    private fun startForegroundPlaybackService() {
-        val context = mContext ?: return
-        try {
+    fun startForegroundPlaybackService(): Boolean {
+        val context = mContext ?: return false
+        return try {
             ContextCompat.startForegroundService(context, Intent(context, Media3PlayerService::class.java))
+            true
         } catch (e: Exception) {
             // No background-start exemption available — don't crash. In-process audio
             // keeps playing; we simply don't promote the service to the foreground.
             Log.w("PlayerInstance", "Could not start playback service", e)
+            false
         }
     }
 

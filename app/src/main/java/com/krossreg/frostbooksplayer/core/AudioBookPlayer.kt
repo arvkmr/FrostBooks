@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
@@ -286,11 +287,53 @@ class AudioBookPlayer(
     // ── Cast initialization ──────────────────────────────────────────────
     @Volatile private var castInitialized = false
 
+    /**
+     * Set once playback has been handed back to the phone after a Cast failure.
+     * The receiver keeps playing its queue on its own after the sender session
+     * dies, so if the framework later reconnects/resumes a session (resumeSavedSession
+     * restores it when Wi-Fi returns), the session callbacks must stop the receiver
+     * instead of re-handing off. Cleared when the user explicitly picks a Cast
+     * device again (see [onCastUserInitiated]).
+     */
+    @Volatile private var castAbandoned = false
+
+    /**
+     * Ends any live Cast session and stops the receiver's media playback.
+     * Best-effort: a no-op when the session is already gone (e.g. a network drop
+     * tore it down). Must be called on the main thread.
+     */
+    private fun stopCastSession() {
+        try {
+            CastContext.getSharedInstance(mContext).sessionManager.endCurrentSession(true)
+        } catch (e: Exception) {
+            Log.w(CAST_TAG, "Could not end Cast session", e)
+        }
+    }
+
+    /** The user explicitly picked a Cast device — a fresh hand-off is intended,
+     *  so a previously abandoned session must not be auto-stopped. */
+    fun onCastUserInitiated() {
+        castAbandoned = false
+    }
+
     private val castSessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarted(session: CastSession, sessionId: String) {
+            if (castAbandoned) {
+                // A session reappeared after we abandoned Cast (e.g. GMS restored
+                // the saved session when Wi-Fi returned). The receiver kept playing
+                // its queue on its own — stop it rather than re-handing off.
+                Log.w(CAST_TAG, "onSessionStarted after abandonment — stopping session")
+                stopCastSession()
+                return
+            }
             Log.d(CAST_TAG, "onSessionStarted id=$sessionId"); switchToCastPlayer()
         }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            if (castAbandoned) {
+                Log.w(CAST_TAG, "onSessionResumed after abandonment — stopping session")
+                stopCastSession()
+                return
+            }
             Log.d(CAST_TAG, "onSessionResumed wasSuspended=$wasSuspended"); switchToCastPlayer()
         }
         override fun onSessionEnded(session: CastSession, error: Int) {
@@ -300,8 +343,23 @@ class AudioBookPlayer(
             }.getOrNull()
             Log.w(CAST_TAG, "onSessionEnded status=$error mappedReason=$mappedReason")
             if (mPlayer === mCastMixingAudioPlayer) {
-                switchBackFromCast("Cast session ended (status=$error, reason=$mappedReason)")
+                // Only a clean, user-initiated session end (error == SUCCESS, e.g.
+                // the user disconnects from the Cast dialog) hands playback back to
+                // the phone. A session that died with an error (network abort,
+                // receiver unreachable — the "Software caused connection abort" in
+                // the CastSocket logs) must NOT auto-start local audio: the user
+                // asked for cast playback to pause in that case. The position is
+                // restored so playback can be resumed manually. The resume path is
+                // also guarded against Android's background-FGS restriction.
+                switchBackFromCast(
+                    "Cast session ended (status=$error, reason=$mappedReason)",
+                    resumeLocally = error == CastStatusCodes.SUCCESS,
+                )
             } else {
+                // A Cast session ended while we weren't casting to it (e.g. the
+                // Sonos hand-off race). Make sure its receiver isn't left playing
+                // on its own.
+                stopCastSession()
                 switchToDefaultPlayer()
             }
         }
@@ -371,8 +429,13 @@ class AudioBookPlayer(
         val currentPos = mPlayer.currentPlayTime
         val isPlaying = mPlayer.state == State.PLAYING
         castMixingPlayer.onConnectionLost = {
-            switchBackFromCast("Cast receiver media connection failed")
+            // The receiver could not fetch the phone-hosted stream — a failure,
+            // not a user action. Pause instead of auto-resuming local playback.
+            switchBackFromCast("Cast receiver media connection failed", resumeLocally = false)
         }
+        // Re-attach the event listener: switchBackFromCast() detaches it so a
+        // dead remote timeline can't keep feeding progress into the local UI.
+        castMixingPlayer.mEventListener = mixingAudioPlayerEventListener
         activeBook?.let { book ->
             val index = currentFile?.let { f -> book.audioFileList.indexOfFirst { it.id == f.id } } ?: 0
             castMixingPlayer.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
@@ -385,14 +448,20 @@ class AudioBookPlayer(
 
     /** Return to local playback when a Cast receiver cannot fetch the phone-hosted
      * media stream. This prevents a failed hand-off from leaving the app stalled
-     * after its local player has already been paused. */
-    private fun switchBackFromCast(reason: String = "Cast disconnected") {
+     * after its local player has already been paused.
+     *
+     * [resumeLocally] is true only for user-initiated disconnects (the app's
+     * device picker or the Cast dialog). Failure paths pass false: the position is
+     * restored but playback stays paused, and Media3's unguarded
+     * startForegroundService() (media3 1.10.0) can never be hit from the
+     * background (ForegroundServiceStartNotAllowedException). */
+    private fun switchBackFromCast(reason: String = "Cast disconnected", resumeLocally: Boolean = true) {
         val cast = mCastMixingAudioPlayer ?: return
         if (mPlayer !== cast) return
 
         val currentFile = cast.currentPlay
         val currentPos = cast.currentPlayTime
-        val shouldResume = cast.shouldResumeAfterDisconnect
+        val shouldResume = resumeLocally && cast.shouldResumeAfterDisconnect
         Log.w(
             CAST_TAG,
             "$reason; restoring local chapter=${currentFile?.index} " +
@@ -415,6 +484,19 @@ class AudioBookPlayer(
         }
 
         cast.pause()
+        // Detach the Cast player's event listener: its 500 ms progress poll keeps
+        // running (the instance is reused for future hand-offs) and would otherwise
+        // keep reporting the frozen remote position into AudioBookPlayer — fighting
+        // the live local player and making the progress bar oscillate between the
+        // two sources (and re-persisting the stale position to Room).
+        cast.mEventListener = null
+        // Incomplete-teardown guard: the receiver keeps its queue and continues
+        // playing on its own (even auto-advancing chapters) after the sender
+        // session dies. Stop it now if it is still reachable; if the session comes
+        // back later (Wi-Fi reconnect + resumeSavedSession), the abandoned flag
+        // makes onSessionStarted/onSessionResumed stop it instead of re-handing off.
+        stopCastSession()
+        castAbandoned = true
         focusManager.disableAudioFocus = false
         mPlayer = mExoAudioPlayer
         activeBook?.let { book ->
@@ -425,10 +507,24 @@ class AudioBookPlayer(
             }
         }
         if (shouldResume) {
-            // Force play() through the normal audio-focus path rather than retaining
-            // the stale remote PLAYING state from the failed Cast hand-off.
-            state = State.READY_TO_PLAY
-            play()
+            // Ensure the media service is running before playback starts (see the
+            // KDoc above). In the normal cast case it already is — it hosts the
+            // LAN stream — so this is a no-op.
+            if (com.krossreg.frostbooksplayer.PlayerInstance.startForegroundPlaybackService()) {
+                // Force play() through the normal audio-focus path rather than
+                // retaining the stale remote PLAYING state from the failed Cast
+                // hand-off.
+                state = State.READY_TO_PLAY
+                play()
+            } else {
+                // Android refused the background service start — stay paused
+                // instead of crashing the process.
+                state = State.PAUSED
+            }
+        } else {
+            // Position is restored above; stay paused so a failed hand-off never
+            // starts local audio on its own.
+            state = State.PAUSED
         }
     }
 
@@ -494,7 +590,9 @@ class AudioBookPlayer(
 
         val sonos = SonosMixingAudioPlayer(mContext, device, playerThread.looper).also {
             it.mEventListener = mixingAudioPlayerEventListener
-            it.onConnectionLost = { switchBackFromSonos() }
+            // Same rule as Cast: a lost speaker connection is a failure, not a
+            // user action, so pause instead of auto-resuming local playback.
+            it.onConnectionLost = { switchBackFromSonos(resumeLocally = false) }
         }
         mSonosMixingAudioPlayer = sonos
 
@@ -505,8 +603,10 @@ class AudioBookPlayer(
         if (isPlaying) mPlayer.play()
     }
 
-    /** Stop casting to Sonos and resume locally at the same file/position. */
-    fun switchBackFromSonos() {
+    /** Stop casting to Sonos and resume locally at the same file/position.
+     *  [resumeLocally] is false for failure paths (lost speaker connection) so
+     *  playback pauses instead of starting on the phone by itself. */
+    fun switchBackFromSonos(resumeLocally: Boolean = true) {
         val sonos = mSonosMixingAudioPlayer ?: run { mPlayer = mExoAudioPlayer; return }
         val currentFile = sonos.currentPlay
         val currentPos = sonos.currentPlayTime
@@ -526,7 +626,17 @@ class AudioBookPlayer(
                 mExoAudioPlayer.seekTo(currentPos)
             }
         }
-        if (wasPlaying) play()
+        if (wasPlaying && resumeLocally) {
+            // Same guard as switchBackFromCast: never let local playback start
+            // when Android refuses to run the media service from the background.
+            if (com.krossreg.frostbooksplayer.PlayerInstance.startForegroundPlaybackService()) {
+                play()
+            } else {
+                state = State.PAUSED
+            }
+        } else if (!resumeLocally) {
+            state = State.PAUSED
+        }
     }
 
     fun isCastingToSonos(): Boolean = mSonosMixingAudioPlayer != null
@@ -553,6 +663,9 @@ class AudioBookPlayer(
     fun switchToDefaultPlayer() {
         // Back on local audio — restore normal audio-focus handling.
         focusManager.disableAudioFocus = false
+        // Stop the Cast player from reporting into AudioBookPlayer when it is no
+        // longer the active player (see switchBackFromCast).
+        mCastMixingAudioPlayer?.mEventListener = null
         mPlayer = mExoAudioPlayer
     }
 

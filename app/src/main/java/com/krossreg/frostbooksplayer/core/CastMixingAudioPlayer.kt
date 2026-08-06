@@ -569,6 +569,11 @@ class CastMixingAudioPlayer(
 
     /** Advance the single-item receiver queue to the next logical chapter. */
     private fun advanceChapterAtRemoteEnd(source: String) {
+        // Detached (switchBackFromCast nulls the listener): this player is no
+        // longer the active one, so a late STATE_ENDED must not load another
+        // chapter — that could even call PlayerInstance.startService() from the
+        // background, which crashes on O+.
+        if (mEventListener == null) return
         val generation = mediaRequestGeneration
         if (advancedMediaRequestGeneration == generation) {
             Log.d(TAG, "Ignoring duplicate chapter end from $source for generation=$generation")

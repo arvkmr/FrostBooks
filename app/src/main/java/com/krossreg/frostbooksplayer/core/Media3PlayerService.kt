@@ -516,9 +516,18 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Use cached flags to avoid calling ExoPlayer getters from main thread.
-        // ExoPlayer.verifyApplicationThread() throws if accessed outside ExoPlayerThread.
-        if (!isAudiobookPlaying && !isTtsPlaying && !remoteForegroundActive) {
+        // Cached flags avoid calling ExoPlayer getters from the main thread
+        // (ExoPlayer.verifyApplicationThread() throws off its looper). The remote
+        // check is additionally performed live: isCastingToGoogleCast()/isCastingToSonos()
+        // are plain reference comparisons, and the cached remoteForegroundActive flag
+        // can be stale (e.g. the service was started before a hand-off completed).
+        // Stopping the service here would kill the LAN stream the Cast/Sonos receiver
+        // is actively consuming — and would leave Media3 unable to promote a running
+        // service later (background startForegroundService() then throws
+        // ForegroundServiceStartNotAllowedException and crashes the process).
+        val remoteActive = remoteForegroundActive ||
+            runCatching { PlayerInstance.getInstance() }.getOrNull()?.let(::isRemotePlaybackActive) == true
+        if (!isAudiobookPlaying && !isTtsPlaying && !remoteActive) {
             stopSelf()
         }
     }
