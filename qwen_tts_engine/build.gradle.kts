@@ -7,16 +7,22 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val liteRtVersion = "2.1.5"
-val qnnRuntimeVersion = "2.44.0"
+val liteRtVersion = "2.1.6"
+val qnnRuntimeVersion = "2.47.0"
 val npuRuntimeUrl =
     "https://github.com/google-ai-edge/LiteRT/releases/download/v$liteRtVersion/" +
         "litert_npu_runtime_libraries.zip"
 val npuRuntimeSha256 =
-    "fc08caac5212796b4e4b8b554931c95daf83e62dd41d848f6ca820a5a81dc347"
+    "98aabbdce8607f6dc6ab7cb92217326eef24a8c97b973b69e62bd0ce14b7495b"
 val npuRuntimeArchive =
     layout.buildDirectory.file("downloads/litert_npu_runtime_libraries-$liteRtVersion.zip")
 val generatedQualcommJniDir = layout.buildDirectory.dir("generated/qualcommJni")
+val mediaTekDispatch =
+    layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libLiteRtDispatch_MediaTek.so")
+val mediaTekProvenance =
+    layout.projectDirectory.file(
+        "src/main/assets/qwen_tts/libLiteRtDispatch_MediaTek.provenance.json",
+    )
 
 val prepareQualcommNpuRuntime by tasks.registering {
     val output = generatedQualcommJniDir.map {
@@ -73,6 +79,54 @@ val prepareQualcommNpuRuntime by tasks.registering {
     }
 }
 
+val verifyMediaTekNpuRuntime by tasks.registering {
+    doLast {
+        val library = mediaTekDispatch.asFile
+        if (!library.isFile) {
+            logger.lifecycle(
+                "MediaTek dispatch is not installed; exact MediaTek companions " +
+                    "will use the FP32 CPU fallback",
+            )
+            return@doLast
+        }
+        val provenance = mediaTekProvenance.asFile
+        check(provenance.isFile) {
+            "${provenance.absolutePath} is required when MediaTek dispatch is packaged"
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        library.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        val record = provenance.readText()
+        check(record.contains("\"litert_version\": \"2.1.6\"")) {
+            "MediaTek dispatch provenance is not for LiteRT 2.1.6"
+        }
+        check(
+            record.contains(
+                "\"litert_source_sha\": " +
+                    "\"1461b6b2def31713f5c71446eab844aae05d02e9\"",
+            ),
+        ) {
+            "MediaTek dispatch provenance has the wrong LiteRT source commit"
+        }
+        check(record.contains("\"binary_sha256\": \"$sha256\"")) {
+            "MediaTek dispatch does not match its provenance SHA-256"
+        }
+        check(record.contains("\"elf_load_alignment\": 16384")) {
+            "MediaTek dispatch provenance does not record 16 KiB alignment"
+        }
+        check(Regex("\"binary_build_id\"\\s*:\\s*\"[0-9a-fA-F]+\"").containsMatchIn(record)) {
+            "MediaTek dispatch provenance does not record an ELF build ID"
+        }
+    }
+}
+
 android {
     namespace = "com.krossreg.tts.qwen"
     compileSdk = 36
@@ -102,7 +156,9 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            // AGP 9 writes uncompressed JNI libraries on 16 KiB ZIP
+            // boundaries. ELF segment alignment is audited separately.
+            useLegacyPackaging = false
             pickFirsts += setOf(
                 "**/libc++_shared.so",
                 "**/libtensorflowlite_jni.so",
@@ -122,7 +178,9 @@ android {
     )
 }
 
-tasks.named("preBuild") { dependsOn(prepareQualcommNpuRuntime) }
+tasks.named("preBuild") {
+    dependsOn(prepareQualcommNpuRuntime, verifyMediaTekNpuRuntime)
+}
 
 dependencies {
     api(project(":tts_engine_api"))

@@ -17,7 +17,6 @@
 package com.krossreg.tts.qwen
 
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.BuiltinNpuAcceleratorProvider
@@ -48,7 +47,7 @@ import kotlin.math.min
  *
  * All model files live in [dir] (pushed by `install_to_device.sh`).
  */
-class Qwen3TtsEngine(
+internal class Qwen3TtsEngine(
     private val context: Context,
     private val dir: File,
     val config: Config = Config(),
@@ -76,37 +75,6 @@ class Qwen3TtsEngine(
         private const val UPSAMPLE = 1920
         const val SAMPLE_RATE = 24000
         const val MAX_FRAMES = 512
-
-        // Snapdragon SoC model -> HTP generation. QNN AOT bytecode is
-        // generation-specific, so each device must load its own companion.
-        // SM8350 (v68) is listed only to be recognized: the LiteRT 2.1.5
-        // dispatch bundle has no v68 library, so no companion is compiled.
-        private val SOC_TO_HTP = mapOf(
-            "SM8350" to 68,
-            "SM8450" to 69,
-            "SM8550" to 73,
-            "SM8650" to 75,
-            "SM8750" to 79,
-            "SM8850" to 81,
-        )
-
-        // Devices whose SoC is not a compiler target but shares an HTP
-        // generation with one; they consume that generation's companion.
-        private val SOC_ALIASES = mapOf(
-            "SM8475" to "SM8450", // Snapdragon 8+ Gen 1 = HTP v69
-        )
-
-        // Android board/platform codenames -> SoC, used when Build.SOC_MODEL
-        // is empty (API < 31 or a vendor that leaves it unset).
-        private val BOARD_TO_SOC = mapOf(
-            "lahaina" to "SM8350",
-            "taro" to "SM8450",
-            "kalama" to "SM8550",
-            "pineapple" to "SM8650",
-            "sun" to "SM8750",
-            "beach" to "SM8850",
-            "peach" to "SM8850",
-        )
 
         // <|im_start|>assistant\n   and   <|im_end|>\n<|im_start|>assistant\n
         private val PROMPT_PREFIX = intArrayOf(151644, 77091, 198)
@@ -146,8 +114,8 @@ class Qwen3TtsEngine(
         val codecCpuFallback: Boolean = true,
         /** Left-context frames for chunked decode; defaults to reference 25. */
         val codecContext: Int? = null,
-        /** Force an AOT companion SoC (e.g. "SM8750") instead of auto-detect. */
-        val codecAotSoc: String? = null,
+        /** Exact vendor/SoC/artifact resolved from the installed manifest. */
+        val codecNpuTarget: ResolvedNpuTarget? = null,
     ) {
         init {
             require(talkerThreads > 0 && mtpThreads > 0 && codecThreads > 0) {
@@ -175,72 +143,12 @@ class Qwen3TtsEngine(
     private val topIds = IntArray(50)
     private val topWeights = DoubleArray(50)
 
-    /**
-     * Best-effort detection of the device's Snapdragon SoC model. Prefers
-     * Build.SOC_MODEL (ro.soc.model); falls back to the board/platform
-     * codename for API < 31 or vendors that leave SOC_MODEL empty.
-     */
-    private fun normalizedSoc(value: String?): String? = value
-        ?.trim()?.uppercase()?.substringBefore('-')
-        ?.takeIf { it.isNotEmpty() }
-        ?.let { SOC_ALIASES[it] ?: it }
-        ?.takeIf { it in SOC_TO_HTP }
-
-    private fun platformSocModel(): String? = if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    ) Build.SOC_MODEL else null
-
-    private fun detectSocModel(): String? {
-        normalizedSoc(platformSocModel())?.let { return it }
-        return listOf(Build.BOARD, Build.DEVICE, Build.HARDWARE)
-            .asSequence()
-            .filterNotNull()
-            .map { it.lowercase() }
-            .mapNotNull { BOARD_TO_SOC[it] }
-            .mapNotNull(::normalizedSoc)
-            .firstOrNull()
-    }
-
-    /** Companion SoC: config override, else detected device SoC, aliased to a
-     *  compiler target. v68 (Snapdragon 888) returns null: no companion exists. */
-    private fun companionSoc(): String? {
-        val override = normalizedSoc(config.codecAotSoc)
-        val soc = override ?: detectSocModel()
-        val htp = soc?.let { SOC_TO_HTP[it] }
-        return soc?.takeIf { htp != null && htp != 68 }
-    }
-
-    /** The AOT companion path for [sourceModel] on this device's HTP
-     *  generation. QNN bytecode is architecture-specific, so the companion for
-     *  the detected SoC is the only candidate; missing files fail fast into the
-     *  existing CPU fallback rather than silently picking another generation. */
-    private fun npuCompanionFile(sourceModel: String): File {
-        val soc = companionSoc()
-        val name = soc?.let {
-            sourceModel.removeSuffix(".tflite") + "_${it.lowercase()}_npu.tflite"
-        }
-        if (name == null) {
-            val detected = normalizedSoc(config.codecAotSoc)
-                ?: detectSocModel()
-            throw IllegalStateException(
-                if (detected == "SM8350") {
-                    "Snapdragon 888 (SM8350 / HTP v68) has no LiteRT 2.1.5 " +
-                        "dispatch library; use the CPU backend."
-                } else {
-                    "Cannot determine this device's Snapdragon SoC " +
-                        "(SOC_MODEL=${platformSocModel()}, board=${Build.BOARD}); " +
-                        "set codec_aot_soc (e.g. SM8650) or use the CPU backend."
-                }
-            )
-        }
-        return File(dir, name)
-    }
-
     private fun load(
         name: String,
         threads: Int,
         backend: Backend = Backend.CPU,
         environment: Environment? = null,
+        npuVendor: QwenNpuVendor? = null,
     ): CompiledModel {
         val f = File(dir, name)
         check(f.exists()) { "Model not found: $name — run install_to_device.sh" }
@@ -257,10 +165,12 @@ class Qwen3TtsEngine(
                 )
             }
             Backend.NPU -> {
-                options.qualcommOptions = CompiledModel.QualcommOptions(
-                    htpPerformanceMode =
-                        CompiledModel.QualcommOptions.HtpPerformanceMode.HIGH_PERFORMANCE,
-                )
+                if (npuVendor == QwenNpuVendor.QUALCOMM) {
+                    options.qualcommOptions = CompiledModel.QualcommOptions(
+                        htpPerformanceMode =
+                            CompiledModel.QualcommOptions.HtpPerformanceMode.HIGH_PERFORMANCE,
+                    )
+                }
             }
         }
         return CompiledModel.create(f.absolutePath, options, environment)
@@ -282,39 +192,47 @@ class Qwen3TtsEngine(
         val backend: Backend,
         val file: String,
         val environment: Environment? = null,
+        val npuTarget: ResolvedNpuTarget? = null,
+        val fallbackReason: String? = null,
     )
     private val codecLoad: CodecLoad = try {
         if (codecBackendRequested == Backend.NPU) {
-            // Never JIT this graph on the phone. The full codec does delegate
-            // all 1,017 ops, but QNN graph composition exhausts a phone's
-            // memory. Only accept the offline-compiled companion for this
-            // device's SoC; bytecode never crosses HTP generations.
-            val aotFile = npuCompanionFile(codecSourceModelFile)
-            check(aotFile.exists()) {
-                val soc = companionSoc()
-                "Precompiled NPU codec not found: ${aotFile.name} — run " +
-                    "conversion/compile_codec_npu.py --soc ${soc ?: "<device SoC>"} " +
-                    "(or --all), then install_to_device.sh"
+            // Never JIT this graph on the phone. The resolver accepts only a
+            // schema-2 AOT artifact whose vendor and canonical SoC exactly
+            // match the device and which passed LiteRT's compatibility check.
+            val target = checkNotNull(config.codecNpuTarget) {
+                "No compatible schema-2 NPU codec was selected"
             }
+            val aotFile = File(dir, target.artifact)
+            check(aotFile.isFile) { "Precompiled NPU codec not found: ${aotFile.name}" }
 
-            // Load the Android host libraries before asking LiteRT to discover
-            // the Qualcomm AOT dispatch plugin packaged in the APK.
-            System.loadLibrary("QnnSystem")
-            System.loadLibrary("QnnHtp")
+            // QNN host libraries and performance options are Qualcomm-only.
+            // MediaTek dispatch dynamically binds to the phone's NeuroPilot
+            // adapter and must not load or package QNN/proprietary MTK runtime.
+            if (target.vendor == QwenNpuVendor.QUALCOMM) {
+                System.loadLibrary("QnnSystem")
+                System.loadLibrary("QnnHtp")
+            }
             val environment = Environment.create(
                 BuiltinNpuAcceleratorProvider(context.applicationContext))
             try {
-                Log.i(TAG, "Loading precompiled Qualcomm NPU codec: ${aotFile.name}")
+                Log.i(
+                    TAG,
+                    "Loading precompiled ${target.vendor.apiValue.displayName} " +
+                        "codec for ${target.socModel}: ${aotFile.name}",
+                )
                 CodecLoad(
                     load(
                         aotFile.name,
                         config.codecThreads,
                         codecBackendRequested,
                         environment,
+                        target.vendor,
                     ),
                     codecBackendRequested,
                     aotFile.name,
                     environment,
+                    target,
                 )
             } catch (failure: Throwable) {
                 environment.close()
@@ -345,12 +263,17 @@ class Qwen3TtsEngine(
             load(codecSourceModelFile, config.codecThreads),
             Backend.CPU,
             codecSourceModelFile,
+            npuTarget = config.codecNpuTarget,
+            fallbackReason = acceleratorFailure.message
+                ?: acceleratorFailure::class.java.simpleName,
         )
     }
     private val codec = codecLoad.model
     private val codecEnvironment = codecLoad.environment
     val codecModelFile = codecLoad.file
     val codecBackend = codecLoad.backend
+    val codecNpuTarget = codecLoad.npuTarget
+    val codecFallbackReason = codecLoad.fallbackReason
     val codecCodebooks =
         codec.getInputTensorType("args_0").layout!!.dimensions[1]
     /** Fixed window size (frames) of the installed codec graph. */

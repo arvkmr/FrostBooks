@@ -37,7 +37,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 
-class QwenTtsBackend(context: Context) : TtsBackend {
+class QwenTtsBackend(
+    context: Context,
+    private val targetResolver: NpuTargetResolver = NpuTargetResolver.fromAndroid(context),
+) : TtsBackend {
     override val id: TtsEngineId = TtsEngineId.QWEN3_TTS
 
     private val appContext = context.applicationContext
@@ -49,12 +52,22 @@ class QwenTtsBackend(context: Context) : TtsBackend {
     @Volatile private var engine: Qwen3TtsEngine? = null
     @Volatile private var speaker: FloatArray? = null
     @Volatile private var verifiedInstallIdentity: String? = null
+    @Volatile private var selectionFallbackReason: String? = null
+    private val mediaTekDispatchBuildId: String? by lazy {
+        runCatching {
+            appContext.assets.open(MEDIATEK_PROVENANCE_ASSET).bufferedReader().use {
+                val content = it.readText()
+                Regex("\"binary_build_id\"\\s*:\\s*\"([^\"]+)\"")
+                    .find(content)?.groupValues?.get(1)
+            }
+        }.getOrNull()
+    }
 
     override fun availability(): TtsEngineAvailability {
         if (Build.SUPPORTED_ABIS.none { it.equals("arm64-v8a", ignoreCase = true) }) {
             return TtsEngineAvailability(false, reason = "Qwen3-TTS requires ARM64")
         }
-        try {
+        val install = try {
             QwenArtifactManifest.loadAndValidate(modelDir, verifyHashes = false)
         } catch (error: Throwable) {
             return TtsEngineAvailability(
@@ -62,16 +75,36 @@ class QwenTtsBackend(context: Context) : TtsBackend {
                 reason = error.message ?: "Qwen3-TTS model files are invalid",
             )
         }
-        val accelerator = when (engine?.codecBackend) {
-            Qwen3TtsEngine.Backend.NPU -> TtsAccelerator.NPU
-            Qwen3TtsEngine.Backend.CPU -> TtsAccelerator.CPU
-            else -> if (matchingNpuCompanion()?.isFile == true) {
-            TtsAccelerator.NPU
-            } else {
-                TtsAccelerator.CPU
-            }
+        val activeEngine = engine
+        if (activeEngine != null) {
+            val target = activeEngine.codecNpuTarget
+            return TtsEngineAvailability(
+                available = true,
+                accelerator = if (activeEngine.codecBackend == Qwen3TtsEngine.Backend.NPU) {
+                    TtsAccelerator.NPU
+                } else {
+                    TtsAccelerator.CPU
+                },
+                npuVendor = target?.vendor?.apiValue,
+                npuTarget = target?.socModel,
+                fallbackReason = activeEngine.codecFallbackReason ?: selectionFallbackReason,
+            )
         }
-        return TtsEngineAvailability(true, accelerator)
+        val resolution = targetResolver.resolve(install)
+        return if (resolution.target != null) {
+            TtsEngineAvailability(
+                available = true,
+                accelerator = TtsAccelerator.NPU,
+                npuVendor = resolution.target.vendor.apiValue,
+                npuTarget = resolution.target.socModel,
+            )
+        } else {
+            TtsEngineAvailability(
+                available = true,
+                accelerator = TtsAccelerator.CPU,
+                fallbackReason = resolution.fallbackReason,
+            )
+        }
     }
 
     override suspend fun prepareVoice(
@@ -108,23 +141,30 @@ class QwenTtsBackend(context: Context) : TtsBackend {
     override suspend fun initialize(voice: PreparedVoice): Result<Unit> {
         val integrity = withContext(Dispatchers.IO) {
             runCatching {
-                val fastIdentity = QwenArtifactManifest.loadAndValidate(
+                val fastInstall = QwenArtifactManifest.loadAndValidate(
                     modelDir, verifyHashes = false)
-                val identity = if (verifiedInstallIdentity != fastIdentity) {
+                val verifiedInstall = if (
+                    verifiedInstallIdentity != fastInstall.identity
+                ) {
                     QwenArtifactManifest.loadAndValidate(modelDir, verifyHashes = true)
                 } else {
-                    fastIdentity
+                    fastInstall
                 }
-                verifiedInstallIdentity = identity
+                verifiedInstallIdentity = verifiedInstall.identity
+                verifiedInstall
             }
         }
-        if (integrity.isFailure) return integrity
+        if (integrity.isFailure) {
+            return Result.failure(checkNotNull(integrity.exceptionOrNull()))
+        }
+        val install = integrity.getOrThrow()
         return engineMutex.withLock {
             runCatching {
                 validateVoice(voice)
                 if (engine == null) {
-                    val available = availability()
-                    check(available.available) { available.reason ?: "Qwen3-TTS unavailable" }
+                    val npuResolution = targetResolver.resolve(install)
+                    val npuTarget = npuResolution.target
+                    selectionFallbackReason = npuResolution.fallbackReason
                     engine = Qwen3TtsEngine(
                         appContext,
                         modelDir,
@@ -134,11 +174,24 @@ class QwenTtsBackend(context: Context) : TtsBackend {
                             codecThreads = 4,
                             mtpFile = "mtp_int4.tflite",
                             codecFile = "codec_decoder_fp32.tflite",
-                            codecBackend = Qwen3TtsEngine.Backend.NPU,
+                            codecBackend = if (npuTarget != null) {
+                                Qwen3TtsEngine.Backend.NPU
+                            } else {
+                                Qwen3TtsEngine.Backend.CPU
+                            },
                             codecCpuFallback = true,
+                            codecNpuTarget = npuTarget,
                         ),
                     )
-                    Log.i(TAG, "Qwen3-TTS loaded; codec=${engine?.codecBackend?.id}")
+                    val loaded = checkNotNull(engine)
+                    Log.i(
+                        TAG,
+                        "Qwen3-TTS loaded; codec=${loaded.codecBackend.id}; " +
+                            "vendor=${loaded.codecNpuTarget?.vendor?.manifestValue}; " +
+                            "target=${loaded.codecNpuTarget?.socModel}; " +
+                            "dispatchBuildId=${dispatchBuildId(loaded.codecNpuTarget)}; " +
+                            "fallback=${loaded.codecFallbackReason ?: selectionFallbackReason}",
+                    )
                 }
                 speaker = Npy.loadFloats(voice.artifact).also {
                     require(it.size == 1024 && it.all(Float::isFinite)) {
@@ -202,6 +255,20 @@ class QwenTtsBackend(context: Context) : TtsBackend {
                     "mtp_ms" to result.mtpMs,
                     "codec_ms" to result.codecMs,
                 ),
+                metadata = buildMap {
+                    put("codec_model", activeEngine.codecModelFile)
+                    put("requested_backend", activeEngine.codecBackendRequested.id)
+                    put("actual_backend", activeEngine.codecBackend.id)
+                    activeEngine.codecNpuTarget?.let { target ->
+                        put("npu_vendor", target.vendor.manifestValue)
+                        put("npu_target", target.socModel)
+                        dispatchBuildId(target)?.let { put("dispatch_build_id", it) }
+                    }
+                },
+                npuVendor = activeEngine.codecNpuTarget?.vendor?.apiValue,
+                npuTarget = activeEngine.codecNpuTarget?.socModel,
+                fallbackReason = activeEngine.codecFallbackReason
+                    ?: selectionFallbackReason,
             )
         }
     }
@@ -217,6 +284,7 @@ class QwenTtsBackend(context: Context) : TtsBackend {
                 engine?.close()
                 engine = null
                 speaker = null
+                selectionFallbackReason = null
             }
         }
     }
@@ -228,30 +296,15 @@ class QwenTtsBackend(context: Context) : TtsBackend {
         }
     }
 
-    private fun matchingNpuCompanion(): File? {
-        val soc = normalizeSoc(if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else null)
-            ?: sequenceOf(Build.BOARD, Build.DEVICE, Build.HARDWARE)
-                .map { it.lowercase() }
-                .mapNotNull(BOARD_TO_SOC::get)
-                .firstOrNull()
-            ?: return null
-        if (soc == "SM8350") return null
-        return File(modelDir, "codec_decoder_fp32_${soc.lowercase()}_npu.tflite")
-    }
-
-    private fun normalizeSoc(raw: String?): String? {
-        val value = raw?.trim()?.uppercase()?.substringBefore('-') ?: return null
-        return when (value) {
-            "SM8475" -> "SM8450"
-            in SUPPORTED_SOCS -> value
-            else -> null
-        }
-    }
+    private fun dispatchBuildId(target: ResolvedNpuTarget?): String? =
+        if (target?.vendor == QwenNpuVendor.MEDIATEK) mediaTekDispatchBuildId else null
 
     companion object {
         private const val TAG = "QwenTtsBackend"
         const val READY_MARKER = ".ready"
         const val SPEAKER_ENCODER = "speaker_encoder_fp32.tflite"
+        private const val MEDIATEK_PROVENANCE_ASSET =
+            "qwen_tts/libLiteRtDispatch_MediaTek.provenance.json"
         val REQUIRED_FILES = listOf(
             "talker_int4.tflite",
             "mtp_int4.tflite",
@@ -265,19 +318,6 @@ class QwenTtsBackend(context: Context) : TtsBackend {
             "merges.txt",
             SPEAKER_ENCODER,
         )
-        private val SUPPORTED_SOCS = setOf(
-            "SM8350", "SM8450", "SM8550", "SM8650", "SM8750", "SM8850",
-        )
-        private val BOARD_TO_SOC = mapOf(
-            "lahaina" to "SM8350",
-            "taro" to "SM8450",
-            "kalama" to "SM8550",
-            "pineapple" to "SM8650",
-            "sun" to "SM8750",
-            "beach" to "SM8850",
-            "peach" to "SM8850",
-        )
-
         internal fun floatToPcm16(audio: FloatArray): ByteArray {
             val output = ByteArray(audio.size * 2)
             for (index in audio.indices) {

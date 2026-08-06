@@ -10,3 +10,6 @@
 -keepclassmembers class com.krossreg.tts.qwen.QwenArtifactManifest {
     <fields>;
 }
+-keepclassmembers class com.krossreg.tts.qwen.QwenRuntime {
+    <fields>;
+}

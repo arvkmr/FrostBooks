@@ -318,7 +318,7 @@ class AudioBookPlayer(
         }.getOrNull()
         Log.w(CAST_TAG, "$stage: status=$error mappedReason=$mappedReason")
         if (mPlayer === mCastMixingAudioPlayer) {
-            switchBackFromCast("Cast $stage (status=$error, reason=$mappedReason)")
+            switchBackFromCast()
         }
     }
 

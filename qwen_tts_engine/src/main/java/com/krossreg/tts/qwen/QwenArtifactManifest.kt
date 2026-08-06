@@ -27,21 +27,52 @@ internal data class QwenArtifact(
     val role: String,
     val size: Long,
     val sha256: String,
+    val vendor: String? = null,
+    @SerializedName("soc_model") val socModel: String? = null,
+    @SerializedName("os_target") val osTarget: String? = null,
+    val litert: String? = null,
+    @SerializedName("vendor_sdk") val vendorSdk: String? = null,
+    @SerializedName("validation_state") val validationState: String? = null,
+)
+
+internal data class QwenRuntime(
+    val litert: String? = null,
+    @SerializedName("qairt_qnn") val qairtQnn: String? = null,
+)
+
+internal data class ValidatedQwenInstall(
+    val identity: String,
+    val manifest: QwenArtifactManifest,
+    /** Schema 1 files remain valid for CPU but their 2.1.5 AOT is never loaded. */
+    val npuEligible: Boolean,
+    val npuUnavailableReason: String? = null,
 )
 
 internal data class QwenArtifactManifest(
     @SerializedName("schema_version") val schemaVersion: Int,
+    @SerializedName("manifest_kind") val manifestKind: String? = null,
     val engine: String,
     val destination: String,
+    val runtime: QwenRuntime? = null,
     val artifacts: List<QwenArtifact>,
 ) {
-    fun validate(modelDir: File, verifyHashes: Boolean): String {
-        require(schemaVersion == 1 && engine == "qwen3_tts") {
+    fun validate(modelDir: File, verifyHashes: Boolean): ValidatedQwenInstall {
+        require(schemaVersion in setOf(1, CURRENT_SCHEMA) && engine == "qwen3_tts") {
             "unsupported Qwen artifact manifest"
         }
         require(destination == "files/qwen_tts/models") {
             "unexpected Qwen model destination"
         }
+        val schemaSupportsNpu = schemaVersion == CURRENT_SCHEMA
+        if (schemaSupportsNpu) {
+            require(manifestKind == "installed") {
+                "Qwen release catalog cannot be loaded as an installed manifest"
+            }
+            require(runtime?.litert == LITERT_VERSION) {
+                "Qwen NPU artifacts require LiteRT $LITERT_VERSION"
+            }
+        }
+
         val destinations = artifacts.map(QwenArtifact::destination)
         require(destinations.size == destinations.toSet().size) {
             "duplicate Qwen artifact destination"
@@ -49,6 +80,26 @@ internal data class QwenArtifactManifest(
         require(destinations.containsAll(QwenTtsBackend.REQUIRED_FILES)) {
             "Qwen manifest does not contain the complete production set"
         }
+        val npuArtifacts = artifacts.filter { it.role == NPU_ROLE }
+        var npuUnavailableReason = if (schemaSupportsNpu) {
+            null
+        } else {
+            "Reinstall Qwen models with a schema-2 manifest for NPU use"
+        }
+        if (npuArtifacts.size > 1) {
+            npuUnavailableReason =
+                "Installed Qwen manifest contains more than one NPU companion"
+        }
+        if (schemaSupportsNpu && npuUnavailableReason == null) {
+            npuArtifacts.forEach { artifact ->
+                runCatching { validateNpuArtifact(artifact) }
+                    .onFailure { error ->
+                        npuUnavailableReason = error.message
+                            ?: "Invalid NPU companion metadata"
+                    }
+            }
+        }
+
         for (artifact in artifacts) {
             require(File(artifact.destination).name == artifact.destination &&
                 artifact.destination !in setOf(".", "..")) {
@@ -58,25 +109,119 @@ internal data class QwenArtifactManifest(
                 "invalid SHA-256 for ${artifact.destination}"
             }
             val installed = File(modelDir, artifact.destination)
-            require(installed.isFile && installed.length() == artifact.size && artifact.size > 0) {
+            val validSize = installed.isFile && installed.length() == artifact.size &&
+                artifact.size > 0
+            if (!validSize && artifact.role == NPU_ROLE) {
+                npuUnavailableReason =
+                    "Missing or wrong-sized NPU companion: ${artifact.destination}"
+                continue
+            }
+            require(validSize) {
                 "missing or wrong-sized Qwen artifact: ${artifact.destination}"
             }
             if (verifyHashes) {
-                require(sha256(installed) == artifact.sha256) {
+                val validHash = sha256(installed) == artifact.sha256
+                if (!validHash && artifact.role == NPU_ROLE) {
+                    npuUnavailableReason =
+                        "Corrupt NPU companion: ${artifact.destination}"
+                    continue
+                }
+                require(validHash) {
                     "corrupt Qwen artifact: ${artifact.destination}"
                 }
             }
         }
-        return destinations.sorted().joinToString("|") { destinationName ->
-            val item = artifacts.first { it.destination == destinationName }
-            "${item.destination}:${item.size}:${item.sha256}"
+        val identity = buildString {
+            append(schemaVersion)
+            append('|')
+            destinations.sorted().forEach { destinationName ->
+                val item = artifacts.first { it.destination == destinationName }
+                append(item.destination)
+                append(':')
+                append(item.size)
+                append(':')
+                append(item.sha256)
+                append('|')
+            }
+        }
+        return ValidatedQwenInstall(
+            identity,
+            this,
+            schemaSupportsNpu && npuUnavailableReason == null,
+            npuUnavailableReason,
+        )
+    }
+
+    private fun validateNpuArtifact(artifact: QwenArtifact) {
+        val vendor = artifact.vendor?.lowercase()
+        val soc = artifact.socModel?.uppercase()
+        require(vendor in setOf("qualcomm", "mediatek")) {
+            "invalid NPU vendor for ${artifact.destination}"
+        }
+        require(soc?.matches(Regex(if (vendor == "qualcomm") "SM\\d{4}" else "MT\\d{4}")) == true) {
+            "invalid NPU SoC for ${artifact.destination}"
+        }
+        val canonicalSoc = requireNotNull(soc)
+        val allowedTargets = if (vendor == "qualcomm") {
+            QUALCOMM_TARGETS
+        } else {
+            MEDIATEK_TARGETS
+        }
+        require(canonicalSoc in allowedTargets) {
+            "unsupported NPU target $canonicalSoc"
+        }
+        val expected = when (vendor) {
+            "qualcomm" ->
+                "codec_decoder_fp32_qualcomm_${canonicalSoc.lowercase()}_npu.tflite"
+            else -> {
+                require(artifact.osTarget == "ANDROID_15") {
+                    "MediaTek AOT artifact must target ANDROID_15"
+                }
+                "codec_decoder_fp32_mediatek_${canonicalSoc.lowercase()}_a15_npu.tflite"
+            }
+        }
+        require(artifact.destination == expected) {
+            "NPU artifact metadata does not match ${artifact.destination}"
+        }
+        require(artifact.validationState in setOf("compiled", "device_validated")) {
+            "invalid NPU validation state for ${artifact.destination}"
+        }
+        require(artifact.litert == LITERT_VERSION) {
+            "stale LiteRT AOT artifact: ${artifact.destination}"
+        }
+        val expectedSdk = when {
+            vendor == "qualcomm" -> QUALCOMM_SDK
+            canonicalSoc == "MT6993" -> MEDIATEK_V9_SDK
+            else -> MEDIATEK_V8_SDK
+        }
+        require(artifact.vendorSdk == expectedSdk) {
+            "unexpected NPU SDK version for ${artifact.destination}"
+        }
+        if (vendor == "qualcomm") {
+            require(runtime?.qairtQnn == QNN_RUNTIME_VERSION) {
+                "Qualcomm AOT requires QNN runtime $QNN_RUNTIME_VERSION"
+            }
         }
     }
 
     companion object {
         const val FILE_NAME = "frostbooks-qwen-manifest.json"
+        const val CURRENT_SCHEMA = 2
+        const val LITERT_VERSION = "2.1.6"
+        private const val QNN_RUNTIME_VERSION = "2.47.0"
+        const val NPU_ROLE = "codec_npu"
+        private const val QUALCOMM_SDK = "QAIRT_2.47.0.260601"
+        private const val MEDIATEK_V8_SDK = "NeuroPilot_8.0.10"
+        private const val MEDIATEK_V9_SDK = "NeuroPilot_9.0.3"
+        private val QUALCOMM_TARGETS = setOf(
+            "SM8350", "SM8450", "SM8550", "SM8650", "SM8750", "SM8850",
+        )
+        private val MEDIATEK_TARGETS = setOf(
+            "MT6877", "MT6878", "MT6897", "MT6983", "MT6985", "MT6989",
+            "MT6991", "MT6993",
+        )
 
-        fun loadAndValidate(modelDir: File, verifyHashes: Boolean): String {
+        fun loadAndValidate(modelDir: File, verifyHashes: Boolean): ValidatedQwenInstall {
             val manifestFile = File(modelDir, FILE_NAME)
             require(manifestFile.isFile) { "Qwen artifact manifest is missing" }
             val marker = File(modelDir, QwenTtsBackend.READY_MARKER)

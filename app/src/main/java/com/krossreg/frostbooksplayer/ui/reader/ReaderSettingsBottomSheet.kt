@@ -255,8 +255,11 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
         view.findViewById<TextView>(R.id.text_reader_tts_engine_status).text = when {
             !availability.available -> availability.reason.orEmpty()
             engine == TtsEngineId.POCKET_TTS -> getString(R.string.tts_engine_pocket)
-            availability.accelerator == TtsAccelerator.NPU ->
-                "${getString(R.string.tts_engine_qwen)} · ${getString(R.string.tts_engine_npu)}"
+            availability.accelerator == TtsAccelerator.NPU -> listOfNotNull(
+                getString(R.string.tts_engine_qwen),
+                availability.npuVendor?.displayName ?: getString(R.string.tts_engine_npu),
+                availability.npuTarget,
+            ).joinToString(" · ")
             else ->
                 "${getString(R.string.tts_engine_qwen)} · ${getString(R.string.tts_engine_cpu)}"
         }

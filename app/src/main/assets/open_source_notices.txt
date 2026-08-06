@@ -20,4 +20,15 @@ Optional on-device NPU execution uses Qualcomm AI Runtime (QAIRT/QNN) runtime
 libraries, subject to Qualcomm's applicable license terms. Devices without a
 compatible precompiled codec artifact use the LiteRT CPU path.
 
+MediaTek NeuroPilot
+-------------------
+Optional MediaTek NPU execution uses LiteRT's Apache-2.0 MediaTek dispatch
+adapter to connect to the NeuroPilot/Neuron runtime supplied by the device.
+FrostBooks does not package MediaTek compiler plugins or proprietary device
+runtime libraries. The dispatch binary is built reproducibly from the pinned
+LiteRT 2.1.6 source commit 1461b6b2def31713f5c71446eab844aae05d02e9.
+When MediaTek support is packaged, its ELF build ID, SHA-256, build command,
+header archive hash, and license record are included in the Qwen module's
+`qwen_tts/libLiteRtDispatch_MediaTek.provenance.json` asset.
+
 Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

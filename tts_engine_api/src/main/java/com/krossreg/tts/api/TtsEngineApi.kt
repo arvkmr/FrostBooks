@@ -32,10 +32,18 @@ enum class TtsEngineId(val preferenceValue: String, val displayName: String) {
 
 enum class TtsAccelerator { CPU, NPU, UNKNOWN }
 
+enum class TtsNpuVendor(val displayName: String) {
+    QUALCOMM("Qualcomm NPU"),
+    MEDIATEK("MediaTek NPU"),
+}
+
 data class TtsEngineAvailability(
     val available: Boolean,
     val accelerator: TtsAccelerator = TtsAccelerator.UNKNOWN,
     val reason: String? = null,
+    val npuVendor: TtsNpuVendor? = null,
+    val npuTarget: String? = null,
+    val fallbackReason: String? = null,
 )
 
 data class PreparedVoice(
@@ -57,6 +65,10 @@ data class TtsSynthesisDiagnostics(
     val audioFrames: Long,
     val wallMs: Long,
     val details: Map<String, Long> = emptyMap(),
+    val metadata: Map<String, String> = emptyMap(),
+    val npuVendor: TtsNpuVendor? = null,
+    val npuTarget: String? = null,
+    val fallbackReason: String? = null,
 )
 
 fun interface TtsPcmSink {
