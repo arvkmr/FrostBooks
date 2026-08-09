@@ -119,8 +119,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         val theme = sharedPref.getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)
+        // Reassert the preference in case an older auxiliary activity changed
+        // the process-wide delegate before returning here. Application startup
+        // sets the normal baseline; this keeps a recreated MainActivity aligned.
         AppCompatDelegate.setDefaultNightMode(AppThemeMode.nightMode(theme))
-        setTheme(if (theme == "eink") R.style.AppTheme_Eink else R.style.AppTheme)
+        // AppTheme is already the manifest theme. Re-applying it here snapshots
+        // the base (device) configuration before AppCompat finishes applying the
+        // user's night override; fragments inflated later can then resolve a
+        // different palette from the activity chrome. Only E-ink needs an
+        // alternate concrete theme.
+        if (theme == "eink") setTheme(R.style.AppTheme_Eink)
 
         super.onCreate(savedInstanceState)
 

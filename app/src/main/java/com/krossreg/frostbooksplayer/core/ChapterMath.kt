@@ -6,7 +6,13 @@ package com.krossreg.frostbooksplayer.core
 object ChapterMath {
 
     fun representsSameChapter(first: AudioFile, second: AudioFile): Boolean =
-        first.path == second.path &&
+        // A chapter position is meaningful only within its parent audiobook. Two
+        // imported books can legitimately expose the same document URI (or a
+        // provider can recycle one) and have identical chapter metadata. Without
+        // the book id, a callback queued by the old player could therefore be
+        // accepted as the matching chapter of the newly selected book.
+        first.audioBookId == second.audioBookId &&
+            first.path == second.path &&
             first.startTimeMs == second.startTimeMs &&
             first.durationinSecs == second.durationinSecs &&
             first.name == second.name

@@ -11,6 +11,12 @@ class CastOptionsProvider : OptionsProvider {
         return CastOptions.Builder()
             .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
             .setResumeSavedSession(true)
+            // When we end a session (our teardown, or the user disconnecting), the
+            // receiver app is closed so it can never keep playing its queue on its
+            // own. Without this the Default Media Receiver continues playing after
+            // the sender leaves ("Cast and Leave"), which for a phone-first
+            // audiobook app leaves the speaker playing the next chapter.
+            .setStopReceiverApplicationWhenEndingSession(true)
             .build()
     }
 

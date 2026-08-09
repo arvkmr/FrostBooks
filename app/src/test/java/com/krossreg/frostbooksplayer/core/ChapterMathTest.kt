@@ -5,6 +5,19 @@ import org.junit.Test
 
 class ChapterMathTest {
 
+    @Test
+    fun `chapter identity never crosses audiobook boundaries`() {
+        val oldBookChapter = makeFile(index = 3, durationSecs = 30f).apply {
+            audioBookId = 10L
+            path = "content://provider/shared"
+            startTimeMs = 90_000L
+            name = "Chapter 4"
+        }
+        val newBookChapter = oldBookChapter.copy(audioBookId = 11L)
+
+        assertFalse(ChapterMath.representsSameChapter(oldBookChapter, newBookChapter))
+    }
+
     private fun makeFile(
         index: Int = 0,
         path: String = "track_$index.m4b",

@@ -163,7 +163,12 @@ class AudioBookPlayer(
     }
 
     private fun activeLayoutFile(play: AudioFile): AudioFile? {
-        val candidate = activeBook?.audioFileList?.firstOrNull {
+        val book = activeBook ?: return null
+        // Reject callbacks from a queue that belonged to a previously selected
+        // book. This can happen while ExoPlayer finishes processing its old
+        // timeline on its own looper after the UI has selected another book.
+        if (play.audioBookId != book.audioBookId) return null
+        val candidate = book.audioFileList.firstOrNull {
             it.path == play.path && it.startTimeMs == play.startTimeMs
         } ?: return null
         return candidate.takeIf {
@@ -796,17 +801,35 @@ class AudioBookPlayer(
         audiobookDao?.let { dao ->
             ioScope.launch { dao.updateLastActivity(book.audioBookId, now) }
         }
-        mPlayer.flushAndIncludeCurrent(true)
-
         var index = book.currentIndex.coerceIn(0, book.audioFileList.size - 1)
         var position = book.audioFileList.getOrNull(index)?.elapsedSeconds ?: 0f
         val dur = book.audioFileList.getOrNull(index)?.durationinSecs ?: 0f
         if (position >= dur - 2f && dur > 0 && index < book.audioFileList.size - 1) {
             index++; position = 0f
         }
-        mPlayer.addAudioAssets(book.audioFileList)
-        mPlayer.seekToFile(index)
-        if (position >= 0) mPlayer.seekTo(position)
+        // For local playback, replace the queue in one player-looper task. The
+        // former flush/add/seek sequence used three separate tasks, leaving a
+        // window in which an old queue transition could select its same-numbered
+        // chapter after the new book had already become active.
+        val cast = mCastMixingAudioPlayer
+        val sonos = mSonosMixingAudioPlayer
+        when {
+            mPlayer === mExoAudioPlayer -> {
+                mExoAudioPlayer.replaceAudioAssets(book.audioFileList, index, position)
+            }
+            mPlayer === cast -> {
+                cast.setMediaItems(book.audioFileList, index, (position * 1000).toLong())
+            }
+            mPlayer === sonos -> {
+                sonos.setMediaItems(book.audioFileList, index, (position * 1000).toLong())
+            }
+            else -> {
+                mPlayer.flushAndIncludeCurrent(true)
+                mPlayer.addAudioAssets(book.audioFileList)
+                mPlayer.seekToFile(index)
+                if (position >= 0) mPlayer.seekTo(position)
+            }
+        }
         return true
     }
 

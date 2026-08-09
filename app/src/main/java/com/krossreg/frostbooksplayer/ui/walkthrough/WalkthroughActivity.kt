@@ -34,8 +34,11 @@ class WalkthroughActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        // Enforce Light Mode for the walkthrough
-        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+        // Enforce light mode only for this activity. Changing the default mode
+        // also mutates MainActivity and every fragment in the process, which can
+        // leave the app chrome and a newly inflated fragment using different
+        // palettes after the walkthrough closes.
+        delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_NO
 
         // Draw edge-to-edge, then inset the content below so it doesn't sit under
         // the system bars (the app targets SDK 36, where edge-to-edge is enforced).

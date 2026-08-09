@@ -430,7 +430,13 @@ class HomeFragment : Fragment() {
 
         when (item) {
             is HomeItem.AudioBookItem -> {
-                val book = item.book
+                // Room progress is throttled for battery and I/O health. When
+                // this is the loaded book, prefer the player-owned instance so a
+                // visit to Home immediately reflects a paused seek or the latest
+                // playback position instead of waiting for Play/progress polling.
+                val book = PlayerInstance.getInstance().getCurrentBook()
+                    ?.takeIf { it.audioBookId == item.book.audioBookId }
+                    ?: item.book
                 if (book.narrator.isNotEmpty()) {
                     heroNarration.visibility = View.VISIBLE
                     heroNarration.text = getString(R.string.home_narrated_by, book.narrator)

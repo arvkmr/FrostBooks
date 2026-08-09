@@ -407,12 +407,30 @@ class ExoAudioPlayer
                 mTrackList.clear()
                 mPathToWindowIndex.clear()
                 pendingSeekPosition = null
-                mPlayer.player.stop()
-                mPlayer.player.clearMediaItems()
+                // Clear the logical selection before stopping the physical
+                // player. A synchronous Media3 callback from stop() must not be
+                // able to report an item from the queue we are discarding.
                 mPlayer.play = null
                 mPlayer.bStartHasBeenReported = false
                 mPlayer.bFinishHasBeenReported = false
+                mPlayer.player.stop()
+                mPlayer.player.clearMediaItems()
             }
+        }
+    }
+
+    /**
+     * Replaces the complete logical chapter queue as one operation on ExoPlayer's
+     * looper. Keeping flush, enqueue, and initial seek together prevents an old
+     * timeline transition from interleaving with a newly selected audiobook.
+     */
+    fun replaceAudioAssets(play: List<AudioFile>, fileIndex: Int, position: Float) {
+        if (!enThread { replaceAudioAssets(play, fileIndex, position) }) {
+            flushAndIncludeCurrent(true)
+            if (play.isEmpty()) return
+            addAudioAssets(play)
+            seekToFile(fileIndex.coerceIn(0, play.lastIndex))
+            seekTo(position.coerceAtLeast(0f))
         }
     }
 
