@@ -77,7 +77,7 @@ The codebase is mid-refactor (`refactor/architecture` branch). The thrust is to 
 
 ## Key Constraints
 
-- **Database**: Room `AudioDatabase` (**version 7**). Currently uses `fallbackToDestructiveMigration(true)` — real migrations are a deferred pre-release task, so a schema bump wipes data. Entities: `AudioBookEntity`, `AudioBookFileEntity`, `BookmarkEntity`, `CollectionEntity`, `EbookEntity`.
+- **Database**: Room `AudioDatabase` (**version 2**). Schema changes require an explicit migration and an exported schema. Entities include audiobooks/files, bookmarks, collections, ebooks, sync state, and activity events.
 - **SAF**: No `READ_EXTERNAL_STORAGE`. Persisted URI permissions are mandatory.
 - **Player Initialization**: The singleton `PlayerInstance` is initialized lazily by Hilt's `AppModule` on first provision of `AudioBookPlayer`/`TtsPlayer` (no longer requires a manual `initialize()` call in `MainActivity.onCreate()`).
 - **Media3 Service**: `addSession()` is required in `onCreate()` for the notification to appear.

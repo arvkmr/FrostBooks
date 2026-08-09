@@ -114,6 +114,7 @@ class CastMixingAudioPlayer(
     // EOF. Remember which LOAD generation was advanced so a close race cannot
     // skip two logical chapters.
     private var advancedMediaRequestGeneration = -1
+    private var lastFinishedChapterIndex = -1
     private var remoteFailureReported = false
     // Use a rolling receiver queue. Loading the whole book delays Google Home
     // startup, while loading only one HLS item makes chapter advancement depend on
@@ -207,6 +208,7 @@ class CastMixingAudioPlayer(
             Log.d(TAG, "setMediaItems: size=${play.size}, startIdx=$startIndex, pos=$positionMs")
             mTrackList.clear()
             mTrackList.addAll(play)
+            lastFinishedChapterIndex = startIndex - 1
             deferredFileSelection?.let(mainHandler::removeCallbacks)
             deferredFileSelection = null
             loadedPath = null
@@ -270,6 +272,7 @@ class CastMixingAudioPlayer(
             deferredFileSelection?.let(mainHandler::removeCallbacks)
             deferredFileSelection = null
             mTrackList.clear()
+            lastFinishedChapterIndex = -1
             castPlayer.clearMediaItems()
             targetPosition = null
             loadedPath = null
@@ -351,6 +354,9 @@ class CastMixingAudioPlayer(
         deferredFileSelection?.let(mainHandler::removeCallbacks)
         deferredFileSelection = null
         val file = mTrackList.getOrNull(chapterIndex) ?: return
+        if (chapterIndex <= lastFinishedChapterIndex && relativePositionSec < file.durationinSecs) {
+            lastFinishedChapterIndex = chapterIndex - 1
+        }
         val chapterDuration = file.durationinSecs
         val relative = if (chapterDuration.isFinite() && chapterDuration > 0f) {
             relativePositionSec.coerceIn(0f, chapterDuration)
@@ -513,17 +519,7 @@ class CastMixingAudioPlayer(
             mTrackList.indexOfFirst { it.id.toString() == id }
         } ?: -1
         if (transitionedIndex >= 0 && transitionedIndex != previousIndex) {
-            mTrackList.getOrNull(previousIndex)?.let { finished ->
-                val duration = finished.durationinSecs
-                callbackHandler.post {
-                    mEventListener?.onProgressUpdate(finished, duration, duration)
-                    mEventListener?.onPlayItemFinishedPlayback(
-                        finished,
-                        MixingAudioPlayer.PLAY_COMPLETION_REACHED_END,
-                        null,
-                    )
-                }
-            }
+            reportChapterFinished(previousIndex)
 
             val transitioned = mTrackList[transitionedIndex]
             mCachedCurrentIndex = transitionedIndex
@@ -583,9 +579,7 @@ class CastMixingAudioPlayer(
         advancedMediaRequestGeneration = generation
         val duration = finished.durationinSecs
         mCachedPositionMs = finished.startTimeMs + (duration * 1000).toLong()
-        callbackHandler.post {
-            mEventListener?.onProgressUpdate(finished, duration, duration)
-        }
+        reportChapterFinished(mCachedCurrentIndex)
 
         val nextIndex = mCachedCurrentIndex + 1
         if (nextIndex in mTrackList.indices) {
@@ -599,12 +593,22 @@ class CastMixingAudioPlayer(
             state = State.COMPLETED
             callbackHandler.post {
                 mEventListener?.onPlayerStateChanged(state)
-                mEventListener?.onPlayItemFinishedPlayback(
-                    finished,
-                    MixingAudioPlayer.PLAY_COMPLETION_REACHED_END,
-                    null
-                )
             }
+        }
+    }
+
+    private fun reportChapterFinished(index: Int) {
+        if (index !in mTrackList.indices || index <= lastFinishedChapterIndex) return
+        lastFinishedChapterIndex = index
+        val finished = mTrackList[index]
+        val duration = finished.durationinSecs
+        callbackHandler.post {
+            mEventListener?.onProgressUpdate(finished, duration, duration)
+            mEventListener?.onPlayItemFinishedPlayback(
+                finished,
+                MixingAudioPlayer.PLAY_COMPLETION_REACHED_END,
+                null,
+            )
         }
     }
 

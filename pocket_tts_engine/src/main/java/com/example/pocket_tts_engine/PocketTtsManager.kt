@@ -211,7 +211,12 @@ class PocketTtsManager private constructor(context: Context) {
 
     companion object {
         private const val TAG = "PocketTtsManager"
-        private const val SAMPLE_RATE = 24000
+        const val PCM_SAMPLE_RATE_HZ = 24_000
+        const val PCM_CHANNEL_COUNT = 1
+        const val PCM_BYTES_PER_SAMPLE = 2
+        const val PCM_BYTES_PER_MILLISECOND =
+            PCM_SAMPLE_RATE_HZ * PCM_CHANNEL_COUNT * PCM_BYTES_PER_SAMPLE / 1_000
+        private const val SAMPLE_RATE = PCM_SAMPLE_RATE_HZ
 
         // Queue depth controls how many audio chunks the synthesizer is
         // allowed to be ahead of playback. With ~1.5s of audio per chunk,
@@ -446,10 +451,14 @@ class PocketTtsManager private constructor(context: Context) {
      * completion. Bypasses the narration pipeline entirely — no chunking,
      * no producer/consumer.
      */
-    suspend fun speakBlocking(text: String, temperature: Float = 0.7f, lsdSteps: Int = 1) {
+    suspend fun speakBlocking(
+        text: String,
+        temperature: Float = 0.7f,
+        lsdSteps: Int = 1,
+    ) = withContext(Dispatchers.Default) {
         if (!isInitialized) {
             Log.w(TAG, "speakBlocking() called before start() finished")
-            return
+            return@withContext
         }
 
         val text1  = preprocessText(text)

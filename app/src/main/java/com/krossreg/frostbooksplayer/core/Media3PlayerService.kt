@@ -45,6 +45,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
@@ -69,6 +70,10 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
     // Guards replaceMediaItem — only fires when chapter or artwork actually changes.
     private var lastMediaId = ""
     private var lastArtworkHash = -1
+    @Volatile private var cachedArtworkBitmap: Bitmap? = null
+    @Volatile private var cachedArtworkBytes: ByteArray? = null
+    private var artworkCompressionGeneration = 0
+    private var artworkCompressionJob: Job? = null
 
     // ── Home-screen widget refresh ───────────────────────────────────────────
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -729,22 +734,43 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
     }
 
     /**
-     * Converts [AudioBookPlayer.artWork] ([Bitmap]) to a PNG [ByteArray] for
-     * embedding in [MediaMetadata].
+     * Resolves artwork for [MediaMetadata]. Existing encoded book bytes are
+     * reused directly; bitmap-only artwork is compressed once on an IO worker
+     * and schedules a metadata refresh when ready.
      *
-     * [AudioBookPlayer.artWork] is declared as [Bitmap]? — no ByteArray branch
-     * is needed (that was a type mismatch in the previous version).
+     * Returning null while compression is pending deliberately publishes text
+     * metadata first rather than blocking the main/player looper.
      */
     private fun resolveArtwork(audioBookPlayer: AudioBookPlayer): ByteArray? {
+        audioBookPlayer.activeBook?.albumArt?.takeIf { it.isNotEmpty() }?.let { return it }
         val bitmap: Bitmap = audioBookPlayer.artWork ?: return null
-        return try {
-            ByteArrayOutputStream().also { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
-            }.toByteArray()
-        } catch (e: Exception) {
-            Log.e(TAG, "Artwork compression failed", e)
-            null
+        if (cachedArtworkBitmap === bitmap) return cachedArtworkBytes
+
+        cachedArtworkBitmap = bitmap
+        cachedArtworkBytes = null
+        val generation = ++artworkCompressionGeneration
+        artworkCompressionJob?.cancel()
+        artworkCompressionJob = serviceScope.launch(Dispatchers.IO) {
+            val bytes = try {
+                ByteArrayOutputStream().also { stream ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
+                }.toByteArray()
+            } catch (e: Exception) {
+                Log.e(TAG, "Artwork compression failed", e)
+                null
+            }
+            withContext(Dispatchers.Main) {
+                if (
+                    generation == artworkCompressionGeneration &&
+                    audioBookPlayer.artWork === bitmap
+                ) {
+                    cachedArtworkBytes = bytes
+                    lastMediaId = ""
+                    updateMetadataIfChanged(audioBookPlayer)
+                }
+            }
         }
+        return null
     }
 
     /**

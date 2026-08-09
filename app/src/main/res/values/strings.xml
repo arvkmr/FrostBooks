@@ -7,6 +7,9 @@
     <string name="cast_to_device">Cast to a device</string>
     <string name="scan_for_devices">Scan for devices</string>
     <string name="no_cast_devices">No devices found</string>
+    <string name="scanning_for_cast_devices">Looking for devices…</string>
+    <string name="connecting_to_cast_device">Connecting to %1$s…</string>
+    <string name="cast_connection_failed">Couldn’t connect to %1$s. Try again.</string>
     <string name="enter_ip_manually">Enter IP address</string>
     <string name="title_home">Home</string>
     <string name="title_player">Player</string>

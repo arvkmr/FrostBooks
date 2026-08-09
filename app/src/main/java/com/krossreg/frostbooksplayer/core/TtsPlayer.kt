@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -48,9 +47,8 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private val readerNarrationQueue = ReaderNarrationQueue()
 
     // Byte-offset timeline for Cast playback. Populated as sentences are
-    // synthesized; the progress poller uses elapsed realtime (not
-    // castPlayer.currentPosition which lags via the Cast protocol) to
-    // advance through sentences in lockstep with actual playback.
+    // synthesized and advanced from the receiver's media position, so prepare
+    // and buffering time is not mistaken for audible playback.
     private data class SentenceSpan(val text: String, val startByte: Long, val endByte: Long)
     private val timeline = mutableListOf<SentenceSpan>()
     private val timelineLock = Any()
@@ -59,13 +57,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private var progressHandler: Handler? = null
     private var progressRunnable: Runnable? = null
 
-    // 24000 samples/sec * 1 channel * 2 bytes/sample / 1000 ms/sec
-    private val bytesPerMs = 48L
-
-    // Elapsed-realtime tracking for pause-aware progress.
-    private var streamStartRealtimeMs: Long = 0
-    private var pausedAtRealtimeMs: Long = 0
-    private var totalPausedMs: Long = 0
+    private val bytesPerMs = PocketTtsManager.PCM_BYTES_PER_MILLISECOND.toLong()
 
     private var castPlayer: CastPlayer? = null
     var isCasting = false
@@ -100,11 +92,11 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             }
         })
 
-        // Initialize CastContext asynchronously to avoid main-thread blocking
-        ioScope.launch {
+        // Google Cast requires CastContext creation and listener registration on
+        // the main looper. Posting also makes ebook-first startup deterministic.
+        Handler(Looper.getMainLooper()).post {
             try {
                 val castContext = CastContext.getSharedInstance(context)
-                withContext(Dispatchers.Main) {
                     castPlayer = CastPlayer(castContext)
                     castPlayer?.addListener(object : Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -152,9 +144,8 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                         override fun onSessionResumeFailed(session: CastSession, error: Int) {}
                         override fun onSessionSuspended(session: CastSession, reason: Int) {}
                     }, CastSession::class.java)
-                }
             } catch (e: Exception) {
-                // Cast not available
+                Log.w("TtsPlayer", "Cast initialization unavailable", e)
             }
         }
     }
@@ -324,15 +315,12 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
         try { castPlayer?.stop() } catch (_: Exception) {}
 
-        // Reset the byte-offset timeline and elapsed-time tracking.
+        // Reset the byte-offset timeline.
         synchronized(timelineLock) {
             timeline.clear()
             timelineTotalBytes = 0
         }
         currentTimelineIdx = -1
-        streamStartRealtimeMs = SystemClock.elapsedRealtime()
-        pausedAtRealtimeMs = 0
-        totalPausedMs = 0
 
         mediaCastServer.startTtsStream(
             sentences = texts,
@@ -370,25 +358,14 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             override fun run() {
                 if (!isCasting) return
 
-                val now = SystemClock.elapsedRealtime()
-
-                // Accumulate paused duration while castPlayer is paused.
-                if (castPlayer?.playWhenReady == false) {
-                    if (pausedAtRealtimeMs == 0L) {
-                        pausedAtRealtimeMs = now
-                    }
-                } else {
-                    if (pausedAtRealtimeMs > 0L) {
-                        totalPausedMs += now - pausedAtRealtimeMs
-                        pausedAtRealtimeMs = 0L
-                    }
+                val player = castPlayer
+                if (player?.isPlaying != true) {
+                    progressHandler?.postDelayed(this, 200)
+                    return
                 }
-
-                val elapsed = now - streamStartRealtimeMs - totalPausedMs -
-                    (if (pausedAtRealtimeMs > 0L) now - pausedAtRealtimeMs else 0L)
-                
-                val speed = castPlayer?.playbackParameters?.speed ?: 1.0f
-                val byteOffset = elapsed * bytesPerMs * speed
+                // Cast's position is content time: it begins after receiver
+                // preparation and already accounts for playback speed.
+                val byteOffset = player.currentPosition.coerceAtLeast(0L) * bytesPerMs
 
                 synchronized(timelineLock) {
                     var i = currentTimelineIdx + 1

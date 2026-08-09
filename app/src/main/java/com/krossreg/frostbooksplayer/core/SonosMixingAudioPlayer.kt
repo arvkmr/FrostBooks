@@ -2,6 +2,7 @@ package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import com.krossreg.frostbooksplayer.PlayerInstance
@@ -26,14 +27,12 @@ import com.vmichalak.sonoscontroller.model.TrackMetadata
  *    (a cheap in-file `seek` when the next chapter shares the M4B, a fresh
  *    `playUri` when it's a different physical file).
  *
- * Every [SonosDevice] call is blocking OkHttp SOAP I/O, so all commands run on
- * [playerLooper] (the shared player [Handler] thread) and listener callbacks are
- * posted to the main thread, mirroring [CastMixingAudioPlayer].
+ * Every [SonosDevice] call is blocking OkHttp SOAP I/O, so commands run on a
+ * dedicated transport thread. They must never block the ExoPlayer looper.
  */
 class SonosMixingAudioPlayer(
     private val context: Context,
     private val device: SonosDevice,
-    playerLooper: Looper
 ) : MixingAudioPlayer {
 
     companion object {
@@ -62,7 +61,8 @@ class SonosMixingAudioPlayer(
         private const val TAKEOVER_STOP_DELAY_MS = 150L
     }
 
-    private val cmdHandler = Handler(playerLooper)
+    private val transportThread = HandlerThread("SonosTransport").apply { start() }
+    private val cmdHandler = Handler(transportThread.looper)
     private val callbackHandler = Handler(Looper.getMainLooper())
     private var transportDevice: SonosDevice = device
     private var transportCoordinatorResolved = false
@@ -272,6 +272,7 @@ class SonosMixingAudioPlayer(
             transportCommandGeneration++
             stopPoller()
             safeCall { transportDevice.stop() }
+            transportThread.quitSafely()
         }
     }
 
@@ -584,6 +585,13 @@ class SonosMixingAudioPlayer(
     }
 
     private fun advanceChapter(finished: AudioFile) {
+        callbackHandler.post {
+            mEventListener?.onPlayItemFinishedPlayback(
+                finished,
+                MixingAudioPlayer.PLAY_COMPLETION_REACHED_END,
+                null,
+            )
+        }
         val next = currentIndex + 1
         if (next in mTrackList.indices) {
             Log.d(TAG, "Chapter '${finished.name}' ended — advancing to index $next")
@@ -593,11 +601,6 @@ class SonosMixingAudioPlayer(
             Log.d(TAG, "Last chapter '${finished.name}' ended — completed")
             updateState(State.COMPLETED)
             stopPoller()
-            callbackHandler.post {
-                mEventListener?.onPlayItemFinishedPlayback(
-                    finished, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null
-                )
-            }
         }
     }
 

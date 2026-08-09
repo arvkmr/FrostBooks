@@ -45,6 +45,10 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 
 class MediaCastServer(private val context: Context) {
@@ -55,6 +59,8 @@ class MediaCastServer(private val context: Context) {
     private val cacheLock = Any()
     private val prefetchScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var prefetchJob: Job? = null
+    private val accessToken = UUID.randomUUID().toString()
+    @Volatile private var requestExecutor: ThreadPoolExecutor? = null
 
     /**
      * Large M4B files are not reliably progressive: several Cast receivers close
@@ -102,6 +108,15 @@ class MediaCastServer(private val context: Context) {
     fun start() {
         if (isRunning) return
         isRunning = true
+        val threadNumber = AtomicInteger(0)
+        requestExecutor = ThreadPoolExecutor(
+            2,
+            4,
+            60L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue(32),
+            { runnable -> Thread(runnable, "media-cast-http-${threadNumber.incrementAndGet()}") },
+        )
         Thread {
             try {
                 // Bind to all interfaces explicitly with a larger backlog
@@ -138,6 +153,8 @@ class MediaCastServer(private val context: Context) {
         isRunning = false
         stopTtsStream()
         clearPrefetchCache()
+        requestExecutor?.shutdownNow()
+        requestExecutor = null
         try {
             serverSocket?.close()
         } catch (e: IOException) {
@@ -154,7 +171,7 @@ class MediaCastServer(private val context: Context) {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
         val encodedText = java.net.URLEncoder.encode(text, "UTF-8")
-        return "http://$ip:$port/tts.wav?text=$encodedText"
+        return "http://$ip:$port/tts.wav?text=$encodedText&auth=$accessToken"
     }
 
     fun getFileUrl(filePath: String, chapterIndex: Int): String {
@@ -166,7 +183,7 @@ class MediaCastServer(private val context: Context) {
             else -> ".mp4"
         }
         // Unique URL per chapter forces receiver to reload metadata/clipping
-        return "http://$ip:$port/file$ext?ch=$chapterIndex&path=${java.net.URLEncoder.encode(filePath, "UTF-8")}"
+        return "http://$ip:$port/file$ext?ch=$chapterIndex&path=${java.net.URLEncoder.encode(filePath, "UTF-8")}&auth=$accessToken"
     }
 
     fun getHlsUrl(filePath: String, startMs: Long, durationMs: Long): String {
@@ -180,7 +197,7 @@ class MediaCastServer(private val context: Context) {
             hlsSessions.keys.take(32).forEach(hlsSessions::remove)
         }
         hlsSessions[token] = HlsSession(filePath, startMs.coerceAtLeast(0), durationMs)
-        return "http://$ip:$port/hls/playlist.m3u8?token=$token"
+        return "http://$ip:$port/hls/playlist.m3u8?token=$token&auth=$accessToken"
     }
 
     fun getFmp4StreamUrl(filePath: String, startMs: Long, durationMs: Long): String {
@@ -190,13 +207,13 @@ class MediaCastServer(private val context: Context) {
         val token = UUID.randomUUID().toString()
         if (hlsSessions.size > 128) hlsSessions.keys.take(32).forEach(hlsSessions::remove)
         hlsSessions[token] = HlsSession(filePath, startMs.coerceAtLeast(0), durationMs)
-        return "http://$ip:$port/fmp4/stream.mp4?token=$token"
+        return "http://$ip:$port/fmp4/stream.mp4?token=$token&auth=$accessToken"
     }
 
     fun getArtUrl(bookId: Long): String {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
-        return "http://$ip:$port/art.png?id=$bookId"
+        return "http://$ip:$port/art.png?id=$bookId&auth=$accessToken"
     }
 
     private fun getLocalIpAddress(): String? {
@@ -254,7 +271,20 @@ class MediaCastServer(private val context: Context) {
     }
 
     private fun handleRequest(socket: Socket) {
-        Thread {
+        val executor = requestExecutor
+        if (executor == null || executor.isShutdown) {
+            try { socket.close() } catch (_: Exception) {}
+            return
+        }
+        try {
+            executor.execute { processRequest(socket) }
+        } catch (_: RejectedExecutionException) {
+            Log.w(TAG, "Rejecting LAN request: bounded worker queue is full")
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun processRequest(socket: Socket) {
             try {
                 socket.soTimeout = 30000 
                 val inputStream = socket.getInputStream()
@@ -266,16 +296,16 @@ class MediaCastServer(private val context: Context) {
                     null
                 } ?: run {
                     socket.close()
-                    return@Thread
+                    return
                 }
                 
                 val method = requestLine.substringBefore(" ")
                 if (method != "GET" && method != "HEAD") {
                     socket.close()
-                    return@Thread
+                    return
                 }
                 
-                Log.d(TAG, "Incoming $method request: $requestLine")
+                Log.d(TAG, "Incoming $method request: ${requestLine.substringBefore('?')}")
 
                 val headers = mutableMapOf<String, String>()
                 var headerLine = reader.readLine()
@@ -289,6 +319,14 @@ class MediaCastServer(private val context: Context) {
 
                 val output = socket.getOutputStream()
                 val isHead = method == "HEAD"
+
+                if (requestParameter(requestLine, "auth") != accessToken) {
+                    Log.w(TAG, "Rejected unauthenticated LAN request from ${socket.inetAddress}")
+                    output.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray())
+                    output.flush()
+                    socket.close()
+                    return
+                }
 
                 when {
                     requestLine.contains("/tts/stream") -> handleTtsStreamRequest(output, isHead)
@@ -314,12 +352,10 @@ class MediaCastServer(private val context: Context) {
                 if (e !is IOException) Log.e(TAG, "Request handling error from ${socket.inetAddress}", e)
                 try { socket.close() } catch (ex: Exception) {}
             }
-        }.start()
     }
 
     private fun handleTtsRequest(requestLine: String, output: OutputStream, isHead: Boolean) {
-        val textParam = requestLine.substringAfter("text=").substringBefore(" ")
-        val decodedText = try { java.net.URLDecoder.decode(textParam, "UTF-8") } catch (e: Exception) { "" }
+        val decodedText = requestParameter(requestLine, "text").orEmpty()
 
         Log.d(TAG, "TTS request: $decodedText")
 
@@ -412,19 +448,24 @@ class MediaCastServer(private val context: Context) {
         header.put("fmt ".toByteArray())
         header.putInt(16)
         header.putShort(1.toShort()) // PCM
-        header.putShort(1.toShort()) // Mono
-        header.putInt(24000)
-        header.putInt(24000 * 1 * 16 / 8)
-        header.putShort((1 * 16 / 8).toShort())
-        header.putShort(16.toShort())
+        header.putShort(PocketTtsManager.PCM_CHANNEL_COUNT.toShort())
+        header.putInt(PocketTtsManager.PCM_SAMPLE_RATE_HZ)
+        header.putInt(
+            PocketTtsManager.PCM_SAMPLE_RATE_HZ *
+                PocketTtsManager.PCM_CHANNEL_COUNT *
+                PocketTtsManager.PCM_BYTES_PER_SAMPLE
+        )
+        header.putShort(
+            (PocketTtsManager.PCM_CHANNEL_COUNT * PocketTtsManager.PCM_BYTES_PER_SAMPLE).toShort()
+        )
+        header.putShort((PocketTtsManager.PCM_BYTES_PER_SAMPLE * 8).toShort())
         header.put("data".toByteArray())
         header.putInt(-1) // 0xFFFFFFFF — unknown data size for streaming
         return header.array()
     }
 
     private fun handleArtRequest(requestLine: String, output: OutputStream, isHead: Boolean) {
-        val idParam = requestLine.substringAfter("id=").substringBefore(" ")
-        val bookId = idParam.toLongOrNull() ?: 0L
+        val bookId = requestParameter(requestLine, "id")?.toLongOrNull() ?: 0L
         
         Log.d(TAG, "Art request for book $bookId")
         
@@ -497,8 +538,7 @@ class MediaCastServer(private val context: Context) {
     }
 
     private fun handleFileRequest(requestLine: String, headers: Map<String, String>, output: OutputStream, isHead: Boolean) {
-        val pathParam = requestLine.substringAfter("path=").substringBefore(" ")
-        val decodedPath = java.net.URLDecoder.decode(pathParam, "UTF-8")
+        val decodedPath = requestParameter(requestLine, "path").orEmpty()
         val uri = Uri.parse(decodedPath)
         var responseStarted = false
 
@@ -803,7 +843,9 @@ class MediaCastServer(private val context: Context) {
             repeat(count) { sequence ->
                 val duration = minOf(segmentMs, session.durationMs - sequence * segmentMs) / 1000.0
                 append("#EXTINF:").append("%.3f".format(java.util.Locale.US, duration)).append(",\n")
-                append("/hls/segment.aac?token=").append(token).append("&seq=").append(sequence).append('\n')
+                append("/hls/segment.aac?token=").append(token)
+                    .append("&seq=").append(sequence)
+                    .append("&auth=").append(accessToken).append('\n')
             }
             append("#EXT-X-ENDLIST\n")
         }.toByteArray()
@@ -1132,7 +1174,7 @@ class MediaCastServer(private val context: Context) {
     fun getTtsStreamUrl(): String {
         val port = serverSocket?.localPort ?: return ""
         val ip = getLocalIpAddress() ?: return ""
-        return "http://$ip:$port/tts/stream"
+        return "http://$ip:$port/tts/stream?auth=$accessToken"
     }
 
     fun setTtsCoverArt(bookId: Long, imageBytes: ByteArray) {
@@ -1159,11 +1201,17 @@ class MediaCastServer(private val context: Context) {
         header.put("fmt ".toByteArray())
         header.putInt(16)
         header.putShort(1.toShort()) // PCM
-        header.putShort(1.toShort()) // Mono
-        header.putInt(24000) // Sample Rate
-        header.putInt(24000 * 1 * 16 / 8) // Byte Rate: SampleRate * Channels * BitsPerSample / 8
-        header.putShort((1 * 16 / 8).toShort()) // Block Align: Channels * BitsPerSample / 8
-        header.putShort(16.toShort()) // Bits per Sample
+        header.putShort(PocketTtsManager.PCM_CHANNEL_COUNT.toShort())
+        header.putInt(PocketTtsManager.PCM_SAMPLE_RATE_HZ)
+        header.putInt(
+            PocketTtsManager.PCM_SAMPLE_RATE_HZ *
+                PocketTtsManager.PCM_CHANNEL_COUNT *
+                PocketTtsManager.PCM_BYTES_PER_SAMPLE
+        )
+        header.putShort(
+            (PocketTtsManager.PCM_CHANNEL_COUNT * PocketTtsManager.PCM_BYTES_PER_SAMPLE).toShort()
+        )
+        header.putShort((PocketTtsManager.PCM_BYTES_PER_SAMPLE * 8).toShort())
         header.put("data".toByteArray())
         header.putInt(pcmDataSize)
         return header.array()

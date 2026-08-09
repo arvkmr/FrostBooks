@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.ag2s.epublib.domain.TOCReference
 import me.ag2s.epublib.domain.EpubBook
 import me.ag2s.epublib.epub.EpubReader
@@ -13,18 +15,19 @@ object EpubParser {
 
     private var cachedBook: EpubBook? = null
     private var cachedUri: Uri? = null
+    private val cacheMutex = Mutex()
 
     private suspend fun getBook(context: Context, uri: Uri): EpubBook = withContext(Dispatchers.IO) {
-        if (cachedUri == uri && cachedBook != null) {
-            return@withContext cachedBook!!
+        cacheMutex.withLock {
+            cachedBook?.takeIf { cachedUri == uri }?.let { return@withLock it }
+            val book = context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                EpubReader().readEpub(inputStream)
+            } ?: throw Exception("Could not open EPUB file")
+
+            cachedBook = book
+            cachedUri = uri
+            book
         }
-        val book = context.contentResolver.openInputStream(uri)?.use { inputStream ->
-            EpubReader().readEpub(inputStream)
-        } ?: throw Exception("Could not open EPUB file")
-        
-        cachedUri = uri
-        cachedBook = book
-        book
     }
 
     // 1. LIGHTWEIGHT: Only reads the Table of Contents (Takes milliseconds)
@@ -130,7 +133,7 @@ object EpubParser {
             return@withContext EpubChapterParser.extractChapterText(htmlContent, chapter)
         } catch (e: Exception) {
             e.printStackTrace()
-            return@withContext "Error loading chapter content."
+            return@withContext ""
         }
     }
 

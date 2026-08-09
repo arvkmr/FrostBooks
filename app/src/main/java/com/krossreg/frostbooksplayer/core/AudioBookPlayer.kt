@@ -95,6 +95,7 @@ class AudioBookPlayer(
     private val mStateListeners = CopyOnWriteArrayList<StateListener>()
     private val mPlayListeners = CopyOnWriteArrayList<PlayListener>()
     private var mNotificationDataListener: NotificationDataListener? = null
+    private var audiobookActivityActive = false
 
     var artWork: Bitmap? = null
 
@@ -139,9 +140,10 @@ class AudioBookPlayer(
             _activeBook = value
             value?.let { book ->
                 book.audioFileList.sortBy { it.index }
+                artWork = null
                 artworkLoader.load(book)
             } ?: run {
-                artWork = null
+                artworkLoader.clear()
             }
         }
 
@@ -154,6 +156,7 @@ class AudioBookPlayer(
     fun restoreActiveBook(book: AudioBook) {
         _activeBook = book
         book.audioFileList.sortBy { it.index }
+        artWork = null
         artworkLoader.load(book)
     }
 
@@ -258,6 +261,8 @@ class AudioBookPlayer(
             state = playerState
             if (playerState == State.PLAYING) {
                 activeBook?.let { book ->
+                    if (audiobookActivityActive) return@let
+                    audiobookActivityActive = true
                     activityTracker.start(
                         ActivityTracker.CHANNEL_AUDIOBOOK,
                         ActivityTypes.AUDIOBOOK,
@@ -267,8 +272,7 @@ class AudioBookPlayer(
                     readingActivitySyncCoordinator?.recordActivityStarted(book, ActivityTracker.CHANNEL_AUDIOBOOK)
                 }
             } else {
-                activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
-                activeBook?.let { readingActivitySyncCoordinator?.recordActivityStopped(it, ActivityTracker.CHANNEL_AUDIOBOOK) }
+                stopAudiobookActivity()
             }
         }
     }
@@ -593,7 +597,7 @@ class AudioBookPlayer(
         val currentPos = mPlayer.currentPlayTime
         val isPlaying = mPlayer.state == State.PLAYING
 
-        val sonos = SonosMixingAudioPlayer(mContext, device, playerThread.looper).also {
+        val sonos = SonosMixingAudioPlayer(mContext, device).also {
             it.mEventListener = mixingAudioPlayerEventListener
             // Same rule as Cast: a lost speaker connection is a failure, not a
             // user action, so pause instead of auto-resuming local playback.
@@ -713,7 +717,6 @@ class AudioBookPlayer(
     }
 
     fun pause() {
-        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
         val wasPlaying = pausedAtElapsedRealtime == null &&
             (mState == State.PLAYING || mState == State.STALLED ||
                 mPlayer.state == State.PLAYING || mPlayer.state == State.STALLED)
@@ -740,7 +743,7 @@ class AudioBookPlayer(
     }
 
     fun stop() {
-        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+        stopAudiobookActivity()
         pausedAtElapsedRealtime = null
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
@@ -757,7 +760,7 @@ class AudioBookPlayer(
      */
     fun ejectIfCurrent(audioBookId: Long) {
         if (activeBook?.audioBookId != audioBookId) return
-        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+        stopAudiobookActivity()
         focusManager.abandonFocus()
         pausedAtElapsedRealtime = null
         mPlayer.pause()
@@ -767,7 +770,7 @@ class AudioBookPlayer(
     }
 
     fun destroyInstance() {
-        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+        stopAudiobookActivity()
         pausedAtElapsedRealtime = null
         val f = mPlayer.currentPlay
         val t = mPlayer.currentPlayTime
@@ -788,7 +791,7 @@ class AudioBookPlayer(
             refreshActiveBookIfChanged(book)
             return true
         }
-        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+        stopAudiobookActivity()
         pausedAtElapsedRealtime = null
         activeBook = book
         // Starting a finished book again means a fresh listen: clear the finished
@@ -898,7 +901,14 @@ class AudioBookPlayer(
         val book = activeBook ?: return
         val f = mPlayer.currentPlay ?: return
         val index = book.audioFileList.indexOfFirst { it.path == f.path && it.startTimeMs == f.startTimeMs }
-        if (index > 0) playTrack(index - 1) else mPlayer.seekTo(0f)
+        if (index < 0) return
+        val elapsed = mPlayer.currentPlayTime.coerceAtLeast(0f)
+        val targetIndex = ChapterNavigation.previousIndex(index, elapsed)
+        if (targetIndex == index) {
+            mPlayer.seekTo(0f)
+        } else {
+            playTrack(targetIndex)
+        }
     }
 
     fun resume(file: AudioFile, position: Float) {
@@ -1045,7 +1055,22 @@ class AudioBookPlayer(
     }
 
     private fun sleepTimerFadeEnabled(): Boolean =
-        mContext.getSharedPreferences("kross_books", Context.MODE_PRIVATE)
+        mContext.getSharedPreferences(
+            mContext.getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE,
+        )
             .getBoolean("sleep_timer_fade", true)
+
+    private fun stopAudiobookActivity() {
+        if (!audiobookActivityActive) return
+        audiobookActivityActive = false
+        activityTracker.stop(ActivityTracker.CHANNEL_AUDIOBOOK)
+        activeBook?.let {
+            readingActivitySyncCoordinator?.recordActivityStopped(
+                it,
+                ActivityTracker.CHANNEL_AUDIOBOOK,
+            )
+        }
+    }
 
 }

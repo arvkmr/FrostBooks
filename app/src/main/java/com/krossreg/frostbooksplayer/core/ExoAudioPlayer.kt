@@ -8,6 +8,7 @@ import android.os.Message
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessorChain
@@ -170,7 +171,11 @@ class ExoAudioPlayer
                 // case for seeks and skips), trust that explicit assignment — resolving
                 // by currentPosition while the seek is still in-flight can pick the wrong
                 // chapter for multi-chapter M4B files.
-                if (mPlayer.play == null || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                if (
+                    mPlayer.play == null ||
+                    mPlayer.play?.path != path ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                ) {
                     val candidates = mTrackList.filter { it.path == path }
                     val newPlay = if (candidates.size > 1) {
                         val currentPos = mPlayer.player.currentPosition
@@ -181,6 +186,22 @@ class ExoAudioPlayer
                     if (newPlay != null) {
                         mPlayer.play = newPlay
                     }
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val failedPlay = mPlayer.play
+            Log.e("ExoAudioPlayer", "Local playback failed: ${error.errorCodeName}", error)
+            updateToState(State.STALLED)
+            if (failedPlay != null) {
+                mCallbackHandler.post {
+                    mEventListener?.onPlayFailedToPrepare(failedPlay, error)
+                    mEventListener?.onPlayItemFinishedPlayback(
+                        failedPlay,
+                        MixingAudioPlayer.PLAY_COMPLETION_ERROR,
+                        error,
+                    )
                 }
             }
         }
@@ -526,7 +547,13 @@ class ExoAudioPlayer
                 }
             }
             
-            if (mPlayer.player.hasNextMediaItem()) mPlayer.player.seekToNextMediaItem()
+            if (mPlayer.player.hasNextMediaItem()) {
+                // Keep the logical chapter pointer in sync even if equality or an
+                // external queue mutation made the normal index lookup fail.
+                val nextPath = mPlayer.player.getMediaItemAt(mPlayer.player.currentMediaItemIndex + 1).mediaId
+                mTrackList.firstOrNull { it.path == nextPath }?.let { mPlayer.play = it }
+                mPlayer.player.seekToNextMediaItem()
+            }
         }
     }
 

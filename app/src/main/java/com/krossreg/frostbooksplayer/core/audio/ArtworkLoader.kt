@@ -9,12 +9,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 class ArtworkLoader(
     private val scope: CoroutineScope,
     private val onArtworkLoaded: (Bitmap?) -> Unit,
 ) {
+    private val generation = AtomicLong(0)
+
     fun load(book: AudioBook) {
+        val requestGeneration = generation.incrementAndGet()
         scope.launch {
             val decoded: Bitmap? = try {
                 if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
@@ -24,7 +28,14 @@ class ArtworkLoader(
                 } else null
             } catch (_: Exception) { null }
 
-            withContext(Dispatchers.Main) { onArtworkLoaded(decoded) }
+            withContext(Dispatchers.Main) {
+                if (generation.get() == requestGeneration) onArtworkLoaded(decoded)
+            }
         }
+    }
+
+    fun clear() {
+        generation.incrementAndGet()
+        onArtworkLoaded(null)
     }
 }

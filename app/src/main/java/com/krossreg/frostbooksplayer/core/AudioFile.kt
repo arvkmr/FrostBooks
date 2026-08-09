@@ -56,34 +56,15 @@ data class AudioFile(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is AudioFile) return false
-
-        if (id != other.id) return false
-        if (index != other.index) return false
-        if (path != other.path) return false
-        if (name != other.name) return false
-        if (durationinSecs != other.durationinSecs) return false
-        if (elapsedSeconds != other.elapsedSeconds) return false
-        if (audioBookId != other.audioBookId) return false
-        if (artist != other.artist) return false
-        if (album != other.album) return false
-        if (startTimeMs != other.startTimeMs) return false
-        if (size != other.size) return false
-        // Skip cover for performance and because it rarely changes with other metadata
-        return true
+        return audioBookId == other.audioBookId &&
+            path == other.path &&
+            startTimeMs == other.startTimeMs
     }
 
     override fun hashCode(): Int {
-        var result = id.hashCode()
-        result = 31 * result + index
+        var result = audioBookId.hashCode()
         result = 31 * result + path.hashCode()
-        result = 31 * result + name.hashCode()
-        result = 31 * result + durationinSecs.hashCode()
-        result = 31 * result + elapsedSeconds.hashCode()
-        result = 31 * result + audioBookId.hashCode()
-        result = 31 * result + (artist?.hashCode() ?: 0)
-        result = 31 * result + (album?.hashCode() ?: 0)
         result = 31 * result + startTimeMs.hashCode()
-        result = 31 * result + size.hashCode()
         return result
     }
 }

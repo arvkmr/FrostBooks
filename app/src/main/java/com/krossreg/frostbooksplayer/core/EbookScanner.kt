@@ -24,6 +24,7 @@ class EbookScanner(
     private val ebookDao: EbookDao
 ) {
     private val TAG = "EBOOK_SCAN"
+    private var itemsScanned = 0
 
     /**
      * Fire-and-forget scan on [Dispatchers.IO]. Retained for call-site compatibility
@@ -41,6 +42,7 @@ class EbookScanner(
         ScanState.start()
         var added = 0
         try {
+            itemsScanned = 0
             Log.d(TAG, "Starting ebook scan for URI: $uri")
             val treeId = DocumentsContract.getTreeDocumentId(uri)
             added = scanDirectory(uri, treeId)
@@ -62,10 +64,28 @@ class EbookScanner(
 
     private suspend fun removeMissingEbooks() {
         Log.d(TAG, "Checking for missing ebooks...")
+        val rootReachable = try {
+            val treeId = DocumentsContract.getTreeDocumentId(uri)
+            val rootDocument = DocumentsContract.buildDocumentUriUsingTree(uri, treeId)
+            documentExists(rootDocument) == true
+        } catch (_: Exception) {
+            false
+        }
+        if (!rootReachable) {
+            Log.w(TAG, "Ebook tree is unreachable; skipping missing-item removal")
+            return
+        }
+        if (itemsScanned == 0) {
+            Log.w(TAG, "Ebook tree returned no items; skipping missing-item removal")
+            return
+        }
+
+        val rootUri = uri.toString()
         val allEbooks = ebookDao.getAllEbooks().firstOrNull() ?: return
         for (ebook in allEbooks) {
+            if (!ebook.path.startsWith(rootUri)) continue
             val ebookUri = Uri.parse(ebook.path)
-            if (!documentExists(ebookUri)) {
+            if (documentExists(ebookUri) == false) {
                 Log.d(TAG, "  - Removing missing ebook: ${ebook.name} (Path: ${ebook.path})")
                 ebookDao.deleteEbook(ebook)
                 if (ebook.coverPath.isNotEmpty()) {
@@ -76,14 +96,16 @@ class EbookScanner(
         }
     }
 
-    private fun documentExists(uri: Uri): Boolean {
+    /** null means the provider failed, so callers must preserve the database row. */
+    private fun documentExists(uri: Uri): Boolean? {
         return try {
             val c = context.contentResolver.query(
                 uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null
             )
-            c?.use { it.count > 0 } ?: false
+            c?.use { it.count > 0 }
         } catch (e: Exception) {
-            false
+            Log.w(TAG, "Could not query document existence for $uri", e)
+            null
         }
     }
 
@@ -103,6 +125,7 @@ class EbookScanner(
 
         cursor?.use { c ->
             while (c.moveToNext()) {
+                itemsScanned++
                 val childDocId = c.getString(0)
                 val name = c.getString(1) ?: ""
                 val mime = c.getString(2) ?: ""

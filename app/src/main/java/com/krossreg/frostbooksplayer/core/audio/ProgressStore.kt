@@ -16,12 +16,7 @@ class ProgressStore(
 
     fun persistBookIndex(bookId: Long, index: Int) {
         audiobookDao?.let { dao ->
-            scope.launch {
-                dao.getAudioBookSync(bookId)?.book?.let {
-                    it.currentIndex = index
-                    dao.update(it)
-                }
-            }
+            scope.launch { dao.updateCurrentIndex(bookId, index) }
         }
     }
 
@@ -91,10 +86,7 @@ class ProgressStore(
         audiobookDao?.let { dao ->
             scope.launch {
                 dao.updateFinishedStatus(book.audioBookId, false)
-                dao.getAudioBookSync(book.audioBookId)?.book?.let {
-                    it.currentIndex = 0
-                    dao.update(it)
-                }
+                dao.updateCurrentIndex(book.audioBookId, 0)
             }
         }
     }

@@ -36,6 +36,9 @@ import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.material.slider.Slider
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
@@ -132,6 +135,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private lateinit var skipForwardValue: TextView
     private lateinit var sleepBtn: ImageButton
     private lateinit var sleepCountdown: TextView
+    private lateinit var castBtn: ImageButton
 
     private val skipResetHandler = Handler(Looper.getMainLooper())
     private val skipBackwardSequence = SkipTapSequence()
@@ -149,6 +153,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private val sleepUpdateRunnable = object : Runnable {
         override fun run() {
             updateSleepTimerButton()
+            updateCastButton()
             sleepUpdateHandler.postDelayed(this, 1000L)
         }
     }
@@ -184,7 +189,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
         sleepBtn = view.findViewById(R.id.sleepTimerButton)
         sleepCountdown = view.findViewById(R.id.sleepTimerCountdown)
-        val castBtn = view.findViewById<ImageButton>(R.id.castButton)
+        castBtn = view.findViewById(R.id.castButton)
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
@@ -386,6 +391,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         // Keep the sleep-timer button's active state and countdown in sync.
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
         sleepUpdateHandler.post(sleepUpdateRunnable)
+        updateCastButton()
         Log.d("PERF", "PlayerFragment.onResume finished in ${System.currentTimeMillis() - start}ms")
     }
 
@@ -534,6 +540,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val dialogView = layoutInflater.inflate(R.layout.dialog_cast_devices, null)
         val recycler = dialogView.findViewById<RecyclerView>(R.id.deviceList)
         val progress = dialogView.findViewById<ProgressBar>(R.id.scanProgress)
+        val statusText = dialogView.findViewById<TextView>(R.id.castStatusText)
         val emptyText = dialogView.findViewById<TextView>(R.id.emptyText)
         val scanButton = dialogView.findViewById<Button>(R.id.scanButton)
 
@@ -550,12 +557,121 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         val sonosTargets = mutableListOf<CastTarget>()
         var dialog: AlertDialog? = null
+        var scanInProgress = false
+        var connectionInProgress = false
+        var connectionErrorVisible = false
+        var pendingCastRouteId: String? = null
+        var pendingCastTargetName: String? = null
+        val connectionHandler = Handler(Looper.getMainLooper())
 
-        val adapter = CastDeviceAdapter { target ->
+        fun updateDialogProgress() {
+            progress.visibility =
+                if (scanInProgress || connectionInProgress) View.VISIBLE else View.GONE
+            scanButton.isEnabled = !connectionInProgress
+            when {
+                connectionInProgress -> {
+                    statusText.setTextColor(ctx.getColor(R.color.colorTextSecondary))
+                    statusText.text = getString(
+                        R.string.connecting_to_cast_device,
+                        pendingCastTargetName.orEmpty(),
+                    )
+                    statusText.visibility = View.VISIBLE
+                }
+                scanInProgress -> {
+                    statusText.setTextColor(ctx.getColor(R.color.colorTextSecondary))
+                    statusText.setText(R.string.scanning_for_cast_devices)
+                    statusText.visibility = View.VISIBLE
+                }
+                !connectionErrorVisible -> {
+                    statusText.text = ""
+                    statusText.visibility = View.GONE
+                }
+            }
+        }
+
+        fun showConnectionFailure(errorCode: Int? = null) {
+            if (!connectionInProgress) return
+            val targetName = pendingCastTargetName ?: getString(R.string.cast_to_device)
+            connectionInProgress = false
+            connectionErrorVisible = true
+            pendingCastRouteId = null
+            pendingCastTargetName = null
+            connectionHandler.removeCallbacksAndMessages(null)
+            updateDialogProgress()
+            statusText.setTextColor(ctx.getColor(android.R.color.holo_red_dark))
+            statusText.text = getString(R.string.cast_connection_failed, targetName)
+            statusText.visibility = View.VISIBLE
+            recycler.isEnabled = true
+            Log.w("CASTDBG", "Cast connection to $targetName failed; error=$errorCode")
+            Toast.makeText(
+                ctx,
+                getString(R.string.cast_connection_failed, targetName),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+
+        fun finishCastConnection() {
+            if (!connectionInProgress) return
+            connectionInProgress = false
+            connectionHandler.removeCallbacksAndMessages(null)
+            updateCastButton()
+            dialog?.dismiss()
+        }
+
+        val dialogCastSessionListener = object : SessionManagerListener<CastSession> {
+            override fun onSessionStarted(session: CastSession, sessionId: String) {
+                if (player.attachToCurrentCastSession()) finishCastConnection()
+                else showConnectionFailure()
+            }
+
+            override fun onSessionStartFailed(session: CastSession, error: Int) {
+                showConnectionFailure(error)
+            }
+
+            override fun onSessionStarting(session: CastSession) {
+                if (connectionInProgress) updateDialogProgress()
+            }
+
+            override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+                if (player.attachToCurrentCastSession()) finishCastConnection()
+                else showConnectionFailure()
+            }
+
+            override fun onSessionResumeFailed(session: CastSession, error: Int) {
+                showConnectionFailure(error)
+            }
+
+            override fun onSessionResuming(session: CastSession, sessionId: String) {
+                if (connectionInProgress) updateDialogProgress()
+            }
+
+            override fun onSessionEnded(session: CastSession, error: Int) {
+                updateCastButton()
+            }
+
+            override fun onSessionEnding(session: CastSession) = Unit
+
+            override fun onSessionSuspended(session: CastSession, reason: Int) {
+                updateCastButton()
+            }
+        }
+
+        val castSessionManager = runCatching {
+            CastContext.getSharedInstance(ctx).sessionManager.also {
+                it.addSessionManagerListener(dialogCastSessionListener, CastSession::class.java)
+            }
+        }.onFailure {
+            Log.w("CASTDBG", "Unable to observe Cast connection state", it)
+        }.getOrNull()
+
+        val adapter = CastDeviceAdapter castClick@ { target ->
+            if (connectionInProgress) return@castClick
             when (target) {
                 is CastTarget.Sonos -> {
                     player.switchToSonosPlayer(target.device)
+                    updateCastButton()
                     Toast.makeText(ctx, "Casting to ${target.title}", Toast.LENGTH_SHORT).show()
+                    dialog?.dismiss()
                 }
 
                 is CastTarget.Cast -> {
@@ -563,6 +679,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     // previous Cast session was abandoned after a failure — clear
                     // the flag so onSessionStarted hands off instead of stopping it.
                     player.onCastUserInitiated()
+                    connectionInProgress = true
+                    connectionErrorVisible = false
+                    pendingCastRouteId = target.route.id
+                    pendingCastTargetName = target.title
+                    recycler.isEnabled = false
+                    updateDialogProgress()
+                    connectionHandler.postDelayed(
+                        { showConnectionFailure() },
+                        CAST_CONNECTION_TIMEOUT_MILLIS,
+                    )
                     val sameAsSelected = router.selectedRoute.id == target.route.id
                     Log.d(
                         "CASTDBG",
@@ -575,20 +701,35 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                         // session/onSessionStarted fires. Attach to the live session
                         // directly; if there isn't a usable one, drop the stale
                         // selection so the framework can start a clean session.
-                        if (!player.attachToCurrentCastSession()) {
+                        if (player.attachToCurrentCastSession()) {
+                            finishCastConnection()
+                        } else {
                             Log.d("CASTDBG", "No session; unselect + reselect")
-                            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
-                            router.selectRoute(target.route)
+                            runCatching {
+                                router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+                                router.selectRoute(target.route)
+                            }.onFailure {
+                                Log.w("CASTDBG", "Unable to reselect Cast route", it)
+                                showConnectionFailure()
+                            }
                         }
                     } else {
                         Log.d("CASTDBG", "selectRoute(target)")
-                        router.selectRoute(target.route) // onSessionStarted hands off
+                        runCatching {
+                            router.selectRoute(target.route) // onSessionStarted hands off
+                        }.onFailure {
+                            Log.w("CASTDBG", "Unable to select Cast route", it)
+                            showConnectionFailure()
+                        }
                     }
                 }
 
-                CastTarget.Disconnect -> player.disconnectRemotePlayback()
+                CastTarget.Disconnect -> {
+                    player.disconnectRemotePlayback()
+                    updateCastButton()
+                    dialog?.dismiss()
+                }
             }
-            dialog?.dismiss()
         }
         recycler.adapter = adapter
 
@@ -605,24 +746,39 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             merged.addAll(castRoutes())
             adapter.submit(merged)
             emptyText.visibility =
-                if (merged.isEmpty() && progress.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+                if (merged.isEmpty() && !scanInProgress && !connectionInProgress) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                }
         }
 
         val callback = object : MediaRouter.Callback() {
             override fun onRouteAdded(r: MediaRouter, route: MediaRouter.RouteInfo) = refreshList()
             override fun onRouteRemoved(r: MediaRouter, route: MediaRouter.RouteInfo) = refreshList()
-            override fun onRouteChanged(r: MediaRouter, route: MediaRouter.RouteInfo) = refreshList()
+            override fun onRouteChanged(r: MediaRouter, route: MediaRouter.RouteInfo) {
+                refreshList()
+                if (
+                    connectionInProgress &&
+                    route.id == pendingCastRouteId &&
+                    route.connectionState == MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTING
+                ) {
+                    updateDialogProgress()
+                }
+            }
         }
         router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
 
         fun scanSonos() {
-            progress.visibility = View.VISIBLE
+            scanInProgress = true
+            updateDialogProgress()
             emptyText.visibility = View.GONE
             lifecycleScope.launch {
                 val found = SonosDiscoveryManager.discover(ctx)
                 sonosTargets.clear()
                 sonosTargets.addAll(found.map { CastTarget.Sonos(it.device, it.name) })
-                progress.visibility = View.GONE
+                scanInProgress = false
+                updateDialogProgress()
                 refreshList()
             }
         }
@@ -634,7 +790,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .setView(dialogView)
             //.setNeutralButton(R.string.enter_ip_manually) { _, _ -> showManualIpDialog() }
             .setNegativeButton(android.R.string.cancel, null)
-            .setOnDismissListener { router.removeCallback(callback) }
+            .setOnDismissListener {
+                connectionHandler.removeCallbacksAndMessages(null)
+                router.removeCallback(callback)
+                castSessionManager?.removeSessionManagerListener(
+                    dialogCastSessionListener,
+                    CastSession::class.java,
+                )
+            }
             .create()
 
         refreshList()   // show Cast routes immediately
@@ -937,6 +1100,16 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
     }
 
+    /** Mirrors the sleep-timer active treatment while playback is remote. */
+    private fun updateCastButton() {
+        if (!::castBtn.isInitialized) return
+        if (player.isCastingToGoogleCast() || player.isCastingToSonos()) {
+            castBtn.setColorFilter(requireContext().getColor(R.color.colorAccentGold))
+        } else {
+            castBtn.clearColorFilter()
+        }
+    }
+
     private fun updateSkipButtonValues() {
         if (!::skipBackwardBtn.isInitialized || !::skipForwardBtn.isInitialized ||
             !::skipBackwardValue.isInitialized || !::skipForwardValue.isInitialized
@@ -1047,6 +1220,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     companion object {
         private const val STATE_POSITION_LOCKED = "position_locked"
+        private const val CAST_CONNECTION_TIMEOUT_MILLIS = 15_000L
 
         @JvmStatic
         fun newInstance() = PlayerFragment()
@@ -1108,6 +1282,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     override fun onStateChanged(state: State) {
         activity?.runOnUiThread {
             updateUI(player.getCurrentBook(), state)
+            updateCastButton()
         }
     }
 
