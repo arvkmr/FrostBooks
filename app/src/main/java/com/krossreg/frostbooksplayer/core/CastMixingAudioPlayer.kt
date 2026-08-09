@@ -19,6 +19,7 @@ import com.google.android.gms.cast.HlsSegmentFormat
 import com.google.android.gms.cast.MediaQueueItem
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
 
 @OptIn(UnstableApi::class)
 class CastMixingAudioPlayer(
@@ -347,7 +348,13 @@ class CastMixingAudioPlayer(
         )
         castPlayer.setMediaItems(queue, 0, if (usesHls(file)) 0L else absolutePos)
         castPlayer.prepare()
-        if (playWhenReadyRequested) castPlayer.play()
+        if (playWhenReadyRequested) {
+            castPlayer.play()
+        } else {
+            // CastPlayer can retain playWhenReady=true from a Play Services saved-session
+            // resume. Preparing a replacement queue must explicitly preserve pause.
+            castPlayer.pause()
+        }
     }
 
     private fun selectChapter(chapterIndex: Int, relativePositionSec: Float) {
@@ -380,7 +387,7 @@ class CastMixingAudioPlayer(
         if (!usesHls(file) && loadedPath == file.path && castPlayer.mediaItemCount > 0) {
             mCachedPositionMs = absolutePositionMs
             castPlayer.seekTo(absolutePositionMs)
-            if (playWhenReadyRequested) castPlayer.play()
+            if (playWhenReadyRequested) castPlayer.play() else castPlayer.pause()
             callbackHandler.post {
                 mEventListener?.onPlayItemReadyForPlayback(file)
                 if (castPlayer.isPlaying) {
@@ -481,7 +488,11 @@ class CastMixingAudioPlayer(
         }
         val newState = when (playbackState) {
             Player.STATE_BUFFERING -> State.STALLED
-            Player.STATE_READY -> if (castPlayer.isPlaying) State.PLAYING else State.READY_TO_PLAY
+            Player.STATE_READY -> if (castPlayer.isPlaying && playWhenReadyRequested) {
+                State.PLAYING
+            } else {
+                State.PAUSED
+            }
             Player.STATE_ENDED -> State.COMPLETED
             else -> State.READY_TO_PLAY
         }
@@ -494,6 +505,16 @@ class CastMixingAudioPlayer(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying && !playWhenReadyRequested) {
+            // Configuration changes can make Play Services resume a saved receiver
+            // session independently of the app. Never turn that callback into user
+            // play intent; immediately restore the requested paused state instead.
+            Log.w(TAG, "Ignoring unexpected Cast playback while pause is requested")
+            castPlayer.pause()
+            state = State.PAUSED
+            callbackHandler.post { mEventListener?.onPlayerStateChanged(State.PAUSED) }
+            return
+        }
         if (isPlaying) {
             state = State.PLAYING
             if (!isPlayingReported) {
@@ -505,7 +526,7 @@ class CastMixingAudioPlayer(
                 isPlayingReported = true
             }
         } else {
-            state = if (castPlayer.playbackState == Player.STATE_ENDED) State.COMPLETED else State.READY_TO_PLAY
+            state = if (castPlayer.playbackState == Player.STATE_ENDED) State.COMPLETED else State.PAUSED
         }
         callbackHandler.post {
             mEventListener?.onPlayerStateChanged(state)

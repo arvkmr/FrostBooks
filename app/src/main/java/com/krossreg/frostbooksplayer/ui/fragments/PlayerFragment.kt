@@ -44,7 +44,7 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
-import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.Bookmark
 import com.krossreg.frostbooksplayer.core.CoverApi
 import com.krossreg.frostbooksplayer.core.PlayListener

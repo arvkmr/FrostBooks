@@ -6,6 +6,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.sonos.SonosTime
 import com.vmichalak.sonoscontroller.SonosDevice
 import com.vmichalak.sonoscontroller.exception.UPnPSonosControllerException
@@ -22,7 +23,7 @@ import com.vmichalak.sonoscontroller.model.TrackMetadata
  * of a chapter boundary** — the embedded [com.krossreg.frostbooksplayer.core.cast.MediaCastServer]
  * serves the *whole* physical file. So this class:
  *  - serves each chapter's physical file over HTTP (Sonos can't read local files),
- *  - seeks to the chapter's [AudioFile.startTimeMs] offset, and
+ *  - seeks to the chapter's [com.krossreg.frostbooksplayer.core.objects.AudioFile.startTimeMs] offset, and
  *  - polls the device to detect a chapter's virtual end and advance manually
  *    (a cheap in-file `seek` when the next chapter shares the M4B, a fresh
  *    `playUri` when it's a different physical file).

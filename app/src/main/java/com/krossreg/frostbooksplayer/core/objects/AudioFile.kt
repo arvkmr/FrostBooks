@@ -1,6 +1,4 @@
-package com.krossreg.frostbooksplayer.core
-
-import java.net.URI
+package com.krossreg.frostbooksplayer.core.objects
 
 data class AudioFile(
     var id: Long,
