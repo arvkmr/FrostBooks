@@ -497,7 +497,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     private suspend fun applyIndividualTextViewSettings(textView: TextView) {
         val sharedPrefs = requireContext().getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-        val fontSize = sharedPrefs.getFloat("font_size", 18f)
+        val fontSize = sharedPrefs.getFloat("font_size", 21f)
         val lineSpacing = sharedPrefs.getFloat("line_spacing", 1.2f)
         val theme = sharedPrefs.getString("reader_theme", "light")
 
@@ -1165,7 +1165,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     private fun applyReaderSettings() {
         val sharedPrefs = requireContext().getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-        val fontSize = sharedPrefs.getFloat("font_size", 18f)
+        val fontSize = sharedPrefs.getFloat("font_size", 21f)
         val lineSpacing = sharedPrefs.getFloat("line_spacing", 1.2f)
         val theme = sharedPrefs.getString("reader_theme", "light")
 

@@ -121,7 +121,68 @@
                     android:backgroundTint="@color/color_accent"
                     android:textColor="@color/button_text_color" />
             </LinearLayout>
+            <!-- EBOOKS LIBRARY SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="EBOOKS LIBRARY"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ebooks Folder"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <TextView
+                android:id="@+id/ebooks_folder_path"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Not selected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="24dp">
+
+                <Button
+                    android:id="@+id/btn_sync_ebooks"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Sync Ebooks"
+                    android:textAllCaps="false"
+                    android:backgroundTint="@color/color_accent"
+                    android:textColor="@color/button_text_color"
+                    android:layout_marginEnd="8dp"/>
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/progress_sync_ebooks"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:visibility="gone"
+                    android:indeterminate="true" />
+
+                <Button
+                    android:id="@+id/btn_change_ebooks_folder"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Change Folder"
+                    android:textAllCaps="false"
+                    android:backgroundTint="@color/color_accent"
+                    android:textColor="@color/button_text_color" />
+            </LinearLayout>
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -231,68 +292,7 @@
                 android:textAllCaps="false"
                 android:visibility="gone" />
 
-            <!-- EBOOKS LIBRARY SECTION -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="EBOOKS LIBRARY"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60"
-                android:textSize="12sp"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="12dp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Ebooks Folder"
-                android:textAppearance="@style/TextStyleLight"
-                android:textColor="@color/colorNeutral60" />
-
-            <TextView
-                android:id="@+id/ebooks_folder_path"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Not selected"
-                android:textAppearance="@style/TextStyleH3"
-                android:textColor="@color/colorNeutral100" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:layout_marginTop="16dp"
-                android:layout_marginBottom="24dp">
-
-                <Button
-                    android:id="@+id/btn_sync_ebooks"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Sync Ebooks"
-                    android:textAllCaps="false"
-                    android:backgroundTint="@color/color_accent"
-                    android:textColor="@color/button_text_color"
-                    android:layout_marginEnd="8dp"/>
-
-                <com.google.android.material.progressindicator.LinearProgressIndicator
-                    android:id="@+id/progress_sync_ebooks"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:visibility="gone"
-                    android:indeterminate="true" />
-
-                <Button
-                    android:id="@+id/btn_change_ebooks_folder"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Change Folder"
-                    android:textAllCaps="false"
-                    android:backgroundTint="@color/color_accent"
-                    android:textColor="@color/button_text_color" />
-            </LinearLayout>
 
             <!-- PLAYBACK SECTION -->
             <TextView

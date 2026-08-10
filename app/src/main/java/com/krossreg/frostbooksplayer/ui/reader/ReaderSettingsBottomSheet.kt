@@ -84,7 +84,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         // Font Size
         val sliderFontSize = view.findViewById<Slider>(R.id.slider_font_size)
-        sliderFontSize.value = readerPrefs.getFloat("font_size", 18f)
+        sliderFontSize.value = readerPrefs.getFloat("font_size", 21f)
         sliderFontSize.addOnChangeListener { _, value, _ ->
             readerPrefs.edit().putFloat("font_size", value).apply()
             listener?.onSettingsChanged()

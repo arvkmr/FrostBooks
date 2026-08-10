@@ -34,6 +34,6 @@
         android:layout_gravity="center"
         android:text="End of chapter"
         android:textAllCaps="false"
-        android:visibility="visible" />
+        android:visibility="gone" />
 
 </LinearLayout>

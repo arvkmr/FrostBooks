@@ -14,7 +14,6 @@ import me.ag2s.epublib.domain.EpubBook
 import me.ag2s.epublib.domain.Resource
 import me.ag2s.epublib.epub.EpubReader
 import org.jsoup.Jsoup
-import kotlin.collections.plusAssign
 
 object EpubParser {
 
@@ -44,11 +43,11 @@ object EpubParser {
                 refs?.forEach { ref ->
                     val resource = ref.resource
                     if (resource != null) {
-                        navigationPoints plusAssign EpubNavigationPoint(
+                        navigationPoints.add(EpubNavigationPoint(
                             title = ref.title.orEmpty(),
                             resourceHref = resource.href.substringBefore('#'),
                             fragmentId = ref.fragmentId
-                        )
+                        ))
                     }
                     collectNavigationPoints(ref.children)
                 }

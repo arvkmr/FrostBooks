@@ -111,7 +111,6 @@ class AudioBookPlayer(
     private val mPlayHistory = ArrayList<AudioFile>()
     private val mStateListeners = CopyOnWriteArrayList<StateListener>()
     private val mPlayListeners = CopyOnWriteArrayList<PlayListener>()
-    private var mNotificationDataListener: NotificationDataListener? = null
     private var audiobookActivityActive = false
 
     var artWork: Bitmap? = null
@@ -433,7 +432,6 @@ class AudioBookPlayer(
     fun removeStateListener(listener: StateListener) { mStateListeners.remove(listener) }
     fun addPlayListener(listener: PlayListener) { mPlayListeners.addIfAbsent(listener) }
     fun removePlayListener(listener: PlayListener) { mPlayListeners.remove(listener) }
-    internal fun setNotificationDataListener(listener: NotificationDataListener) { mNotificationDataListener = listener }
     fun getCurrentPlayer(): MixingAudioPlayer = mPlayer
     /** The Media3 service always publishes the phone player's session, even when
      *  [mPlayer] temporarily points at a remote Cast/Sonos controller. */
