@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 internal object ChapterNavigation {
     const val PREVIOUS_RESTART_THRESHOLD_SECONDS = 3f

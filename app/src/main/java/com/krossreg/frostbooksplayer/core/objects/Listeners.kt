@@ -1,8 +1,4 @@
-package com.krossreg.frostbooksplayer.core
-
-import android.graphics.Bitmap
-
-
+package com.krossreg.frostbooksplayer.core.objects
 
 
 /**
@@ -10,10 +6,7 @@ import android.graphics.Bitmap
 
  */
 enum class State {
-    /**
-     * This state indicates that the player is waiting for the Feed.fm servers to tell it what the
-     * next song should be.
-     */
+
     READY_TO_PLAY,
     /**
      * This state indicates the player is actively playing music.
@@ -68,26 +61,6 @@ interface PlayListener {
     )
 
     fun onBookStarted(file: AudioFile, book: AudioBook)
-}
-
-/**
- * When a book's like status changes, this listener is notified.
- *
- * @see addLikeStatusChangeListener
- */
-
-fun interface LikeStatusChangeListener {
-    fun onLikeStatusChanged(audioFile: AudioFile)
-}
-
-
-
-internal interface NotificationDataListener {
-    fun onPendingIntentChanged()
-
-    fun onNotificationStyleChanged()
-
-    fun onArtWorkChanged(bitmap: Bitmap)
 }
 
 

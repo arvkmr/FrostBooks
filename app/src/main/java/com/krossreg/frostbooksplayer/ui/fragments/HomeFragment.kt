@@ -23,11 +23,11 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.MainActivity
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.CoverRef
-import com.krossreg.frostbooksplayer.core.PlayListener
-import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.core.objects.PlayListener
+import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.HomeItem

@@ -34,12 +34,12 @@ import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
 import com.krossreg.frostbooksplayer.cloning.VoiceCloningConsent
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.AutomaticChapterManager
-import com.krossreg.frostbooksplayer.core.CoverArtBackfill
+import com.krossreg.frostbooksplayer.core.objects.CoverArtBackfill
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
-import com.krossreg.frostbooksplayer.core.ReadingSyncLog
-import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.core.objects.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.EbookDao

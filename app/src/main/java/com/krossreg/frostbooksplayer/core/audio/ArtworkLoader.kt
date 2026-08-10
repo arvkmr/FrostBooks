@@ -3,7 +3,7 @@ package com.krossreg.frostbooksplayer.core.audio
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -1,15 +1,20 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 import android.content.Context
 import android.net.Uri
+import com.krossreg.frostbooksplayer.core.Chapter
+import com.krossreg.frostbooksplayer.core.EpubChapterParser
+import com.krossreg.frostbooksplayer.core.EpubNavigationPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ag2s.epublib.domain.TOCReference
 import me.ag2s.epublib.domain.EpubBook
+import me.ag2s.epublib.domain.Resource
 import me.ag2s.epublib.epub.EpubReader
 import org.jsoup.Jsoup
+import kotlin.collections.plusAssign
 
 object EpubParser {
 
@@ -39,7 +44,7 @@ object EpubParser {
                 refs?.forEach { ref ->
                     val resource = ref.resource
                     if (resource != null) {
-                        navigationPoints += EpubNavigationPoint(
+                        navigationPoints plusAssign EpubNavigationPoint(
                             title = ref.title.orEmpty(),
                             resourceHref = resource.href.substringBefore('#'),
                             fragmentId = ref.fragmentId
@@ -99,7 +104,7 @@ object EpubParser {
         }
     }
 
-    private fun tryExtractTitle(resource: me.ag2s.epublib.domain.Resource): String? {
+    private fun tryExtractTitle(resource: Resource): String? {
         return try {
             val data = resource.data
             // Only parse the first 4KB for efficiency

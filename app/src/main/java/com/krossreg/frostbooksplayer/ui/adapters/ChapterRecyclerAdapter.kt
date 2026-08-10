@@ -7,8 +7,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
 
 class ChapterRecyclerAdapter: RecyclerView.Adapter<ChapterRecyclerAdapter.ViewHolder>() {
 

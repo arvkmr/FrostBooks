@@ -1,5 +1,6 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -10,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * App-wide library-scan state.
  *
- * `isScanning` is true while a [LibraryBuilderSAF] scan is actively parsing
+ * `isScanning` is true while a [com.krossreg.frostbooksplayer.core.LibraryBuilderSAF] scan is actively parsing
  * folders and writing books to the DB. A single indeterminate progress bar in
  * [com.krossreg.frostbooksplayer.MainActivity] is bound to it so the bar is
  * visible across the whole app for the *real* duration of a scan (replacing
@@ -34,7 +35,7 @@ object ScanState {
 
     private val _scanResults = MutableSharedFlow<Int>(
         extraBufferCapacity = 1,
-        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
 
     /** Emits the count of newly-added books each time a scan finishes. */

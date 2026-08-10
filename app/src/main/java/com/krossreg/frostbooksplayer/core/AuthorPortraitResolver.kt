@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import com.krossreg.frostbooksplayer.core.objects.AuthorGrouping
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection

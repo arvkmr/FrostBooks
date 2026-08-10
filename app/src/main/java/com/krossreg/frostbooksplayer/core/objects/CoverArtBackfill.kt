@@ -1,9 +1,10 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
+import com.krossreg.frostbooksplayer.core.CoverApi
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.EbookEntity

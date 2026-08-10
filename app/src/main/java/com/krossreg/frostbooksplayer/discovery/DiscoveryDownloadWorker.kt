@@ -17,7 +17,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.CoverArtBackfill
+import com.krossreg.frostbooksplayer.core.objects.CoverArtBackfill
 import com.krossreg.frostbooksplayer.core.EbookScanner
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase

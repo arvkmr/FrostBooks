@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.core
 
+import com.krossreg.frostbooksplayer.core.objects.NaturalOrder
 import org.junit.Assert.*
 import org.junit.Test
 

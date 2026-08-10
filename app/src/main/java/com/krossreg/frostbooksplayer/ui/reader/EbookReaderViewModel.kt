@@ -7,11 +7,10 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.Chapter
-import com.krossreg.frostbooksplayer.core.EpubParser
+import com.krossreg.frostbooksplayer.core.objects.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
-import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

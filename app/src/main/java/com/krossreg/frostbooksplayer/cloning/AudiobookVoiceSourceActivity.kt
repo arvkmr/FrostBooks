@@ -20,7 +20,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase

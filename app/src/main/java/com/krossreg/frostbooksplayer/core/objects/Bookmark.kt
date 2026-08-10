@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 import com.krossreg.frostbooksplayer.core.db.BookmarkEntity
 

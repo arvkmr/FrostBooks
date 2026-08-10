@@ -3,6 +3,7 @@ package com.krossreg.frostbooksplayer.core
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityEventDao
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import java.time.LocalDate

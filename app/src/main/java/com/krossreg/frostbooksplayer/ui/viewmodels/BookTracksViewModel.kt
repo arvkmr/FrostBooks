@@ -5,10 +5,10 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
-import com.krossreg.frostbooksplayer.core.AudioFile
-import com.krossreg.frostbooksplayer.core.FileDeleter
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.FileDeleter
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import dagger.hilt.android.lifecycle.HiltViewModel

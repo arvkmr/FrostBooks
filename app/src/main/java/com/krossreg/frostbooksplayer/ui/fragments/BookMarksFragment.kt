@@ -22,7 +22,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.Bookmark
+import com.krossreg.frostbooksplayer.core.objects.Bookmark
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.ui.adapters.BookmarksRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarksViewModel

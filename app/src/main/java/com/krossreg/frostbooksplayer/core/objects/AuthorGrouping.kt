@@ -1,4 +1,6 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
+
+import kotlin.text.iterator
 
 /**
  * Pure, Android-free grouping of author names.

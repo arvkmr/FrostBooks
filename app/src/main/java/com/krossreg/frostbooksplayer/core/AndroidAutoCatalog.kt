@@ -17,6 +17,8 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import java.util.LinkedList
 import java.util.Locale
 

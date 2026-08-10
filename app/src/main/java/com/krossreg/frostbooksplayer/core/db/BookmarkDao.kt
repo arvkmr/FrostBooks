@@ -2,7 +2,6 @@ package com.krossreg.frostbooksplayer.core.db
 
 import androidx.room.*
 import androidx.lifecycle.LiveData
-import com.krossreg.frostbooksplayer.core.Bookmark
 
 @Dao
 interface BookmarkDao {

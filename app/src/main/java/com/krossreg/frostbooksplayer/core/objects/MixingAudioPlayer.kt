@@ -1,6 +1,4 @@
-package com.krossreg.frostbooksplayer.core
-
-
+package com.krossreg.frostbooksplayer.core.objects
 
 interface MixingAudioPlayer {
 

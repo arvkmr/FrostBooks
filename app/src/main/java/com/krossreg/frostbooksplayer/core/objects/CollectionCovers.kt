@@ -1,4 +1,6 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
+
+import com.krossreg.frostbooksplayer.core.CoverRef
 
 /**
  * Pure, Android-free gathering of book covers per collection, for rendering a

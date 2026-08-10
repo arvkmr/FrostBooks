@@ -18,8 +18,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.ReadingSyncLog
 import com.krossreg.frostbooksplayer.core.progressPercentForSync
 import com.krossreg.frostbooksplayer.core.qualifiesForStartedSync
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao

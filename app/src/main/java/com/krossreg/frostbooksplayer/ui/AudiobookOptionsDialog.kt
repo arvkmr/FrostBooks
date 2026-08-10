@@ -11,7 +11,7 @@ import android.widget.TextView
 import androidx.annotation.DrawableRes
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 
 private data class BookOption(

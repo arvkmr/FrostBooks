@@ -6,7 +6,7 @@ import android.graphics.BitmapFactory
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
-import com.krossreg.frostbooksplayer.core.State
+import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.utils.ImageUtils

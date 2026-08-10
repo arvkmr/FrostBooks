@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 /** Calculates a short context rewind from the time an audiobook stayed paused. */
 object AutoRewind {

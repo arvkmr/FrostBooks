@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 /**
  * Pure, Android-free natural ("human") ordering for strings that mix text and numbers.

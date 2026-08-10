@@ -14,6 +14,7 @@ import me.ag2s.epublib.domain.MediaTypes
 import me.ag2s.epublib.domain.Resource
 import me.ag2s.epublib.epub.EpubReader
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.flow.firstOrNull
 import java.io.File

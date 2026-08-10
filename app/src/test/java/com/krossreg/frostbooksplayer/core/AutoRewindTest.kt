@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.core
 
+import com.krossreg.frostbooksplayer.core.objects.AutoRewind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

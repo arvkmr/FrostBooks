@@ -1,7 +1,6 @@
 package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -19,6 +18,9 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.common.Player
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.MixingAudioPlayer
+import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import java.nio.ByteBuffer
 
@@ -32,7 +34,8 @@ class ExoAudioPlayer
  * @param context Context provided to ExoPlayer instances
  * @param looper Looper to be used
  */
-(context: Context, looper: Looper, minimumSilenceDurationSeconds: Int = DEFAULT_MINIMUM_SILENCE_DURATION_SECONDS) : MixingAudioPlayer {
+(context: Context, looper: Looper, minimumSilenceDurationSeconds: Int = DEFAULT_MINIMUM_SILENCE_DURATION_SECONDS) :
+    MixingAudioPlayer {
 
     private var bPaused: Boolean = true
 

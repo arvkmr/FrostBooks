@@ -6,8 +6,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.util.Log
@@ -28,7 +26,6 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import com.krossreg.frostbooksplayer.core.Chapter
 import com.krossreg.frostbooksplayer.widget.WidgetUpdater
 import android.graphics.BitmapFactory
 import com.google.android.material.snackbar.Snackbar
@@ -49,7 +46,7 @@ import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.EpubParser
+import com.krossreg.frostbooksplayer.core.objects.EpubParser
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
@@ -57,7 +54,6 @@ import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
-import com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +61,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.InputStream
 
 @AndroidEntryPoint
 class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelectionListener {

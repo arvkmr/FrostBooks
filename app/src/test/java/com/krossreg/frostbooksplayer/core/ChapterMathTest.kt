@@ -1,5 +1,7 @@
 package com.krossreg.frostbooksplayer.core
 
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.ChapterMath
 import org.junit.Assert.*
 import org.junit.Test
 

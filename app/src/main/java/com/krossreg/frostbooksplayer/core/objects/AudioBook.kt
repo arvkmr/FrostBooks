@@ -1,6 +1,6 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
-import java.util.*
+import java.util.LinkedList
 
 data class AudioBook(
     var audioBookId: Long = 0,
@@ -40,10 +40,10 @@ data class AudioBook(
         if (isFinished != other.isFinished) return false
         if (collectionId != other.collectionId) return false
         if (lastActivity != other.lastActivity) return false
-        
+
         // Check if audioFileList is equal (LinkedList.equals checks elements)
         if (audioFileList != other.audioFileList) return false
-        
+
         // Skip albumArt content check for performance
         return true
     }

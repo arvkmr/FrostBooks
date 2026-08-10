@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 /**
  * Pure, Android-free chapter arithmetic — operates only on [AudioFile] lists.

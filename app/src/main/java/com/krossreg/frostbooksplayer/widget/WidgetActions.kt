@@ -10,7 +10,7 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
-import com.krossreg.frostbooksplayer.core.State
+import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
 import kotlinx.coroutines.Dispatchers

@@ -1,7 +1,7 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 /**
- * Pure, Android-free folder classification logic extracted from [LibraryBuilderSAF].
+ * Pure, Android-free folder classification logic extracted from [com.krossreg.frostbooksplayer.core.LibraryBuilderSAF].
  *
  * Decides whether a folder of audio files is a single multi-file BOOK,
  * a COLLECTION of independent books, or EMPTY. All inputs are plain data —
@@ -44,7 +44,7 @@ object FolderClassifier {
      * Pure folder classification — no I/O, no Android dependencies.
      *
      * @param fileNames        Display names of all audio files in the folder.
-     * @param m4bVotes         Classification results for each M4B file (from [M4bClassifier.score]).
+     * @param m4bVotes         Classification results for each M4B file (from [com.krossreg.frostbooksplayer.core.M4bClassifier.score]).
      * @param isSeries         Result of [looksLikeSeries] for this folder's files.
      * @param isLongSingleFile True if a lone non-M4B file exceeds 30 minutes duration.
      */

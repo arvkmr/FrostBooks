@@ -2,9 +2,9 @@ package com.krossreg.frostbooksplayer.ui.reader
 
 import android.content.Context
 import androidx.lifecycle.*
-import com.krossreg.frostbooksplayer.core.FileDeleter
-import com.krossreg.frostbooksplayer.core.NaturalOrder
-import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.core.objects.FileDeleter
+import com.krossreg.frostbooksplayer.core.objects.NaturalOrder
+import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.AudioRepository

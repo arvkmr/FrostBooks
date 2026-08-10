@@ -22,7 +22,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +42,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
 import androidx.activity.OnBackPressedCallback
 import androidx.drawerlayout.widget.DrawerLayout
-import com.krossreg.frostbooksplayer.core.ScanState
+import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.ui.fragments.SKIP_REPEAT_WINDOW_MILLIS
@@ -62,9 +62,10 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.navigation.NavigationView
-import com.krossreg.frostbooksplayer.core.PlayListener
-import com.krossreg.frostbooksplayer.core.State
-import com.krossreg.frostbooksplayer.core.StateListener
+import com.google.android.material.snackbar.Snackbar
+import com.krossreg.frostbooksplayer.core.objects.PlayListener
+import com.krossreg.frostbooksplayer.core.objects.State
+import com.krossreg.frostbooksplayer.core.objects.StateListener
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -556,12 +557,12 @@ class MainActivity : AppCompatActivity() {
             if (added == null) return@observe
             if (added > 0) {
                 val msg = if (added == 1) "1 book added" else "$added books added"
-                com.google.android.material.snackbar.Snackbar
-                    .make(findViewById(R.id.container), msg, com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                Snackbar
+                    .make(findViewById(R.id.container), msg, Snackbar.LENGTH_LONG)
                     .show()
                 lifecycleScope.launch { removeDuplicateBooks(repository) }
             } else {
-                android.widget.Toast.makeText(this, "Scan complete", android.widget.Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Scan complete", Toast.LENGTH_SHORT).show()
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.core
 
+import com.krossreg.frostbooksplayer.core.objects.ChapterProgressRemapper
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

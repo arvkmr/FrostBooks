@@ -8,7 +8,7 @@ import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.Bookmark
+import com.krossreg.frostbooksplayer.core.objects.Bookmark
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarkSection
 
 class BookmarksRecyclerAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {

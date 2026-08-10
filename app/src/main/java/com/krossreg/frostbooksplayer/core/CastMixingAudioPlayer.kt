@@ -20,6 +20,8 @@ import com.google.android.gms.cast.MediaQueueItem
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.MixingAudioPlayer
+import com.krossreg.frostbooksplayer.core.objects.State
 
 @OptIn(UnstableApi::class)
 class CastMixingAudioPlayer(

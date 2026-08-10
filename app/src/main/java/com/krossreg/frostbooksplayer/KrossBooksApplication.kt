@@ -2,7 +2,7 @@ package com.krossreg.frostbooksplayer
 
 import android.app.Application
 import androidx.appcompat.app.AppCompatDelegate
-import com.krossreg.frostbooksplayer.core.CoverArtBackfill
+import com.krossreg.frostbooksplayer.core.objects.CoverArtBackfill
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.voice.TtsLanguageAvailability
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog

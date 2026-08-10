@@ -1,7 +1,7 @@
 package com.krossreg.frostbooksplayer.core.audio
 
-import com.krossreg.frostbooksplayer.core.AudioBook
-import com.krossreg.frostbooksplayer.core.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import kotlinx.coroutines.CoroutineScope

@@ -1,4 +1,4 @@
-package com.krossreg.frostbooksplayer.core
+package com.krossreg.frostbooksplayer.core.objects
 
 /**
  * Maps a saved book-global position onto a newly extracted chapter layout.

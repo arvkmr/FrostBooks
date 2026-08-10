@@ -7,6 +7,8 @@ import android.os.Looper
 import android.util.Log
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.MixingAudioPlayer
+import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.sonos.SonosTime
 import com.vmichalak.sonoscontroller.SonosDevice
 import com.vmichalak.sonoscontroller.exception.UPnPSonosControllerException
@@ -14,7 +16,7 @@ import com.vmichalak.sonoscontroller.model.PlayState
 import com.vmichalak.sonoscontroller.model.TrackMetadata
 
 /**
- * A [MixingAudioPlayer] that streams the current audiobook to a Sonos speaker
+ * A [com.krossreg.frostbooksplayer.core.objects.MixingAudioPlayer] that streams the current audiobook to a Sonos speaker
  * and turns the local Player UI into a remote control.
  *
  * Structurally modelled on [CastMixingAudioPlayer], but where Cast exposes a

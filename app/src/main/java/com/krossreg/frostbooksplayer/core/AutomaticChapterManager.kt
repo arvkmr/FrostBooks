@@ -6,6 +6,7 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.BookmarkEntity
+import com.krossreg.frostbooksplayer.core.objects.ChapterProgressRemapper
 import kotlin.math.min
 
 object AutomaticChapterPlanner {

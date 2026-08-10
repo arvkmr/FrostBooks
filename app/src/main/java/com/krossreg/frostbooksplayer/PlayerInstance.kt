@@ -7,7 +7,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.Media3PlayerService
-import com.krossreg.frostbooksplayer.core.State
+import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.TtsPlayer
 import com.krossreg.frostbooksplayer.core.cast.MediaCastServer
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator

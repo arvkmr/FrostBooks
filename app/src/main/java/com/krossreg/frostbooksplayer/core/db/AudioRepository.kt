@@ -3,7 +3,7 @@ package com.krossreg.frostbooksplayer.core.db
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
 
 class AudioRepository(

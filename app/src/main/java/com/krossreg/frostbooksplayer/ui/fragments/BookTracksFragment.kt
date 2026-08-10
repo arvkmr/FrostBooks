@@ -18,12 +18,12 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
-import com.krossreg.frostbooksplayer.core.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
-import com.krossreg.frostbooksplayer.core.AudioFile
-import com.krossreg.frostbooksplayer.core.PlayListener
-import com.krossreg.frostbooksplayer.core.State
-import com.krossreg.frostbooksplayer.core.StateListener
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.PlayListener
+import com.krossreg.frostbooksplayer.core.objects.State
+import com.krossreg.frostbooksplayer.core.objects.StateListener
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookTracksViewModel
 import com.krossreg.frostbooksplayer.ui.adapters.ChapterRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
