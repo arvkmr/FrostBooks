@@ -54,6 +54,7 @@ import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
+import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -837,6 +838,32 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
         val language = PocketTtsLanguage.fromCode(languageCode)
 
+        TtsCoreDownloadConfirmation.requestIfNeeded(
+            context = context,
+            language = language,
+            onReady = { allowCoreModelDownload ->
+                if (!isAdded) return@requestIfNeeded
+                startTtsAfterConfirmation(
+                    context,
+                    sharedPrefs,
+                    baseVoice,
+                    speed,
+                    language,
+                    allowCoreModelDownload,
+                )
+            },
+        )
+    }
+
+    private fun startTtsAfterConfirmation(
+        context: Context,
+        sharedPrefs: android.content.SharedPreferences,
+        baseVoice: String,
+        speed: String,
+        language: PocketTtsLanguage,
+        allowCoreModelDownload: Boolean,
+    ) {
+        if (isTtsPlaying || ttsStartJob?.isActive == true) return
         ttsStartJob = viewLifecycleOwner.lifecycleScope.launch {
             val preparing = TtsPreparationDialog(context)
             preparing.show()
@@ -846,6 +873,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     speed,
                     language,
                     preparing.listener,
+                    allowCoreModelDownload,
                 )
                 if (voice == null) {
                     Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()

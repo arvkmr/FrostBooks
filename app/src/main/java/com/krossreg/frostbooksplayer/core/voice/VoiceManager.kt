@@ -61,11 +61,15 @@ class VoiceManager(private val context: Context) {
         }
     }
 
-    /** Generates all four speed variants from a downloaded catalog voice source. */
+    /**
+     * Generates all four speed variants from a downloaded catalog voice source.
+     * [allowCoreModelDownload] must only be true after explicit UI confirmation.
+     */
     suspend fun generateSafetensors(
         voice: Voice,
         language: PocketTtsLanguage,
-        listener: CloneListener
+        listener: CloneListener,
+        allowCoreModelDownload: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         val sourceFile = getWavFile(voice)?.let { ensurePcmWav(it, voice.name) }
         if (sourceFile == null) {
@@ -73,25 +77,36 @@ class VoiceManager(private val context: Context) {
             return@withContext false
         }
 
-        generateSafetensors(sourceFile, voice.name, language, listener)
+        generateSafetensors(
+            sourceFile,
+            voice.name,
+            language,
+            listener,
+            allowCoreModelDownload,
+        )
     }
 
     /**
      * Resolves the requested speed file, generating a catalog or custom voice's
      * speed variants the first time one is needed. Concurrent callers share one
      * generation pass so reader startup and settings preview cannot race.
+     * Voice source downloads do not require confirmation; the flag authorizes
+     * only a missing core model bundle.
      */
     suspend fun resolveSpeedVariant(
         voiceName: String,
         speed: String,
         language: PocketTtsLanguage,
-        listener: CloneListener = NO_OP_CLONE_LISTENER
+        listener: CloneListener = NO_OP_CLONE_LISTENER,
+        allowCoreModelDownload: Boolean = false,
     ): String? = withContext(Dispatchers.IO) {
         generationMutex.withLock {
             // Model downloads used to happen during walkthrough step three. Keep
             // the whole setup lazy and serialized now so concurrent play/preview
             // requests cannot race while writing the same model files.
-            if (!ensureModelAssets(language, listener)) return@withLock null
+            if (!ensureModelAssets(language, listener, allowCoreModelDownload)) {
+                return@withLock null
+            }
 
             requestedVariant(voiceName, speed)?.let { return@withLock it }
 
@@ -119,7 +134,13 @@ class VoiceManager(private val context: Context) {
             listener.onProgress(
                 context.getString(R.string.tts_processing_voice, Voice.nameToDisplay(baseName))
             )
-            generateSafetensors(wavSource, baseName, language, listener)
+            generateSafetensors(
+                wavSource,
+                baseName,
+                language,
+                listener,
+                allowCoreModelDownload,
+            )
             bestExistingVariant(voiceName, speed)
         }
     }
@@ -166,9 +187,10 @@ class VoiceManager(private val context: Context) {
         wavFile: File,
         voiceBaseName: String,
         language: PocketTtsLanguage,
-        listener: CloneListener
+        listener: CloneListener,
+        allowCoreModelDownload: Boolean,
     ): Boolean {
-        if (!ensureModelAssets(language, listener)) return false
+        if (!ensureModelAssets(language, listener, allowCoreModelDownload)) return false
 
         val tts = PocketTtsManager.getInstance(context)
 
@@ -191,10 +213,15 @@ class VoiceManager(private val context: Context) {
 
     private suspend fun ensureModelAssets(
         language: PocketTtsLanguage,
-        listener: CloneListener
+        listener: CloneListener,
+        allowCoreModelDownload: Boolean,
     ): Boolean = modelDownloadMutex.withLock {
         val assets = PocketTtsAssetManager(context)
         if (assets.areModelsDownloaded(language)) return@withLock true
+        if (!allowCoreModelDownload) {
+            Log.w(TAG, "Core model download was not authorized for ${language.code}")
+            return@withLock false
+        }
 
         listener.onProgress(
             "Downloading ${language.name.lowercase().replaceFirstChar { it.uppercase() }} narration model…"

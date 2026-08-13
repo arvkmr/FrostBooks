@@ -24,6 +24,7 @@ import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
+import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -200,14 +201,37 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         ttsPrefs.edit { putString("tts_voice", cleanBaseName) }
 
+        val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
+        val language = PocketTtsLanguage.fromCode(languageCode)
+        TtsCoreDownloadConfirmation.requestIfNeeded(
+            context = requireContext(),
+            language = language,
+            onReady = { allowCoreModelDownload ->
+                if (!isAdded) return@requestIfNeeded
+                prepareTtsVoice(
+                    cleanBaseName,
+                    speed,
+                    language,
+                    progress,
+                    allowCoreModelDownload,
+                )
+            },
+        )
+    }
+
+    private fun prepareTtsVoice(
+        cleanBaseName: String,
+        speed: String,
+        language: PocketTtsLanguage,
+        progress: View?,
+        allowCoreModelDownload: Boolean,
+    ) {
         progress?.visibility = View.VISIBLE
         val preparationDialog = TtsPreparationDialog(requireContext())
         preparationDialog.show()
 
         lifecycleScope.launch {
             try {
-                val languageCode = ttsPrefs.getString("tts_language", "en") ?: "en"
-                val language = PocketTtsLanguage.fromCode(languageCode)
                 val tts = PocketTtsManager.getInstance(requireContext())
                 val wasNarrating = tts.isNarrating()
 
@@ -218,6 +242,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                         speed,
                         language,
                         preparationDialog.listener,
+                        allowCoreModelDownload,
                     ) ?: return@launch
                     preparationDialog.updateProcessing(getString(R.string.tts_loading_voice))
                     if (wasNarrating) {
@@ -254,6 +279,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                         speed,
                         language,
                         preparationDialog.listener,
+                        allowCoreModelDownload,
                     )
                     if (fullVoiceName == null) {
                         Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()

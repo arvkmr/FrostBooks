@@ -54,6 +54,7 @@ import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.ui.SettingsViewModel
 import com.krossreg.frostbooksplayer.ui.PrivacyPolicyActivity
+import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import dagger.hilt.android.AndroidEntryPoint
@@ -144,6 +145,22 @@ class SettingsFragment : Fragment() {
         }
 
         val context = requireContext()
+        val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
+        TtsCoreDownloadConfirmation.requestIfNeeded(
+            context = context,
+            language = language,
+            onReady = { allowCoreModelDownload ->
+                prepareClonedVoiceFromUri(uri, language, allowCoreModelDownload)
+            },
+        )
+    }
+
+    private fun prepareClonedVoiceFromUri(
+        uri: Uri,
+        language: PocketTtsLanguage,
+        allowCoreModelDownload: Boolean,
+    ) {
+        val context = requireContext()
         val voicesDir = File(context.filesDir, "pocket_tts/voices")
         if (!voicesDir.exists()) voicesDir.mkdirs()
 
@@ -161,12 +178,12 @@ class SettingsFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 val baseName = destFile.nameWithoutExtension
-                val language = PocketTtsLanguage.fromCode(viewModel.ttsLanguage.value ?: "en")
                 val preparedVoice = voiceManager.resolveSpeedVariant(
                     baseName,
                     "normal",
                     language,
                     preparationDialog.listener,
+                    allowCoreModelDownload,
                 )
                 if (preparedVoice != null) {
                     viewModel.setTtsVoice(baseName)
@@ -412,6 +429,20 @@ class SettingsFragment : Fragment() {
 
     private fun testVoice(voice: Voice) {
         val language = PocketTtsLanguage.Companion.fromCode(viewModel.ttsLanguage.value ?: "en")
+        TtsCoreDownloadConfirmation.requestIfNeeded(
+            context = requireContext(),
+            language = language,
+            onReady = { allowCoreModelDownload ->
+                prepareAndTestVoice(voice, language, allowCoreModelDownload)
+            },
+        )
+    }
+
+    private fun prepareAndTestVoice(
+        voice: Voice,
+        language: PocketTtsLanguage,
+        allowCoreModelDownload: Boolean,
+    ) {
         val preparationDialog = TtsPreparationDialog(requireContext())
         preparationDialog.show()
 
@@ -427,6 +458,7 @@ class SettingsFragment : Fragment() {
                     speed,
                     language,
                     preparationDialog.listener,
+                    allowCoreModelDownload,
                 )
                 if (fullVoiceName == null) {
                     Toast.makeText(requireContext(), R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()

@@ -472,8 +472,11 @@ class AudioBookPlayer(
             // rotation cannot inherit the receiver's stale playWhenReady state.
             if (!shouldContinuePlaying) castMixingPlayer.pause()
             castMixingPlayer.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
-            mPlayer.pause()
+            // Publish the remote player before pausing ExoPlayer. Its pause callback
+            // also drives Media3's notification update; observers must already see
+            // the Cast session so they keep the streaming service in the foreground.
             mPlayer = castMixingPlayer
+            mExoAudioPlayer.pause()
             if (shouldContinuePlaying) mPlayer.play()
         }
         previousSonos?.let { it.destroy(); mSonosMixingAudioPlayer = null }
@@ -486,8 +489,7 @@ class AudioBookPlayer(
      * [resumeLocally] is true only for user-initiated disconnects (the app's
      * device picker or the Cast dialog). Failure paths pass false: the position is
      * restored but playback stays paused, and Media3's unguarded
-     * startForegroundService() (media3 1.10.0) can never be hit from the
-     * background (ForegroundServiceStartNotAllowedException). */
+     * a forbidden foreground-service restart can never be hit from the background. */
     private fun switchBackFromCast(reason: String = "Cast disconnected", resumeLocally: Boolean = true) {
         val cast = mCastMixingAudioPlayer ?: return
         if (mPlayer !== cast) return
@@ -633,8 +635,10 @@ class AudioBookPlayer(
 
         val index = currentFile?.let { f -> book.audioFileList.indexOfFirst { it.id == f.id } } ?: 0
         sonos.setMediaItems(book.audioFileList, if (index != -1) index else 0, (currentPos * 1000).toLong())
-        mPlayer.pause()
+        // As with Cast, expose the remote player before ExoPlayer's pause callback
+        // reaches the service's foreground-state observer.
         mPlayer = sonos
+        mExoAudioPlayer.pause()
         if (shouldContinuePlaying) mPlayer.play()
     }
 

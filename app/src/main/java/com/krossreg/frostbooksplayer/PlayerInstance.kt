@@ -93,9 +93,8 @@ object PlayerInstance {
      * @return true when the start was permitted (the service is running or will
      *   start), false when Android rejected it — e.g. a background start without
      *   an exemption. Callers that are about to start playback from the background
-     *   must check this: if it is false, Media3's own unguarded
-     *   startForegroundService() (MediaNotificationManager, media3 1.10.0) would
-     *   throw ForegroundServiceStartNotAllowedException and crash the process.
+     *   must check this: if it is false, a later foreground-service promotion can
+     *   throw ForegroundServiceStartNotAllowedException.
      */
     fun startForegroundPlaybackService(): Boolean {
         val context = mContext ?: return false

@@ -26,6 +26,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
+import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -244,7 +245,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                 .setView(input)
                 .setPositiveButton("Clone") { _, _ ->
                     val name = input.text.toString().ifBlank { "Cloned Voice" }
-                    startExtractionFlow(book, chapter, startVal, name)
+                    startExtractionFlow(chapter, startVal, name)
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -292,7 +293,36 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
     // ── Extraction & Cloning ───────────────────────────────────────────────
 
-    private fun startExtractionFlow(book: AudioBook, chapter: AudioFile, startSeconds: Float, voiceName: String) {
+    private fun startExtractionFlow(chapter: AudioFile, startSeconds: Float, voiceName: String) {
+        val sharedPrefs = getSharedPreferences(
+            getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE,
+        )
+        val language = PocketTtsLanguage.fromCode(
+            sharedPrefs.getString("tts_language", "en") ?: "en"
+        )
+        TtsCoreDownloadConfirmation.requestIfNeeded(
+            context = this,
+            language = language,
+            onReady = { allowCoreModelDownload ->
+                beginExtractionFlow(
+                    chapter,
+                    startSeconds,
+                    voiceName,
+                    language,
+                    allowCoreModelDownload,
+                )
+            },
+        )
+    }
+
+    private fun beginExtractionFlow(
+        chapter: AudioFile,
+        startSeconds: Float,
+        voiceName: String,
+        language: PocketTtsLanguage,
+        allowCoreModelDownload: Boolean,
+    ) {
         showStep(Step.CLONING_PROGRESS)
         tvTitle.text = "Cloning..."
         btnBack.visibility = View.GONE
@@ -302,10 +332,22 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
         
         // Correct offset for M4B
         val absoluteStartSeconds = (chapter.startTimeMs / 1000f) + startSeconds
-        extractAndClone(chapter, absoluteStartSeconds, voiceName)
+        extractAndClone(
+            chapter,
+            absoluteStartSeconds,
+            voiceName,
+            language,
+            allowCoreModelDownload,
+        )
     }
 
-    private fun extractAndClone(chapter: AudioFile, startSeconds: Float, customVoiceName: String) {
+    private fun extractAndClone(
+        chapter: AudioFile,
+        startSeconds: Float,
+        customVoiceName: String,
+        language: PocketTtsLanguage,
+        allowCoreModelDownload: Boolean,
+    ) {
         CoroutineScope(Dispatchers.IO).launch {
             val voicesDir = File(applicationContext.filesDir, "pocket_tts/voices")
             if (!voicesDir.exists()) voicesDir.mkdirs()
@@ -345,15 +387,13 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                                     getString(R.string.preferences_open_books),
                                     Context.MODE_PRIVATE,
                                 )
-                                val language = PocketTtsLanguage.fromCode(
-                                    sharedPrefs.getString("tts_language", "en") ?: "en"
-                                )
                                 val generatedVoice = try {
                                     VoiceManager(applicationContext).resolveSpeedVariant(
                                         safeVoiceName,
                                         "normal",
                                         language,
                                         preparationDialog.listener,
+                                        allowCoreModelDownload,
                                     )
                                 } catch (e: Exception) {
                                     Log.e("AudiobookVoiceSource", "Voice preparation failed", e)

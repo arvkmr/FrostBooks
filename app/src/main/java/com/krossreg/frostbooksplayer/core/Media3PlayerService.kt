@@ -453,26 +453,26 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
     }
 
     /**
-     * Let Media3 handle the foreground state.
+     * Let Media3 handle local/TTS notification foreground state. Remote playback is
+     * different: the session player is the deliberately-paused local ExoPlayer, so
+     * Media3 would asynchronously demote this service even though it is still the
+     * HTTP origin used by Cast/Sonos. Once background-restricted, a later session
+     * update can no longer promote it and Android throws
+     * ForegroundServiceStartNotAllowedException.
      *
-     * We no longer force [startInForeground] = true because that can cause
-     * [ForegroundServiceStartNotAllowedException] if the notification is updated
-     * while the app is in the background and not currently playing.
-     *
-     * Media3 will automatically call [startForeground] when playback starts.
+     * Do not enter Media3's asynchronous notification pipeline while remote playback
+     * is active. Keep our remote-stream notification in the foreground instead.
      */
     override fun onUpdateNotification(session: MediaSession, startInForeground: Boolean) {
-        super.onUpdateNotification(session, startInForeground)
-        // A metadata refresh on the paused local session can make Media3 demote
-        // the service. Restore the remote-stream notification immediately.
-        if (remoteForegroundActive) {
-            val audioBookPlayer = runCatching { PlayerInstance.getInstance() }.getOrNull()
-            if (audioBookPlayer != null && isRemotePlaybackActive(audioBookPlayer)) {
-                startRemoteStreamingForeground(audioBookPlayer)
-            } else {
-                remoteForegroundActive = false
-            }
+        val audioBookPlayer = runCatching { PlayerInstance.getInstance() }.getOrNull()
+        if (audioBookPlayer != null && isRemotePlaybackActive(audioBookPlayer)) {
+            remoteForegroundActive = true
+            startRemoteStreamingForeground(audioBookPlayer)
+            return
         }
+
+        if (remoteForegroundActive) remoteForegroundActive = false
+        super.onUpdateNotification(session, startInForeground)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -617,7 +617,7 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
      * which is intentionally paused during a hand-off and therefore cannot meet
      * Android's foreground-service contract by itself.
      */
-    private fun startRemoteStreamingForeground(audioBookPlayer: AudioBookPlayer) {
+    private fun startRemoteStreamingForeground(audioBookPlayer: AudioBookPlayer): Boolean {
         val bookTitle = audioBookPlayer.activeBook?.name ?: getString(R.string.app_name)
         val destination = when {
             audioBookPlayer.isCastingToGoogleCast() -> "Google Cast"
@@ -632,7 +632,8 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
         }
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val sessionToken = mediaSession?.platformToken
+        val notificationBuilder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(bookTitle)
             .setContentText("Streaming to $destination")
             .setSmallIcon(android.R.drawable.ic_media_play)
@@ -641,16 +642,49 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .apply { pendingIntent?.let(::setContentIntent) }
-            .build()
 
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        sessionToken?.let { token ->
+            // Notification.isMediaNotification() requires both MediaStyle and a
+            // framework MediaSession token on current Android releases.
+            notificationBuilder.setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(
+                    android.support.v4.media.session.MediaSessionCompat.Token.fromToken(token)
+                )
             )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        }
+        val notification = notificationBuilder.build()
+
+        // Android links a media-playback FGS to its MediaSession through this
+        // framework extra. Media3 normally adds it immediately before posting its
+        // own notification, but this remote-stream notification bypasses Media3.
+        // Without the token Android 15/16 calls
+        // setFgsIfNoSessionIsLinkedToNotification(), demotes the service after the
+        // media-session grace period, and Samsung then freezes the process — which
+        // stalls the phone-hosted HLS stream until the app returns to foreground.
+        sessionToken?.let { token ->
+            notification.extras.putParcelable(
+                android.app.Notification.EXTRA_MEDIA_SESSION,
+                token,
+            )
+        } ?: Log.e(TAG, "Remote foreground notification has no audiobook session token")
+
+        return try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: IllegalStateException) {
+            // Android 12+ can reject promotion if an OEM or the system has already
+            // demoted this long-running service while the app is backgrounded. The
+            // receiver failure must never take the whole app process down.
+            Log.e(TAG, "Android refused remote-stream foreground promotion", e)
+            false
         }
     }
 
@@ -887,8 +921,52 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
         }
     }
 
+    /**
+     * Media3 1.10.x sends an asynchronously loaded artwork notification back through
+     * MediaNotificationManager, which re-evaluates foreground state and can call
+     * startForegroundService() from a background-restricted process. Update the
+     * already-posted notification directly instead; foreground transitions continue
+     * to be decided by [onUpdateNotification].
+     */
     @OptIn(UnstableApi::class)
-    private inner class AudiobookNotificationProvider : DefaultMediaNotificationProvider(
+    private inner class AudiobookNotificationProvider : MediaNotification.Provider {
+        private val delegate = AudiobookDefaultNotificationProvider()
+
+        @android.annotation.SuppressLint("MissingPermission") // Media-session notifications are exempt.
+        override fun createNotification(
+            mediaSession: MediaSession,
+            mediaButtonPreferences: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            onNotificationChangedCallback: MediaNotification.Provider.Callback,
+        ): MediaNotification = delegate.createNotification(
+            mediaSession,
+            mediaButtonPreferences,
+            actionFactory,
+        ) { updatedNotification ->
+            // MediaNotificationManager normally adds this immediately before posting.
+            // Preserve it because this callback intentionally bypasses that manager.
+            updatedNotification.notification.extras.putParcelable(
+                android.app.Notification.EXTRA_MEDIA_SESSION,
+                mediaSession.platformToken,
+            )
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(
+                updatedNotification.notificationId,
+                updatedNotification.notification,
+            )
+        }
+
+        override fun handleCustomCommand(
+            session: MediaSession,
+            action: String,
+            extras: Bundle,
+        ): Boolean = delegate.handleCustomCommand(session, action, extras)
+
+        override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo =
+            delegate.notificationChannelInfo
+    }
+
+    @OptIn(UnstableApi::class)
+    private inner class AudiobookDefaultNotificationProvider : DefaultMediaNotificationProvider(
         this@Media3PlayerService,   // context
         { NOTIFICATION_ID },        // NotificationIdProvider — must match NOTIFICATION_ID = 1001
         CHANNEL_ID,                 // our channel — must match createNotificationChannel()

@@ -22,6 +22,9 @@ class PocketTtsAssetManager(private val context: Context) {
         private const val TAG = "PocketTtsAssetManager"
         private const val BASE_URL = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx"
 
+        /** Rounded size of one language's core model bundle (currently about 146 MB). */
+        const val APPROXIMATE_MODEL_DOWNLOAD_SIZE_MB = 150
+
         private val MODEL_FILES = listOf(
             "bos_before_voice.npy",
             "bundle.json",

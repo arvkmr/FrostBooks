@@ -325,6 +325,8 @@
     <string name="tts_english_only">English only</string>
     <string name="tts_preparing_assets_title">Preparing AI Narration</string>
     <string name="tts_preparing_assets">Preparing narration assets…</string>
+    <string name="tts_core_download_title">Download AI narration files?</string>
+    <string name="tts_core_download_message">To prepare %1$s narration for the first time, FrostBooks needs to download approximately %2$d MB of core TTS files.</string>
     <string name="tts_loading_voice">Loading voice…</string>
     <string name="tts_processing_voice">Processing %1$s voice on device…</string>
     <string name="tts_asset_download_failed">Could not download %1$s</string>
