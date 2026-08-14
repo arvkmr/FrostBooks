@@ -17,6 +17,8 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.PopupMenu
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadBookRanker
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import com.krossreg.frostbooksplayer.ui.showEbookOptionsDialog
@@ -35,6 +37,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
 
     private val viewModel: EbookShelfViewModel by viewModels()
     @javax.inject.Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
+    @javax.inject.Inject lateinit var listenReadRepository: ListenReadRepository
     private lateinit var adapter: EbookRecyclerAdapter
     private var recyclerView: RecyclerView? = null
     private var titleText: TextView? = null
@@ -42,6 +45,10 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var pullToRescan: PullToRescanLayout? = null
+    private val selectionAudioBookId: Long
+        get() = arguments?.getLong("select_for_audio_book_id", -1L) ?: -1L
+    private val isListenReadSelection: Boolean
+        get() = selectionAudioBookId >= 0L
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -54,10 +61,17 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         super.onViewCreated(view, savedInstanceState)
 
         titleText = view.findViewById(R.id.breadcrumb_trail)
-        titleText?.text = getString(R.string.title_ebooks)
+        titleText?.text = if (isListenReadSelection) {
+            getString(R.string.listen_read_select_book)
+        } else {
+            getString(R.string.title_ebooks)
+        }
         
         // Hide back button for root shelf
-        view.findViewById<ImageButton>(R.id.back_button)?.visibility = View.GONE
+        view.findViewById<ImageButton>(R.id.back_button)?.apply {
+            visibility = if (isListenReadSelection) View.VISIBLE else View.GONE
+            setOnClickListener { findNavController().navigateUp() }
+        }
 
         // Hide selection-mode views (shared layout with audiobook shelf)
         view.findViewById<View>(R.id.btn_select)?.visibility = View.GONE
@@ -90,7 +104,17 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         viewModel.setSortOrder(initialSort)
 
         viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
-            adapter.setEbooks(ebooks)
+            adapter.setEbooks(
+                if (isListenReadSelection) {
+                    ListenReadBookRanker.rank(
+                        arguments?.getString("select_for_audio_book_title").orEmpty(),
+                        arguments?.getString("select_for_audio_book_author").orEmpty(),
+                        ebooks,
+                    )
+                } else {
+                    ebooks
+                },
+            )
         }
 
         viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
@@ -187,10 +211,23 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     }
 
     override fun onItemClick(ebook: EbookEntity) {
-        val bundle = Bundle().apply {
-            putInt("ebook_id", ebook.id)
+        if (isListenReadSelection) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                listenReadRepository.setLink(selectionAudioBookId, ebook.id)
+                findNavController().navigate(
+                    R.id.action_ebooks_to_reader,
+                    Bundle().apply {
+                        putInt("ebook_id", ebook.id)
+                        putLong("listen_read_audiobook_id", selectionAudioBookId)
+                    },
+                )
+            }
+        } else {
+            val bundle = Bundle().apply {
+                putInt("ebook_id", ebook.id)
+            }
+            findNavController().navigate(R.id.action_ebooks_to_reader, bundle)
         }
-        findNavController().navigate(R.id.action_ebooks_to_reader, bundle)
     }
 
     override fun onItemLongClick(ebook: EbookEntity, anchor: View) {

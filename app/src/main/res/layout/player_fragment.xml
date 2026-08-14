@@ -332,10 +332,25 @@
         android:minWidth="48dp"
         android:minHeight="48dp"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@+id/sleepTimerButton"
+        app:layout_constraintEnd_toStartOf="@+id/listenReadButton"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/castButton"
         app:srcCompat="@drawable/ic_chapters" />
+
+    <ImageButton
+        android:id="@+id/listenReadButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="80dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="@string/listen_read_unlinked"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/sleepTimerButton"
+        app:layout_constraintHorizontal_bias="0.5"
+        app:layout_constraintStart_toEndOf="@+id/chaptersBtn"
+        app:srcCompat="@drawable/ic_listen_read" />
 
     <ImageButton
         android:id="@+id/sleepTimerButton"
@@ -348,7 +363,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toStartOf="@+id/speedButton"
         app:layout_constraintHorizontal_bias="0.5"
-        app:layout_constraintStart_toEndOf="@+id/chaptersBtn"
+        app:layout_constraintStart_toEndOf="@+id/listenReadButton"
         app:srcCompat="@drawable/ic_sleeptimer" />
 
     <!-- Minutes remaining, overlaid on the sleep-timer button while a timer is running. -->

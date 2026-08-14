@@ -13,7 +13,8 @@ class AudioRepository(
     private val collectionDao: CollectionDao,
     private val ebookDao: EbookDao,
     private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null,
-    private val activityEventDao: ActivityEventDao? = null
+    private val activityEventDao: ActivityEventDao? = null,
+    private val listenReadDao: ListenReadDao? = null,
 ) {
 
 
@@ -150,6 +151,9 @@ class AudioRepository(
     suspend fun deleteAudioBook(audioBookEntity: AudioBookEntity)
     {
         audioBookDao.delete(audioBookEntity)
+        if (audioBookDao.getAudioBookSync(audioBookEntity.audioBookId) == null) {
+            listenReadDao?.deleteForAudiobook(audioBookEntity.audioBookId)
+        }
     }
 
     suspend fun deleteDuplicateAudioBook(audioBookEntity: AudioBookEntity) {
@@ -158,9 +162,13 @@ class AudioRepository(
 
     suspend fun deleteAudioBookAndFiles(audioBookEntity: AudioBookEntity) {
         audioBookDao.deleteBookAndFiles(audioBookEntity)
+        if (audioBookDao.getAudioBookSync(audioBookEntity.audioBookId) == null) {
+            listenReadDao?.deleteForAudiobook(audioBookEntity.audioBookId)
+        }
     }
 
     suspend fun excludeAudioBook(audioBookId: Long) {
+        listenReadDao?.deleteForAudiobook(audioBookId)
         audioBookDao.excludeBook(audioBookId)
     }
 
@@ -211,6 +219,9 @@ class AudioRepository(
     }
 
     suspend fun deleteAllData() {
+        listenReadDao?.deleteAllLinks()
+        listenReadDao?.deleteAllTranscripts()
+        listenReadDao?.deleteAllChapterStates()
         audioBookDao.deleteAllBooks()
         audioFileDao.deleteAllFiles()
         bookmarkDao.deleteAllBookmarks()
@@ -272,7 +283,13 @@ class AudioRepository(
     }
 
     suspend fun deleteEbook(ebook: EbookEntity) {
+        listenReadDao?.unlinkEbook(ebook.id)
         ebookDao.deleteEbook(ebook)
+    }
+
+    suspend fun excludeEbook(ebookId: Int) {
+        listenReadDao?.unlinkEbook(ebookId)
+        ebookDao.excludeEbook(ebookId)
     }
 
     suspend fun updateEbookLastActivity(id: Int, timestamp: Long = System.currentTimeMillis()) {

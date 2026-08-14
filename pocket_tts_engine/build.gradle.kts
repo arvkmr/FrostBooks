@@ -20,7 +20,7 @@ val extractOrt by tasks.registering {
 
     // Declare inputs/outputs so Gradle skips the task on subsequent builds
     // if nothing has changed (standard up-to-date checking).
-    inputs.property("ortVersion", "1.25.0")
+    inputs.property("ortVersion", "1.27.0")
     inputs.property("supportedAbis", supportedAbis)
     outputs.dir(outDir)
 
@@ -121,10 +121,10 @@ android {
 dependencies {
     // The QNN AAR — used both as a runtime dependency AND resolved by
     // ortAarConfig above to extract native files for CMake.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.25.0") {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0") {
         //exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
     }
-    ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.25.0")
+    ortAarConfig("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

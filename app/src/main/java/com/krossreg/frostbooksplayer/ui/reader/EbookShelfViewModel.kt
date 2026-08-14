@@ -65,7 +65,7 @@ class EbookShelfViewModel @Inject constructor(
 
     fun deleteEbook(ebook: EbookEntity) {
         viewModelScope.launch {
-            ebookDao.excludeEbook(ebook.id)
+            repository.excludeEbook(ebook.id)
         }
     }
 
@@ -81,7 +81,7 @@ class EbookShelfViewModel @Inject constructor(
                 FileDeleter.deleteDocuments(appContext, listOf(ebook.path))
                 FileDeleter.deleteLocalFile(ebook.coverPath)
             }
-            ebookDao.excludeEbook(ebook.id)
+            repository.excludeEbook(ebook.id)
         }
     }
 

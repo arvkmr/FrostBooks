@@ -39,6 +39,18 @@
         android:name="com.krossreg.frostbooksplayer.ui.reader.EbookShelfFragment"
         android:label="@string/title_ebooks"
         tools:layout="@layout/book_shelf_fragment" >
+        <argument
+            android:name="select_for_audio_book_id"
+            app:argType="long"
+            android:defaultValue="-1L" />
+        <argument
+            android:name="select_for_audio_book_title"
+            app:argType="string"
+            android:defaultValue="" />
+        <argument
+            android:name="select_for_audio_book_author"
+            app:argType="string"
+            android:defaultValue="" />
         <action
             android:id="@+id/action_ebooks_to_reader"
             app:destination="@id/navigation_ebook_reader" />
@@ -52,6 +64,10 @@
         <argument
             android:name="ebook_id"
             app:argType="integer" />
+        <argument
+            android:name="listen_read_audiobook_id"
+            app:argType="long"
+            android:defaultValue="-1L" />
     </fragment>
 
     <fragment

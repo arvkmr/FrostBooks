@@ -16,7 +16,9 @@ import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.StoryGraphSyncDao
 import com.krossreg.frostbooksplayer.core.db.GoodreadsSyncDao
 import com.krossreg.frostbooksplayer.core.db.ActivityEventDao
+import com.krossreg.frostbooksplayer.core.db.ListenReadDao
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.PlayerInstance
@@ -69,6 +71,14 @@ object AppModule {
     fun provideActivityEventDao(db: AudioDatabase): ActivityEventDao = db.getActivityEventDao()
 
     @Provides
+    fun provideListenReadDao(db: AudioDatabase): ListenReadDao = db.getListenReadDao()
+
+    @Provides
+    @Singleton
+    fun provideListenReadRepository(dao: ListenReadDao): ListenReadRepository =
+        ListenReadRepository(dao)
+
+    @Provides
     @Singleton
     fun provideStoryGraphSyncCoordinator(
         @ApplicationContext context: Context,
@@ -105,7 +115,8 @@ object AppModule {
         collectionDao: CollectionDao,
         ebookDao: EbookDao,
         readingActivitySyncCoordinator: ReadingActivitySyncCoordinator,
-        activityEventDao: ActivityEventDao
+        activityEventDao: ActivityEventDao,
+        listenReadDao: ListenReadDao,
     ): AudioRepository = AudioRepository(
         audioBookDao,
         audioFileDao,
@@ -113,7 +124,8 @@ object AppModule {
         collectionDao,
         ebookDao,
         readingActivitySyncCoordinator,
-        activityEventDao
+        activityEventDao,
+        listenReadDao,
     )
 
     @Provides

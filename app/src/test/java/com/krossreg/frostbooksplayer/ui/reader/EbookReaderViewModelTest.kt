@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.ui.reader
 
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -115,4 +116,60 @@ class EbookReaderViewModelTest {
         assertEquals(null, viewModel.activeNarrationSentence())
         assertTrue(viewModel.pendingNarrationSentences().isEmpty())
     }
+
+    @Test
+    fun `listen read position preserves ebook activity ownership`() {
+        val original = ebook(lastActivity = 4_000L)
+
+        val updated = original.withReaderPosition(
+            charOffset = 321,
+            chapterIndex = 7,
+            now = 9_000L,
+            markAsCurrentBook = false,
+        )
+
+        assertEquals(321, updated.lastReadPosition)
+        assertEquals(7, updated.lastReadChapter)
+        assertEquals(4_000L, updated.lastActivity)
+    }
+
+    @Test
+    fun `ordinary reader position marks ebook as current`() {
+        val updated = ebook(lastActivity = 4_000L).withReaderPosition(
+            charOffset = 12,
+            chapterIndex = 2,
+            now = 9_000L,
+            markAsCurrentBook = true,
+        )
+
+        assertEquals(9_000L, updated.lastActivity)
+    }
+
+    @Test
+    fun `listen read progress neither claims current book nor finishes ebook`() {
+        val updated = ebook(lastActivity = 4_000L).withReaderProgress(
+            bookPercent = 1f,
+            charOffset = 999,
+            chapterIndex = 10,
+            now = 9_000L,
+            markAsCurrentBook = false,
+            reachedEnd = true,
+        )
+
+        assertEquals(1f, updated.progressPercent)
+        assertEquals(999, updated.lastReadPosition)
+        assertEquals(10, updated.lastReadChapter)
+        assertEquals(4_000L, updated.lastActivity)
+        assertEquals(false, updated.isFinished)
+    }
+
+    private fun ebook(lastActivity: Long) = EbookEntity(
+        id = 1,
+        name = "Linked ebook",
+        author = "Author",
+        path = "content://ebook",
+        coverPath = "",
+        addedOn = 1_000L,
+        lastActivity = lastActivity,
+    )
 }

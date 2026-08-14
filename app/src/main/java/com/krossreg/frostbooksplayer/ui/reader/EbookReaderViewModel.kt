@@ -11,6 +11,7 @@ import com.krossreg.frostbooksplayer.core.objects.EpubParser
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.core.listenread.formatListenReadChapter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,7 +26,35 @@ import javax.inject.Inject
  * lives at the end so it never shifts the first sentence's local offsets.
  */
 internal fun formatReaderChapter(title: String, text: String): String =
-    if (title.isNotEmpty()) "$title\n\n$text\n\n" else text
+    formatListenReadChapter(title, text)
+
+internal fun EbookEntity.withReaderPosition(
+    charOffset: Int,
+    chapterIndex: Int,
+    now: Long,
+    markAsCurrentBook: Boolean,
+): EbookEntity = copy(
+    lastReadPosition = charOffset,
+    lastReadChapter = chapterIndex,
+    lastActivity = if (markAsCurrentBook) now else lastActivity,
+)
+
+internal fun EbookEntity.withReaderProgress(
+    bookPercent: Float,
+    charOffset: Int,
+    chapterIndex: Int,
+    now: Long,
+    markAsCurrentBook: Boolean,
+    reachedEnd: Boolean,
+): EbookEntity = copy(
+    progressPercent = bookPercent.coerceAtMost(1f),
+    lastReadPosition = charOffset,
+    lastReadChapter = chapterIndex,
+    lastActivity = if (markAsCurrentBook) now else lastActivity,
+    // Listen & Read follows audiobook playback. Reaching the end through an
+    // automatic highlight must not finish the ebook as a separate reading.
+    isFinished = isFinished || (markAsCurrentBook && reachedEnd),
+)
 
 @HiltViewModel
 class EbookReaderViewModel @Inject constructor(
@@ -114,14 +143,12 @@ class EbookReaderViewModel @Inject constructor(
     private var applicationContext: Context? = null
     private val contentMutex = Mutex()
 
-    fun loadEbook(id: Int) {
+    fun loadEbook(id: Int, markAsCurrentBook: Boolean = true) {
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
-            // Opening an ebook counts as activity immediately — mirroring how playing
-            // an audiobook bumps its lastActivity — so it becomes the most-recently-
-            // opened item right away. This is the single signal the widget, Home
-            // "currently listening" card, and mini-player all read.
-            ebookDao.updateLastActivity(id, now)
+            // A standalone ebook open becomes the most-recent item. Listen & Read
+            // loads the same content without taking ownership from its audiobook.
+            if (markAsCurrentBook) ebookDao.updateLastActivity(id, now)
             val book = ebookDao.getEbookById(id)
             _ebook.postValue(book)
         }
@@ -325,7 +352,11 @@ class EbookReaderViewModel @Inject constructor(
     }
 
     // Saves position accurately during TTS
-    fun saveCurrentPosition(charOffset: Int, chapterIndex: Int) {
+    fun saveCurrentPosition(
+        charOffset: Int,
+        chapterIndex: Int,
+        markAsCurrentBook: Boolean = true,
+    ) {
         val currentBook = _ebook.value ?: return
 
         // A TTS callback identifies its chapter directly. Scroll progress updates
@@ -340,10 +371,11 @@ class EbookReaderViewModel @Inject constructor(
         lastSaveTime = now
 
         viewModelScope.launch(Dispatchers.IO) {
-            val updatedBook = currentBook.copy(
-                lastReadPosition = charOffset,
-                lastReadChapter = chapterIndex,
-                lastActivity = now
+            val updatedBook = currentBook.withReaderPosition(
+                charOffset = charOffset,
+                chapterIndex = chapterIndex,
+                now = now,
+                markAsCurrentBook = markAsCurrentBook,
             )
             ebookDao.updateEbook(updatedBook)
             _ebook.postValue(updatedBook)
@@ -488,7 +520,12 @@ class EbookReaderViewModel @Inject constructor(
     private var lastSaveTime = 0L
     private val SAVE_THROTTLE_MS = 1000L
 
-    fun updateProgress(bookPercent: Float, charOffset: Int, chapterIndex: Int) {
+    fun updateProgress(
+        bookPercent: Float,
+        charOffset: Int,
+        chapterIndex: Int,
+        markAsCurrentBook: Boolean = true,
+    ) {
         val currentBook = _ebook.value ?: return
 
         // CRITICAL: Update current chapter index IMMEDIATELY so the heading/UI stays in sync
@@ -513,20 +550,24 @@ class EbookReaderViewModel @Inject constructor(
 
         val finished = bookPercent >= 1f && chapterIndex >= ((_chapters.value?.size ?: 1) - 1)
         val now = System.currentTimeMillis()
-        // A terminal update must never be discarded by the normal position-save throttle.
-        if (!finished && now - lastSaveTime < SAVE_THROTTLE_MS) return
+        // Only a standalone-reading terminal update bypasses the normal throttle.
+        // Listen & Read must not repeatedly persist a synthetic finished position.
+        if (!(markAsCurrentBook && finished) && now - lastSaveTime < SAVE_THROTTLE_MS) return
         lastSaveTime = now
 
         viewModelScope.launch(Dispatchers.IO) {
-            val updated = currentBook.copy(
-                progressPercent = bookPercent.coerceAtMost(1f),
-                lastReadPosition = charOffset,
-                lastReadChapter = chapterIndex,
-                lastActivity = now,
-                isFinished = currentBook.isFinished || finished
+            val updated = currentBook.withReaderProgress(
+                bookPercent = bookPercent,
+                charOffset = charOffset,
+                chapterIndex = chapterIndex,
+                now = now,
+                markAsCurrentBook = markAsCurrentBook,
+                reachedEnd = finished,
             )
             ebookDao.updateEbook(updated)
-            if (!currentBook.isFinished && finished) readingActivitySyncCoordinator.recordFinished(updated)
+            if (markAsCurrentBook && !currentBook.isFinished && finished) {
+                readingActivitySyncCoordinator.recordFinished(updated)
+            }
             _ebook.postValue(updated)
         }
     }

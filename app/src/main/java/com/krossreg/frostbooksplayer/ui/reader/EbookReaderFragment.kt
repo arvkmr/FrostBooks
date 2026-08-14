@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.util.Log
@@ -23,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import android.app.AlertDialog
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -45,6 +48,7 @@ import com.example.pocket_tts_engine.PocketTtsListener
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.BuildConfig
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.EpubParser
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
@@ -53,6 +57,24 @@ import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
+import com.krossreg.frostbooksplayer.core.AudioBookPlayer
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadAlignment
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadChapterStatus
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadCoordinator
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadPlaybackPosition
+import com.krossreg.frostbooksplayer.core.listenread.AudioBookPlayerTransport
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadReaderControls
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadRefinedRange
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadSentenceRefiner
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadSentenceTimeline
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadTextSlice
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadTimedSentence
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
+import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.PlayListener
+import com.krossreg.frostbooksplayer.core.objects.State
+import com.krossreg.frostbooksplayer.core.objects.StateListener
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
 import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
@@ -62,11 +84,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
+import javax.inject.Inject
+
+private const val LISTEN_READ_SEEK_RESET_MS = 8_000L
+private const val LISTEN_READ_LOG_TAG = "ListenRead"
+private const val LISTEN_READ_LOOKUP_LOG_INTERVAL_MS = 5_000L
+private const val LISTEN_READ_LOG_EXCERPT_CHARS = 180
 
 @AndroidEntryPoint
 class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelectionListener {
 
     private var ebookId: Int = -1
+    private var listenReadAudioBookId: Long = -1L
+    private val isListenReadMode: Boolean
+        get() = listenReadAudioBookId >= 0L
+    @Inject lateinit var listenReadRepository: ListenReadRepository
+    @Inject lateinit var listenReadCoordinator: ListenReadCoordinator
     private val viewModel: EbookReaderViewModel by viewModels()
     private var ttsManager: PocketTtsManager? = null
     private var isTtsPlaying = false
@@ -77,8 +111,25 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var readerIsResumed = false
     private var readerContentReady = false
     private var latestBookProgress: Float? = null
+    private var syncAlignments: List<ListenReadAlignment> = emptyList()
+    private var syncAlignmentJob: Job? = null
+    private var syncStatusJob: Job? = null
+    private var syncChapterIndex: Int = -1
+    private var lastSyncAlignment: ListenReadAlignment? = null
+    private var lastSyncPositionMs: Long? = null
+    private var lastSyncUpdateElapsedMs: Long? = null
+    private var lastSyncLookupLogKey: String? = null
+    private var lastAlignmentSetLogSignature: String? = null
+    private var syncRefinementCache: SyncRefinementCache? = null
+    private var syncSentenceTimelineCache: SyncSentenceTimelineCache? = null
+    private var lastDisplayedSyncSentenceStart: Int? = null
+    private var lastDisplayedSyncEbookChapterIndex: Int? = null
+    private val listenReadControls: ListenReadReaderControls by lazy {
+        ListenReadReaderControls(AudioBookPlayerTransport(PlayerInstance.getInstance()))
+    }
 
     private var pendingTtsHighlight: EbookReaderViewModel.SentenceOffset? = null
+    private var pendingSyncAlignment: ListenReadAlignment? = null
     private var pendingTtsChapterLoadIndex: Int? = null
     private var contentRenderGeneration: Int = 0
 
@@ -91,6 +142,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private lateinit var scrollView: NestedScrollView
     private lateinit var progressBar: ProgressBar
     private lateinit var chapterProgressText: TextView
+    private lateinit var syncStatusText: TextView
     private lateinit var bottomMask: View
     private var navInsetsBottom: Int = 0
     private var pendingSelectedChapterIndex: Int? = null
@@ -103,6 +155,26 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val range: TextViewRange,
         val resolved: ResolvedHighlightRange,
         val distanceFromPrediction: Int
+    )
+    private data class SyncDisplayRange(
+        val start: Int,
+        val end: Int,
+        val refinementScore: Float?,
+        val sentenceIndex: Int? = null,
+        val sentenceCount: Int? = null,
+        val audioStartMs: Long? = null,
+        val transcriptAnchor: Boolean? = null,
+    )
+    private data class SyncRefinementCache(
+        val alignment: ListenReadAlignment,
+        val renderGeneration: Int,
+        val refined: ListenReadRefinedRange?,
+    )
+    private data class SyncSentenceTimelineCache(
+        val alignments: List<ListenReadAlignment>,
+        val ebookChapterIndex: Int,
+        val renderGeneration: Int,
+        val timeline: List<ListenReadTimedSentence>,
     )
     private data class ChapterBoundary(
         val index: Int,
@@ -130,9 +202,79 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
     }
 
+    private val audiobookStateListener = StateListener { state ->
+        if (view != null) {
+            playTtsButton.setImageResource(
+                if (state == State.PLAYING) R.drawable.ic_pause else R.drawable.ic_btn_play,
+            )
+        }
+    }
+
+    private val audiobookPlayListener = object : PlayListener {
+        override fun onProgressUpdate(
+            file: AudioFile,
+            book: AudioBook,
+            elapsedTime: Float,
+            duration: Float,
+            totalElapsedTime: Float,
+            totalDuration: Float,
+        ) {
+            if (book.audioBookId != listenReadAudioBookId) return
+            val chapterIndex = book.audioFileList.indexOfFirst {
+                it.path == file.path && it.startTimeMs == file.startTimeMs
+            }
+            if (chapterIndex < 0) return
+            if (chapterIndex != syncChapterIndex) observeSyncChapter(chapterIndex)
+            val positionMs = (elapsedTime * 1_000L).toLong()
+            val priorPositionMs = lastSyncPositionMs
+            val nowElapsedMs = SystemClock.elapsedRealtime()
+            val player = PlayerInstance.getInstance()
+            if (ListenReadPlaybackPosition.isPlaybackDiscontinuity(
+                    previousPositionMs = priorPositionMs,
+                    currentPositionMs = positionMs,
+                    previousUpdateElapsedMs = lastSyncUpdateElapsedMs,
+                    currentUpdateElapsedMs = nowElapsedMs,
+                    playbackSpeed = player.getPlaybackSpeed(),
+                    isPlaying = player.isPlaying(),
+                    thresholdMs = LISTEN_READ_SEEK_RESET_MS,
+                )
+            ) {
+                Log.i(LISTEN_READ_LOG_TAG, "playback discontinuity chapter=$chapterIndex from=$priorPositionMs to=$positionMs")
+                lastSyncAlignment = null
+                lastDisplayedSyncSentenceStart = null
+                lastDisplayedSyncEbookChapterIndex = null
+                listenReadCoordinator.schedule(listenReadAudioBookId, chapterIndex, positionMs)
+            }
+            lastSyncPositionMs = positionMs
+            lastSyncUpdateElapsedMs = nowElapsedMs
+            showAlignmentAt(positionMs)
+        }
+
+        override fun onBookStarted(file: AudioFile, book: AudioBook) {
+            if (book.audioBookId != listenReadAudioBookId) return
+            val chapterIndex = book.audioFileList.indexOfFirst {
+                it.path == file.path && it.startTimeMs == file.startTimeMs
+            }
+            if (chapterIndex >= 0) {
+                lastSyncAlignment = null
+                lastDisplayedSyncSentenceStart = null
+                lastDisplayedSyncEbookChapterIndex = null
+                lastSyncPositionMs = null
+                lastSyncUpdateElapsedMs = null
+                observeSyncChapter(chapterIndex)
+                listenReadCoordinator.schedule(
+                    listenReadAudioBookId,
+                    chapterIndex,
+                    (file.elapsedSeconds.coerceAtLeast(0f) * 1_000L).toLong(),
+                )
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ebookId = arguments?.getInt("ebook_id") ?: -1
+        listenReadAudioBookId = arguments?.getLong("listen_read_audiobook_id", -1L) ?: -1L
     }
 
     override fun onCreateView(
@@ -149,32 +291,40 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         setupViews(view)
 
         // Re-attach to TTS if it's already playing in the background
-        ttsManager = PocketTtsManager.getInstance(requireContext())
-        val ttsPlayer = PlayerInstance.getTtsPlayer()
-        if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
-            ttsNarrationActive = true
-            isTtsPlaying = ttsManager?.isPlaying() ?: false
-            playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
-            attachTtsListener()
+        if (!isListenReadMode) {
+            ttsManager = PocketTtsManager.getInstance(requireContext())
+            val ttsPlayer = PlayerInstance.getTtsPlayer()
+            if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
+                ttsNarrationActive = true
+                isTtsPlaying = ttsManager?.isPlaying() ?: false
+                playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
+                attachTtsListener()
+            }
         }
 
         setupWindowInsets()
-        viewModel.loadEbook(ebookId)
+        viewModel.loadEbook(ebookId, markAsCurrentBook = !isListenReadMode)
         // Refresh the widget so it immediately reflects the opened ebook as the
         // most-recently-active item. Without this the widget stays frozen on the
         // last audiobook until the next audiobook/TTS play-state change.
         // Brief delay gives the DB lastActivity write time to land.
-        viewLifecycleOwner.lifecycleScope.launch {
-            delay(300)
-            try { WidgetUpdater.pushPlayingState(requireContext().applicationContext) }
-            catch (_: Exception) {}
+        if (!isListenReadMode) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                delay(300)
+                try { WidgetUpdater.pushPlayingState(requireContext().applicationContext) }
+                catch (_: Exception) {}
+            }
         }
         setupViewModelObservers()
         setupListeners()
         applyReaderSettings()
         setImmersiveMode(true)
         setupInfiniteScroll()
-        PlayerInstance.getTtsPlayer().addListener(ttsPlayerListener)
+        if (!isListenReadMode) {
+            PlayerInstance.getTtsPlayer().addListener(ttsPlayerListener)
+        } else {
+            setupListenReadMode()
+        }
     }
 
     private fun setupViews(view: View) {
@@ -187,6 +337,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         scrollView = view.findViewById(R.id.reader_scroll_view)
         progressBar = view.findViewById(R.id.reader_progress_bar)
         chapterProgressText = view.findViewById(R.id.reader_chapter_progress_text)
+        syncStatusText = view.findViewById(R.id.reader_sync_status_text)
         bottomMask = view.findViewById(R.id.reader_bottom_mask)
     }
 
@@ -481,6 +632,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     private fun applyPendingHighlightIfReady() {
         pendingTtsHighlight?.let { highlightAndScrollToSentence(it) }
+        (pendingSyncAlignment ?: lastSyncAlignment)
+            ?.takeIf { alignment -> loadedChapters.any { it.index == alignment.ebookChapterIndex } }
+            ?.let { alignment ->
+                if (!isAlignmentHighlighted(alignment)) highlightAndScrollToAlignment(alignment)
+            }
     }
 
     private suspend fun createReaderTextView(text: String): TextView = withContext(Dispatchers.Main) {
@@ -550,18 +706,38 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             requireActivity().onBackPressedDispatcher.onBackPressed()
         }
 
-        playTtsButton.setOnClickListener { toggleTts() }
+        playTtsButton.setOnClickListener {
+            if (isListenReadMode) {
+                listenReadControls.togglePlayPause()
+            } else {
+                toggleTts()
+            }
+        }
 
         // Reader cast control is temporarily disabled.
 
         view?.findViewById<View>(R.id.btn_prev_chapter)?.setOnClickListener {
-            markReadingInteraction()
-            viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
+            if (isListenReadMode) {
+                lastSyncAlignment = null
+                lastDisplayedSyncSentenceStart = null
+                lastDisplayedSyncEbookChapterIndex = null
+                listenReadControls.previousChapter()
+            } else {
+                markReadingInteraction()
+                viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) - 1)
+            }
         }
 
         view?.findViewById<View>(R.id.btn_next_chapter)?.setOnClickListener {
-            markReadingInteraction()
-            viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) + 1)
+            if (isListenReadMode) {
+                lastSyncAlignment = null
+                lastDisplayedSyncSentenceStart = null
+                lastDisplayedSyncEbookChapterIndex = null
+                listenReadControls.nextChapter()
+            } else {
+                markReadingInteraction()
+                viewModel.loadChapter((viewModel.currentChapterIndex.value ?: 0) + 1)
+            }
         }
 
         view?.findViewById<View>(R.id.btn_reader_chapters)?.setOnClickListener {
@@ -629,7 +805,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                             val line = layout.getLineForVertical(relY)
                             val charOffsetInTv = layout.getLineStart(line)
                             val chapterRelativeOffset = (topTvStartInChapter + charOffsetInTv).coerceAtLeast(0)
-                            viewModel.updateProgress(bookProgress, chapterRelativeOffset, chapterIndex)
+                            viewModel.updateProgress(
+                                bookProgress,
+                                chapterRelativeOffset,
+                                chapterIndex,
+                                markAsCurrentBook = !isListenReadMode,
+                            )
                         }
                     }
                 }
@@ -1099,15 +1280,429 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             val layout = textView.layout ?: return@post
             val absTvTop = textView.top + foundChapter.container.top
             val sentenceTop = absTvTop + layout.getLineTop(layout.getLineForOffset(startInTv))
-            val sentenceBottom = absTvTop + layout.getLineBottom(layout.getLineForOffset(endInTv.coerceAtMost(spannable.length)))
+            val lastCharacter = (endInTv.coerceAtMost(spannable.length) - 1).coerceAtLeast(startInTv)
+            val sentenceBottom = absTvTop + layout.getLineBottom(layout.getLineForOffset(lastCharacter))
+            scrollHighlightIntoViewIfNeeded(sentenceTop, sentenceBottom)
+        }
+    }
 
-            val sy = scrollView.scrollY
-            val sh = scrollView.height
-            if (sentenceBottom > (sy + sh) || sentenceTop < sy) {
-                if (DeviceUtils.isEinkDevice()) scrollView.scrollTo(0, sentenceTop)
-                else scrollView.smoothScrollTo(0, sentenceTop)
+    private fun setupListenReadMode() {
+        syncStatusText.visibility = View.VISIBLE
+        val audioPlayer = PlayerInstance.getInstance()
+        audiobookStateListener.onStateChanged(audioPlayer.state)
+        val book = audioPlayer.getCurrentBook()
+        val file = audioPlayer.getCurrentFile()
+        if (book?.audioBookId == listenReadAudioBookId && file != null) {
+            val chapterIndex = book.audioFileList.indexOfFirst {
+                it.path == file.path && it.startTimeMs == file.startTimeMs
+            }
+            if (chapterIndex >= 0) observeSyncChapter(chapterIndex)
+        }
+        when {
+            !listenReadCoordinator.isSupported -> {
+                syncStatusText.setText(R.string.listen_read_unsupported)
+            }
+            listenReadCoordinator.modelsReady || listenReadCoordinator.hasModelDownloadConsent -> {
+                scheduleListenRead()
+            }
+            else -> {
+                syncStatusText.setText(R.string.listen_read_downloading)
+                AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.listen_read_model_title)
+                    .setMessage(R.string.listen_read_model_message)
+                    .setPositiveButton(R.string.listen_read_model_download) { _, _ ->
+                        listenReadCoordinator.grantModelDownloadConsent()
+                        scheduleListenRead()
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        syncStatusText.setText(R.string.listen_read_no_match)
+                    }
+                    .show()
             }
         }
+    }
+
+    private fun scheduleListenRead() {
+        val audioPlayer = PlayerInstance.getInstance()
+        val book = audioPlayer.getCurrentBook() ?: return
+        if (book.audioBookId != listenReadAudioBookId) return
+        val file = audioPlayer.getCurrentFile() ?: return
+        val chapterIndex = book.audioFileList.indexOfFirst {
+            it.path == file.path && it.startTimeMs == file.startTimeMs
+        }
+        if (chapterIndex < 0) return
+        syncStatusText.setText(
+            if (listenReadCoordinator.modelsReady) R.string.listen_read_syncing
+            else R.string.listen_read_downloading,
+        )
+        listenReadCoordinator.schedule(
+            listenReadAudioBookId,
+            chapterIndex,
+            (audioPlayer.getCurrentPosition() * 1_000L).toLong(),
+        )
+    }
+
+    private fun observeSyncChapter(chapterIndex: Int) {
+        if (chapterIndex == syncChapterIndex && syncAlignmentJob?.isActive == true) return
+        syncChapterIndex = chapterIndex
+        lastSyncPositionMs = null
+        lastSyncUpdateElapsedMs = null
+        lastDisplayedSyncSentenceStart = null
+        lastDisplayedSyncEbookChapterIndex = null
+        lastSyncLookupLogKey = null
+        lastAlignmentSetLogSignature = null
+        syncAlignments = emptyList()
+        syncAlignmentJob?.cancel()
+        syncStatusJob?.cancel()
+        syncAlignmentJob = viewLifecycleOwner.lifecycleScope.launch {
+            listenReadRepository.observeAlignments(listenReadAudioBookId, chapterIndex, ebookId)
+                .collectLatest { alignments ->
+                    syncAlignments = alignments
+                    val distinctTargets = alignments.distinctBy {
+                        Triple(it.ebookChapterIndex, it.paragraphStart, it.paragraphEnd)
+                    }.size
+                    val coverageMs = alignments.sumOf { (it.segmentEndMs - it.segmentStartMs).coerceAtLeast(0L) }
+                    val signature = "$chapterIndex:${alignments.size}:$distinctTargets:$coverageMs"
+                    if (signature != lastAlignmentSetLogSignature) {
+                        lastAlignmentSetLogSignature = signature
+                        Log.d(
+                            LISTEN_READ_LOG_TAG,
+                            "reader alignments audioChapter=$chapterIndex segments=${alignments.size} " +
+                                "distinctTargets=$distinctTargets coverageMs=$coverageMs",
+                        )
+                    }
+                    if (alignments.isNotEmpty()) {
+                        syncStatusText.setText(R.string.listen_read_following)
+                        showAlignmentAt(
+                            (PlayerInstance.getInstance().getCurrentPosition() * 1_000L).toLong(),
+                        )
+                    }
+                }
+        }
+        syncStatusJob = viewLifecycleOwner.lifecycleScope.launch {
+            listenReadRepository.observeChapterState(listenReadAudioBookId, chapterIndex)
+                .collectLatest { progress ->
+                    Log.d(
+                        LISTEN_READ_LOG_TAG,
+                        "reader status chapter=$chapterIndex status=${progress.status} alignments=${syncAlignments.size} error=${progress.message}",
+                    )
+                    syncStatusText.setText(
+                        if (syncAlignments.isNotEmpty()) {
+                            R.string.listen_read_following
+                        } else when (progress.status) {
+                            ListenReadChapterStatus.DOWNLOADING_MODELS -> R.string.listen_read_downloading
+                            ListenReadChapterStatus.PENDING,
+                            ListenReadChapterStatus.TRANSCRIBING,
+                            ListenReadChapterStatus.ALIGNING -> R.string.listen_read_syncing
+                            ListenReadChapterStatus.COMPLETE -> if (syncAlignments.isEmpty()) {
+                                R.string.listen_read_no_match
+                            } else {
+                                R.string.listen_read_following
+                            }
+                            ListenReadChapterStatus.FAILED -> R.string.listen_read_no_match
+                        },
+                    )
+                }
+        }
+    }
+
+    private fun showAlignmentAt(positionMs: Long) {
+        if (syncAlignments.isEmpty()) {
+            logSyncLookup(positionMs, null)
+            return
+        }
+        val match = ListenReadPlaybackPosition.findCurrentOrPrevious(syncAlignments, positionMs)
+        logSyncLookup(positionMs, match)
+        // Gaps retain the newest reliable paragraph. This also catches an accepted
+        // segment when a delayed progress callback jumps completely over its range.
+        if (match == null) return
+        if (match == lastSyncAlignment && isAlignmentHighlighted(match, positionMs)) return
+        lastSyncAlignment = match
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            highlightAndScrollToAlignment(match, positionMs)
+        } else {
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
+                highlightAndScrollToAlignment(match, positionMs)
+            }
+        }
+    }
+
+    private fun highlightAndScrollToAlignment(
+        alignment: ListenReadAlignment,
+        positionMs: Long = lastSyncPositionMs ?: alignment.segmentStartMs,
+    ) {
+        val chapter = loadedChapters.firstOrNull { it.index == alignment.ebookChapterIndex }
+            ?: run {
+                Log.d(
+                    LISTEN_READ_LOG_TAG,
+                    "reader highlight pending expected=${alignmentSummary(alignment)} " +
+                        "loadedChapters=${loadedChapters.map { it.index }} current=${currentHighlightSummary()}",
+                )
+                pendingSyncAlignment = alignment
+                requestTtsChapter(alignment.ebookChapterIndex)
+                return
+            }
+        val displayRange = displayRangeForAlignment(alignment, chapter, positionMs)
+        val overlapping = chapter.ranges.filter {
+            it.endInChapter > displayRange.start && it.startInChapter < displayRange.end
+        }
+        if (overlapping.isEmpty()) {
+            Log.w(
+                LISTEN_READ_LOG_TAG,
+                "reader highlight missing rendered range expected=${alignmentSummary(alignment)} " +
+                    "display=${displayRange.start}-${displayRange.end} " +
+                    "chapterRanges=${chapter.ranges.map { "${it.startInChapter}-${it.endInChapter}" }} " +
+                    "current=${currentHighlightSummary()}",
+            )
+            pendingSyncAlignment = alignment
+            return
+        }
+        pendingSyncAlignment = null
+        for (loaded in loadedChapters) {
+            for (range in loaded.ranges) {
+                val text = range.textView.text as? android.text.Spannable ?: continue
+                text.getSpans(0, text.length, BackgroundColorSpan::class.java).forEach(text::removeSpan)
+            }
+        }
+        overlapping.forEach { range ->
+            val text = range.textView.text as? android.text.Spannable ?: return@forEach
+            val start = (displayRange.start - range.startInChapter).coerceIn(0, text.length)
+            val end = (displayRange.end - range.startInChapter).coerceIn(start, text.length)
+            if (end > start) {
+                text.setSpan(
+                    BackgroundColorSpan(highlightColor),
+                    start,
+                    end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        viewModel.saveCurrentPosition(
+            displayRange.start,
+            alignment.ebookChapterIndex,
+            markAsCurrentBook = false,
+        )
+        lastDisplayedSyncSentenceStart = displayRange.start
+        lastDisplayedSyncEbookChapterIndex = alignment.ebookChapterIndex
+        Log.d(
+            LISTEN_READ_LOG_TAG,
+            "reader highlight applied expected=${alignmentSummary(alignment)} " +
+                "display=${displayRange.start}-${displayRange.end} " +
+                "refinementScore=${displayRange.refinementScore?.let { "%.2f".format(it) } ?: "fallback"} " +
+                "sentence=${displayRange.sentenceIndex?.let { it + 1 } ?: "all"}/" +
+                "${displayRange.sentenceCount ?: "all"} position=$positionMs " +
+                "sentenceAudioStart=${displayRange.audioStartMs ?: "fallback"} " +
+                "anchor=${displayRange.transcriptAnchor ?: "fallback"} " +
+                "said=\"${alignment.transcript.toLogExcerpt()}\" " +
+                "expectedText=\"${renderedRangeExcerpt(alignment.ebookChapterIndex, displayRange.start, displayRange.end)}\" " +
+                "current=${currentHighlightSummary()}",
+        )
+        val first = overlapping.first()
+        scrollView.post {
+            val last = overlapping.last()
+            val firstLayout = first.textView.layout ?: return@post
+            val lastLayout = last.textView.layout ?: return@post
+            val start = (displayRange.start - first.startInChapter)
+                .coerceIn(0, first.textView.text.length)
+            val endExclusive = (displayRange.end - last.startInChapter)
+                .coerceIn(0, last.textView.text.length)
+            val lastCharacter = (endExclusive - 1).coerceAtLeast(0)
+            val highlightTop = chapter.container.top + first.textView.top +
+                firstLayout.getLineTop(firstLayout.getLineForOffset(start))
+            val highlightBottom = chapter.container.top + last.textView.top +
+                lastLayout.getLineBottom(lastLayout.getLineForOffset(lastCharacter))
+            Log.d(
+                LISTEN_READ_LOG_TAG,
+                "reader highlight audio=${alignment.segmentStartMs}-${alignment.segmentEndMs} " +
+                    "ebookChapter=${alignment.ebookChapterIndex} score=${alignment.score}",
+            )
+            scrollHighlightIntoViewIfNeeded(highlightTop, highlightBottom)
+        }
+    }
+
+    private fun logSyncLookup(positionMs: Long, match: ListenReadAlignment?) {
+        if (!BuildConfig.DEBUG) return
+        val bucket = positionMs.coerceAtLeast(0L) / LISTEN_READ_LOOKUP_LOG_INTERVAL_MS
+        val key = "$syncChapterIndex:$bucket:${match?.segmentStartMs}:${lastSyncAlignment?.paragraphStart}"
+        if (key == lastSyncLookupLogKey) return
+        lastSyncLookupLogKey = key
+        val previous = syncAlignments.lastOrNull { it.segmentEndMs <= positionMs }
+        val next = syncAlignments.firstOrNull { it.segmentStartMs > positionMs }
+        Log.d(
+            LISTEN_READ_LOG_TAG,
+            "reader lookup audioChapter=$syncChapterIndex position=$positionMs " +
+                "selected=${match?.let(::alignmentSummary) ?: "none"} " +
+                "previous=${previous?.segmentStartMs?.toString() ?: "none"} " +
+                "next=${next?.segmentStartMs?.toString() ?: "none"} " +
+                "current=${currentHighlightSummary()}",
+        )
+    }
+
+    private fun alignmentSummary(alignment: ListenReadAlignment): String =
+        "audio=${alignment.segmentStartMs}-${alignment.segmentEndMs}," +
+            "ebook=${alignment.ebookChapterIndex}:${alignment.paragraphStart}-${alignment.paragraphEnd}," +
+            "score=${"%.2f".format(alignment.score)}"
+
+    private fun displayRangeForAlignment(
+        alignment: ListenReadAlignment,
+        chapter: ChapterBoundary,
+        positionMs: Long,
+    ): SyncDisplayRange {
+        val timeline = sentenceTimelineFor(chapter)
+        val timedSentence = ListenReadSentenceTimeline.nextForDisplay(
+            timeline = timeline,
+            positionMs = positionMs,
+            currentSentenceStart = lastDisplayedSyncSentenceStart
+                .takeIf { lastDisplayedSyncEbookChapterIndex == chapter.index },
+        )
+        if (timedSentence != null) {
+            val sentenceIndex = timeline.indexOf(timedSentence)
+            return SyncDisplayRange(
+                start = timedSentence.startInChapter,
+                end = timedSentence.endInChapter,
+                refinementScore = timedSentence.refinementScore,
+                sentenceIndex = sentenceIndex,
+                sentenceCount = timeline.size,
+                audioStartMs = timedSentence.audioStartMs,
+                transcriptAnchor = timedSentence.isTranscriptAnchor,
+            )
+        }
+
+        val cached = syncRefinementCache
+        val refined = if (
+            cached?.alignment == alignment && cached.renderGeneration == contentRenderGeneration
+        ) {
+            cached.refined
+        } else {
+            ListenReadSentenceRefiner.refine(
+                transcript = alignment.transcript,
+                confidence = alignment.confidence,
+                slices = chapter.ranges.map { range ->
+                    ListenReadTextSlice(range.startInChapter, range.textView.text.toString())
+                },
+                paragraphStart = alignment.paragraphStart,
+                paragraphEnd = alignment.paragraphEnd,
+            ).also { result ->
+                syncRefinementCache = SyncRefinementCache(alignment, contentRenderGeneration, result)
+            }
+        }
+        return if (refined == null) {
+            SyncDisplayRange(alignment.paragraphStart, alignment.paragraphEnd, null)
+        } else {
+            val (sentenceIndex, sentence) = ListenReadSentenceRefiner.sentenceAtPlaybackPosition(
+                refined = refined,
+                segmentStartMs = alignment.segmentStartMs,
+                segmentEndMs = alignment.segmentEndMs,
+                positionMs = positionMs,
+            )
+            SyncDisplayRange(
+                start = sentence.startInChapter,
+                end = sentence.endInChapter,
+                refinementScore = refined.score,
+                sentenceIndex = sentenceIndex,
+                sentenceCount = refined.sentenceRanges.size,
+            )
+        }
+    }
+
+    private fun sentenceTimelineFor(chapter: ChapterBoundary): List<ListenReadTimedSentence> {
+        val cached = syncSentenceTimelineCache
+        if (
+            cached?.alignments == syncAlignments &&
+            cached.ebookChapterIndex == chapter.index &&
+            cached.renderGeneration == contentRenderGeneration
+        ) {
+            return cached.timeline
+        }
+        val timeline = ListenReadSentenceTimeline.build(
+            alignments = syncAlignments,
+            slices = chapter.ranges.map { range ->
+                ListenReadTextSlice(range.startInChapter, range.textView.text.toString())
+            },
+            ebookChapterIndex = chapter.index,
+        )
+        syncSentenceTimelineCache = SyncSentenceTimelineCache(
+            alignments = syncAlignments,
+            ebookChapterIndex = chapter.index,
+            renderGeneration = contentRenderGeneration,
+            timeline = timeline,
+        )
+        Log.d(
+            LISTEN_READ_LOG_TAG,
+            "reader sentence timeline audioChapter=$syncChapterIndex ebookChapter=${chapter.index} " +
+                "sentences=${timeline.size} anchors=${timeline.count(ListenReadTimedSentence::isTranscriptAnchor)} " +
+                "first=${timeline.firstOrNull()?.audioStartMs} last=${timeline.lastOrNull()?.audioStartMs}",
+        )
+        return timeline
+    }
+
+    private fun renderedRangeExcerpt(
+        chapterIndex: Int,
+        startInChapter: Int,
+        endInChapter: Int,
+    ): String = loadedChapters
+        .firstOrNull { it.index == chapterIndex }
+        ?.ranges
+        ?.asSequence()
+        ?.filter { it.endInChapter > startInChapter && it.startInChapter < endInChapter }
+        ?.joinToString(" ") { range ->
+            val start = (startInChapter - range.startInChapter).coerceIn(0, range.textView.text.length)
+            val end = (endInChapter - range.startInChapter).coerceIn(start, range.textView.text.length)
+            range.textView.text.substring(start, end)
+        }
+        ?.toLogExcerpt()
+        .orEmpty()
+
+    private fun currentHighlightSummary(): String {
+        for (chapter in loadedChapters) {
+            for (range in chapter.ranges) {
+                val text = range.textView.text as? android.text.Spannable ?: continue
+                val span = text.getSpans(0, text.length, BackgroundColorSpan::class.java).firstOrNull() ?: continue
+                val start = text.getSpanStart(span).coerceAtLeast(0)
+                val end = text.getSpanEnd(span).coerceIn(start, text.length)
+                return "ebook=${chapter.index}:${range.startInChapter + start}-${range.startInChapter + end}," +
+                    "text=\"${text.substring(start, end).toLogExcerpt()}\""
+            }
+        }
+        return "none"
+    }
+
+    private fun String.toLogExcerpt(): String = replace(Regex("\\s+"), " ")
+        .replace('"', '\'')
+        .trim()
+        .take(LISTEN_READ_LOG_EXCERPT_CHARS)
+
+    private fun isAlignmentHighlighted(
+        alignment: ListenReadAlignment,
+        positionMs: Long = lastSyncPositionMs ?: alignment.segmentStartMs,
+    ): Boolean {
+        val chapter = loadedChapters.firstOrNull { it.index == alignment.ebookChapterIndex } ?: return false
+        val displayRange = displayRangeForAlignment(alignment, chapter, positionMs)
+        val overlapping = chapter.ranges.filter {
+            it.endInChapter > displayRange.start && it.startInChapter < displayRange.end
+        }
+        if (overlapping.isEmpty()) return false
+        return overlapping.all { range ->
+            val text = range.textView.text as? android.text.Spannable ?: return@all false
+            val expectedStart = (displayRange.start - range.startInChapter).coerceIn(0, text.length)
+            val expectedEnd = (displayRange.end - range.startInChapter).coerceIn(expectedStart, text.length)
+            expectedEnd > expectedStart && text
+                .getSpans(expectedStart, expectedEnd, BackgroundColorSpan::class.java)
+                .any { span -> text.getSpanStart(span) <= expectedStart && text.getSpanEnd(span) >= expectedEnd }
+        }
+    }
+
+    private fun scrollHighlightIntoViewIfNeeded(highlightTop: Int, highlightBottom: Int) {
+        val currentY = scrollView.scrollY
+        val targetY = ReaderHighlightScrollPolicy.targetScrollY(
+            currentScrollY = currentY,
+            viewportTop = currentY + scrollView.paddingTop,
+            viewportBottom = currentY + scrollView.height - scrollView.paddingBottom,
+            highlightTop = highlightTop,
+            highlightBottom = highlightBottom,
+        ) ?: return
+        if (DeviceUtils.isEinkDevice()) scrollView.scrollTo(0, targetY)
+        else scrollView.smoothScrollTo(0, targetY)
     }
 
     private fun requestTtsChapter(chapterIndex: Int) {
@@ -1247,6 +1842,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         bottomBar.setBackgroundColor(barColor)
         view?.findViewById<TextView>(R.id.reader_book_title_top)?.setTextColor(titleColor)
         chapterProgressText.setTextColor(titleColor)
+        syncStatusText.setTextColor(titleColor)
         listOf(R.id.btn_reader_back, R.id.btn_reader_chapters, R.id.btn_prev_chapter, R.id.btn_next_chapter, R.id.btn_reader_settings).forEach { id ->
             view?.findViewById<ImageButton>(id)?.imageTintList = ColorStateList.valueOf(iconTint)
         }
@@ -1347,10 +1943,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     override fun onVoiceChanged() {
+        if (isListenReadMode) return
         refreshTtsVoice()
     }
 
     override fun onRestartNarration() {
+        if (isListenReadMode) return
         isTtsPlaying = false
         startTts()
     }
@@ -1370,8 +1968,14 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         ttsStartJob?.cancel()
         ttsStartJob = null
         super.onDestroyView()
-        PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)
-        ttsManager?.setListener(null)
+        if (!isListenReadMode) {
+            PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)
+            ttsManager?.setListener(null)
+        }
+        syncAlignmentJob?.cancel()
+        syncStatusJob?.cancel()
+        PlayerInstance.getInstance().removePlayListener(audiobookPlayListener)
+        PlayerInstance.getInstance().removeStateListener(audiobookStateListener)
         setImmersiveMode(false)
         activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, true) }
     }
@@ -1379,19 +1983,29 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     override fun onResume() {
         super.onResume()
         readerIsResumed = true
-        markReadingInteraction()
+        if (isListenReadMode) {
+            PlayerInstance.getInstance().addPlayListener(audiobookPlayListener)
+            PlayerInstance.getInstance().addStateListener(audiobookStateListener)
+        } else {
+            markReadingInteraction()
+        }
     }
 
     override fun onPause() {
         readerIsResumed = false
         stopSilentReading()
-        viewModel.recordPausedProgress(latestBookProgress)
+        if (!isListenReadMode) viewModel.recordPausedProgress(latestBookProgress)
+        if (isListenReadMode) {
+            PlayerInstance.getInstance().removePlayListener(audiobookPlayListener)
+            PlayerInstance.getInstance().removeStateListener(audiobookStateListener)
+        }
         super.onPause()
     }
 
     private fun markReadingInteraction() {
         if (
             !readerIsResumed ||
+            isListenReadMode ||
             !readerContentReady ||
             ttsNarrationActive ||
             isTtsPlaying ||
@@ -1418,6 +2032,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private fun stopSilentReading() {
         readingIdleJob?.cancel()
         readingIdleJob = null
+        if (isListenReadMode) return
         activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_READING)
         viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_READING)
     }

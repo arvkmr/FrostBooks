@@ -423,4 +423,17 @@
         <item quantity="other">%d active days in the last 30 days</item>
     </plurals>
 
+    <string name="listen_read">Listen &amp; Read</string>
+    <string name="listen_read_unlinked">Link an ebook for Listen &amp; Read</string>
+    <string name="listen_read_linked">Open linked ebook in Listen &amp; Read</string>
+    <string name="listen_read_unsupported">Listen &amp; Read requires a 64-bit device.</string>
+    <string name="listen_read_select_book">Select the corresponding book.</string>
+    <string name="listen_read_change_book">Change linked ebook</string>
+    <string name="listen_read_model_title">Download speech model?</string>
+    <string name="listen_read_model_message">Listen &amp; Read needs about 285 MB of on-device speech models. Audio and ebook text stay on this device.</string>
+    <string name="listen_read_model_download">Download</string>
+    <string name="listen_read_downloading">Downloading speech model</string>
+    <string name="listen_read_syncing">Syncing audio</string>
+    <string name="listen_read_following">Following audiobook</string>
+    <string name="listen_read_no_match">No reliable match yet</string>
 </resources>

@@ -55,6 +55,8 @@ android {
             // The engine selects XNNPACK exclusively. ONNX Runtime's optional
             // QNN backends add ~150 MB and several are only 4 KB ELF-aligned.
             excludes += ['**/libQnn*.so']
+            // Soniqo and PocketTTS intentionally share the same ORT/STL binaries.
+            pickFirsts += ['**/libonnxruntime.so', '**/libc++_shared.so']
         }
     }
 
@@ -177,6 +179,7 @@ dependencies {
     androidTestImplementation "androidx.room:room-testing:$room_version"
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation project(':pocket_tts_engine')
+    implementation 'audio.soniqo:speech:0.0.15'
     implementation project(':sonos-controller')
     implementation 'org.jsoup:jsoup:1.18.3' // For cleaning HTML from EPUBs
     implementation 'androidx.work:work-runtime-ktx:2.11.2'

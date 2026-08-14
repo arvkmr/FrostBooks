@@ -51,6 +51,8 @@ import com.krossreg.frostbooksplayer.core.objects.PlayListener
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.objects.StateListener
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadCoordinator
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.core.sonos.SonosDiscoveryManager
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarksViewModel
 import com.krossreg.frostbooksplayer.ui.adapters.CastDeviceAdapter
@@ -59,8 +61,10 @@ import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
+import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -93,8 +97,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
     private val castDiscoveryCallback = object : MediaRouter.Callback() {}
     @Inject lateinit var repository: AudioRepository
+    @Inject lateinit var listenReadRepository: ListenReadRepository
+    @Inject lateinit var listenReadCoordinator: ListenReadCoordinator
     private var isSeeking = false
     private var isPositionLocked = true
+    private var listenReadLinkJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val start = System.currentTimeMillis()
@@ -191,6 +198,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         sleepCountdown = view.findViewById(R.id.sleepTimerCountdown)
         castBtn = view.findViewById(R.id.castButton)
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
+        val listenReadBtn = view.findViewById<ImageButton>(R.id.listenReadButton)
+        if (DeviceUtils.isEinkDevice()) listenReadBtn.setImageResource(R.drawable.ic_listen_read_eink)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
 
@@ -337,6 +346,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             navHostFragment?.navController?.navigate(R.id.navigation_tracks)
         }
 
+        listenReadBtn.setOnClickListener { openListenRead(forceSelection = false) }
+
         downBtn.setOnClickListener { dismissWithAnimation() }
 
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, object : OnBackPressedCallback(true) {
@@ -372,6 +383,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val currentBook = player.getCurrentBook()
         if (currentBook != null) {
             updateUI(currentBook, player.state)
+            updateListenReadButton(currentBook.audioBookId)
             val currentFile = player.getCurrentFile()
             if (currentFile != null) {
                 val elapsedTime = player.getCurrentPosition()
@@ -949,6 +961,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             "View All Bookmarks",
             "Mark as Finished",
             getString(R.string.search_cover_online),
+            getString(R.string.listen_read_change_book),
             getString(R.string.btn_cancel),
         )
 
@@ -980,9 +993,60 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     3 -> {
                         searchAndReplaceCover()
                     }
+                    4 -> openListenRead(forceSelection = true)
                 }
             }
             .show()
+    }
+
+    private fun updateListenReadButton(audioBookId: Long) {
+        val button = view?.findViewById<ImageButton>(R.id.listenReadButton) ?: return
+        listenReadLinkJob?.cancel()
+        listenReadLinkJob = viewLifecycleOwner.lifecycleScope.launch {
+            listenReadRepository.observeLinkedEbookId(audioBookId).collect { ebookId ->
+                button.isActivated = ebookId != null
+                button.imageAlpha = if (ebookId == null) 180 else 255
+                button.contentDescription = getString(
+                    if (ebookId == null) R.string.listen_read_unlinked else R.string.listen_read_linked,
+                )
+            }
+        }
+    }
+
+    private fun openListenRead(forceSelection: Boolean) {
+        val book = player.getCurrentBook() ?: run {
+            Toast.makeText(context, R.string.no_book_selected, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!listenReadCoordinator.isSupported) {
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.listen_read)
+                .setMessage(R.string.listen_read_unsupported)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val linked = if (forceSelection) null else listenReadRepository.linkedEbook(book.audioBookId)
+            if (linked == null) {
+                findNavController().navigate(
+                    R.id.navigation_ebooks,
+                    Bundle().apply {
+                        putLong("select_for_audio_book_id", book.audioBookId)
+                        putString("select_for_audio_book_title", book.name)
+                        putString("select_for_audio_book_author", book.author)
+                    },
+                )
+            } else {
+                findNavController().navigate(
+                    R.id.navigation_ebook_reader,
+                    Bundle().apply {
+                        putInt("ebook_id", linked.id)
+                        putLong("listen_read_audiobook_id", book.audioBookId)
+                    },
+                )
+            }
+        }
     }
 
     private fun searchAndReplaceCover() {
@@ -1060,6 +1124,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     override fun onPause() {
         super.onPause()
+        listenReadLinkJob?.cancel()
         player.removePlayListener(this)
         player.removeStateListener(this)
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
@@ -1274,6 +1339,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
         activity?.runOnUiThread {
             updateUI(book, player.state)
+            updateListenReadButton(book.audioBookId)
             chapterTitle.text = file.name
             chapterProgressBar.max = file.durationinSecs.toInt()
         }
