@@ -28,9 +28,11 @@ import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.objects.PlayListener
 import com.krossreg.frostbooksplayer.core.objects.ScanState
+import com.krossreg.frostbooksplayer.core.objects.StateListener
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.selectCurrentHomeItem
 import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeSections
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeViewModel
@@ -53,6 +55,7 @@ class HomeFragment : Fragment() {
     private var adapterExpandedAuthors: AudioRecyclerAdapter? = null
 
     private var playerListener: PlayListener? = null
+    private var stateListener: StateListener? = null
 
     private lateinit var currentlyPlayingContainer: View
     private lateinit var currentlyListeningTitle: View
@@ -277,12 +280,10 @@ class HomeFragment : Fragment() {
             wasScanning = scanning
         }
 
-        // The card reflects the most-recently-engaged item (audiobook OR ebook). We do
-        // NOT force the actively-playing audiobook here: an audiobook can keep playing
-        // in the background while you read an ebook, and in that case the ebook (engaged
-        // more recently) should remain shown.
+        // A background audiobook that is still playing owns the current-book card.
+        // Otherwise the card falls back to the most-recently-engaged audiobook or ebook.
         viewModel.lastPlayed.observe(viewLifecycleOwner) { item ->
-            updateUI(item)
+            updateUI(preferredCurrentItem(item))
         }
 
         viewModel.expandedItems.observe(viewLifecycleOwner) { items ->
@@ -360,9 +361,7 @@ class HomeFragment : Fragment() {
         // Re-read in case it was changed in Settings while we were away.
         applyCoverStyle()
 
-        // lastPlayed (most-recently-engaged item) is the single source of truth for
-        // the card; it handles both audiobooks and ebooks.
-        viewModel.lastPlayed.value?.let { updateUI(it) }
+        updateUI(preferredCurrentItem(viewModel.lastPlayed.value))
     }
 
     /** Apply the user's "single vs grid" cover preference to collection tiles. */
@@ -374,6 +373,7 @@ class HomeFragment : Fragment() {
     }
 
     private fun setupListeners() {
+        val player = PlayerInstance.getInstance()
         playerListener = object : PlayListener {
             override fun onProgressUpdate(
                 file: AudioFile,
@@ -398,10 +398,8 @@ class HomeFragment : Fragment() {
             }
 
             override fun onBookStarted(file: AudioFile, book: AudioBook) {
-                // Only refresh the card if this audiobook is already the displayed item
-                // (e.g. a chapter transition) — don't hijack it from a more-recently
-                // engaged ebook. Switching to a freshly-started book is driven by
-                // lastPlayed (play() bumps its lastActivity).
+                // Chapter transitions refresh the player-owned copy immediately. A
+                // switch into active playback is handled by the state listener below.
                 val displayed = displayedItem
                 if (displayed is HomeItem.AudioBookItem && displayed.book.audioBookId == book.audioBookId) {
                     activity?.runOnUiThread { updateUI(HomeItem.AudioBookItem(book)) }
@@ -410,8 +408,30 @@ class HomeFragment : Fragment() {
         }
 
 
-        PlayerInstance.getInstance().addPlayListener(playerListener!!)
+        stateListener = StateListener { state ->
+            activity?.runOnUiThread {
+                updateUI(
+                    selectCurrentHomeItem(
+                        mostRecentItem = viewModel.lastPlayed.value,
+                        activeBook = player.activeBook,
+                        playbackState = state,
+                    )
+                )
+            }
+        }
 
+        player.addPlayListener(playerListener!!)
+        player.addStateListener(stateListener!!)
+
+    }
+
+    private fun preferredCurrentItem(mostRecentItem: HomeItem?): HomeItem? {
+        val player = PlayerInstance.getInstance()
+        return selectCurrentHomeItem(
+            mostRecentItem = mostRecentItem,
+            activeBook = player.activeBook,
+            playbackState = player.state,
+        )
     }
 
     private fun updateUI(item: HomeItem?) {
@@ -556,7 +576,11 @@ class HomeFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        playerListener?.let { PlayerInstance.getInstance().removePlayListener(it) }
+        val player = PlayerInstance.getInstance()
+        playerListener?.let(player::removePlayListener)
+        stateListener?.let(player::removeStateListener)
+        playerListener = null
+        stateListener = null
 
         heroCoverKey = null
     }
