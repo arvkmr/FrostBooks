@@ -74,7 +74,6 @@ internal class Qwen3TtsEngine(
         private const val CODEC_CTX = 25
         private const val UPSAMPLE = 1920
         const val SAMPLE_RATE = 24000
-        const val MAX_FRAMES = 512
 
         // <|im_start|>assistant\n   and   <|im_end|>\n<|im_start|>assistant\n
         private val PROMPT_PREFIX = intArrayOf(151644, 77091, 198)
@@ -108,7 +107,13 @@ internal class Qwen3TtsEngine(
         val talkerThreads: Int = 3,
         val mtpThreads: Int = 2,
         val codecThreads: Int = 4,
+        val talkerFile: String? = null,
+        val expectedTalkerCacheSlots: Int? = null,
         val mtpFile: String? = null,
+        /** One-call greedy MTP frame; preferred over the 16-call step graph. */
+        val mtpFrameFile: String? = null,
+        /** Exact-match AOT companion for [mtpFrameFile], when installed. */
+        val mtpFrameNpuFile: String? = null,
         val codecFile: String? = null,
         val codecBackend: Backend = Backend.CPU,
         val codecCpuFallback: Boolean = true,
@@ -130,12 +135,21 @@ internal class Qwen3TtsEngine(
     /** Exposes plain-text tokenization for the startup self-test. */
     fun encodeText(text: String): IntArray = tokenizer.encode(text)
 
-    // Host tables. The two big ones stay memory-mapped fp16.
+    // Host tables. Large tables stay memory-mapped fp16. Production releases
+    // fold text_embedding + text_projection offline into one 1024-wide table;
+    // the raw-table path remains only for legacy/test layouts.
     private val codecEmb = Npy.loadFloats(File(dir, "codec_embedding_fp32.npy"))
     private val mtpEmb: ShortBuffer = Npy.mmapHalf(File(dir, "mtp_embeddings_fp16.npy"))
-    private val textEmb: ShortBuffer = Npy.mmapHalf(File(dir, "text_embedding_fp16.npy"))
-    private val proj = Npy.loadNpz(
-        File(dir, "text_projection_fp32.npz"), listOf("w1", "b1", "w2", "b2"))
+    private val projectedTextFile = File(dir, "text_embedding_projected_fp16.npy")
+    private val projectedTextEmb: ShortBuffer? = projectedTextFile
+        .takeIf(File::isFile)?.let(Npy::mmapHalf)
+    private val textEmb: ShortBuffer? = if (projectedTextEmb == null) {
+        Npy.mmapHalf(File(dir, "text_embedding_fp16.npy"))
+    } else null
+    private val proj: Map<String, FloatArray>? = if (projectedTextEmb == null) {
+        Npy.loadNpz(
+            File(dir, "text_projection_fp32.npz"), listOf("w1", "b1", "w2", "b2"))
+    } else null
     // Synthesis runs serially on the app's worker, so these hot-path sampling
     // buffers can be reused without synchronization or per-token allocation.
     private val talkerScores = FloatArray(CODEC_VOCAB)
@@ -176,7 +190,8 @@ internal class Qwen3TtsEngine(
         return CompiledModel.create(f.absolutePath, options, environment)
     }
 
-    private val talker = load("talker_int4.tflite", config.talkerThreads)
+    val talkerModelFile = config.talkerFile ?: QwenTalkerModelPolicy.CANONICAL_FILE
+    private val talker = load(talkerModelFile, config.talkerThreads)
     // The recursively fed 5-layer predictor is more quantization-sensitive
     // than the Talker. INT8 is the only validated low-bit MTP artifact.
     val mtpModelFile = config.mtpFile ?: listOf(
@@ -274,6 +289,38 @@ internal class Qwen3TtsEngine(
     val codecBackend = codecLoad.backend
     val codecNpuTarget = codecLoad.npuTarget
     val codecFallbackReason = codecLoad.fallbackReason
+
+    private data class MtpFrameLoad(
+        val model: CompiledModel?,
+        val backend: Backend,
+        val file: String?,
+        val fallbackReason: String? = null,
+    )
+    private val mtpFrameLoad: MtpFrameLoad = config.mtpFrameFile?.let { source ->
+        val npuFile = config.mtpFrameNpuFile
+        if (npuFile != null && codecEnvironment != null && codecNpuTarget != null) {
+            try {
+                MtpFrameLoad(
+                    load(
+                        npuFile, config.mtpThreads, Backend.NPU,
+                        codecEnvironment, codecNpuTarget.vendor),
+                    Backend.NPU,
+                    npuFile,
+                )
+            } catch (failure: Throwable) {
+                Log.w(TAG, "Fused MTP NPU load failed; using fused CPU graph", failure)
+                MtpFrameLoad(
+                    load(source, config.mtpThreads), Backend.CPU, source,
+                    failure.message ?: failure::class.java.simpleName)
+            }
+        } else {
+            MtpFrameLoad(load(source, config.mtpThreads), Backend.CPU, source)
+        }
+    } ?: MtpFrameLoad(null, Backend.CPU, null)
+    private val fusedMtp = mtpFrameLoad.model
+    val mtpFrameModelFile = mtpFrameLoad.file
+    val mtpFrameBackend = mtpFrameLoad.backend
+    val mtpFrameFallbackReason = mtpFrameLoad.fallbackReason
     val codecCodebooks =
         codec.getInputTensorType("args_0").layout!!.dimensions[1]
     /** Fixed window size (frames) of the installed codec graph. */
@@ -302,10 +349,29 @@ internal class Qwen3TtsEngine(
         mtp.getInputTensorType("args_2").layout!!.dimensions.last()
     private val mtpKvFloats = MTP_LAYERS * 8 * mtpCache * 128
 
+    /** Actual Talker KV cache; this is intentionally distinct from [mtpCache]. */
+    val talkerCacheSlots: Int = talkerCache
+    val mtpCacheSlots: Int = mtpCache
+
+    init {
+        config.expectedTalkerCacheSlots?.let { expected ->
+            require(talkerCache == expected) {
+                "Requested $expected-slot Talker model but ${talkerModelFile} exposes " +
+                    "$talkerCache slots"
+            }
+        }
+    }
+
     // New optimized releases externalize the output heads; absence means the
     // old all-head graph is installed and activates the compatibility path.
     private val mtpHeads: FloatBuffer? = File(dir, "mtp_heads_fp32.npy")
         .takeIf { it.exists() }?.let { Npy.mmapFloat(it) }
+    private val mtpHeadsInt8 = File(dir, "mtp_heads_int8.bin")
+        .takeIf { it.exists() }?.let { Npy.mmapBytes(it) }
+    private val mtpHeadScales = File(dir, "mtp_head_scales_fp32.npy")
+        .takeIf { it.exists() }?.let { Npy.mmapFloat(it) }
+    private val hasInt8Heads = mtpHeadsInt8 != null && mtpHeadScales != null
+    private val hasExternalHeads = hasInt8Heads || mtpHeads != null
 
     private val kvNames = (0 until 28).flatMap {
         listOf("kv_cache_k_$it", "kv_cache_v_$it")
@@ -316,12 +382,20 @@ internal class Qwen3TtsEngine(
     private val talkerState = TalkerState()
     private val codecInputs = codec.createInputBuffers()
     private val codecOutputs = codec.createOutputBuffers()
+    // Keep the codec worker alive across sentence/cache chunks. This avoids
+    // thread setup/teardown and lets the NPU queue remain warm for narration.
+    // Individual requests still fence before returning so callbacks never
+    // escape their synchronous backend contract.
+    private val codecExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "qwen-codec-npu")
+    }
 
     data class Result(
         val audio: FloatArray, val frames: Int,
-        val prefillMs: Long, val talkerMs: Long, val mtpMs: Long,
+        val promptMs: Long, val prefillMs: Long, val talkerMs: Long, val mtpMs: Long,
         val codecMs: Long, val talkerRunMs: Long, val mtpRunMs: Long,
         val mtpHeadMs: Long, val mtpSampleMs: Long, val wallMs: Long,
+        val hitFrameLimit: Boolean,
     )
 
     interface Progress { fun onFrame(frame: Int) }
@@ -337,7 +411,7 @@ internal class Qwen3TtsEngine(
         text: String, language: String = "english",
         spk: FloatArray, greedy: Boolean = false,
         temperature: Float = 0.9f,
-        seed: Long? = null, maxFrames: Int = MAX_FRAMES,
+        seed: Long? = null, maxFrames: Int? = null,
         progress: Progress? = null,
         cancelled: (() -> Boolean)? = null,
         audioSink: ((FloatArray) -> Boolean)? = null,
@@ -388,6 +462,7 @@ internal class Qwen3TtsEngine(
             trailing.add(embedText(intArrayOf(textIds[i]))[0])
         }
         trailing.add(ttsEos)
+        val promptMs = (System.nanoTime() - synthesisStartNs) / 1_000_000
 
         // ---- talker prefill + first decode ----
         var t0 = System.nanoTime()
@@ -411,6 +486,7 @@ internal class Qwen3TtsEngine(
         var talkerNs = 0L
         var mtpNs = 0L
         val mtpTiming = LongArray(3) // graph run, active head, sampling
+        var endedOnEos = false
         // QNN runs independently of the CPU Talker/MTP loop. Once a complete
         // codec window is available, decode it in a single worker while the
         // foreground loop generates the next window. CPU codec keeps the old
@@ -422,7 +498,7 @@ internal class Qwen3TtsEngine(
             // Every generated frame is fed through Talker once. Leave room for
             // the prompt so a short-cache graph stops cleanly rather than indexing
             // beyond its mask/KV tensors.
-            val frameLimit = min(maxFrames, talkerCache - prefill.size)
+            val frameLimit = min(maxFrames ?: talkerCache, talkerCache - prefill.size)
                 .coerceAtLeast(0)
             while (frames.size < frameLimit) {
                 checkCancelled()
@@ -441,7 +517,10 @@ internal class Qwen3TtsEngine(
                 }
                 val cb0 = pick(talkerScores, greedy, temperature, rnd)
                 history.add(cb0)
-                if (cb0 == EOS) break
+                if (cb0 == EOS) {
+                    endedOnEos = true
+                    break
+                }
 
                 t0 = System.nanoTime()
                 val residual = mtpFrame(
@@ -487,11 +566,12 @@ internal class Qwen3TtsEngine(
             }
             val codecMs = codecNs / 1_000_000
 
-            return Result(audio, frames.size, prefillMs,
+            return Result(audio, frames.size, promptMs, prefillMs,
                 talkerNs / 1_000_000, mtpNs / 1_000_000, codecMs,
                 decodeKv.runNs / 1_000_000, mtpTiming[0] / 1_000_000,
                 mtpTiming[1] / 1_000_000, mtpTiming[2] / 1_000_000,
-                (System.nanoTime() - synthesisStartNs) / 1_000_000)
+                (System.nanoTime() - synthesisStartNs) / 1_000_000,
+                hitFrameLimit = !endedOnEos && frames.size >= frameLimit)
         } finally {
             codecPipeline?.close()
         }
@@ -541,6 +621,9 @@ internal class Qwen3TtsEngine(
             checkCancelled()
             val p = embeds.size
             check(p <= 32) { "prompt too long for prefill_32: $p" }
+            check(p <= talkerCache) {
+                "Talker prompt of $p tokens exceeds ${talkerCache}-slot KV cache"
+            }
             val flat = FloatArray(32 * HIDDEN)
             for (t in embeds.indices) {
                 System.arraycopy(embeds[t], 0, flat, t * HIDDEN, HIDDEN)
@@ -626,6 +709,8 @@ internal class Qwen3TtsEngine(
     private val mtpEmbed = FloatArray(HIDDEN)
     private val mtpRunInputs = mtpIn.toMutableList()
     private val mtpRunOutputs = mtpOutPing.toMutableList()
+    private val fusedMtpInputs = fusedMtp?.createInputBuffers()
+    private val fusedMtpOutputs = fusedMtp?.createOutputBuffers()
 
     private fun mtpFrame(
         hidden: FloatArray, cb0: Int, greedy: Boolean, temperature: Float,
@@ -633,6 +718,25 @@ internal class Qwen3TtsEngine(
         timing: LongArray,
         checkCancelled: () -> Unit,
     ): IntArray {
+        if (fusedMtp != null) {
+            checkCancelled()
+            val inputs = checkNotNull(fusedMtpInputs)
+            val outputs = checkNotNull(fusedMtpOutputs)
+            inputs[0].writeFloat(hidden)
+            val cb0Embedding = FloatArray(HIDDEN)
+            System.arraycopy(codecEmb, cb0 * HIDDEN, cb0Embedding, 0, HIDDEN)
+            inputs[1].writeFloat(cb0Embedding)
+            val started = System.nanoTime()
+            fusedMtp.run(inputs, outputs)
+            timing[0] += System.nanoTime() - started
+            checkCancelled()
+            val codes = outputs[0].readInt()
+            check(codes.size == codecCodebooks - 1) {
+                "fused MTP returned ${codes.size} codes for $codecCodebooks codebooks"
+            }
+            System.arraycopy(codes, 0, mtpCodes, 0, codes.size)
+            return mtpCodes
+        }
         if (codecCodebooks == 1) return mtpCodes
         mtpIn[3].writeFloat(mtpZero)
         mtpIn[4].writeFloat(mtpZero)
@@ -676,11 +780,33 @@ internal class Qwen3TtsEngine(
                 t0 = System.nanoTime()
                 val state = stateOut.readFloat()
                 val head = t - 1
-                if (mtpHeads != null) {
+                if (hasExternalHeads) {
                     check(state.size == HIDDEN) {
-                        "mtp_heads_fp32.npy requires the hidden-output MTP graph"
+                        "external MTP heads require the hidden-output MTP graph"
                     }
-                    NativeOps.mtpHeadLogits(mtpHeads, head, state, mtpLogits)
+                    if (greedy) {
+                        if (hasInt8Heads) {
+                            NativeOps.mtpHeadLogitsInt8(
+                                checkNotNull(mtpHeadsInt8), checkNotNull(mtpHeadScales),
+                                head, state, mtpLogits)
+                        } else {
+                            NativeOps.mtpHeadLogits(
+                                checkNotNull(mtpHeads), head, state, mtpLogits)
+                        }
+                    } else {
+                        // Avoid copying 2,048 logits back through JNI and then
+                        // rescanning them in Kotlin for every residual head.
+                        mtpCodes[head] = if (hasInt8Heads) {
+                            NativeOps.mtpHeadSampleInt8(
+                                checkNotNull(mtpHeadsInt8),
+                                checkNotNull(mtpHeadScales), head, state,
+                                temperature, rnd.nextDouble())
+                        } else {
+                            NativeOps.mtpHeadSample(
+                                checkNotNull(mtpHeads), head, state,
+                                temperature, rnd.nextDouble())
+                        }
+                    }
                 } else {
                     check(state.size == 15 * MTP_VOCAB) {
                         "hidden-output MTP graph requires mtp_heads_fp32.npy"
@@ -689,9 +815,11 @@ internal class Qwen3TtsEngine(
                         state, head * MTP_VOCAB, mtpLogits, 0, MTP_VOCAB)
                 }
                 timing[1] += System.nanoTime() - t0
-                t0 = System.nanoTime()
-                mtpCodes[head] = pick(mtpLogits, greedy, temperature, rnd)
-                timing[2] += System.nanoTime() - t0
+                if (!hasExternalHeads || greedy) {
+                    t0 = System.nanoTime()
+                    mtpCodes[head] = pick(mtpLogits, greedy, temperature, rnd)
+                    timing[2] += System.nanoTime() - t0
+                }
             }
             kIn = write
             usePing = !usePing
@@ -710,7 +838,7 @@ internal class Qwen3TtsEngine(
         private val checkCancelled: () -> Unit,
         private val audioSink: ((FloatArray) -> Boolean)?,
     ) : AutoCloseable {
-        private val executor = Executors.newSingleThreadExecutor()
+        private val executor = codecExecutor
         private val jobs = ArrayList<Future<CodecPiece>>()
         // Runs are serialized on the single worker, so one buffer set reused
         // across chunks is safe and avoids per-chunk native buffer churn.
@@ -750,7 +878,6 @@ internal class Qwen3TtsEngine(
 
         fun finish(frames: List<IntArray>): Pair<FloatArray, Long> {
             submitAvailable(frames, final = true)
-            executor.shutdown()
             try {
                 return drainReady(waitForAll = true)
             } finally { close() }
@@ -779,13 +906,11 @@ internal class Qwen3TtsEngine(
             if (closed) return
             closed = true
             jobs.forEach { if (!it.isDone) it.cancel(true) }
-            executor.shutdownNow()
             // LiteRT graph execution is not interruptible. Do not release the
             // shared codec buffers while a cancelled native invocation still
             // owns them; audible playback has already stopped independently.
-            while (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
-                Log.d(TAG, "Waiting for active codec graph cancellation")
-            }
+            runCatching { executor.submit {}.get() }
+                .onFailure { Log.d(TAG, "Codec worker fence was interrupted", it) }
         }
     }
 
@@ -881,15 +1006,27 @@ internal class Qwen3TtsEngine(
 
     /** text_embedding lookup + the 2048->1024 SiLU projection MLP. */
     private fun embedText(ids: IntArray): Array<FloatArray> {
-        val w1 = proj.getValue("w1")
-        val b1 = proj.getValue("b1")
-        val w2 = proj.getValue("w2")
-        val b2 = proj.getValue("b2")
+        projectedTextEmb?.let { table ->
+            return Array(ids.size) { n ->
+                val id = ids[n]
+                val base = id * HIDDEN
+                require(id >= 0 && base + HIDDEN <= table.capacity()) {
+                    "text token $id is outside projected embedding table"
+                }
+                FloatArray(HIDDEN) { i -> Npy.halfToFloat(table.get(base + i)) }
+            }
+        }
+        val legacyTextEmb = checkNotNull(textEmb)
+        val legacyProjection = checkNotNull(proj)
+        val w1 = legacyProjection.getValue("w1")
+        val b1 = legacyProjection.getValue("b1")
+        val w2 = legacyProjection.getValue("w2")
+        val b2 = legacyProjection.getValue("b2")
         return Array(ids.size) { n ->
             val x = FloatArray(2048)
             val base = ids[n] * 2048
             for (i in 0 until 2048) {
-                x[i] = Npy.halfToFloat(textEmb.get(base + i))
+                x[i] = Npy.halfToFloat(legacyTextEmb.get(base + i))
             }
             val h = FloatArray(2048)
             for (r in 0 until 2048) {
@@ -982,14 +1119,21 @@ internal class Qwen3TtsEngine(
     }
 
     fun close() {
+        codecExecutor.shutdown()
+        while (!codecExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
+            Log.d(TAG, "Waiting for persistent codec worker")
+        }
         talkerState.close()
         codecInputs.forEach(TensorBuffer::close)
         codecOutputs.forEach(TensorBuffer::close)
         mtpIn.forEach(TensorBuffer::close)
         mtpOutPing.forEach(TensorBuffer::close)
         mtpOutPong.forEach(TensorBuffer::close)
+        fusedMtpInputs?.forEach(TensorBuffer::close)
+        fusedMtpOutputs?.forEach(TensorBuffer::close)
         talker.close()
         mtp.close()
+        fusedMtp?.close()
         codec.close()
         codecEnvironment?.close()
     }

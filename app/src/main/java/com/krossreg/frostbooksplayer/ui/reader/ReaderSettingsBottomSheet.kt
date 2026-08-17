@@ -145,6 +145,26 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             }
         }
 
+        // This is deliberately independent from voice selection and generation.
+        // It changes only the PCM playback layer used by local narration.
+        val narrationManager = TtsNarrationManager.getInstance(requireContext())
+        val playbackSpeedValue = view.findViewById<TextView>(R.id.reader_playback_speed_value)
+        val playbackSpeed = view.findViewById<Slider>(R.id.reader_playback_speed)
+        val savedPlaybackSpeed = narrationManager.getPlaybackSpeed()
+        val playbackSteps = Math.round(
+            (savedPlaybackSpeed - playbackSpeed.valueFrom) / playbackSpeed.stepSize,
+        )
+        playbackSpeed.value = (
+            playbackSpeed.valueFrom + playbackSteps * playbackSpeed.stepSize
+        ).coerceIn(playbackSpeed.valueFrom, playbackSpeed.valueTo)
+        playbackSpeedValue.text = "%.2fx".format(playbackSpeed.value)
+        playbackSpeed.addOnChangeListener { _, value, fromUser ->
+            playbackSpeedValue.text = "%.2fx".format(value)
+            if (fromUser) {
+                narrationManager.setPlaybackSpeed(value)
+            }
+        }
+
         // TTS Voice
         val currentVoiceText = view.findViewById<TextView>(R.id.reader_current_voice)
         val currentVoice = ttsPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)

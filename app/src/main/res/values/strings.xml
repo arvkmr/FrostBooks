@@ -383,6 +383,11 @@
     <string name="debug_rebuild_covers">Debug: rebuild all square covers</string>
     <string name="debug_rebuilding_covers">Rebuilding square covers…</string>
     <string name="debug_rebuild_covers_result">Rebuilt %1$d covers; skipped %2$d without a recoverable non-square source.</string>
+    <string name="debug_qwen_mtp_profile_title">Debug Qwen MTP profile</string>
+    <string name="debug_qwen_mtp_profile_description">Select the residual-code predictor used by the next Qwen narration. Experimental profiles trade quality and reliable EOS for speed.</string>
+    <string name="debug_qwen_mtp_profile_value">MTP: %1$s</string>
+    <string name="debug_qwen_model_not_installed">That debug model is not installed. Re-run the FrostBooks Qwen model installer.</string>
+    <string name="debug_qwen_profile_applies_next_narration">Qwen was unloaded. The selected profile will be used by the next narration.</string>
 
     <!-- Statistics -->
     <string name="statistics_title">Statistics</string>

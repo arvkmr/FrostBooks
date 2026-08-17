@@ -65,6 +65,7 @@ import java.io.File
 import javax.inject.Inject
 import com.krossreg.tts.api.TtsAccelerator
 import com.krossreg.tts.api.TtsEngineId
+import com.krossreg.tts.qwen.QwenDebugOptions
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -246,6 +247,55 @@ class SettingsFragment : Fragment() {
                     Toast.LENGTH_LONG,
                 ).show()
             }
+        }
+
+        val qwenContainer = view.findViewById<View>(R.id.debug_qwen_mtp_container)
+        val qwenProfileButton = view.findViewById<Button>(R.id.btn_debug_qwen_mtp_profile)
+        qwenContainer.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+
+        fun refreshQwenProfileLabel() {
+            val selected = QwenDebugOptions.selectedMtpProfile(requireContext())
+            qwenProfileButton.text = getString(
+                R.string.debug_qwen_mtp_profile_value,
+                selected.displayName,
+            )
+        }
+        refreshQwenProfileLabel()
+        qwenProfileButton.setOnClickListener {
+            val profiles = QwenDebugOptions.mtpProfiles
+            val selected = QwenDebugOptions.selectedMtpProfile(requireContext())
+            val labels = profiles.map { profile ->
+                val availability = if (QwenDebugOptions.isInstalled(requireContext(), profile)) {
+                    profile.detail
+                } else {
+                    "${profile.detail} · model not installed"
+                }
+                "${profile.displayName}\n$availability"
+            }.toTypedArray()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.debug_qwen_mtp_profile_title)
+                .setSingleChoiceItems(labels, profiles.indexOf(selected)) { dialog, which ->
+                    val profile = profiles[which]
+                    if (!QwenDebugOptions.isInstalled(requireContext(), profile)) {
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.debug_qwen_model_not_installed,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        return@setSingleChoiceItems
+                    }
+                    QwenDebugOptions.setMtpProfile(requireContext(), profile)
+                    TtsNarrationManager.getInstance(requireContext()).reloadQwenForDebugProfile()
+                    refreshQwenProfileLabel()
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.debug_qwen_profile_applies_next_narration,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
         }
     }
 

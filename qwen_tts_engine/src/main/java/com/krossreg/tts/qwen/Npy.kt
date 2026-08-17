@@ -148,6 +148,12 @@ object Npy {
         return map.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
     }
 
+    /** Memory-maps a raw binary table for direct JNI access. */
+    fun mmapBytes(file: File): ByteBuffer = RandomAccessFile(file, "r").use { raf ->
+        raf.channel.map(FileChannel.MapMode.READ_ONLY, 0L, file.length())
+            .order(ByteOrder.LITTLE_ENDIAN)
+    }
+
     /** Loads named fp32 arrays out of an .npz archive. */
     fun loadNpz(file: File, names: List<String>): Map<String, FloatArray> {
         val out = HashMap<String, FloatArray>()

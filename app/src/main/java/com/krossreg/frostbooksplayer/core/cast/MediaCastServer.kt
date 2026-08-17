@@ -11,7 +11,10 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.pocket_tts_engine.TtsTextProcessor
 import com.krossreg.frostbooksplayer.core.tts.TtsNarrationManager
+import com.krossreg.frostbooksplayer.core.tts.QwenNarrationChunker
+import com.krossreg.tts.api.TtsEngineId
 import java.io.File
 import java.io.Closeable
 import java.io.FileInputStream
@@ -93,6 +96,8 @@ class MediaCastServer(private val context: Context) {
 
     companion object {
         private const val TAG = "MediaCastServer"
+        private const val SAMPLE_RATE = 24_000
+        private const val PCM_BYTES_PER_FRAME = 2
         private const val HLS_SEGMENT_MS = 6_000L
         private const val FMP4_FRAGMENT_MS = 2_000L
         private val AAC_SAMPLE_RATES = intArrayOf(
@@ -1076,12 +1081,17 @@ class MediaCastServer(private val context: Context) {
         }
     }
 
-    private fun synthesizeToPcm(text: String, temperature: Float, lsdSteps: Int): ByteArray {
+    private fun synthesizeToPcm(
+        text: String,
+        temperature: Float,
+        lsdSteps: Int,
+        maxAudioFrames: Int? = null,
+    ): ByteArray {
         // lsdSteps must be >= 1 (the C++ flow loop is `for j in 0..<lsdSteps`,
         // so lsdSteps=0 leaves x as random noise — that was the original
         // "garbled audio on cast" bug).
         val steps = lsdSteps.coerceAtLeast(1)
-        return ttsManager.synthesizeAudioChunk(text, temperature, steps)
+        return ttsManager.synthesizeAudioChunk(text, temperature, steps, maxAudioFrames)
     }
 
     /**
@@ -1148,12 +1158,53 @@ class MediaCastServer(private val context: Context) {
         val myGeneration = ++streamGeneration
         streamJob = streamScope.launch {
             try {
-                for (sentence in sentences) {
-                    if (!isActive || !streamActive || myGeneration != streamGeneration) break
-                    val pcm = synthesizeToPcm(sentence, temperature, lsdSteps)
-                    if (pcm.isNotEmpty() && streamActive && myGeneration == streamGeneration) {
-                        onSentence?.invoke(sentence, pcm.size)
-                        streamQueue.put(pcm)
+                if (ttsManager.selectedEngineId() == TtsEngineId.QWEN3_TTS) {
+                    val prepared = sentences.mapNotNull(::prepareQwenSentence)
+                    val chunker = QwenNarrationChunker(
+                        prepared,
+                        talkerCacheSlots = ttsManager.qwenTalkerCacheSlots()
+                            ?: QwenNarrationChunker.DEFAULT_TALKER_CACHE_SLOTS,
+                    )
+                    while (isActive && streamActive &&
+                        myGeneration == streamGeneration
+                    ) {
+                        val chunk = chunker.nextChunk() ?: break
+                        val pcm = synthesizeToPcm(
+                            chunk.text,
+                            temperature,
+                            lsdSteps,
+                            chunk.maxAudioFrames,
+                        )
+                        if (pcm.isEmpty() || !streamActive ||
+                            myGeneration != streamGeneration
+                        ) continue
+                        val sentencePcm = splitQwenPcm(chunk, pcm)
+                        chunk.sentences.zip(sentencePcm).forEach { (sentence, part) ->
+                            if (part.isNotEmpty() && sentence.emitMarker) {
+                                onSentence?.invoke(sentence.original, part.size)
+                            }
+                            if (part.isNotEmpty()) streamQueue.put(part)
+                        }
+                        chunker.observe(chunk, pcm.size / PCM_BYTES_PER_FRAME.toLong(), SAMPLE_RATE)
+                        Log.i(
+                            TAG,
+                            "QWEN_CAST_CHUNK sentences=${chunk.sentences.size} " +
+                                "text_chars=${chunk.text.length} pcm_bytes=${pcm.size}",
+                        )
+                    }
+                } else {
+                    // Pocket-TTS keeps the established per-sentence Cast path.
+                    for (sentence in sentences) {
+                        if (!isActive || !streamActive ||
+                            myGeneration != streamGeneration
+                        ) break
+                        val pcm = synthesizeToPcm(sentence, temperature, lsdSteps)
+                        if (pcm.isNotEmpty() && streamActive &&
+                            myGeneration == streamGeneration
+                        ) {
+                            onSentence?.invoke(sentence, pcm.size)
+                            streamQueue.put(pcm)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -1165,6 +1216,39 @@ class MediaCastServer(private val context: Context) {
                     onComplete?.invoke()
                 }
             }
+        }
+    }
+
+    private fun prepareQwenSentence(original: String): QwenNarrationChunker.Sentence? {
+        val processed = TtsTextProcessor.stripUnspokenCharacters(
+            TtsTextProcessor.preprocessText(original.trim()),
+        )
+        return processed.takeIf(String::isNotBlank)?.let {
+            QwenNarrationChunker.Sentence(original, it)
+        }
+    }
+
+    private fun splitQwenPcm(
+        chunk: QwenNarrationChunker.Chunk,
+        pcm: ByteArray,
+    ): List<ByteArray> {
+        if (chunk.sentences.size == 1) return listOf(pcm)
+        val totalFrames = pcm.size / PCM_BYTES_PER_FRAME
+        val totalWeight = chunk.estimatedSentenceSeconds.sum().coerceAtLeast(0.001)
+        var cumulativeWeight = 0.0
+        var startFrame = 0
+        return chunk.estimatedSentenceSeconds.mapIndexed { index, weight ->
+            cumulativeWeight += weight
+            val endFrame = if (index == chunk.sentences.lastIndex) {
+                totalFrames
+            } else {
+                (totalFrames * cumulativeWeight / totalWeight).toInt()
+                    .coerceIn(startFrame, totalFrames)
+            }
+            pcm.copyOfRange(
+                startFrame * PCM_BYTES_PER_FRAME,
+                endFrame * PCM_BYTES_PER_FRAME,
+            ).also { startFrame = endFrame }
         }
     }
 

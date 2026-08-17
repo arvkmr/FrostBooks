@@ -21,6 +21,7 @@ import android.os.Build
 import com.google.ai.edge.litert.NpuCompatibilityChecker
 import com.krossreg.tts.api.TtsNpuVendor
 import java.io.File
+import java.util.zip.ZipFile
 
 internal enum class QwenNpuVendor(
     val manifestValue: String,
@@ -77,6 +78,12 @@ class NpuTargetResolver internal constructor(
         }
         val (vendor, soc) = canonicalTarget(deviceInfo)
             ?: return NpuResolution(fallbackReason = "Cannot determine an exact NPU SoC target")
+        if (vendor == QwenNpuVendor.MEDIATEK && !BuildConfig.QWEN_MEDIATEK_NPU_ENABLED) {
+            return NpuResolution(
+                fallbackReason =
+                    "MediaTek NPU requires the universal LiteRT 2.1.6 runtime profile",
+            )
+        }
         if (!runtimeProbe.isDeviceSupported(vendor)) {
             return NpuResolution(
                 fallbackReason = "LiteRT does not report ${vendor.apiValue.displayName} compatibility",
@@ -139,11 +146,42 @@ class NpuTargetResolver internal constructor(
                     }.getOrDefault(false)
 
                 override fun isDispatchPackaged(vendor: QwenNpuVendor): Boolean =
-                    File(
-                        appContext.applicationInfo.nativeLibraryDir,
-                        vendor.dispatchLibrary,
-                    ).isFile
+                    appContext.applicationInfo.let { applicationInfo ->
+                        isNativeLibraryPackaged(
+                            nativeLibraryDir = applicationInfo.nativeLibraryDir,
+                            apkPaths = buildList {
+                                applicationInfo.sourceDir?.let(::add)
+                                applicationInfo.splitSourceDirs?.let(::addAll)
+                            },
+                            library = vendor.dispatchLibrary,
+                        )
+                    }
             })
+        }
+
+        /**
+         * Production extracts libraries because LiteRT's dispatch delegate
+         * requires a real directory. Inspect base/split APK entries too so
+         * availability remains accurate for alternate build variants before
+         * engine initialization reports a runtime fallback.
+         */
+        internal fun isNativeLibraryPackaged(
+            nativeLibraryDir: String?,
+            apkPaths: List<String>,
+            library: String,
+        ): Boolean {
+            if (
+                nativeLibraryDir != null &&
+                File(nativeLibraryDir, library).isFile
+            ) {
+                return true
+            }
+            val entry = "lib/$ARM64/$library"
+            return apkPaths.any { apkPath ->
+                runCatching {
+                    ZipFile(apkPath).use { archive -> archive.getEntry(entry) != null }
+                }.getOrDefault(false)
+            }
         }
 
         internal fun canonicalTarget(info: NpuDeviceInfo): Pair<QwenNpuVendor, String>? {

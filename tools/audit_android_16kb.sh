@@ -18,6 +18,36 @@ fi
 
 "$ZIPALIGN" -P 16 -c 4 "$ARTIFACT"
 
+# LiteRT 2.1.6's DispatchDelegate searches a real filesystem directory. A
+# stored/uncompressed dispatch entry can execute directly from the APK but is
+# not extracted into applicationInfo.nativeLibraryDir, causing an abort during
+# AOT codec loading. Production therefore requires compressed dispatch entries.
+python3 - "$ARTIFACT" <<'PY'
+import pathlib
+import sys
+import zipfile
+
+artifact = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(artifact) as archive:
+    dispatch_entries = [
+        item for item in archive.infolist()
+        if item.filename.endswith(
+            (
+                "/libLiteRtDispatch_Qualcomm.so",
+                "/libLiteRtDispatch_MediaTek.so",
+            )
+        )
+    ]
+    for item in dispatch_entries:
+        if item.compress_type == zipfile.ZIP_STORED:
+            raise SystemExit(
+                f"{item.filename} is uncompressed and will not be extracted; "
+                "LiteRT DispatchDelegate requires useLegacyPackaging=true"
+            )
+if dispatch_entries:
+    print("LiteRT dispatch extraction packaging OK")
+PY
+
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 unzip -q "$ARTIFACT" 'lib/arm64-v8a/*.so' 'base/lib/arm64-v8a/*.so' \

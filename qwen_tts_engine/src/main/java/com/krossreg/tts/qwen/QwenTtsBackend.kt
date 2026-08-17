@@ -18,6 +18,10 @@ package com.krossreg.tts.qwen
 
 import android.content.Context
 import android.os.Build
+import android.os.PowerManager
+import android.os.PerformanceHintManager
+import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.krossreg.tts.api.PreparedVoice
 import com.krossreg.tts.api.TtsAccelerator
@@ -29,6 +33,7 @@ import com.krossreg.tts.api.TtsPreparationListener
 import com.krossreg.tts.api.TtsSynthesisDiagnostics
 import com.krossreg.tts.api.TtsSynthesisOptions
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +58,15 @@ class QwenTtsBackend(
     @Volatile private var speaker: FloatArray? = null
     @Volatile private var verifiedInstallIdentity: String? = null
     @Volatile private var selectionFallbackReason: String? = null
+    @Volatile private var talkerSelection: QwenTalkerModelPolicy.Selection? = null
+    @Volatile private var mtpProfile = QwenDebugOptions.defaultMtpProfile
+    // Access is serialized by engineMutex. These counters intentionally span
+    // sentences so logcat shows both the expensive short-chunk RTF and the
+    // aggregate narration RTF under the same thermal/load conditions.
+    private var synthesisCount = 0L
+    private var totalAudioSamples = 0L
+    private var totalWallMs = 0L
+    private var totalComputeMs = 0L
     private val mediaTekDispatchBuildId: String? by lazy {
         runCatching {
             appContext.assets.open(MEDIATEK_PROVENANCE_ASSET).bufferedReader().use {
@@ -75,6 +89,18 @@ class QwenTtsBackend(
                 reason = error.message ?: "Qwen3-TTS model files are invalid",
             )
         }
+        val requestedTalker = runCatching {
+            QwenTalkerModelPolicy.select(
+                modelDir,
+                QwenTalkerModelPolicy.Preference.fromProperty(BuildConfig.QWEN_TALKER_CACHE),
+                install.manifest.artifacts.map { it.destination }.toSet(),
+            )
+        }.getOrElse { error ->
+            return TtsEngineAvailability(
+                false,
+                reason = error.message ?: "Requested Qwen Talker model is missing",
+            )
+        }
         val activeEngine = engine
         if (activeEngine != null) {
             val target = activeEngine.codecNpuTarget
@@ -87,7 +113,8 @@ class QwenTtsBackend(
                 },
                 npuVendor = target?.vendor?.apiValue,
                 npuTarget = target?.socModel,
-                fallbackReason = activeEngine.codecFallbackReason ?: selectionFallbackReason,
+                fallbackReason = activeEngine.codecFallbackReason ?: selectionFallbackReason
+                    ?: requestedTalker.fallbackReason,
             )
         }
         val resolution = targetResolver.resolve(install)
@@ -97,15 +124,22 @@ class QwenTtsBackend(
                 accelerator = TtsAccelerator.NPU,
                 npuVendor = resolution.target.vendor.apiValue,
                 npuTarget = resolution.target.socModel,
+                fallbackReason = requestedTalker.fallbackReason,
             )
         } else {
             TtsEngineAvailability(
                 available = true,
                 accelerator = TtsAccelerator.CPU,
-                fallbackReason = resolution.fallbackReason,
+                fallbackReason = listOf(
+                    resolution.fallbackReason,
+                    requestedTalker.fallbackReason,
+                ).filterNotNull().joinToString("; ").ifBlank { null },
             )
         }
     }
+
+    /** Actual Talker cache slots; never confuse this with the MTP KV cache. */
+    fun talkerCacheSlots(): Int = engine?.talkerCacheSlots ?: 256
 
     override suspend fun prepareVoice(
         sourceWav: File,
@@ -162,9 +196,59 @@ class QwenTtsBackend(
             runCatching {
                 validateVoice(voice)
                 if (engine == null) {
+                    resetRtfCounters()
                     val npuResolution = targetResolver.resolve(install)
                     val npuTarget = npuResolution.target
-                    selectionFallbackReason = npuResolution.fallbackReason
+                    val selectedTalker = QwenTalkerModelPolicy.select(
+                        modelDir,
+                        QwenTalkerModelPolicy.Preference.fromProperty(
+                            BuildConfig.QWEN_TALKER_CACHE,
+                        ),
+                        install.manifest.artifacts.map { it.destination }.toSet(),
+                    )
+                    talkerSelection = selectedTalker
+                    val requestedMtpProfile = QwenDebugOptions.selectedMtpProfile(appContext)
+                    val mtpSelectionFallback = if (
+                        QwenDebugOptions.isInstalled(appContext, requestedMtpProfile)
+                    ) {
+                        mtpProfile = requestedMtpProfile
+                        null
+                    } else {
+                        mtpProfile = QwenDebugOptions.defaultMtpProfile
+                        "Debug MTP profile ${requestedMtpProfile.displayName} is not installed; " +
+                            "using ${mtpProfile.displayName}"
+                    }
+                    val mtpNpuFile = npuTarget?.let { target ->
+                        mtpProfile.npuPrecision?.let { precision ->
+                            install.manifest.artifacts.singleOrNull { artifact ->
+                                artifact.role == "mtp_npu" &&
+                                    artifact.precision?.equals(
+                                        precision, ignoreCase = true) == true &&
+                                    artifact.vendor?.equals(
+                                        target.vendor.manifestValue,
+                                        ignoreCase = true,
+                                    ) == true &&
+                                    artifact.socModel?.equals(
+                                        target.socModel, ignoreCase = true) == true &&
+                                    artifact.litert == BuildConfig.QWEN_LITERT_VERSION
+                            }?.destination
+                        }
+                    }
+                    val mtpNpuFallback = if (
+                        mtpProfile.npuPrecision != null && mtpNpuFile == null
+                    ) {
+                        "No ${mtpProfile.npuPrecision?.uppercase()} fused MTP NPU " +
+                            "artifact for ${npuTarget?.socModel ?: "this device"}; " +
+                            "using verified fused INT8 CPU"
+                    } else {
+                        null
+                    }
+                    selectionFallbackReason = listOf(
+                        npuResolution.fallbackReason,
+                        selectedTalker.fallbackReason,
+                        mtpSelectionFallback,
+                        mtpNpuFallback,
+                    ).filterNotNull().joinToString("; ").ifBlank { null }
                     engine = Qwen3TtsEngine(
                         appContext,
                         modelDir,
@@ -172,7 +256,11 @@ class QwenTtsBackend(
                             talkerThreads = 3,
                             mtpThreads = 2,
                             codecThreads = 4,
-                            mtpFile = "mtp_int4.tflite",
+                            talkerFile = selectedTalker.file,
+                            expectedTalkerCacheSlots = selectedTalker.requestedSlots,
+                            mtpFile = "mtp_int8.tflite",
+                            mtpFrameFile = mtpProfile.frameFile,
+                            mtpFrameNpuFile = mtpNpuFile,
                             codecFile = "codec_decoder_fp32.tflite",
                             codecBackend = if (npuTarget != null) {
                                 Qwen3TtsEngine.Backend.NPU
@@ -180,13 +268,18 @@ class QwenTtsBackend(
                                 Qwen3TtsEngine.Backend.CPU
                             },
                             codecCpuFallback = true,
+                            codecContext = BuildConfig.QWEN_CODEC_CONTEXT,
                             codecNpuTarget = npuTarget,
                         ),
                     )
                     val loaded = checkNotNull(engine)
                     Log.i(
                         TAG,
-                        "Qwen3-TTS loaded; codec=${loaded.codecBackend.id}; " +
+                        "Qwen3-TTS loaded; talker=${loaded.talkerModelFile}; " +
+                            "talker_cache=${loaded.talkerCacheSlots}; " +
+                            "mtp=${loaded.mtpModelFile}; codec=${loaded.codecBackend.id}; " +
+                            "mtp_frame=${loaded.mtpFrameModelFile}; " +
+                            "mtp_frame_backend=${loaded.mtpFrameBackend.id}; " +
                             "vendor=${loaded.codecNpuTarget?.vendor?.manifestValue}; " +
                             "target=${loaded.codecNpuTarget?.socModel}; " +
                             "dispatchBuildId=${dispatchBuildId(loaded.codecNpuTarget)}; " +
@@ -224,21 +317,102 @@ class QwenTtsBackend(
         runCatching {
             val activeEngine = checkNotNull(engine) { "Qwen3-TTS is not initialized" }
             val activeSpeaker = checkNotNull(speaker) { "Qwen voice is not loaded" }
-            val result = activeEngine.synthesize(
-                text = text,
-                language = options.language,
-                spk = activeSpeaker,
-                temperature = options.temperature.coerceIn(0.3f, 0.9f),
-                progress = object : Qwen3TtsEngine.Progress {
-                    override fun onFrame(frame: Int) {
-                        if (generation.get() != myGeneration) throw CancellationException()
-                    }
-                },
-                cancelled = { generation.get() != myGeneration },
-                audioSink = { audio ->
-                    generation.get() == myGeneration &&
-                        sink.onPcmChunk(floatToPcm16(audio))
-                },
+            val effectiveTemperature = options.temperature.coerceIn(0.3f, 0.9f)
+            val thermalBefore = thermalStatus()
+            val threadPriority = Process.getThreadPriority(Process.myTid())
+            var sinkNs = 0L
+            val hintSession = createPerformanceHintSession()
+            var lastFrameNs = SystemClock.uptimeNanos()
+            val result = try {
+                activeEngine.synthesize(
+                    text = text,
+                    language = options.language,
+                    spk = activeSpeaker,
+                    temperature = effectiveTemperature,
+                    maxFrames = options.maxAudioFrames,
+                    progress = object : Qwen3TtsEngine.Progress {
+                        override fun onFrame(frame: Int) {
+                            if (generation.get() != myGeneration) {
+                                throw CancellationException()
+                            }
+                            val now = SystemClock.uptimeNanos()
+                            if (frame > 1) {
+                                runCatching {
+                                    hintSession?.reportActualWorkDuration(now - lastFrameNs)
+                                }
+                            }
+                            lastFrameNs = now
+                        }
+                    },
+                    cancelled = { generation.get() != myGeneration },
+                    audioSink = { audio ->
+                        val sinkStarted = System.nanoTime()
+                        try {
+                            generation.get() == myGeneration &&
+                                sink.onPcmChunk(floatToPcm16(audio))
+                        } finally {
+                            // This includes PCM conversion and time blocked on the
+                            // narration channel. The proof-of-concept benchmark
+                            // has no playback sink, so report it separately.
+                            sinkNs += System.nanoTime() - sinkStarted
+                        }
+                    },
+                )
+            } finally {
+                hintSession?.close()
+            }
+            val audioSamples = result.audio.size.toLong()
+            val audioMs = samplesToMs(audioSamples)
+            val sinkMs = sinkNs / 1_000_000L
+            val computeMs = (result.wallMs - sinkMs).coerceAtLeast(0L)
+            synthesisCount++
+            totalAudioSamples += audioSamples
+            totalWallMs += result.wallMs
+            totalComputeMs += computeMs
+            val wallRtf = rtf(result.wallMs, audioSamples)
+            val computeRtf = rtf(computeMs, audioSamples)
+            val rollingWallRtf = rtf(totalWallMs, totalAudioSamples)
+            val rollingComputeRtf = rtf(totalComputeMs, totalAudioSamples)
+            val codecWindows = codecWindowCount(
+                result.frames,
+                activeEngine.codecChunk,
+                activeEngine.codecCtx,
+            )
+            val thermalAfter = thermalStatus()
+            val sampler = if (activeEngine.mtpFrameModelFile == null) {
+                "native_sequential_mtp"
+            } else {
+                "native_fused_mtp"
+            }
+
+            Log.i(
+                TAG,
+                "QWEN_RTF count=$synthesisCount text_chars=${text.length} " +
+                    "frames=${result.frames} codec_windows=$codecWindows " +
+                    "audio_s=${seconds(audioSamples)} " +
+                    "wall_ms=${result.wallMs} sink_ms=$sinkMs compute_ms=$computeMs " +
+                    "rtf=${decimal(wallRtf)} compute_rtf=${decimal(computeRtf)} " +
+                    "rolling_rtf=${decimal(rollingWallRtf)} " +
+                    "rolling_compute_rtf=${decimal(rollingComputeRtf)} " +
+                    "prompt_ms=${result.promptMs} prefill_ms=${result.prefillMs} " +
+                    "talker_ms=${result.talkerMs} " +
+                    "talker_run_ms=${result.talkerRunMs} mtp_ms=${result.mtpMs} " +
+                    "mtp_run_ms=${result.mtpRunMs} mtp_head_ms=${result.mtpHeadMs} " +
+                    "mtp_sample_ms=${result.mtpSampleMs} codec_ms=${result.codecMs} " +
+                    "backend=${activeEngine.codecBackend.id} " +
+                    "talker_model=${activeEngine.talkerModelFile} " +
+                        "mtp_model=${activeEngine.mtpModelFile} " +
+                        "mtp_frame_model=${activeEngine.mtpFrameModelFile} " +
+                        "mtp_frame_backend=${activeEngine.mtpFrameBackend.id} " +
+                    "codec_model=${activeEngine.codecModelFile} sampling=top50 " +
+                    "mtp_profile=${mtpProfile.preferenceValue} sampler=$sampler " +
+                    "temperature=${decimal(effectiveTemperature.toDouble())} " +
+                    "runtime_profile=${BuildConfig.QWEN_RUNTIME_PROFILE} " +
+                    "litert=${BuildConfig.QWEN_LITERT_VERSION} " +
+                    "qnn=${BuildConfig.QWEN_QNN_VERSION} " +
+                    "thread_priority=$threadPriority " +
+                    "hit_frame_limit=${result.hitFrameLimit} " +
+                    "thermal_before=$thermalBefore thermal_after=$thermalAfter",
             )
             TtsSynthesisDiagnostics(
                 engineId = id,
@@ -247,16 +421,54 @@ class QwenTtsBackend(
                 } else {
                     TtsAccelerator.CPU
                 },
-                audioFrames = result.audio.size.toLong(),
+                audioFrames = audioSamples,
                 wallMs = result.wallMs,
                 details = mapOf(
+                    "audio_ms" to audioMs,
+                    "sink_ms" to sinkMs,
+                    "compute_ms" to computeMs,
+                    "prompt_ms" to result.promptMs,
                     "prefill_ms" to result.prefillMs,
                     "talker_ms" to result.talkerMs,
                     "mtp_ms" to result.mtpMs,
                     "codec_ms" to result.codecMs,
+                    "talker_run_ms" to result.talkerRunMs,
+                    "mtp_run_ms" to result.mtpRunMs,
+                    "mtp_head_ms" to result.mtpHeadMs,
+                    "mtp_sample_ms" to result.mtpSampleMs,
+                    "talker_cache_slots" to activeEngine.talkerCacheSlots.toLong(),
+                    "mtp_cache_slots" to activeEngine.mtpCacheSlots.toLong(),
                 ),
                 metadata = buildMap {
+                    put("rtf", decimal(wallRtf))
+                    put("compute_rtf", decimal(computeRtf))
+                    put("rolling_rtf", decimal(rollingWallRtf))
+                    put("rolling_compute_rtf", decimal(rollingComputeRtf))
+                    put("codec_windows", codecWindows.toString())
+                    put("codec_context", activeEngine.codecCtx.toString())
+                    put("sampling", "top50")
+                    put("sampler", sampler)
+                    put("temperature", decimal(effectiveTemperature.toDouble()))
+                    put("runtime_profile", BuildConfig.QWEN_RUNTIME_PROFILE)
+                    put("litert", BuildConfig.QWEN_LITERT_VERSION)
+                    put("qnn", BuildConfig.QWEN_QNN_VERSION)
+                    put("thread_priority", threadPriority.toString())
+                    put("hit_frame_limit", result.hitFrameLimit.toString())
+                    put("termination", if (result.hitFrameLimit) "frame_limit" else "eos")
+                    put("thermal_before", thermalBefore.toString())
+                    put("thermal_after", thermalAfter.toString())
                     put("codec_model", activeEngine.codecModelFile)
+                    put("talker_model", activeEngine.talkerModelFile)
+                    put("talker_cache_slots", activeEngine.talkerCacheSlots.toString())
+                    put("mtp_cache_slots", activeEngine.mtpCacheSlots.toString())
+                    put("talker_cache_preference", BuildConfig.QWEN_TALKER_CACHE)
+                    talkerSelection?.fallbackReason?.let { put("talker_selection_fallback", it) }
+                    put("mtp_model", activeEngine.mtpModelFile)
+                    put(
+                        "mtp_profile",
+                        mtpProfile.preferenceValue,
+                    )
+                    put("mtp_frame_model", activeEngine.mtpFrameModelFile ?: "sequential")
                     put("requested_backend", activeEngine.codecBackendRequested.id)
                     put("actual_backend", activeEngine.codecBackend.id)
                     activeEngine.codecNpuTarget?.let { target ->
@@ -284,9 +496,39 @@ class QwenTtsBackend(
                 engine?.close()
                 engine = null
                 speaker = null
+                talkerSelection = null
+                mtpProfile = QwenDebugOptions.defaultMtpProfile
                 selectionFallbackReason = null
+                resetRtfCounters()
             }
         }
+    }
+
+    private fun resetRtfCounters() {
+        synthesisCount = 0L
+        totalAudioSamples = 0L
+        totalWallMs = 0L
+        totalComputeMs = 0L
+    }
+
+    private fun thermalStatus(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appContext.getSystemService(PowerManager::class.java)?.currentThermalStatus
+            ?: PowerManager.THERMAL_STATUS_NONE
+    } else {
+        -1
+    }
+
+    private fun createPerformanceHintSession(): PerformanceHintManager.Session? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return runCatching {
+            appContext.getSystemService(PerformanceHintManager::class.java)
+                ?.createHintSession(
+                    intArrayOf(Process.myTid()),
+                    TARGET_FRAME_NS,
+                )
+        }.onFailure {
+            Log.d(TAG, "Performance hint session unavailable", it)
+        }.getOrNull()
     }
 
     private fun validateVoice(voice: PreparedVoice) {
@@ -306,18 +548,42 @@ class QwenTtsBackend(
         private const val MEDIATEK_PROVENANCE_ASSET =
             "qwen_tts/libLiteRtDispatch_MediaTek.provenance.json"
         val REQUIRED_FILES = listOf(
-            "talker_int4.tflite",
-            "mtp_int4.tflite",
+            "talker_fp32.tflite",
+            "mtp_int8.tflite",
+            "mtp_frame_greedy_int4.tflite",
+            "mtp_frame_greedy_skipmlp3_int4.tflite",
+            "mtp_frame_greedy_l4_int4.tflite",
             "codec_decoder_fp32.tflite",
             "codec_embedding_fp32.npy",
             "mtp_embeddings_fp16.npy",
-            "mtp_heads_fp32.npy",
-            "text_embedding_fp16.npy",
-            "text_projection_fp32.npz",
+            "mtp_heads_int8.bin",
+            "mtp_head_scales_fp32.npy",
+            "text_embedding_projected_fp16.npy",
             "vocab.json",
             "merges.txt",
             SPEAKER_ENCODER,
         )
+
+        private const val SAMPLE_RATE = 24_000L
+        private const val TARGET_FRAME_NS = 70_000_000L
+
+        internal fun rtf(elapsedMs: Long, audioSamples: Long): Double =
+            if (audioSamples <= 0L) 0.0 else elapsedMs * SAMPLE_RATE / (audioSamples * 1_000.0)
+
+        internal fun samplesToMs(audioSamples: Long): Long =
+            if (audioSamples <= 0L) 0L else audioSamples * 1_000L / SAMPLE_RATE
+
+        internal fun codecWindowCount(frames: Int, window: Int, context: Int): Int = when {
+            frames <= 0 -> 0
+            frames <= window -> 1
+            else -> 1 + (frames - window + (window - context) - 1) / (window - context)
+        }
+
+        private fun seconds(audioSamples: Long): String =
+            decimal(audioSamples / SAMPLE_RATE.toDouble())
+
+        internal fun decimal(value: Double): String =
+            String.format(Locale.US, "%.3f", value)
         internal fun floatToPcm16(audio: FloatArray): ByteArray {
             val output = ByteArray(audio.size * 2)
             for (index in audio.indices) {

@@ -7,16 +7,47 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val liteRtVersion = "2.1.6"
-val qnnRuntimeVersion = "2.47.0"
+val qwenRuntimeProfile = providers.gradleProperty("qwenRuntimeProfile")
+    .orElse("qualcomm_fast")
+    .get()
+check(qwenRuntimeProfile in setOf("qualcomm_fast", "universal")) {
+    "Unsupported qwenRuntimeProfile '$qwenRuntimeProfile'; use qualcomm_fast or universal"
+}
+val isQualcommFastProfile = qwenRuntimeProfile == "qualcomm_fast"
+val qwenTalkerCache = providers.gradleProperty("qwenTalkerCache")
+    .orElse("auto")
+    .get()
+    .lowercase()
+val qwenCodecContext = providers.gradleProperty("qwenCodecContext")
+    .orElse("1")
+    .get()
+    .toInt()
+check(qwenCodecContext in 1..25) {
+    "qwenCodecContext must be between 1 and 25 frames"
+}
+check(qwenTalkerCache in setOf("auto", "256", "512", "experimental-int4-512")) {
+    "Unsupported qwenTalkerCache '$qwenTalkerCache'; use auto, 256, 512, or " +
+        "experimental-int4-512"
+}
+val liteRtVersion = if (isQualcommFastProfile) "2.1.5" else "2.1.6"
+val qnnRuntimeVersion = if (isQualcommFastProfile) "2.44.0" else "2.47.0"
+val qualcommSdkVersion = if (isQualcommFastProfile) {
+    "QAIRT_2.44.0"
+} else {
+    "QAIRT_2.47.0.260601"
+}
 val npuRuntimeUrl =
     "https://github.com/google-ai-edge/LiteRT/releases/download/v$liteRtVersion/" +
         "litert_npu_runtime_libraries.zip"
-val npuRuntimeSha256 =
+val npuRuntimeSha256 = if (isQualcommFastProfile) {
+    "fc08caac5212796b4e4b8b554931c95daf83e62dd41d848f6ca820a5a81dc347"
+} else {
     "98aabbdce8607f6dc6ab7cb92217326eef24a8c97b973b69e62bd0ce14b7495b"
+}
 val npuRuntimeArchive =
     layout.buildDirectory.file("downloads/litert_npu_runtime_libraries-$liteRtVersion.zip")
-val generatedQualcommJniDir = layout.buildDirectory.dir("generated/qualcommJni")
+val generatedQualcommJniDir =
+    layout.buildDirectory.dir("generated/qualcommJni-$qwenRuntimeProfile")
 val mediaTekDispatch =
     layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libLiteRtDispatch_MediaTek.so")
 val mediaTekProvenance =
@@ -81,6 +112,13 @@ val prepareQualcommNpuRuntime by tasks.registering {
 
 val verifyMediaTekNpuRuntime by tasks.registering {
     doLast {
+        if (isQualcommFastProfile) {
+            logger.lifecycle(
+                "MediaTek NPU is disabled in the Qualcomm fast profile; " +
+                    "build with -PqwenRuntimeProfile=universal for LiteRT 2.1.6 MediaTek support",
+            )
+            return@doLast
+        }
         val library = mediaTekDispatch.asFile
         if (!library.isFile) {
             logger.lifecycle(
@@ -139,7 +177,21 @@ android {
         externalNativeBuild {
             cmake { cppFlags += listOf("-std=c++17") }
         }
+        buildConfigField("String", "QWEN_RUNTIME_PROFILE", "\"$qwenRuntimeProfile\"")
+        buildConfigField("String", "QWEN_TALKER_CACHE", "\"$qwenTalkerCache\"")
+        buildConfigField("int", "QWEN_CODEC_CONTEXT", qwenCodecContext.toString())
+        buildConfigField("String", "QWEN_LITERT_VERSION", "\"$liteRtVersion\"")
+        buildConfigField("String", "QWEN_QNN_VERSION", "\"$qnnRuntimeVersion\"")
+        buildConfigField("String", "QWEN_QUALCOMM_SDK", "\"$qualcommSdkVersion\"")
+        buildConfigField("boolean", "QWEN_MEDIATEK_NPU_ENABLED", (!isQualcommFastProfile).toString())
+        buildConfigField(
+            "boolean",
+            "QWEN_QUALCOMM_VENDOR_QUALIFIED_ARTIFACT",
+            (!isQualcommFastProfile).toString(),
+        )
     }
+
+    buildFeatures { buildConfig = true }
 
     externalNativeBuild {
         cmake {
@@ -156,9 +208,11 @@ android {
 
     packaging {
         jniLibs {
-            // AGP 9 writes uncompressed JNI libraries on 16 KiB ZIP
-            // boundaries. ELF segment alignment is audited separately.
-            useLegacyPackaging = false
+            // LiteRT DispatchDelegate requires a filesystem directory and
+            // does not load dispatch implementations from base.apk!/lib.
+            // The application also enables extraction; ELF segment alignment
+            // remains independently audited at 16 KiB.
+            useLegacyPackaging = true
             pickFirsts += setOf(
                 "**/libc++_shared.so",
                 "**/libtensorflowlite_jni.so",
@@ -170,11 +224,14 @@ android {
                 "**/libQnnHtpV68*.so",
                 "**/libQnnHtpPrepare.so",
             )
+            if (isQualcommFastProfile) {
+                excludes += "**/libLiteRtDispatch_MediaTek.so"
+            }
         }
     }
 
     sourceSets.getByName("main").jniLibs.srcDir(
-        layout.buildDirectory.dir("generated/qualcommJni").get().asFile,
+        generatedQualcommJniDir.get().asFile,
     )
 }
 

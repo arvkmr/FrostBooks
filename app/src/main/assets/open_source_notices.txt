@@ -12,7 +12,8 @@ LiteRT
 ------
 The Qwen3-TTS module uses Google LiteRT and portions derived from the Google
 AI Edge Qwen3-TTS sample. LiteRT and the sample are provided under the Apache
-License 2.0.
+License 2.0. Snapdragon fast builds use LiteRT 2.1.5; explicit universal builds
+use LiteRT 2.1.6.
 
 Qualcomm AI Runtime
 -------------------

@@ -33,6 +33,7 @@ internal data class QwenArtifact(
     val litert: String? = null,
     @SerializedName("vendor_sdk") val vendorSdk: String? = null,
     @SerializedName("validation_state") val validationState: String? = null,
+    val precision: String? = null,
 )
 
 internal data class QwenRuntime(
@@ -43,7 +44,7 @@ internal data class QwenRuntime(
 internal data class ValidatedQwenInstall(
     val identity: String,
     val manifest: QwenArtifactManifest,
-    /** Schema 1 files remain valid for CPU but their 2.1.5 AOT is never loaded. */
+    /** Schema 1 files remain valid for CPU; NPU always requires an installed schema-2 manifest. */
     val npuEligible: Boolean,
     val npuUnavailableReason: String? = null,
 )
@@ -77,8 +78,15 @@ internal data class QwenArtifactManifest(
         require(destinations.size == destinations.toSet().size) {
             "duplicate Qwen artifact destination"
         }
-        require(destinations.containsAll(QwenTtsBackend.REQUIRED_FILES)) {
+        val requiredNonTalker = QwenTtsBackend.REQUIRED_FILES
+            .filterNot { it in QwenTalkerModelPolicy.KNOWN_ARTIFACTS }
+        require(destinations.containsAll(requiredNonTalker)) {
             "Qwen manifest does not contain the complete production set"
+        }
+        require(destinations.any { destinationName ->
+            destinationName in QwenTalkerModelPolicy.KNOWN_ARTIFACTS
+        }) {
+            "Qwen manifest does not contain a Talker artifact"
         }
         val npuArtifacts = artifacts.filter { it.role == NPU_ROLE }
         var npuUnavailableReason = if (schemaSupportsNpu) {
@@ -170,9 +178,11 @@ internal data class QwenArtifactManifest(
         require(canonicalSoc in allowedTargets) {
             "unsupported NPU target $canonicalSoc"
         }
+        require(vendor != "mediatek" || BuildConfig.QWEN_MEDIATEK_NPU_ENABLED) {
+            "MediaTek NPU requires the universal LiteRT 2.1.6 runtime profile"
+        }
         val expected = when (vendor) {
-            "qualcomm" ->
-                "codec_decoder_fp32_qualcomm_${canonicalSoc.lowercase()}_npu.tflite"
+            "qualcomm" -> qualcommArtifactName(canonicalSoc)
             else -> {
                 require(artifact.osTarget == "ANDROID_15") {
                     "MediaTek AOT artifact must target ANDROID_15"
@@ -207,10 +217,10 @@ internal data class QwenArtifactManifest(
     companion object {
         const val FILE_NAME = "frostbooks-qwen-manifest.json"
         const val CURRENT_SCHEMA = 2
-        const val LITERT_VERSION = "2.1.6"
-        private const val QNN_RUNTIME_VERSION = "2.47.0"
+        val LITERT_VERSION: String = BuildConfig.QWEN_LITERT_VERSION
+        val QNN_RUNTIME_VERSION: String = BuildConfig.QWEN_QNN_VERSION
         const val NPU_ROLE = "codec_npu"
-        private const val QUALCOMM_SDK = "QAIRT_2.47.0.260601"
+        val QUALCOMM_SDK: String = BuildConfig.QWEN_QUALCOMM_SDK
         private const val MEDIATEK_V8_SDK = "NeuroPilot_8.0.10"
         private const val MEDIATEK_V9_SDK = "NeuroPilot_9.0.3"
         private val QUALCOMM_TARGETS = setOf(
@@ -220,6 +230,13 @@ internal data class QwenArtifactManifest(
             "MT6877", "MT6878", "MT6897", "MT6983", "MT6985", "MT6989",
             "MT6991", "MT6993",
         )
+
+        fun qualcommArtifactName(soc: String): String =
+            if (BuildConfig.QWEN_QUALCOMM_VENDOR_QUALIFIED_ARTIFACT) {
+                "codec_decoder_fp32_qualcomm_${soc.lowercase()}_npu.tflite"
+            } else {
+                "codec_decoder_fp32_${soc.lowercase()}_npu.tflite"
+            }
 
         fun loadAndValidate(modelDir: File, verifyHashes: Boolean): ValidatedQwenInstall {
             val manifestFile = File(modelDir, FILE_NAME)

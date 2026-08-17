@@ -52,6 +52,13 @@ android {
 
     packaging {
         jniLibs {
+            // LiteRT's NPU DispatchDelegate scans applicationInfo.nativeLibraryDir
+            // and cannot open its dispatch implementation from base.apk!/lib.
+            // Extract the already 16 KiB-aligned ELF files at install time.
+            // Android documents compressed JNI packaging as a valid 16 KiB
+            // compatibility path; tools/audit_android_16kb.sh still verifies
+            // every Android ARM64 ELF segment.
+            useLegacyPackaging true
             // Pocket uses XNNPACK, while the ARM64 Qwen codec uses the pinned
             // QNN HTP runtime. Keep the HTP/System/Stub/Skel libraries and
             // discard only accelerators and generations Qwen never dispatches.

@@ -573,6 +573,38 @@
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60" />
 
+            <LinearLayout
+                android:id="@+id/debug_qwen_mtp_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/debug_qwen_mtp_profile_title"
+                    android:textAppearance="@style/TextStyleH3"
+                    android:textColor="@color/colorNeutral100" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/debug_qwen_mtp_profile_description"
+                    android:textAppearance="@style/TextStyleLight"
+                    android:textColor="@color/colorNeutral60" />
+
+                <Button
+                    android:id="@+id/btn_debug_qwen_mtp_profile"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">

@@ -16,12 +16,200 @@ import kotlin.math.sin
 
 class QwenTtsBackendTest {
     @Test
+    fun autoTalkerPolicyPrefersSpeedFirstInt8Artifact() {
+        val root = Files.createTempDirectory("qwen-talker-int8-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.INT8_FILE).writeText("int8")
+            File(root, QwenTalkerModelPolicy.CANONICAL_FILE).writeText("fp32")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.AUTO,
+            )
+            assertEquals(QwenTalkerModelPolicy.INT8_FILE, selection.file)
+            assertNull(selection.fallbackReason)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun talkerPolicyPrefersRequestedFp32Artifact() {
+        val root = Files.createTempDirectory("qwen-talker-policy-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.INT4_CACHE_512_FILE).writeText("legacy-512")
+            File(root, QwenTalkerModelPolicy.FP32_CACHE_512_FILE).writeText("512")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.CACHE_512,
+            )
+            assertEquals(QwenTalkerModelPolicy.FP32_CACHE_512_FILE, selection.file)
+            assertEquals(512, selection.requestedSlots)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun autoTalkerPolicyFallsBackToCanonicalArtifact() {
+        val root = Files.createTempDirectory("qwen-talker-auto-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.CANONICAL_FILE).writeText("legacy")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.AUTO,
+            )
+            assertEquals(QwenTalkerModelPolicy.CANONICAL_FILE, selection.file)
+            assertTrue(selection.fallbackReason.orEmpty().contains("cache size"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun explicit512PolicyAcceptsTheVerifiedFp32Artifact() {
+        val root = Files.createTempDirectory("qwen-talker-fp32-512-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.FP32_CACHE_512_FILE).writeText("512")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.CACHE_512,
+            )
+            assertEquals(QwenTalkerModelPolicy.FP32_CACHE_512_FILE, selection.file)
+            assertEquals(512, selection.requestedSlots)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun explicit256PolicyAcceptsFp32ProfileAndCanonicalArtifacts() {
+        val root = Files.createTempDirectory("qwen-talker-fp32-256-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.FP32_CACHE_256_FILE).writeText("profile")
+            File(root, QwenTalkerModelPolicy.CANONICAL_FILE).writeText("canonical")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.CACHE_256,
+            )
+            assertEquals(QwenTalkerModelPolicy.CANONICAL_FILE, selection.file)
+            root.resolve(QwenTalkerModelPolicy.CANONICAL_FILE).delete()
+            val profileSelection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.CACHE_256,
+            )
+            assertEquals(QwenTalkerModelPolicy.FP32_CACHE_256_FILE, profileSelection.file)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun autoPolicyUsesFp32_256BeforeFp32_512WhenInt4IsAbsent() {
+        val root = Files.createTempDirectory("qwen-talker-auto-fp32-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.CANONICAL_FILE).writeText("256")
+            File(root, QwenTalkerModelPolicy.FP32_CACHE_256_FILE).writeText("256-profile")
+            File(root, QwenTalkerModelPolicy.FP32_CACHE_512_FILE).writeText("512")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.AUTO,
+            )
+            assertEquals(QwenTalkerModelPolicy.CANONICAL_FILE, selection.file)
+            root.resolve(QwenTalkerModelPolicy.CANONICAL_FILE).delete()
+            assertEquals(
+                QwenTalkerModelPolicy.FP32_CACHE_256_FILE,
+                QwenTalkerModelPolicy.select(
+                    root,
+                    QwenTalkerModelPolicy.Preference.AUTO,
+                ).file,
+            )
+            root.resolve(QwenTalkerModelPolicy.FP32_CACHE_256_FILE).delete()
+            assertEquals(
+                QwenTalkerModelPolicy.FP32_CACHE_512_FILE,
+                QwenTalkerModelPolicy.select(
+                    root,
+                    QwenTalkerModelPolicy.Preference.AUTO,
+                ).file,
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun autoPolicyKeepsInt4_256AheadOfFp32_512() {
+        val root = Files.createTempDirectory("qwen-talker-auto-order-").toFile()
+        try {
+            File(root, QwenTalkerModelPolicy.INT4_CACHE_256_FILE).writeText("256")
+            File(root, QwenTalkerModelPolicy.FP32_CACHE_512_FILE).writeText("512")
+            val selection = QwenTalkerModelPolicy.select(
+                root,
+                QwenTalkerModelPolicy.Preference.AUTO,
+            )
+            assertEquals(QwenTalkerModelPolicy.INT4_CACHE_256_FILE, selection.file)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun manifestAcceptsFp32_512AsTheTalkerArtifact() {
+        val root = Files.createTempDirectory("qwen-manifest-fp32-512-").toFile()
+        try {
+            val base = manifestWithUniversalArtifacts(root, schemaVersion = 1)
+            File(root, QwenTalkerModelPolicy.CANONICAL_FILE).delete()
+            val file = File(root, QwenTalkerModelPolicy.FP32_CACHE_512_FILE)
+                .apply { writeText("fp32-512") }
+            val artifact = QwenArtifact(
+                source = file.name,
+                destination = file.name,
+                role = "test",
+                size = file.length(),
+                sha256 = QwenArtifactManifest.sha256(file),
+            )
+            base.copy(
+                artifacts = base.artifacts.filterNot {
+                    it.destination == QwenTalkerModelPolicy.CANONICAL_FILE
+                } + artifact,
+            ).validate(root, verifyHashes = true)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun explicitTalkerPolicyReportsMissingArtifact() {
+        val root = Files.createTempDirectory("qwen-talker-missing-").toFile()
+        try {
+            var error: Throwable? = null
+            try {
+                QwenTalkerModelPolicy.select(root, QwenTalkerModelPolicy.Preference.CACHE_512)
+            } catch (failure: Throwable) {
+                error = failure
+            }
+            assertTrue(error?.message.orEmpty().contains("512"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+    @Test
     fun pcmConversionClampsAndUsesLittleEndian() {
         val pcm = QwenTtsBackend.floatToPcm16(floatArrayOf(-2f, 0f, 2f))
         assertArrayEquals(
             byteArrayOf(1, 0x80.toByte(), 0, 0, 0xff.toByte(), 0x7f),
             pcm,
         )
+    }
+
+    @Test
+    fun rtfUsesActualPcmDurationAtTwentyFourKhz() {
+        val twoSecondsOfAudio = 48_000L
+        assertEquals(2_000L, QwenTtsBackend.samplesToMs(twoSecondsOfAudio))
+        assertEquals(0.5, QwenTtsBackend.rtf(1_000L, twoSecondsOfAudio), 1e-9)
+        assertEquals("0.500", QwenTtsBackend.decimal(0.5))
+        assertEquals(1, QwenTtsBackend.codecWindowCount(64, 64, 25))
+        assertEquals(2, QwenTtsBackend.codecWindowCount(65, 64, 25))
+        assertEquals(5, QwenTtsBackend.codecWindowCount(200, 64, 25))
     }
 
     @Test
@@ -112,7 +300,7 @@ class QwenTtsBackendTest {
     }
 
     @Test
-    fun schemaTwoAcceptsAValidatedExactMediaTekArtifact() {
+    fun schemaTwoMediaTekArtifactFollowsTheSelectedRuntimeProfile() {
         val root = Files.createTempDirectory("qwen-mt6877-").toFile()
         try {
             val base = manifestWithUniversalArtifacts(root, schemaVersion = 2)
@@ -124,7 +312,10 @@ class QwenTtsBackendTest {
             )
             val install = base.copy(artifacts = base.artifacts + artifact)
                 .validate(root, verifyHashes = true)
-            assertTrue(install.npuEligible)
+            assertEquals(BuildConfig.QWEN_MEDIATEK_NPU_ENABLED, install.npuEligible)
+            if (!BuildConfig.QWEN_MEDIATEK_NPU_ENABLED) {
+                assertTrue(install.npuUnavailableReason.orEmpty().contains("universal"))
+            }
         } finally {
             root.deleteRecursively()
         }
@@ -154,15 +345,24 @@ class QwenTtsBackendTest {
         val resolution = resolver.resolve(
             syntheticInstall(npuArtifact(QwenNpuVendor.MEDIATEK, "MT6877")),
         )
-        assertEquals(QwenNpuVendor.MEDIATEK, resolution.target?.vendor)
-        assertEquals("MT6877", resolution.target?.socModel)
-        assertNull(resolution.fallbackReason)
+        if (BuildConfig.QWEN_MEDIATEK_NPU_ENABLED) {
+            assertEquals(QwenNpuVendor.MEDIATEK, resolution.target?.vendor)
+            assertEquals("MT6877", resolution.target?.socModel)
+            assertNull(resolution.fallbackReason)
+        } else {
+            assertNull(resolution.target)
+            assertTrue(resolution.fallbackReason.orEmpty().contains("universal"))
+        }
 
         val mismatch = resolver.resolve(
             syntheticInstall(npuArtifact(QwenNpuVendor.MEDIATEK, "MT6897")),
         )
         assertNull(mismatch.target)
-        assertTrue(mismatch.fallbackReason.orEmpty().contains("MT6877"))
+        assertTrue(
+            mismatch.fallbackReason.orEmpty().contains(
+                if (BuildConfig.QWEN_MEDIATEK_NPU_ENABLED) "MT6877" else "universal",
+            ),
+        )
     }
 
     @Test
@@ -175,7 +375,11 @@ class QwenTtsBackendTest {
             syntheticInstall(npuArtifact(QwenNpuVendor.MEDIATEK, "MT6991")),
         )
         assertNull(resolution.target)
-        assertTrue(resolution.fallbackReason.orEmpty().contains("MT6990"))
+        assertTrue(
+            resolution.fallbackReason.orEmpty().contains(
+                if (BuildConfig.QWEN_MEDIATEK_NPU_ENABLED) "MT6990" else "universal",
+            ),
+        )
     }
 
     @Test
@@ -209,27 +413,58 @@ class QwenTtsBackendTest {
     @Test
     fun resolverReportsApiCompatibilityAndDispatchFallbacks() {
         val install = syntheticInstall(
-            npuArtifact(QwenNpuVendor.MEDIATEK, "MT6877"),
+            npuArtifact(QwenNpuVendor.QUALCOMM, "SM8650"),
         )
         val oldApi = resolver(
-            socModel = "MT6877",
-            supportedVendors = setOf(QwenNpuVendor.MEDIATEK),
+            socModel = "SM8650",
+            supportedVendors = setOf(QwenNpuVendor.QUALCOMM),
             apiLevel = 30,
         ).resolve(install)
         assertTrue(oldApi.fallbackReason.orEmpty().contains("API 31"))
 
         val incompatible = resolver(
-            socModel = "MT6877",
+            socModel = "SM8650",
             supportedVendors = emptySet(),
         ).resolve(install)
         assertTrue(incompatible.fallbackReason.orEmpty().contains("compatibility"))
 
         val missingDispatch = resolver(
-            socModel = "MT6877",
-            supportedVendors = setOf(QwenNpuVendor.MEDIATEK),
+            socModel = "SM8650",
+            supportedVendors = setOf(QwenNpuVendor.QUALCOMM),
             packagedVendors = emptySet(),
         ).resolve(install)
         assertTrue(missingDispatch.fallbackReason.orEmpty().contains("not packaged"))
+    }
+
+    @Test
+    fun dispatchDetectionSupportsUnextractedLibrariesInsideApk() {
+        val root = Files.createTempDirectory("qwen-dispatch-apk-").toFile()
+        try {
+            val apk = File(root, "base.apk")
+            ZipOutputStream(apk.outputStream()).use { output ->
+                output.putNextEntry(
+                    ZipEntry("lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so"),
+                )
+                output.write(byteArrayOf(1, 2, 3))
+                output.closeEntry()
+            }
+            assertTrue(
+                NpuTargetResolver.isNativeLibraryPackaged(
+                    nativeLibraryDir = File(root, "not-extracted").path,
+                    apkPaths = listOf(apk.path),
+                    library = "libLiteRtDispatch_Qualcomm.so",
+                ),
+            )
+            assertFalse(
+                NpuTargetResolver.isNativeLibraryPackaged(
+                    nativeLibraryDir = null,
+                    apkPaths = listOf(apk.path),
+                    library = "libLiteRtDispatch_MediaTek.so",
+                ),
+            )
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -267,7 +502,10 @@ class QwenTtsBackendTest {
             engine = "qwen3_tts",
             destination = "files/qwen_tts/models",
             runtime = if (schemaVersion == 2) {
-                QwenRuntime(litert = "2.1.6", qairtQnn = "2.47.0")
+                QwenRuntime(
+                    litert = BuildConfig.QWEN_LITERT_VERSION,
+                    qairtQnn = BuildConfig.QWEN_QNN_VERSION,
+                )
             } else {
                 null
             },
@@ -277,8 +515,7 @@ class QwenTtsBackendTest {
 
     private fun npuArtifact(vendor: QwenNpuVendor, soc: String): QwenArtifact {
         val name = when (vendor) {
-            QwenNpuVendor.QUALCOMM ->
-                "codec_decoder_fp32_qualcomm_${soc.lowercase()}_npu.tflite"
+            QwenNpuVendor.QUALCOMM -> QwenArtifactManifest.qualcommArtifactName(soc)
             QwenNpuVendor.MEDIATEK ->
                 "codec_decoder_fp32_mediatek_${soc.lowercase()}_a15_npu.tflite"
         }
@@ -291,9 +528,9 @@ class QwenTtsBackendTest {
             vendor = vendor.manifestValue,
             socModel = soc,
             osTarget = if (vendor == QwenNpuVendor.MEDIATEK) "ANDROID_15" else null,
-            litert = "2.1.6",
+            litert = BuildConfig.QWEN_LITERT_VERSION,
             vendorSdk = when {
-                vendor == QwenNpuVendor.QUALCOMM -> "QAIRT_2.47.0.260601"
+                vendor == QwenNpuVendor.QUALCOMM -> BuildConfig.QWEN_QUALCOMM_SDK
                 soc == "MT6993" -> "NeuroPilot_9.0.3"
                 else -> "NeuroPilot_8.0.10"
             },
@@ -310,7 +547,10 @@ class QwenTtsBackendTest {
             manifestKind = if (npuEligible) "installed" else null,
             engine = "qwen3_tts",
             destination = "files/qwen_tts/models",
-            runtime = QwenRuntime(litert = if (npuEligible) "2.1.6" else "2.1.5"),
+            runtime = QwenRuntime(
+                litert = if (npuEligible) BuildConfig.QWEN_LITERT_VERSION else "2.1.5",
+                qairtQnn = if (npuEligible) BuildConfig.QWEN_QNN_VERSION else null,
+            ),
             artifacts = listOf(artifact),
         )
         return ValidatedQwenInstall("test", manifest, npuEligible)

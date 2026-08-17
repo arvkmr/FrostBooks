@@ -57,6 +57,8 @@ data class TtsSynthesisOptions(
     val language: String = "english",
     val temperature: Float = 0.7f,
     val diffusionSteps: Int = 1,
+    /** Optional Talker frame budget; Qwen derives the final limit from its graph. */
+    val maxAudioFrames: Int? = null,
 )
 
 data class TtsSynthesisDiagnostics(

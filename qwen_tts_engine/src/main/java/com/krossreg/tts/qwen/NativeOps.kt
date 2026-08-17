@@ -17,6 +17,7 @@
 package com.krossreg.tts.qwen
 
 import java.nio.FloatBuffer
+import java.nio.ByteBuffer
 
 /** Small native kernels for host operations that are inefficient in Kotlin. */
 object NativeOps {
@@ -31,5 +32,33 @@ object NativeOps {
         hidden: FloatArray,
         logits: FloatArray,
     )
-}
 
+    /** Fuses active-head GEMV, top-50 selection, softmax, and sampling. */
+    external fun mtpHeadSample(
+        heads: FloatBuffer,
+        headIndex: Int,
+        hidden: FloatArray,
+        temperature: Float,
+        randomUnit: Double,
+    ): Int
+
+    /** INT8-weight equivalent with dynamic per-hidden-vector quantization. */
+    external fun mtpHeadLogitsInt8(
+        heads: ByteBuffer,
+        scales: FloatBuffer,
+        headIndex: Int,
+        hidden: FloatArray,
+        logits: FloatArray,
+    )
+
+    /** Fused INT8 GEMV, top-50 selection, softmax, and sampling. */
+    external fun mtpHeadSampleInt8(
+        heads: ByteBuffer,
+        scales: FloatBuffer,
+        headIndex: Int,
+        hidden: FloatArray,
+        temperature: Float,
+        randomUnit: Double,
+    ): Int
+
+}
