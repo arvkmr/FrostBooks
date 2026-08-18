@@ -254,7 +254,9 @@ class QwenTtsBackend(
                         modelDir,
                         Qwen3TtsEngine.Config(
                             talkerThreads = 3,
-                            mtpThreads = 2,
+                            // j1/j2 native Code Predictor worker count (debug
+                            // A/B knob; the j2 row split is the default).
+                            mtpThreads = QwenDebugOptions.selectedNativeMtpThreads(appContext),
                             codecThreads = 4,
                             talkerFile = selectedTalker.file,
                             expectedTalkerCacheSlots = selectedTalker.requestedSlots,
@@ -402,12 +404,14 @@ class QwenTtsBackend(
                     "mtp_sample_ms=${result.mtpSampleMs} codec_ms=${result.codecMs} " +
                     "mtp_main_ms=${result.mtpMainMs} " +
                     "native_cp_total_ms=${result.mtpNativeMs} " +
+                    "native_cp_threads=${activeEngine.mtpThreads} " +
                     "native_cp_quantize_ms=${result.nativeQuantizeMs} " +
                     "native_cp_matvec_ms=${result.nativeMatvecMs} " +
                     "native_cp_argmax_ms=${result.nativeArgmaxMs} " +
                     "native_cp_attention_ms=${result.nativeAttentionMs} " +
                     "native_cp_norm_ffn_ms=${result.nativeNormFfnMs} " +
                     "native_cp_thread_sync_ms=${result.nativeThreadSyncMs} " +
+                    "mtp_ms_per_frame=${decimal(mtpMsPerFrame(result))} " +
                     "cp_steps_ms=${result.cpStepMs.joinToString(",")} " +
                     "backend=${activeEngine.codecBackend.id} " +
                     "talker_model=${activeEngine.talkerModelFile} " +
@@ -448,12 +452,16 @@ class QwenTtsBackend(
                     "mtp_sample_ms" to result.mtpSampleMs,
                     "mtp_main_ms" to result.mtpMainMs,
                     "native_cp_total_ms" to result.mtpNativeMs,
+                    "native_cp_threads" to activeEngine.mtpThreads.toLong(),
                     "native_cp_quantize_ms" to result.nativeQuantizeMs,
                     "native_cp_matvec_ms" to result.nativeMatvecMs,
                     "native_cp_argmax_ms" to result.nativeArgmaxMs,
                     "native_cp_attention_ms" to result.nativeAttentionMs,
                     "native_cp_norm_ffn_ms" to result.nativeNormFfnMs,
                     "native_cp_thread_sync_ms" to result.nativeThreadSyncMs,
+                    // Rounded for the Long-typed diagnostics map; the exact
+                    // value is in the QWEN_RTF log line.
+                    "mtp_ms_per_frame" to mtpMsPerFrame(result).toLong(),
                     "cp_step_0_ms" to result.cpStepMs[0],
                     "cp_step_1_ms" to result.cpStepMs[1],
                     "cp_step_2_ms" to result.cpStepMs[2],
@@ -502,6 +510,8 @@ class QwenTtsBackend(
                         mtpProfile.preferenceValue,
                     )
                     put("mtp_frame_model", activeEngine.mtpFrameModelFile ?: "sequential")
+                    put("native_cp_threads", activeEngine.mtpThreads.toString())
+                    put("mtp_ms_per_frame", decimal(mtpMsPerFrame(result)))
                     put("requested_backend", activeEngine.codecBackendRequested.id)
                     put("actual_backend", activeEngine.codecBackend.id)
                     activeEngine.codecNpuTarget?.let { target ->
@@ -602,6 +612,9 @@ class QwenTtsBackend(
 
         internal fun rtf(elapsedMs: Long, audioSamples: Long): Double =
             if (audioSamples <= 0L) 0.0 else elapsedMs * SAMPLE_RATE / (audioSamples * 1_000.0)
+
+        internal fun mtpMsPerFrame(result: Qwen3TtsEngine.Result): Double =
+            if (result.frames <= 0) 0.0 else result.mtpMs.toDouble() / result.frames
 
         internal fun samplesToMs(audioSamples: Long): Long =
             if (audioSamples <= 0L) 0L else audioSamples * 1_000L / SAMPLE_RATE

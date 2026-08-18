@@ -297,6 +297,39 @@ class SettingsFragment : Fragment() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
+
+        // Native Code Predictor worker count (j1 sequential vs j2 split) for
+        // the native_i8_sdot profile benchmark comparison.
+        val nativeThreadsButton = view.findViewById<Button>(R.id.btn_debug_qwen_native_threads)
+        fun refreshNativeThreadsLabel() {
+            nativeThreadsButton.text = getString(
+                R.string.debug_qwen_native_threads_value,
+                QwenDebugOptions.selectedNativeMtpThreads(requireContext()),
+            )
+        }
+        refreshNativeThreadsLabel()
+        nativeThreadsButton.setOnClickListener {
+            val options = arrayOf(
+                "j1 · sequential baseline\nOne thread; no worker split",
+                "j2 · persistent worker split\nMatvec rows split across the inference thread and one persistent worker",
+            )
+            val selected = QwenDebugOptions.selectedNativeMtpThreads(requireContext()) - 1
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.debug_qwen_native_threads_title)
+                .setSingleChoiceItems(options, selected) { dialog, which ->
+                    QwenDebugOptions.setNativeMtpThreads(requireContext(), which + 1)
+                    TtsNarrationManager.getInstance(requireContext()).reloadQwenForDebugProfile()
+                    refreshNativeThreadsLabel()
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.debug_qwen_profile_applies_next_narration,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun setupPremiumSection(view: View) {

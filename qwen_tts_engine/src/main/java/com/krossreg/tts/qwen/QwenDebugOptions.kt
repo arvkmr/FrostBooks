@@ -74,6 +74,23 @@ object QwenDebugOptions {
     val defaultMtpProfile: MtpProfile = MtpProfile.FUSED_INT4_5L
     val mtpProfiles: List<MtpProfile> = MtpProfile.entries
 
+    // Native Code Predictor worker count for the native_i8_sdot profile:
+    // j1 = sequential (baseline), j2 = persistent-worker SDOT row split.
+    // Release builds always use the default (j2).
+    const val NATIVE_MTP_THREADS_DEFAULT = 2
+
+    fun selectedNativeMtpThreads(context: Context): Int {
+        if (!BuildConfig.DEBUG) return NATIVE_MTP_THREADS_DEFAULT
+        val stored = preferences(context).getInt(NATIVE_MTP_THREADS_KEY, NATIVE_MTP_THREADS_DEFAULT)
+        return if (stored in 1..2) stored else NATIVE_MTP_THREADS_DEFAULT
+    }
+
+    fun setNativeMtpThreads(context: Context, threads: Int) {
+        if (!BuildConfig.DEBUG) return
+        require(threads in 1..2) { "native MTP threads must be 1 or 2" }
+        preferences(context).edit { putInt(NATIVE_MTP_THREADS_KEY, threads) }
+    }
+
     fun selectedMtpProfile(context: Context): MtpProfile {
         if (!BuildConfig.DEBUG) return defaultMtpProfile
         val stored = preferences(context).getString(MTP_PROFILE_KEY, null)
@@ -108,4 +125,5 @@ object QwenDebugOptions {
 
     private const val PREFERENCES_NAME = "qwen_tts_debug"
     private const val MTP_PROFILE_KEY = "mtp_profile"
+    private const val NATIVE_MTP_THREADS_KEY = "native_mtp_threads"
 }

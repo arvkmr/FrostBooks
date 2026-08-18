@@ -64,7 +64,9 @@ object NativeOps {
     /**
      * Native MTP Code Predictor (replaces the fused TFLite frame graph).
      * One native call runs the whole 16-position recurrent frame.
-     * backend: 0=fp32 (reference), 1=q4 (INT4), 3=i8 (INT8, production).
+     * backend: 0=fp32 (reference), 1=q4 (INT4), 3=i8 (INT8, production),
+     * 4=i8 SDOT. threads: 1 = sequential; 2 = persistent-worker SDOT matvec
+     * row split (bit-identical outputs; worker lives for the whole session).
      */
     external fun nativeMtpCreate(weightsPath: String, backend: Int, threads: Int): Long
 

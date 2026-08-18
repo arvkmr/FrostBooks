@@ -196,6 +196,9 @@ internal class Qwen3TtsEngine(
 
     val talkerModelFile = config.talkerFile ?: QwenTalkerModelPolicy.CANONICAL_FILE
     private val talker = load(talkerModelFile, config.talkerThreads)
+    // Worker count surfaced for the native Code Predictor j1/j2 benchmark
+    // comparison (also threads the step-graph fallback interpreter uses).
+    val mtpThreads = config.mtpThreads
     // The recursively fed 5-layer predictor is more quantization-sensitive
     // than the Talker. INT8 is the only validated low-bit MTP artifact.
     val mtpModelFile = config.mtpFile ?: listOf(

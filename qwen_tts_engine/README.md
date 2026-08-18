@@ -64,6 +64,59 @@ four-layer maximum-speed graph, and sequential verified INT8 fallback.
 Selecting a profile stops and unloads Qwen; start narration again to load it.
 Release APKs hide this control and always use the five-layer fused default.
 
+### Native Code Predictor two-worker mode (native_i8_sdot)
+
+The native INT8 dynamic-A8 SDOT backend partitions its matvec output rows
+across the inference thread and one persistent worker thread (j2). The split
+covers the fused QKV projections (q on the inference thread, k+v on the
+worker), the attention-output projection and FFN down-projection (row
+halves), the gate/up pair (one whole matrix per thread), and the head argmax
+(row halves with the sequential smallest-index tie rule preserved). Each
+region quantizes the activation once on the inference thread and shares the
+int8 vector read-only; output rows are disjoint. Nothing about the W8
+dynamic-A8 algorithm changes — every row is evaluated by the same
+`MatVecA8Range` kernel the sequential path uses, so j2 is bit-identical to
+j1 and to the scalar reference (verified per frame on the host gate corpus:
+codes, residual stream, and hidden state memcmp-equal, 120/120 frames).
+
+The worker is started once per engine load (one `std::thread` per synthesis
+session, never inside the recurrent frame loop) and joined at unload. It
+spins ~1.5 ms while idle so it stays hot across the intra-frame gaps between
+matvec regions, and parks between frames; blocked join time is reported as
+`native_cp_thread_sync_ms`. If the OS refuses the thread, the predictor
+silently falls back to the sequential j1 path.
+
+**j1/j2 A/B benchmark:** with the native profile selected, use **Settings >
+Read Aloud > Debug Qwen native CP workers** (debug APKs only; release always
+uses j2) to pick j1 or j2, then narrate the same text from a cool device and
+compare the `QWEN_RTF` log lines:
+
+```bash
+adb logcat -c
+adb logcat -v time QwenTtsBackend:I TtsNarrationManager:I '*:S'
+```
+
+Relevant fields: `native_cp_matvec_ms` (projection dot-product wall time —
+the j2 success metric), `native_cp_total_ms`, `native_cp_thread_sync_ms`,
+`mtp_ms_per_frame` (overall MTP per frame), `mtp_ms`, `native_cp_threads`
+(confirms which mode ran), and `thermal_before`/`thermal_after`. j1 logs
+`native_cp_thread_sync_ms=0` and `native_cp_threads=1`.
+
+Host verification of the same binary the APK ships:
+
+```bash
+cd qwen_tts_engine/tools/mtp_gate
+clang++ -O3 -std=c++17 -I../../src/main/cpp/mtp mtp_gate_main.cpp \
+  ../../src/main/cpp/mtp/mtp_weights.cpp ../../src/main/cpp/mtp/mtp_kernels.cpp \
+  ../../src/main/cpp/mtp/mtp_predictor.cpp -o build/mtp_gate -pthread
+./build/mtp_gate <weights.bin> <corpus.bin> --backend i8sdot --threads 2 \
+  --verify-scalar --timing
+```
+
+`--verify-scalar` runs the scalar W8-A8 reference in lockstep and requires
+identical codes plus memcmp-identical residual streams each frame;
+`--threads 1` vs `--threads 2` compares the sequential and split kernels.
+
 For comparable runs, use the same text and voice, begin with a cool unplugged
 phone, and generate at least three minutes per profile. Capture only the useful
 diagnostics with:

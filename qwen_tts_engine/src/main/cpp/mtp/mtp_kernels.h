@@ -26,6 +26,20 @@ struct MtpPhaseTiming {
 };
 void MtpSetPhaseTiming(MtpPhaseTiming* t);
 
+// RAII wall-clock accumulator for a caller-orchestrated kernel region (the
+// two-thread split path times regions the plain kernels do not cover).
+class MtpPhaseScope {
+ public:
+  explicit MtpPhaseScope(int64_t MtpPhaseTiming::*field);
+  ~MtpPhaseScope();
+  MtpPhaseScope(const MtpPhaseScope&) = delete;
+  MtpPhaseScope& operator=(const MtpPhaseScope&) = delete;
+ private:
+  MtpPhaseTiming* t_;
+  int64_t MtpPhaseTiming::*field_;
+  int64_t t0_;
+};
+
 // y = x * rsqrt(mean(x^2) + eps) * w, elementwise over n.
 void RmsNorm(float* y, const float* x, const float* w, int n, float eps);
 
@@ -81,6 +95,20 @@ void MatVecA8Scalar(float* y, const int8_t* q8, const float* scales,
                     const float* x, int rows, int cols);
 int ArgMaxMatVecA8Scalar(const int8_t* q8, const float* scales,
                          const float* x, int rows, int cols);
+
+// Row-range kernels backing the two-thread split. The caller quantizes the
+// activation once (QuantizeActA8) and hands the shared int8 vector to both
+// threads; each thread computes a disjoint output-row range with exactly the
+// per-row math MatVecA8 uses, so results are bit-identical to j1 no matter
+// where a row is evaluated. No internal phase timing: the orchestrating
+// thread owns the region's wall-clock accounting.
+void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
+                   const int8_t* qx, float sx, int r0, int n_rows, int cols);
+// Partial argmax over rows [r0, r0+n_rows); returns the local best index and
+// writes its score to *bestv. Ties keep the smallest local index, matching
+// the sequential scan.
+int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
+                  float sx, int r0, int n_rows, int cols, float* bestv);
 
 // argmax of W @ x without materializing logits (ties -> smallest index).
 int ArgMaxMatVecF32(const float* W, const float* x, int rows, int cols);

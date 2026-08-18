@@ -44,6 +44,13 @@ struct ScopedPhaseTimer {
 
 void MtpSetPhaseTiming(MtpPhaseTiming* t) { g_timing = t; }
 
+MtpPhaseScope::MtpPhaseScope(int64_t MtpPhaseTiming::*field)
+    : t_(g_timing), field_(field), t0_(t_ ? NowNs() : 0) {}
+
+MtpPhaseScope::~MtpPhaseScope() {
+  if (t_) t_->*field_ += NowNs() - t0_;
+}
+
 void RmsNorm(float* y, const float* x, const float* w, int n, float eps) {
   ScopedPhaseTimer _t(&MtpPhaseTiming::norm_ffn_ns);
 #if MTP_NEON
@@ -420,10 +427,11 @@ int ArgMaxMatVecA8Scalar(const int8_t* q8, const float* scales,
 }
 
 #if MTP_NEON && defined(__ARM_FEATURE_DOTPROD)
-static void MatVecA8Sdot(float* y, const int8_t* q8, const float* scales,
-                         const int8_t* qx, float sx, int rows, int cols) {
-  int r = 0;
-  for (; r + 1 < rows; r += 2) {
+void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
+                   const int8_t* qx, float sx, int r0, int n_rows, int cols) {
+  int r = r0;
+  const int rend = r0 + n_rows;
+  for (; r + 1 < rend; r += 2) {
     const int8_t* w0 = q8 + (size_t)r * cols;
     const int8_t* w1 = q8 + (size_t)(r + 1) * cols;
     int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0);
@@ -441,7 +449,7 @@ static void MatVecA8Sdot(float* y, const int8_t* q8, const float* scales,
     y[r]     = (float)s0 * scales[r] * sx;
     y[r + 1] = (float)s1 * scales[r + 1] * sx;
   }
-  if (r < rows) {
+  if (r < rend) {
     const int8_t* w0 = q8 + (size_t)r * cols;
     int32x4_t a0 = vdupq_n_s32(0);
     int c = 0;
@@ -453,12 +461,13 @@ static void MatVecA8Sdot(float* y, const int8_t* q8, const float* scales,
   }
 }
 
-static int ArgMaxMatVecA8Sdot(const int8_t* q8, const float* scales,
-                              const int8_t* qx, float sx, int rows, int cols) {
-  int best = 0;
-  float bestv = -INFINITY;
-  int r = 0;
-  for (; r + 1 < rows; r += 2) {
+int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
+                  float sx, int r0, int n_rows, int cols, float* bestv) {
+  int best = r0;
+  float bv = -INFINITY;
+  int r = r0;
+  const int rend = r0 + n_rows;
+  for (; r + 1 < rend; r += 2) {
     const int8_t* w0 = q8 + (size_t)r * cols;
     const int8_t* w1 = q8 + (size_t)(r + 1) * cols;
     int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0);
@@ -474,11 +483,11 @@ static int ArgMaxMatVecA8Sdot(const int8_t* q8, const float* scales,
       s1 += (int32_t)w1[c] * qx[c];
     }
     float v0 = (float)s0 * scales[r] * sx;
-    if (v0 > bestv) { bestv = v0; best = r; }
+    if (v0 > bv) { bv = v0; best = r; }
     float v1 = (float)s1 * scales[r + 1] * sx;
-    if (v1 > bestv) { bestv = v1; best = r + 1; }
+    if (v1 > bv) { bv = v1; best = r + 1; }
   }
-  if (r < rows) {
+  if (r < rend) {
     const int8_t* w0 = q8 + (size_t)r * cols;
     int32x4_t a0 = vdupq_n_s32(0);
     int c = 0;
@@ -487,8 +496,34 @@ static int ArgMaxMatVecA8Sdot(const int8_t* q8, const float* scales,
     int32_t s0 = vaddvq_s32(a0);
     for (; c < cols; c++) s0 += (int32_t)w0[c] * qx[c];
     float v0 = (float)s0 * scales[r] * sx;
-    if (v0 > bestv) { bestv = v0; best = r; }
+    if (v0 > bv) { bv = v0; best = r; }
   }
+  *bestv = bv;
+  return best;
+}
+#else
+void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
+                   const int8_t* qx, float sx, int r0, int n_rows, int cols) {
+  for (int r = r0; r < r0 + n_rows; r++) {
+    const int8_t* qr = q8 + (size_t)r * cols;
+    int32_t acc = 0;
+    for (int c = 0; c < cols; c++) acc += (int32_t)qr[c] * qx[c];
+    y[r] = (float)acc * scales[r] * sx;
+  }
+}
+
+int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
+                  float sx, int r0, int n_rows, int cols, float* bestv) {
+  int best = r0;
+  float bv = -INFINITY;
+  for (int r = r0; r < r0 + n_rows; r++) {
+    const int8_t* qr = q8 + (size_t)r * cols;
+    int32_t acc = 0;
+    for (int c = 0; c < cols; c++) acc += (int32_t)qr[c] * qx[c];
+    float v = (float)acc * scales[r] * sx;
+    if (v > bv) { bv = v; best = r; }
+  }
+  *bestv = bv;
   return best;
 }
 #endif  // MTP_NEON && __ARM_FEATURE_DOTPROD
@@ -501,19 +536,8 @@ void MatVecA8(float* y, const int8_t* q8, const float* scales,
     ScopedPhaseTimer _t(&MtpPhaseTiming::quantize_ns);
     sx = QuantizeActA8(qx, x, cols);
   }
-  {
-    ScopedPhaseTimer _t(&MtpPhaseTiming::matvec_ns);
-#if MTP_NEON && defined(__ARM_FEATURE_DOTPROD)
-    MatVecA8Sdot(y, q8, scales, qx, sx, rows, cols);
-#else
-    for (int r = 0; r < rows; r++) {
-      const int8_t* qr = q8 + (size_t)r * cols;
-      int32_t acc = 0;
-      for (int c = 0; c < cols; c++) acc += (int32_t)qr[c] * qx[c];
-      y[r] = (float)acc * scales[r] * sx;
-    }
-#endif
-  }
+  ScopedPhaseTimer _t(&MtpPhaseTiming::matvec_ns);
+  MatVecA8Range(y, q8, scales, qx, sx, 0, rows, cols);
 }
 
 int ArgMaxMatVecA8(const int8_t* q8, const float* scales,
@@ -524,24 +548,9 @@ int ArgMaxMatVecA8(const int8_t* q8, const float* scales,
     ScopedPhaseTimer _t(&MtpPhaseTiming::quantize_ns);
     sx = QuantizeActA8(qx, x, cols);
   }
-  int result;
-  {
-    ScopedPhaseTimer _t(&MtpPhaseTiming::argmax_ns);
-#if MTP_NEON && defined(__ARM_FEATURE_DOTPROD)
-    result = ArgMaxMatVecA8Sdot(q8, scales, qx, sx, rows, cols);
-#else
-    result = 0;
-    float bestv = -INFINITY;
-    for (int r = 0; r < rows; r++) {
-      const int8_t* qr = q8 + (size_t)r * cols;
-      int32_t acc = 0;
-      for (int c = 0; c < cols; c++) acc += (int32_t)qr[c] * qx[c];
-      float v = (float)acc * scales[r] * sx;
-      if (v > bestv) { bestv = v; result = r; }
-    }
-#endif
-  }
-  return result;
+  ScopedPhaseTimer _t(&MtpPhaseTiming::argmax_ns);
+  float bestv;
+  return ArgMaxA8Range(q8, scales, qx, sx, 0, rows, cols, &bestv);
 }
 
 void SwiGLU(float* gate_up, float* tmp, int n) {

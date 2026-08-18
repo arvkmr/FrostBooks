@@ -388,6 +388,9 @@
     <string name="debug_qwen_mtp_profile_value">MTP: %1$s</string>
     <string name="debug_qwen_model_not_installed">That debug model is not installed. Re-run the FrostBooks Qwen model installer.</string>
     <string name="debug_qwen_profile_applies_next_narration">Qwen was unloaded. The selected profile will be used by the next narration.</string>
+    <string name="debug_qwen_native_threads_title">Debug Qwen native CP workers</string>
+    <string name="debug_qwen_native_threads_description">Native INT8 SDOT Code Predictor thread split. j2 partitions matvec rows across one persistent worker; j1 is the sequential baseline for A/B benchmarks.</string>
+    <string name="debug_qwen_native_threads_value">Native CP: j%1$d</string>
 
     <!-- Statistics -->
     <string name="statistics_title">Statistics</string>
