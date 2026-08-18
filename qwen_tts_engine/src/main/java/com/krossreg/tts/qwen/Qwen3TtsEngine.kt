@@ -70,6 +70,8 @@ internal class Qwen3TtsEngine(
         private const val TTS_PAD = 151671
         private const val MTP_LAYERS = 5
         private const val MTP_VOCAB = 2048
+        private const val MTP_NATIVE_CODEBOOKS = 15
+        private const val NATIVE_MTP_BACKEND_I8_SDOT = 4
         private const val CODEC_CHUNK = 64
         private const val CODEC_CTX = 25
         private const val UPSAMPLE = 1920
@@ -114,6 +116,8 @@ internal class Qwen3TtsEngine(
         val mtpFrameFile: String? = null,
         /** Exact-match AOT companion for [mtpFrameFile], when installed. */
         val mtpFrameNpuFile: String? = null,
+        /** Native MTP Code Predictor packed weights (replaces [mtpFrameFile]). */
+        val mtpNativeWeightsFile: String? = null,
         val codecFile: String? = null,
         val codecBackend: Backend = Backend.CPU,
         val codecCpuFallback: Boolean = true,
@@ -373,6 +377,16 @@ internal class Qwen3TtsEngine(
     private val hasInt8Heads = mtpHeadsInt8 != null && mtpHeadScales != null
     private val hasExternalHeads = hasInt8Heads || mtpHeads != null
 
+    // Native MTP Code Predictor (optional). Loaded when a packed weights file
+    // is installed and the config requests it; replaces the fused TFLite graph.
+    private val nativeMtp: Long? = config.mtpNativeWeightsFile?.let { name ->
+        File(dir, name).takeIf { it.exists() }?.let { f ->
+            NativeOps.nativeMtpCreate(
+                f.absolutePath, NATIVE_MTP_BACKEND_I8_SDOT, config.mtpThreads)
+        }?.takeIf { it != 0L }
+    }
+    private val nativeTimingNs = LongArray(22)
+
     private val kvNames = (0 until 28).flatMap {
         listOf("kv_cache_k_$it", "kv_cache_v_$it")
     }
@@ -396,6 +410,12 @@ internal class Qwen3TtsEngine(
         val codecMs: Long, val talkerRunMs: Long, val mtpRunMs: Long,
         val mtpHeadMs: Long, val mtpSampleMs: Long, val wallMs: Long,
         val hitFrameLimit: Boolean,
+        // Native MTP Code Predictor breakdown (all totals over the run, ms).
+        val mtpMainMs: Long, val mtpNativeMs: Long,
+        val nativeQuantizeMs: Long, val nativeMatvecMs: Long,
+        val nativeArgmaxMs: Long, val nativeAttentionMs: Long,
+        val nativeNormFfnMs: Long, val nativeThreadSyncMs: Long,
+        val cpStepMs: LongArray,
     )
 
     interface Progress { fun onFrame(frame: Int) }
@@ -486,6 +506,7 @@ internal class Qwen3TtsEngine(
         var talkerNs = 0L
         var mtpNs = 0L
         val mtpTiming = LongArray(3) // graph run, active head, sampling
+        nativeTimingNs.fill(0)
         var endedOnEos = false
         // QNN runs independently of the CPU Talker/MTP loop. Once a complete
         // codec window is available, decode it in a single worker while the
@@ -565,13 +586,27 @@ internal class Qwen3TtsEngine(
                     (System.nanoTime() - t0)
             }
             val codecMs = codecNs / 1_000_000
+            val mtpNativeMs = nativeTimingNs[0] / 1_000_000
+            val mtpMainMs = mtpNs / 1_000_000 - mtpNativeMs
+            val cpStepMs = LongArray(MTP_NATIVE_CODEBOOKS) {
+                nativeTimingNs[7 + it] / 1_000_000
+            }
 
             return Result(audio, frames.size, promptMs, prefillMs,
                 talkerNs / 1_000_000, mtpNs / 1_000_000, codecMs,
                 decodeKv.runNs / 1_000_000, mtpTiming[0] / 1_000_000,
                 mtpTiming[1] / 1_000_000, mtpTiming[2] / 1_000_000,
                 (System.nanoTime() - synthesisStartNs) / 1_000_000,
-                hitFrameLimit = !endedOnEos && frames.size >= frameLimit)
+                hitFrameLimit = !endedOnEos && frames.size >= frameLimit,
+                mtpMainMs = mtpMainMs, mtpNativeMs = mtpNativeMs,
+                nativeQuantizeMs = nativeTimingNs[1] / 1_000_000,
+                nativeMatvecMs = nativeTimingNs[2] / 1_000_000,
+                nativeArgmaxMs = nativeTimingNs[3] / 1_000_000,
+                nativeAttentionMs = nativeTimingNs[4] / 1_000_000,
+                nativeNormFfnMs = nativeTimingNs[5] / 1_000_000,
+                nativeThreadSyncMs = nativeTimingNs[6] / 1_000_000,
+                cpStepMs = cpStepMs,
+            )
         } finally {
             codecPipeline?.close()
         }
@@ -718,6 +753,24 @@ internal class Qwen3TtsEngine(
         timing: LongArray,
         checkCancelled: () -> Unit,
     ): IntArray {
+        val native = nativeMtp
+        if (native != null) {
+            checkCancelled()
+            val cb0Embedding = FloatArray(HIDDEN)
+            System.arraycopy(codecEmb, cb0 * HIDDEN, cb0Embedding, 0, HIDDEN)
+            val nativeCodes = IntArray(MTP_NATIVE_CODEBOOKS)
+            val started = System.nanoTime()
+            val rc = NativeOps.nativeMtpPredictFrame(
+                native, hidden, cb0Embedding, nativeCodes)
+            timing[0] += System.nanoTime() - started
+            checkCancelled()
+            check(rc == 0) { "native MTP predict failed: $rc" }
+            val nt = LongArray(22)
+            NativeOps.nativeMtpGetTiming(native, nt)
+            for (i in 0 until 22) nativeTimingNs[i] += nt[i]
+            System.arraycopy(nativeCodes, 0, mtpCodes, 0, mtpCodes.size)
+            return mtpCodes
+        }
         if (fusedMtp != null) {
             checkCancelled()
             val inputs = checkNotNull(fusedMtpInputs)
@@ -1134,6 +1187,7 @@ internal class Qwen3TtsEngine(
         talker.close()
         mtp.close()
         fusedMtp?.close()
+        nativeMtp?.let { NativeOps.nativeMtpDestroy(it) }
         codec.close()
         codecEnvironment?.close()
     }

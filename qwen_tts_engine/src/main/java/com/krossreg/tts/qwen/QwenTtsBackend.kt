@@ -261,6 +261,7 @@ class QwenTtsBackend(
                             mtpFile = "mtp_int8.tflite",
                             mtpFrameFile = mtpProfile.frameFile,
                             mtpFrameNpuFile = mtpNpuFile,
+                            mtpNativeWeightsFile = mtpProfile.nativeWeightsFile,
                             codecFile = "codec_decoder_fp32.tflite",
                             codecBackend = if (npuTarget != null) {
                                 Qwen3TtsEngine.Backend.NPU
@@ -399,6 +400,15 @@ class QwenTtsBackend(
                     "talker_run_ms=${result.talkerRunMs} mtp_ms=${result.mtpMs} " +
                     "mtp_run_ms=${result.mtpRunMs} mtp_head_ms=${result.mtpHeadMs} " +
                     "mtp_sample_ms=${result.mtpSampleMs} codec_ms=${result.codecMs} " +
+                    "mtp_main_ms=${result.mtpMainMs} " +
+                    "native_cp_total_ms=${result.mtpNativeMs} " +
+                    "native_cp_quantize_ms=${result.nativeQuantizeMs} " +
+                    "native_cp_matvec_ms=${result.nativeMatvecMs} " +
+                    "native_cp_argmax_ms=${result.nativeArgmaxMs} " +
+                    "native_cp_attention_ms=${result.nativeAttentionMs} " +
+                    "native_cp_norm_ffn_ms=${result.nativeNormFfnMs} " +
+                    "native_cp_thread_sync_ms=${result.nativeThreadSyncMs} " +
+                    "cp_steps_ms=${result.cpStepMs.joinToString(",")} " +
                     "backend=${activeEngine.codecBackend.id} " +
                     "talker_model=${activeEngine.talkerModelFile} " +
                         "mtp_model=${activeEngine.mtpModelFile} " +
@@ -436,6 +446,29 @@ class QwenTtsBackend(
                     "mtp_run_ms" to result.mtpRunMs,
                     "mtp_head_ms" to result.mtpHeadMs,
                     "mtp_sample_ms" to result.mtpSampleMs,
+                    "mtp_main_ms" to result.mtpMainMs,
+                    "native_cp_total_ms" to result.mtpNativeMs,
+                    "native_cp_quantize_ms" to result.nativeQuantizeMs,
+                    "native_cp_matvec_ms" to result.nativeMatvecMs,
+                    "native_cp_argmax_ms" to result.nativeArgmaxMs,
+                    "native_cp_attention_ms" to result.nativeAttentionMs,
+                    "native_cp_norm_ffn_ms" to result.nativeNormFfnMs,
+                    "native_cp_thread_sync_ms" to result.nativeThreadSyncMs,
+                    "cp_step_0_ms" to result.cpStepMs[0],
+                    "cp_step_1_ms" to result.cpStepMs[1],
+                    "cp_step_2_ms" to result.cpStepMs[2],
+                    "cp_step_3_ms" to result.cpStepMs[3],
+                    "cp_step_4_ms" to result.cpStepMs[4],
+                    "cp_step_5_ms" to result.cpStepMs[5],
+                    "cp_step_6_ms" to result.cpStepMs[6],
+                    "cp_step_7_ms" to result.cpStepMs[7],
+                    "cp_step_8_ms" to result.cpStepMs[8],
+                    "cp_step_9_ms" to result.cpStepMs[9],
+                    "cp_step_10_ms" to result.cpStepMs[10],
+                    "cp_step_11_ms" to result.cpStepMs[11],
+                    "cp_step_12_ms" to result.cpStepMs[12],
+                    "cp_step_13_ms" to result.cpStepMs[13],
+                    "cp_step_14_ms" to result.cpStepMs[14],
                     "talker_cache_slots" to activeEngine.talkerCacheSlots.toLong(),
                     "mtp_cache_slots" to activeEngine.mtpCacheSlots.toLong(),
                 ),

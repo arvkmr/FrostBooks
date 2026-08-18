@@ -61,4 +61,28 @@ object NativeOps {
         randomUnit: Double,
     ): Int
 
+    /**
+     * Native MTP Code Predictor (replaces the fused TFLite frame graph).
+     * One native call runs the whole 16-position recurrent frame.
+     * backend: 0=fp32 (reference), 1=q4 (INT4), 3=i8 (INT8, production).
+     */
+    external fun nativeMtpCreate(weightsPath: String, backend: Int, threads: Int): Long
+
+    /** Runs one acoustic frame; writes 15 residual codes into [codes]. */
+    external fun nativeMtpPredictFrame(
+        ctx: Long,
+        hidden: FloatArray,
+        cb0Embed: FloatArray,
+        codes: IntArray,
+    ): Int
+
+    external fun nativeMtpDestroy(ctx: Long)
+
+    /**
+     * Fills [out] (22 longs) with the last frame's native timing:
+     * [0]=total [1]=quantize [2]=matvec [3]=argmax [4]=attention
+     * [5]=norm_ffn [6]=thread_sync [7..21]=step[0..14], all nanoseconds.
+     */
+    external fun nativeMtpGetTiming(ctx: Long, out: LongArray)
+
 }

@@ -28,6 +28,7 @@ object QwenDebugOptions {
         val detail: String,
         internal val frameFile: String?,
         internal val npuPrecision: String? = null,
+        internal val nativeWeightsFile: String? = null,
     ) {
         FUSED_FP32_NPU(
             "fused_fp32_npu",
@@ -60,6 +61,14 @@ object QwenDebugOptions {
             "15/15 reference agreement; substantially slower fallback",
             null,
         ),
+        NATIVE_I8_SDOT(
+            "native_i8_sdot",
+            "Native INT8 · dynamic-A8 SDOT",
+            "Native Code Predictor (one call per frame, no TFLite)",
+            null,
+            null,
+            "mtp_frame_native_i8_v1.bin",
+        ),
     }
 
     val defaultMtpProfile: MtpProfile = MtpProfile.FUSED_INT4_5L
@@ -78,7 +87,9 @@ object QwenDebugOptions {
     }
 
     fun isInstalled(context: Context, profile: MtpProfile): Boolean {
-        val requiredFile = profile.frameFile ?: "mtp_int8.tflite"
+        val requiredFile = profile.nativeWeightsFile
+            ?: profile.frameFile
+            ?: "mtp_int8.tflite"
         val modelDir = File(context.applicationContext.filesDir, "qwen_tts/models")
         if (!File(modelDir, requiredFile).isFile) return false
         val precision = profile.npuPrecision ?: return true
