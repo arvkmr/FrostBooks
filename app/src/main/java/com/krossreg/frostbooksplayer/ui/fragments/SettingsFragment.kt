@@ -330,6 +330,48 @@ class SettingsFragment : Fragment() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
+
+        // Diagnostic CPU pinning for the native Code Predictor threads
+        // (j2 split-regression experiment: pin caller and worker to
+        // comparable performance cores, then compare the per-thread
+        // compute times in the QWEN_RTF log).
+        val nativePinButton = view.findViewById<Button>(R.id.btn_debug_qwen_native_pin)
+        fun refreshNativePinLabel() {
+            val pin = QwenDebugOptions.selectedNativeMtpPin(requireContext())
+            val label = if (pin.first < 0 && pin.second < 0) "off" else "${pin.first},${pin.second}"
+            nativePinButton.text = getString(R.string.debug_qwen_native_pin_value, label)
+        }
+        refreshNativePinLabel()
+        nativePinButton.setOnClickListener {
+            val input = android.widget.EditText(requireContext()).apply {
+                hint = "main,worker (e.g. 5,6; empty = off)"
+                val pin = QwenDebugOptions.selectedNativeMtpPin(requireContext())
+                if (pin.first >= 0 || pin.second >= 0) setText("${pin.first},${pin.second}")
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.debug_qwen_native_pin_title)
+                .setMessage(R.string.debug_qwen_native_pin_description)
+                .setView(input)
+                .setPositiveButton(android.R.string.ok) { dialog, _ ->
+                    val parts = input.text.toString()
+                        .split(",").mapNotNull { it.trim().toIntOrNull() }
+                    if (parts.size == 2) {
+                        QwenDebugOptions.setNativeMtpPin(requireContext(), parts[0], parts[1])
+                    } else {
+                        QwenDebugOptions.setNativeMtpPin(requireContext(), -1, -1)
+                    }
+                    TtsNarrationManager.getInstance(requireContext()).reloadQwenForDebugProfile()
+                    refreshNativePinLabel()
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.debug_qwen_profile_applies_next_narration,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun setupPremiumSection(view: View) {

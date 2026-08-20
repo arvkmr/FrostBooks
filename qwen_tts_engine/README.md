@@ -102,6 +102,59 @@ the j2 success metric), `native_cp_total_ms`, `native_cp_thread_sync_ms`,
 (confirms which mode ran), and `thermal_before`/`thermal_after`. j1 logs
 `native_cp_thread_sync_ms=0` and `native_cp_threads=1`.
 
+### Native INT4 Code Predictor (native_i4_sdot, experimental)
+
+`native_i4_sdot` keeps the whole J2 architecture above — persistent worker,
+region splits, dynamic activation quantization, profiler — and swaps the
+weight storage to the packed OCTAV blockwise INT4 already used by the fused
+graph: 4-bit two's-complement nibbles (low nibble = even column) plus fp16
+per-row block-32 scales. Weights are the exact quantized values and scales
+extracted from the known-good `mtp_frame_greedy_int4.tflite` by
+`tools/pack_mtp_weights.py --q4-only` (embedding table 14, absent from the
+graph, is quantized locally with the same scheme); the artifact installs as
+`mtp_frame_native_i4_v1.bin` (76 MiB vs the W8 file's 135.5 MiB — per frame
+the recurrent pass streams ~0.73 GB instead of ~1.29 GB).
+
+The SDOT kernel (`MatVecQ4A8Range` in `mtp_kernels.cpp`) unpacks nibbles
+directly into NEON registers — sign-extend with shl/sshr, vzip to restore
+column order, SDOT into one int32 accumulator per 32-column block — and
+never materializes an int8 shadow matrix. The int32 block dot is exact and
+the fp32 accumulation follows the scalar reference's order, so the kernel is
+bit-for-bit equal to `MatVecQ4A8Scalar` (host gate `--verify-scalar`:
+codes + residual + hidden memcmp-equal, 120/120 frames, j1 and j2).
+
+Greedy token agreement against a TFLite oracle is *expected* to be low for
+every dynamic-A8 backend because the recursion follows its own trajectory:
+measured on the 120-frame real corpus, `i4sdot` agrees with the INT4 graph
+oracle on 27.7% of tokens, while the accepted `i8sdot` backend agrees with
+its own INT8-graph oracle on 33.9% (and only 8.6% with the INT4 oracle).
+Quality therefore tracks the W4+A8 trajectory itself and needs a listening
+test on device — the host gate only certifies kernel-reference identity.
+
+Host gate (Apple Silicon is compute-bound, so W4 is *slower* there —
+23.7 vs 16.6 ms/frame j2; the W4 win is DRAM-traffic-bound and only
+measurable on the phone):
+
+```bash
+cd qwen_tts_engine/tools/mtp_gate
+clang++ -O3 -std=c++17 -I../../src/main/cpp/mtp mtp_gate_main.cpp \
+  ../../src/main/cpp/mtp/mtp_weights.cpp ../../src/main/cpp/mtp/mtp_kernels.cpp \
+  ../../src/main/cpp/mtp/mtp_predictor.cpp -o build/mtp_gate -pthread
+./build/mtp_gate /tmp/mtp_native/mtp_frame_native_i4_v1.bin \
+  /tmp/mtp_native/mtp_corpus_int4_real.bin --backend i4sdot --threads 2 \
+  --verify-scalar --no-token-gate --timing
+```
+
+Device A/B against `native_i8_sdot`: push
+`/tmp/mtp_native/mtp_frame_native_i4_v1.bin` (MD5 `3f081d59d0a462971edb17349d5b7c0c`)
+into the model dir alongside `mtp_frame_native_i8_v1.bin`, select
+**Settings > Read Aloud > Debug Qwen MTP profile > Native INT4 · W4+dynamic-A8
+SDOT**, keep **native CP workers = j2**, then compare `QWEN_RTF` lines from a
+cool device for both profiles (cold), and again after 3+ minutes of narration
+(sustained / thermal). Success: sustained `mtp_ms_per_frame` materially below
+the W8 J2 number with `native_cp_matvec_ms` roughly halved, equal-or-better
+`thermal_after`, and acceptable speech (stop if degraded).
+
 Host verification of the same binary the APK ships:
 
 ```bash

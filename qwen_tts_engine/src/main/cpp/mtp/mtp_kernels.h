@@ -26,6 +26,17 @@ struct MtpPhaseTiming {
 };
 void MtpSetPhaseTiming(MtpPhaseTiming* t);
 
+// Per-thread kernel dispatch counters (split-regression diagnostics only;
+// one integer add per kernel call, no effect on results). A split region is
+// healthy when the worker's delta shows sdot_rows > 0, scalar_rows == 0,
+// and quantize_calls == 0 (the caller quantizes once and shares qx).
+struct MtpKernelCounters {
+  int64_t quantize_calls = 0;  // QuantizeActA8 invocations on this thread
+  int64_t sdot_rows = 0;       // rows through the dotprod range kernels
+  int64_t scalar_rows = 0;     // rows through scalar reference/fallbacks
+};
+MtpKernelCounters MtpThreadKernelCounters();
+
 // RAII wall-clock accumulator for a caller-orchestrated kernel region (the
 // two-thread split path times regions the plain kernels do not cover).
 class MtpPhaseScope {
@@ -109,6 +120,33 @@ void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
 // the sequential scan.
 int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
                   float sx, int r0, int n_rows, int cols, float* bestv);
+
+// Dynamic-A8 + OCTAV blockwise W4 matvec:
+//   y[r] = sx * sum_b s[r][b] * (int32 sum_c q4[r][c] * qx[c]),
+// with the same nibble/fp16-scale format MatVecQ4 reads and sx from
+// QuantizeActA8. The int32 block dot is exact, so the SDOT kernel (which
+// unpacks the two's-complement nibbles into NEON registers — never into an
+// int8 shadow matrix) matches the scalar reference bit-for-bit.
+void MatVecQ4A8(float* y, const uint8_t* q4, const uint16_t* scales,
+                const float* x, int rows, int cols);
+int ArgMaxMatVecQ4A8(const uint8_t* q4, const uint16_t* scales,
+                     const float* x, int rows, int cols);
+
+// Scalar reference for the above (identical math, no SDOT); kept for the
+// correctness self-test.
+void MatVecQ4A8Scalar(float* y, const uint8_t* q4, const uint16_t* scales,
+                      const float* x, int rows, int cols);
+int ArgMaxMatVecQ4A8Scalar(const uint8_t* q4, const uint16_t* scales,
+                           const float* x, int rows, int cols);
+
+// Row-range kernels backing the two-thread W4 split; same contract as
+// MatVecA8Range/ArgMaxA8Range (caller quantizes once, disjoint output rows,
+// no internal phase timing).
+void MatVecQ4A8Range(float* y, const uint8_t* q4, const uint16_t* scales,
+                     const int8_t* qx, float sx, int r0, int n_rows, int cols);
+int ArgMaxQ4A8Range(const uint8_t* q4, const uint16_t* scales,
+                    const int8_t* qx, float sx, int r0, int n_rows, int cols,
+                    float* bestv);
 
 // argmax of W @ x without materializing logits (ties -> smallest index).
 int ArgMaxMatVecF32(const float* W, const float* x, int rows, int cols);

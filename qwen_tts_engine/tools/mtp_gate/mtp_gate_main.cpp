@@ -2,19 +2,25 @@
  * mtp_gate_main.cpp - Host recurrent-token gate for the native MTP predictor.
  *
  * Usage:
- *   mtp_gate <weights.bin> <corpus.bin> [--backend fp32|q4|i8|i8sdot|i8scalar]
- *            [--threads N] [--timing] [--verify-scalar]
+ *   mtp_gate <weights.bin> <corpus.bin>
+ *            [--backend fp32|q4|i4sdot|i4scalar|i8|i8sdot|i8scalar]
+ *            [--threads N] [--timing] [--verify-scalar] [--no-token-gate]
  *
  * Corpus format (dump_mtp_corpus.py):
  *   magic "MTPC", u16 version, u32 n_frames, u16 hidden,
  *   per frame: hidden f32[1024], cb0_embed f32[1024], codes i32[15].
  *
- * Exit code 0 only when every frame matches 15/15 (the production gate).
- * --threads N: j1 (sequential) or j2 (persistent-worker row split) for the
- * SDOT backend. --verify-scalar: additionally run the scalar W8-A8 reference
- * on every frame and require identical codes AND bit-identical residual
- * streams (memcmp), proving the optimized SDOT path (either thread count)
- * computes the same W8 dynamic-A8 algorithm as the reference.
+ * Exit code 0 only when every frame matches 15/15 (the production gate)
+ * unless --no-token-gate is passed. --threads N: j1 (sequential) or j2
+ * (persistent-worker row split) for the SDOT backends. --verify-scalar:
+ * additionally run the scalar reference of the SAME quantized algorithm
+ * (W8-A8 for i8sdot, W4-A8 for i4sdot) on every frame and require identical
+ * codes AND bit-identical residual streams (memcmp), proving the optimized
+ * SDOT path (either thread count) computes the same algorithm as its
+ * reference. --no-token-gate: relax the exit code to the scalar-reference
+ * bit-exactness alone (corpus token agreement is still measured and
+ * reported); used for A8 experiments where the activation quantization is
+ * expected to move some greedy tokens off the graph oracle.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -69,17 +75,21 @@ Corpus* LoadCorpus(const char* path) {
 int main(int argc, char** argv) {
   if (argc < 3) {
     fprintf(stderr, "usage: mtp_gate <weights.bin> <corpus.bin> "
-                    "[--backend fp32|q4|i8|i8sdot|i8scalar] [--threads N] "
-                    "[--timing] [--verify-scalar]\n");
+                    "[--backend fp32|q4|i4sdot|i4scalar|i8|i8sdot|i8scalar] "
+                    "[--threads N] [--timing] [--verify-scalar] "
+                    "[--no-token-gate]\n");
     return 2;
   }
   int backend = mtp::kMtpQ4;
   int threads = 1;
   bool timing = false;
   bool verify_scalar = false;
+  bool token_gate = true;
   for (int i = 3; i < argc; i++) {
     if (!strcmp(argv[i], "--backend") && i + 1 < argc) {
       if (!strcmp(argv[i + 1], "fp32")) backend = mtp::kMtpFp32;
+      else if (!strcmp(argv[i + 1], "i4sdot")) backend = mtp::kMtpQ4Sdot;
+      else if (!strcmp(argv[i + 1], "i4scalar")) backend = mtp::kMtpQ4Scalar;
       else if (!strcmp(argv[i + 1], "i8")) backend = mtp::kMtpI8;
       else if (!strcmp(argv[i + 1], "i8sdot")) backend = mtp::kMtpI8Sdot;
       else if (!strcmp(argv[i + 1], "i8scalar")) backend = mtp::kMtpI8Scalar;
@@ -93,6 +103,8 @@ int main(int argc, char** argv) {
       timing = true;
     } else if (!strcmp(argv[i], "--verify-scalar")) {
       verify_scalar = true;
+    } else if (!strcmp(argv[i], "--no-token-gate")) {
+      token_gate = false;
     }
   }
 
@@ -103,10 +115,17 @@ int main(int argc, char** argv) {
     return 2;
   }
   mtp::MtpPredictor* scalar_ref = nullptr;
+  const char* scalar_name = nullptr;
   if (verify_scalar) {
-    scalar_ref = mtp::MtpPredictor::Create(argv[1], mtp::kMtpI8Scalar, 1);
+    // Reference of the SAME quantized algorithm under test: W8-A8 for
+    // i8sdot, W4-A8 for i4sdot.
+    int scalar_backend = backend == mtp::kMtpQ4Sdot ? mtp::kMtpQ4Scalar
+                                                    : mtp::kMtpI8Scalar;
+    scalar_name = scalar_backend == mtp::kMtpQ4Scalar ? "i4scalar" : "i8scalar";
+    scalar_ref = mtp::MtpPredictor::Create(argv[1], scalar_backend, 1);
     if (!scalar_ref) {
-      fprintf(stderr, "--verify-scalar needs an i8 section in %s\n", argv[1]);
+      fprintf(stderr, "--verify-scalar needs the matching section in %s\n",
+              argv[1]);
       delete predictor;
       return 2;
     }
@@ -160,6 +179,8 @@ int main(int argc, char** argv) {
       std::chrono::steady_clock::now() - t0).count();
 
   const char* bname = backend == mtp::kMtpFp32 ? "fp32" :
+                       backend == mtp::kMtpQ4Sdot ? "i4sdot" :
+                       backend == mtp::kMtpQ4Scalar ? "i4scalar" :
                        backend == mtp::kMtpI8 ? "i8" :
                        backend == mtp::kMtpI8Sdot ? "i8sdot" :
                        backend == mtp::kMtpI8Scalar ? "i8scalar" : "q4";
@@ -168,8 +189,8 @@ int main(int argc, char** argv) {
   printf("exact frames: %d/%d\n", frames_ok, corpus->n);
   printf("exact tokens: %d/%d\n", tokens_ok, corpus->n * 15);
   if (scalar_ref) {
-    printf("bit-exact vs i8scalar (codes + residual + hidden): %d/%d\n",
-           bit_exact_frames, corpus->n);
+    printf("bit-exact vs %s (codes + residual + hidden): %d/%d\n",
+           scalar_name, bit_exact_frames, corpus->n);
   }
   if (first_fail_frame >= 0) {
     printf("first failure: frame=%d pos=%d (expected %d, got %d)\n",
@@ -190,8 +211,32 @@ int main(int argc, char** argv) {
     printf("steps(ns):");
     for (int g = 0; g < 15; g++) printf(" %lld", (long long)t.step_ns[g]);
     printf("\n");
+    const mtp::MtpSplitDiag& s = t.split;
+    printf("split: regions=%lld main_ns=%lld worker_ns=%lld wait_ns=%lld "
+           "rows_main=%lld rows_worker=%lld\n",
+           (long long)s.regions, (long long)s.main_ns,
+           (long long)s.worker_ns, (long long)s.wait_ns,
+           (long long)s.rows_main, (long long)s.rows_worker);
+    printf("split-kernel: quant_main=%lld quant_worker=%lld "
+           "sdot_rows_main=%lld sdot_rows_worker=%lld scalar_rows=%lld "
+           "main_cpu=%lld worker_cpu=%lld cpu_moves_main=%lld "
+           "cpu_moves_worker=%lld overlaps=%lld\n",
+           (long long)s.quant_main, (long long)s.quant_worker,
+           (long long)s.sdot_rows_main, (long long)s.sdot_rows_worker,
+           (long long)s.scalar_rows, (long long)s.main_cpu,
+           (long long)s.worker_cpu, (long long)s.cpu_moves_main,
+           (long long)s.cpu_moves_worker, (long long)s.overlaps);
+    printf("split-sched: main_nice=%lld worker_nice=%lld "
+           "main_policy=%lld worker_policy=%lld "
+           "main_affinity=0x%llx worker_affinity=0x%llx "
+           "main_freq_khz=%lld worker_freq_khz=%lld\n",
+           (long long)s.main_nice, (long long)s.worker_nice,
+           (long long)s.main_policy, (long long)s.worker_policy,
+           (unsigned long long)s.main_affinity,
+           (unsigned long long)s.worker_affinity,
+           (long long)s.main_freq_khz, (long long)s.worker_freq_khz);
   }
-  int rc = (frames_ok == corpus->n &&
+  int rc = ((!token_gate || frames_ok == corpus->n) &&
             (!scalar_ref || bit_exact_frames == corpus->n)) ? 0 : 1;
   delete corpus;
   delete scalar_ref;

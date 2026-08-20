@@ -208,6 +208,8 @@ class QwenTtsBackend(
                     )
                     talkerSelection = selectedTalker
                     val requestedMtpProfile = QwenDebugOptions.selectedMtpProfile(appContext)
+                    // Diagnostic thread pinning for the native profiles.
+                    val nativePin = QwenDebugOptions.selectedNativeMtpPin(appContext)
                     val mtpSelectionFallback = if (
                         QwenDebugOptions.isInstalled(appContext, requestedMtpProfile)
                     ) {
@@ -264,6 +266,9 @@ class QwenTtsBackend(
                             mtpFrameFile = mtpProfile.frameFile,
                             mtpFrameNpuFile = mtpNpuFile,
                             mtpNativeWeightsFile = mtpProfile.nativeWeightsFile,
+                            mtpNativeBackend = mtpProfile.nativeBackendId,
+                            mtpNativePinMain = nativePin.first,
+                            mtpNativePinWorker = nativePin.second,
                             codecFile = "codec_decoder_fp32.tflite",
                             codecBackend = if (npuTarget != null) {
                                 Qwen3TtsEngine.Backend.NPU
@@ -411,6 +416,31 @@ class QwenTtsBackend(
                     "native_cp_attention_ms=${result.nativeAttentionMs} " +
                     "native_cp_norm_ffn_ms=${result.nativeNormFfnMs} " +
                     "native_cp_thread_sync_ms=${result.nativeThreadSyncMs} " +
+                    "native_cp_split_regions=${result.nativeSplitRegions} " +
+                    "native_cp_split_main_ms=${result.nativeSplitMainMs} " +
+                    "native_cp_split_worker_ms=${result.nativeSplitWorkerMs} " +
+                    "native_cp_split_wait_ms=${result.nativeSplitWaitMs} " +
+                    "native_cp_rows_main=${result.nativeRowsMain} " +
+                    "native_cp_rows_worker=${result.nativeRowsWorker} " +
+                    "native_cp_quant_main=${result.nativeQuantMain} " +
+                    "native_cp_quant_worker=${result.nativeQuantWorker} " +
+                    "native_cp_sdot_rows_main=${result.nativeSdotRowsMain} " +
+                    "native_cp_sdot_rows_worker=${result.nativeSdotRowsWorker} " +
+                    "native_cp_scalar_rows=${result.nativeScalarRows} " +
+                    "native_cp_main_cpu=${result.nativeCpuMain} " +
+                    "native_cp_worker_cpu=${result.nativeCpuWorker} " +
+                    "native_cp_cpu_moves_main=${result.nativeCpuMovesMain} " +
+                    "native_cp_cpu_moves_worker=${result.nativeCpuMovesWorker} " +
+                    "native_cp_overlaps=${result.nativeOverlaps} " +
+                    "native_cp_main_nice=${result.nativeMainNice} " +
+                    "native_cp_worker_nice=${result.nativeWorkerNice} " +
+                    "native_cp_main_policy=${result.nativeMainPolicy} " +
+                    "native_cp_worker_policy=${result.nativeWorkerPolicy} " +
+                    "native_cp_main_affinity=0x${result.nativeMainAffinity.toString(16)} " +
+                    "native_cp_worker_affinity=0x${result.nativeWorkerAffinity.toString(16)} " +
+                    "native_cp_main_freq_khz=${result.nativeMainFreqKhz} " +
+                    "native_cp_worker_freq_khz=${result.nativeWorkerFreqKhz} " +
+                    "native_cp_pin=${activeEngine.nativeMtpPin?.let { "${it.first},${it.second}" } ?: "off"} " +
                     "mtp_ms_per_frame=${decimal(mtpMsPerFrame(result))} " +
                     "cp_steps_ms=${result.cpStepMs.joinToString(",")} " +
                     "backend=${activeEngine.codecBackend.id} " +

@@ -71,7 +71,6 @@ internal class Qwen3TtsEngine(
         private const val MTP_LAYERS = 5
         private const val MTP_VOCAB = 2048
         private const val MTP_NATIVE_CODEBOOKS = 15
-        private const val NATIVE_MTP_BACKEND_I8_SDOT = 4
         private const val CODEC_CHUNK = 64
         private const val CODEC_CTX = 25
         private const val UPSAMPLE = 1920
@@ -118,6 +117,14 @@ internal class Qwen3TtsEngine(
         val mtpFrameNpuFile: String? = null,
         /** Native MTP Code Predictor packed weights (replaces [mtpFrameFile]). */
         val mtpNativeWeightsFile: String? = null,
+        /** Native backend id for [mtpNativeWeightsFile] (QwenDebugOptions ids). */
+        val mtpNativeBackend: Int = QwenDebugOptions.NATIVE_MTP_BACKEND_I8_SDOT,
+        /**
+         * Diagnostic CPU pinning for the native Code Predictor threads:
+         * caller and persistent-worker cpu ids; negative disables that side.
+         */
+        val mtpNativePinMain: Int = -1,
+        val mtpNativePinWorker: Int = -1,
         val codecFile: String? = null,
         val codecBackend: Backend = Backend.CPU,
         val codecCpuFallback: Boolean = true,
@@ -385,10 +392,29 @@ internal class Qwen3TtsEngine(
     private val nativeMtp: Long? = config.mtpNativeWeightsFile?.let { name ->
         File(dir, name).takeIf { it.exists() }?.let { f ->
             NativeOps.nativeMtpCreate(
-                f.absolutePath, NATIVE_MTP_BACKEND_I8_SDOT, config.mtpThreads)
-        }?.takeIf { it != 0L }
+                f.absolutePath, config.mtpNativeBackend, config.mtpThreads)
+        }?.takeIf { it != 0L }?.also { ctx ->
+            if (config.mtpNativePinMain >= 0 || config.mtpNativePinWorker >= 0) {
+                NativeOps.nativeMtpSetAffinity(
+                    ctx, config.mtpNativePinMain, config.mtpNativePinWorker)
+            }
+        }
     }
-    private val nativeTimingNs = LongArray(22)
+    // Actual pinning state for the ready/log line (null: not requested).
+    internal val nativeMtpPin: Pair<Int, Int>? =
+        if (config.mtpNativePinMain >= 0 || config.mtpNativePinWorker >= 0) {
+            config.mtpNativePinMain to config.mtpNativePinWorker
+        } else {
+            null
+        }
+    private val nativeTimingNs = LongArray(46)
+    // Last-frame split diagnostics (per-frame states, not run sums).
+    private var lastNativeCpuMain = -1L
+    private var lastNativeCpuWorker = -1L
+    private var lastNativeCpuMovesMain = 0L
+    private var lastNativeCpuMovesWorker = 0L
+    private var lastNativeOverlaps = 0L
+    private var lastNativeSched = LongArray(8)
 
     private val kvNames = (0 until 28).flatMap {
         listOf("kv_cache_k_$it", "kv_cache_v_$it")
@@ -418,6 +444,25 @@ internal class Qwen3TtsEngine(
         val nativeQuantizeMs: Long, val nativeMatvecMs: Long,
         val nativeArgmaxMs: Long, val nativeAttentionMs: Long,
         val nativeNormFfnMs: Long, val nativeThreadSyncMs: Long,
+        // J2 split diagnostics: run totals for compute/wait/rows/kernel
+        // dispatch; CPU placement, migrations, and span overlaps are
+        // per-frame states reported from the last frame.
+        val nativeSplitRegions: Long,
+        val nativeSplitMainMs: Long, val nativeSplitWorkerMs: Long,
+        val nativeSplitWaitMs: Long,
+        val nativeRowsMain: Long, val nativeRowsWorker: Long,
+        val nativeQuantMain: Long, val nativeQuantWorker: Long,
+        val nativeSdotRowsMain: Long, val nativeSdotRowsWorker: Long,
+        val nativeScalarRows: Long,
+        val nativeCpuMain: Long, val nativeCpuWorker: Long,
+        val nativeCpuMovesMain: Long, val nativeCpuMovesWorker: Long,
+        val nativeOverlaps: Long,
+        // Per-thread scheduler state from the last frame: nice, policy,
+        // affinity mask (hex), and sampled cpu frequency in kHz.
+        val nativeMainNice: Long, val nativeWorkerNice: Long,
+        val nativeMainPolicy: Long, val nativeWorkerPolicy: Long,
+        val nativeMainAffinity: Long, val nativeWorkerAffinity: Long,
+        val nativeMainFreqKhz: Long, val nativeWorkerFreqKhz: Long,
         val cpStepMs: LongArray,
     )
 
@@ -608,6 +653,30 @@ internal class Qwen3TtsEngine(
                 nativeAttentionMs = nativeTimingNs[4] / 1_000_000,
                 nativeNormFfnMs = nativeTimingNs[5] / 1_000_000,
                 nativeThreadSyncMs = nativeTimingNs[6] / 1_000_000,
+                nativeSplitRegions = nativeTimingNs[22],
+                nativeSplitMainMs = nativeTimingNs[23] / 1_000_000,
+                nativeSplitWorkerMs = nativeTimingNs[24] / 1_000_000,
+                nativeSplitWaitMs = nativeTimingNs[25] / 1_000_000,
+                nativeRowsMain = nativeTimingNs[26],
+                nativeRowsWorker = nativeTimingNs[27],
+                nativeQuantMain = nativeTimingNs[28],
+                nativeQuantWorker = nativeTimingNs[29],
+                nativeSdotRowsMain = nativeTimingNs[30],
+                nativeSdotRowsWorker = nativeTimingNs[31],
+                nativeScalarRows = nativeTimingNs[32],
+                nativeCpuMain = lastNativeCpuMain,
+                nativeCpuWorker = lastNativeCpuWorker,
+                nativeCpuMovesMain = lastNativeCpuMovesMain,
+                nativeCpuMovesWorker = lastNativeCpuMovesWorker,
+                nativeOverlaps = lastNativeOverlaps,
+                nativeMainNice = lastNativeSched[0],
+                nativeWorkerNice = lastNativeSched[1],
+                nativeMainPolicy = lastNativeSched[2],
+                nativeWorkerPolicy = lastNativeSched[3],
+                nativeMainAffinity = lastNativeSched[4],
+                nativeWorkerAffinity = lastNativeSched[5],
+                nativeMainFreqKhz = lastNativeSched[6],
+                nativeWorkerFreqKhz = lastNativeSched[7],
                 cpStepMs = cpStepMs,
             )
         } finally {
@@ -768,9 +837,15 @@ internal class Qwen3TtsEngine(
             timing[0] += System.nanoTime() - started
             checkCancelled()
             check(rc == 0) { "native MTP predict failed: $rc" }
-            val nt = LongArray(22)
+            val nt = LongArray(46)
             NativeOps.nativeMtpGetTiming(native, nt)
-            for (i in 0 until 22) nativeTimingNs[i] += nt[i]
+            for (i in 0 until 38) nativeTimingNs[i] += nt[i]
+            lastNativeCpuMain = nt[33]
+            lastNativeCpuWorker = nt[34]
+            lastNativeCpuMovesMain = nt[35]
+            lastNativeCpuMovesWorker = nt[36]
+            lastNativeOverlaps = nt[37]
+            System.arraycopy(nt, 38, lastNativeSched, 0, 8)
             System.arraycopy(nativeCodes, 0, mtpCodes, 0, mtpCodes.size)
             return mtpCodes
         }

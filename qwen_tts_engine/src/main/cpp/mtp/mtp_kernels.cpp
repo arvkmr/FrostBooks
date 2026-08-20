@@ -23,6 +23,9 @@ namespace mtp {
 namespace {
 thread_local MtpPhaseTiming* g_timing = nullptr;
 
+// Per-thread dispatch counters for the J2 split diagnostics.
+thread_local MtpKernelCounters g_kc;
+
 inline int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -40,7 +43,27 @@ struct ScopedPhaseTimer {
     if (t) t->*field += NowNs() - t0;
   }
 };
+
+// Exact fp16 -> fp32 expansion of one row of block scales. Both the W4-A8
+// scalar reference and the SDOT kernel expand through this helper, so their
+// scale values (and hence their fp32 accumulation order) are identical by
+// construction.
+inline void ExpandScaleRow(float* dst, const uint16_t* src, int blocks) {
+#if MTP_NEON && defined(__aarch64__)
+  int b = 0;
+  for (; b + 7 < blocks; b += 8) {
+    uint16x8_t h = vld1q_u16(src + b);
+    vst1q_f32(dst + b, vcvt_f32_f16(vreinterpret_f16_u16(vget_low_u16(h))));
+    vst1q_f32(dst + b + 4, vcvt_f32_f16(vreinterpret_f16_u16(vget_high_u16(h))));
+  }
+  for (; b < blocks; b++) dst[b] = Fp16ToF32(src[b]);
+#else
+  for (int b = 0; b < blocks; b++) dst[b] = Fp16ToF32(src[b]);
+#endif
+}
 }  // namespace
+
+MtpKernelCounters MtpThreadKernelCounters() { return g_kc; }
 
 void MtpSetPhaseTiming(MtpPhaseTiming* t) { g_timing = t; }
 
@@ -381,6 +404,7 @@ int ArgMaxMatVecI8(const int8_t* q8, const float* scales,
 }
 
 float QuantizeActA8(int8_t* qx, const float* x, int n) {
+  g_kc.quantize_calls++;
   float amax = 0.0f;
   for (int i = 0; i < n; i++) {
     float a = fabsf(x[i]);
@@ -400,6 +424,7 @@ float QuantizeActA8(int8_t* qx, const float* x, int n) {
 
 void MatVecA8Scalar(float* y, const int8_t* q8, const float* scales,
                     const float* x, int rows, int cols) {
+  g_kc.scalar_rows += rows;
   int8_t qx[kIntermediate];  // cols <= kIntermediate (3072)
   float sx = QuantizeActA8(qx, x, cols);
   for (int r = 0; r < rows; r++) {
@@ -412,6 +437,7 @@ void MatVecA8Scalar(float* y, const int8_t* q8, const float* scales,
 
 int ArgMaxMatVecA8Scalar(const int8_t* q8, const float* scales,
                          const float* x, int rows, int cols) {
+  g_kc.scalar_rows += rows;
   int8_t qx[kIntermediate];
   float sx = QuantizeActA8(qx, x, cols);
   int best = 0;
@@ -426,9 +452,62 @@ int ArgMaxMatVecA8Scalar(const int8_t* q8, const float* scales,
   return best;
 }
 
+void MatVecQ4A8Scalar(float* y, const uint8_t* q4, const uint16_t* scales,
+                      const float* x, int rows, int cols) {
+  g_kc.scalar_rows += rows;
+  int8_t qx[kIntermediate];
+  float sx = QuantizeActA8(qx, x, cols);
+  const int blocks = cols / kBlock;
+  float sf[kIntermediate / kBlock];
+  for (int r = 0; r < rows; r++) {
+    const uint8_t* qr = q4 + (size_t)r * cols / 2;
+    const uint16_t* sr = scales + (size_t)r * blocks;
+    ExpandScaleRow(sf, sr, blocks);
+    float acc = 0.0f;
+    for (int b = 0; b < blocks; b++) {
+      int32_t dot = 0;
+      for (int i = 0; i < kBlock; i++) {
+        dot += (int32_t)NibbleAt(qr, (size_t)b * kBlock + i) *
+               qx[b * kBlock + i];
+      }
+      acc += (float)dot * sf[b];
+    }
+    y[r] = acc * sx;
+  }
+}
+
+int ArgMaxMatVecQ4A8Scalar(const uint8_t* q4, const uint16_t* scales,
+                           const float* x, int rows, int cols) {
+  g_kc.scalar_rows += rows;
+  int8_t qx[kIntermediate];
+  float sx = QuantizeActA8(qx, x, cols);
+  const int blocks = cols / kBlock;
+  float sf[kIntermediate / kBlock];
+  int best = 0;
+  float bestv = -INFINITY;
+  for (int r = 0; r < rows; r++) {
+    const uint8_t* qr = q4 + (size_t)r * cols / 2;
+    const uint16_t* sr = scales + (size_t)r * blocks;
+    ExpandScaleRow(sf, sr, blocks);
+    float acc = 0.0f;
+    for (int b = 0; b < blocks; b++) {
+      int32_t dot = 0;
+      for (int i = 0; i < kBlock; i++) {
+        dot += (int32_t)NibbleAt(qr, (size_t)b * kBlock + i) *
+               qx[b * kBlock + i];
+      }
+      acc += (float)dot * sf[b];
+    }
+    float v = acc * sx;
+    if (v > bestv) { bestv = v; best = r; }
+  }
+  return best;
+}
+
 #if MTP_NEON && defined(__ARM_FEATURE_DOTPROD)
 void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
                    const int8_t* qx, float sx, int r0, int n_rows, int cols) {
+  g_kc.sdot_rows += n_rows;
   int r = r0;
   const int rend = r0 + n_rows;
   for (; r + 1 < rend; r += 2) {
@@ -463,6 +542,7 @@ void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
 
 int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
                   float sx, int r0, int n_rows, int cols, float* bestv) {
+  g_kc.sdot_rows += n_rows;
   int best = r0;
   float bv = -INFINITY;
   int r = r0;
@@ -501,9 +581,84 @@ int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
   *bestv = bv;
   return best;
 }
+
+// W4 dynamic-A8 row-range kernels. One block (32 columns) is 16 packed
+// bytes; the two's-complement nibbles are sign-extended into NEON registers
+// (shl #4 / sshr #4), re-interleaved (vzip) so lanes match consecutive
+// activation columns, and fed straight into SDOT — the int4 matrix is never
+// expanded to int8 in memory. The per-block int32 dot is exact and the fp32
+// accumulation follows the scalar reference's order (ExpandScaleRow plus one
+// fma per block), so results are bit-for-bit equal to MatVecQ4A8Scalar.
+void MatVecQ4A8Range(float* y, const uint8_t* q4, const uint16_t* scales,
+                     const int8_t* qx, float sx, int r0, int n_rows, int cols) {
+  g_kc.sdot_rows += n_rows;
+  const int blocks = cols / kBlock;
+  float sf[kIntermediate / kBlock];
+  for (int r = r0; r < r0 + n_rows; r++) {
+    const uint8_t* qr = q4 + (size_t)r * cols / 2;
+    const uint16_t* sr = scales + (size_t)r * blocks;
+    ExpandScaleRow(sf, sr, blocks);
+    const int8_t* xr = qx;
+    float acc = 0.0f;
+    for (int b = 0; b < blocks; b++) {
+      // Packed layout: byte j holds col 2j (low nibble) and col 2j+1 (high),
+      // so after sign extension `lo` spans the even and `hi` the odd columns;
+      // vzip restores consecutive column order against the qx loads.
+      uint8x16_t pk = vld1q_u8(qr + (size_t)b * 16);
+      int8x16_t lo = vshrq_n_s8(
+          vshlq_n_s8((int8x16_t)vandq_u8(pk, vdupq_n_u8(0x0F)), 4), 4);
+      int8x16_t hi = vshrq_n_s8(
+          vshlq_n_s8((int8x16_t)vshrq_n_u8(pk, 4), 4), 4);
+      int8x16_t w0 = vzip1q_s8(lo, hi);
+      int8x16_t w1 = vzip2q_s8(lo, hi);
+      int32x4_t a = vdupq_n_s32(0);
+      a = vdotq_s32(a, w0, vld1q_s8(xr));
+      a = vdotq_s32(a, w1, vld1q_s8(xr + 16));
+      xr += kBlock;
+      acc += (float)vaddvq_s32(a) * sf[b];
+    }
+    y[r] = acc * sx;
+  }
+}
+
+int ArgMaxQ4A8Range(const uint8_t* q4, const uint16_t* scales,
+                    const int8_t* qx, float sx, int r0, int n_rows, int cols,
+                    float* bestv) {
+  g_kc.sdot_rows += n_rows;
+  const int blocks = cols / kBlock;
+  float sf[kIntermediate / kBlock];
+  int best = r0;
+  float bv = -INFINITY;
+  for (int r = r0; r < r0 + n_rows; r++) {
+    const uint8_t* qr = q4 + (size_t)r * cols / 2;
+    const uint16_t* sr = scales + (size_t)r * blocks;
+    ExpandScaleRow(sf, sr, blocks);
+    const int8_t* xr = qx;
+    float acc = 0.0f;
+    for (int b = 0; b < blocks; b++) {
+      uint8x16_t pk = vld1q_u8(qr + (size_t)b * 16);
+      int8x16_t lo = vshrq_n_s8(
+          vshlq_n_s8((int8x16_t)vandq_u8(pk, vdupq_n_u8(0x0F)), 4), 4);
+      int8x16_t hi = vshrq_n_s8(
+          vshlq_n_s8((int8x16_t)vshrq_n_u8(pk, 4), 4), 4);
+      int8x16_t w0 = vzip1q_s8(lo, hi);
+      int8x16_t w1 = vzip2q_s8(lo, hi);
+      int32x4_t a = vdupq_n_s32(0);
+      a = vdotq_s32(a, w0, vld1q_s8(xr));
+      a = vdotq_s32(a, w1, vld1q_s8(xr + 16));
+      xr += kBlock;
+      acc += (float)vaddvq_s32(a) * sf[b];
+    }
+    float v = acc * sx;
+    if (v > bv) { bv = v; best = r; }
+  }
+  *bestv = bv;
+  return best;
+}
 #else
 void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
                    const int8_t* qx, float sx, int r0, int n_rows, int cols) {
+  g_kc.scalar_rows += n_rows;
   for (int r = r0; r < r0 + n_rows; r++) {
     const int8_t* qr = q8 + (size_t)r * cols;
     int32_t acc = 0;
@@ -514,6 +669,7 @@ void MatVecA8Range(float* y, const int8_t* q8, const float* scales,
 
 int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
                   float sx, int r0, int n_rows, int cols, float* bestv) {
+  g_kc.scalar_rows += n_rows;
   int best = r0;
   float bv = -INFINITY;
   for (int r = r0; r < r0 + n_rows; r++) {
@@ -521,6 +677,57 @@ int ArgMaxA8Range(const int8_t* q8, const float* scales, const int8_t* qx,
     int32_t acc = 0;
     for (int c = 0; c < cols; c++) acc += (int32_t)qr[c] * qx[c];
     float v = (float)acc * scales[r] * sx;
+    if (v > bv) { bv = v; best = r; }
+  }
+  *bestv = bv;
+  return best;
+}
+
+// Scalar fallbacks (identical math to the dotprod branch, no SDOT).
+void MatVecQ4A8Range(float* y, const uint8_t* q4, const uint16_t* scales,
+                     const int8_t* qx, float sx, int r0, int n_rows, int cols) {
+  g_kc.scalar_rows += n_rows;
+  const int blocks = cols / kBlock;
+  float sf[kIntermediate / kBlock];
+  for (int r = r0; r < r0 + n_rows; r++) {
+    const uint8_t* qr = q4 + (size_t)r * cols / 2;
+    const uint16_t* sr = scales + (size_t)r * blocks;
+    ExpandScaleRow(sf, sr, blocks);
+    float acc = 0.0f;
+    for (int b = 0; b < blocks; b++) {
+      int32_t dot = 0;
+      for (int i = 0; i < kBlock; i++) {
+        dot += (int32_t)NibbleAt(qr, (size_t)b * kBlock + i) *
+               qx[b * kBlock + i];
+      }
+      acc += (float)dot * sf[b];
+    }
+    y[r] = acc * sx;
+  }
+}
+
+int ArgMaxQ4A8Range(const uint8_t* q4, const uint16_t* scales,
+                    const int8_t* qx, float sx, int r0, int n_rows, int cols,
+                    float* bestv) {
+  g_kc.scalar_rows += n_rows;
+  const int blocks = cols / kBlock;
+  float sf[kIntermediate / kBlock];
+  int best = r0;
+  float bv = -INFINITY;
+  for (int r = r0; r < r0 + n_rows; r++) {
+    const uint8_t* qr = q4 + (size_t)r * cols / 2;
+    const uint16_t* sr = scales + (size_t)r * blocks;
+    ExpandScaleRow(sf, sr, blocks);
+    float acc = 0.0f;
+    for (int b = 0; b < blocks; b++) {
+      int32_t dot = 0;
+      for (int i = 0; i < kBlock; i++) {
+        dot += (int32_t)NibbleAt(qr, (size_t)b * kBlock + i) *
+               qx[b * kBlock + i];
+      }
+      acc += (float)dot * sf[b];
+    }
+    float v = acc * sx;
     if (v > bv) { bv = v; best = r; }
   }
   *bestv = bv;
@@ -551,6 +758,31 @@ int ArgMaxMatVecA8(const int8_t* q8, const float* scales,
   ScopedPhaseTimer _t(&MtpPhaseTiming::argmax_ns);
   float bestv;
   return ArgMaxA8Range(q8, scales, qx, sx, 0, rows, cols, &bestv);
+}
+
+void MatVecQ4A8(float* y, const uint8_t* q4, const uint16_t* scales,
+                const float* x, int rows, int cols) {
+  int8_t qx[kIntermediate];
+  float sx;
+  {
+    ScopedPhaseTimer _t(&MtpPhaseTiming::quantize_ns);
+    sx = QuantizeActA8(qx, x, cols);
+  }
+  ScopedPhaseTimer _t(&MtpPhaseTiming::matvec_ns);
+  MatVecQ4A8Range(y, q4, scales, qx, sx, 0, rows, cols);
+}
+
+int ArgMaxMatVecQ4A8(const uint8_t* q4, const uint16_t* scales,
+                     const float* x, int rows, int cols) {
+  int8_t qx[kIntermediate];
+  float sx;
+  {
+    ScopedPhaseTimer _t(&MtpPhaseTiming::quantize_ns);
+    sx = QuantizeActA8(qx, x, cols);
+  }
+  ScopedPhaseTimer _t(&MtpPhaseTiming::argmax_ns);
+  float bestv;
+  return ArgMaxQ4A8Range(q4, scales, qx, sx, 0, rows, cols, &bestv);
 }
 
 void SwiGLU(float* gate_up, float* tmp, int n) {

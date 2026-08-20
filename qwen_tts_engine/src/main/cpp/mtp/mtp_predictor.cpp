@@ -4,12 +4,17 @@
 #include "mtp_predictor.h"
 
 #include <chrono>
+#include <errno.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #if defined(__linux__)
 #include <pthread.h>
+#include <sched.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 #if defined(__APPLE__)
@@ -43,64 +48,213 @@ inline void SpinPause() {
 #endif
 }
 
-// Bounded spin before falling back to the condition variable. The worker
-// stays hot through the intra-frame gaps between matvec regions (the
-// sequential norm/attention phases, at most a few hundred microseconds) and
-// parks only between frames; Join just waits out the tail of the worker's
-// half, which is a few microseconds when both cores run at full speed.
-// Measured on the host gate corpus: an 8 us-class spin budget left the worker
-// parked at most Post points and cost ~10 us of futex latency per join,
-// erasing the parallel gain; 1.5 ms keeps every intra-frame Post hot.
-constexpr int64_t kWorkerSpinNs = 1500000;  // 1.5 ms
-constexpr int64_t kJoinSpinNs = 250000;     // 250 us
+// Bounded spins before falling back to the condition variable. Intra-frame
+// the worker never parks (frame_active_ gates it into a yield-spin on the
+// job ticket), so Join's spin only waits out the tail of the worker's half
+// and the futex path is a safety net. Between frames the worker parks after
+// a short idle spin; a single wake per frame (FrameBegin) replaces the old
+// per-region handshake. Measured on the host gate corpus: an 8 us-class
+// spin budget left the worker parked at most Post points and cost ~10 us of
+// futex latency per join, erasing the parallel gain.
+constexpr int64_t kWorkerIdleSpinNs = 200000;  // 200 us, between frames only
+constexpr int64_t kJoinSpinNs = 2000000;       // 2 ms, intra-frame safety net
+
+// ---- J2 split diagnostics helpers ----
+
+// Current CPU id (-1 where sched_getcpu is unavailable, e.g. Darwin host).
+inline int CurrentCpu() {
+#if defined(__linux__)
+  return sched_getcpu();
+#else
+  return -1;
+#endif
+}
+
+// Per-thread scheduler state for the split diagnostics. tid 0 queries the
+// calling thread; the worker is queried by its Linux tid so the caller can
+// collect both sides without racing the worker (Linux only).
+struct MtpThreadSched {
+  int32_t nice = 127;   // 127: unknown
+  int32_t policy = -1;  // -1: unknown
+  uint64_t affinity = 0;
+};
+
+MtpThreadSched SchedInfoFor(long tid) {
+  MtpThreadSched s;
+#if defined(__linux__)
+  errno = 0;
+  int n = getpriority(PRIO_PROCESS, (id_t)tid);
+  if (errno == 0) s.nice = n;
+  int pol = sched_getscheduler((pid_t)tid);
+  if (pol >= 0) s.policy = pol;
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (sched_getaffinity((pid_t)tid, sizeof(set), &set) == 0) {
+    for (int i = 0; i < 64 && i < CPU_SETSIZE; i++)
+      if (CPU_ISSET(i, &set)) s.affinity |= (1ull << i);
+  }
+#else
+  (void)tid;
+#endif
+  return s;
+}
+
+int64_t CpuFreqKhz(int cpu) {
+#if defined(__linux__)
+  if (cpu < 0) return -1;
+  char path[96];
+  snprintf(path, sizeof(path),
+           "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", cpu);
+  FILE* f = fopen(path, "r");
+  if (!f) return -1;
+  long v = -1;
+  if (fscanf(f, "%ld", &v) != 1) v = -1;
+  fclose(f);
+  return v;
+#else
+  (void)cpu;
+  return -1;
+#endif
+}
+
+// Work split between the caller (fast core) and the worker for j2. The
+// measured per-row execution ratio is extremely stable at worker/main ~=
+// 1.71-1.72 (cool and hot), so equal finish times need the caller to take
+// ~63% of the rows. Rows are independent (identical per-row math, so
+// outputs stay bit-equal to j1); boundaries are kept multiples of 4.
+constexpr int kSplitMainPercent = 63;
+
+int SplitMainRows(int total_rows) {
+  int main = (total_rows * kSplitMainPercent + 50) / 100;
+  return main & ~3;
+}
+
+// Byte spans one side of a split touches for rows [r0, r0+n_rows): the
+// packed weight rows and the per-row scale entries. The Q4 layout is
+// [all nibbles | all fp16 block scales]; W8 is [all int8 | all fp32 row
+// scales]. Two concurrent parts must never intersect in either span.
+struct PartSpans {
+  const uint8_t *nib_lo, *nib_hi, *scl_lo, *scl_hi;
+};
+
+PartSpans SpansOf(const MtpMatrix& m, bool i4, int r0, int n_rows) {
+  PartSpans s;
+  if (i4) {
+    size_t nib_row = (size_t)m.cols / 2;
+    size_t blocks = (size_t)m.cols / kBlock;
+    s.nib_lo = m.q4 + (size_t)r0 * nib_row;
+    s.nib_hi = m.q4 + (size_t)(r0 + n_rows) * nib_row;
+    s.scl_lo = (const uint8_t*)m.q4_scales + (size_t)r0 * blocks * 2;
+    s.scl_hi = (const uint8_t*)m.q4_scales + (size_t)(r0 + n_rows) * blocks * 2;
+  } else {
+    s.nib_lo = (const uint8_t*)m.q8 + (size_t)r0 * m.cols;
+    s.nib_hi = (const uint8_t*)m.q8 + (size_t)(r0 + n_rows) * m.cols;
+    s.scl_lo = (const uint8_t*)m.q8_scales + (size_t)r0 * sizeof(float);
+    s.scl_hi = (const uint8_t*)m.q8_scales +
+               (size_t)(r0 + n_rows) * sizeof(float);
+  }
+  return s;
+}
+
+inline bool Intersects(const uint8_t* alo, const uint8_t* ahi,
+                       const uint8_t* blo, const uint8_t* bhi) {
+  return alo < bhi && blo < ahi;
+}
+
+bool PartsOverlap(const MtpMatrix& a, int ar0, int an, const MtpMatrix& b,
+                  int br0, int bn, bool i4) {
+  PartSpans x = SpansOf(a, i4, ar0, an);
+  PartSpans y = SpansOf(b, i4, br0, bn);
+  return Intersects(x.nib_lo, x.nib_hi, y.nib_lo, y.nib_hi) ||
+         Intersects(x.scl_lo, x.scl_hi, y.scl_lo, y.scl_hi) ||
+         Intersects(x.nib_lo, x.nib_hi, y.scl_lo, y.scl_hi) ||
+         Intersects(x.scl_lo, x.scl_hi, y.nib_lo, y.nib_hi);
+}
 
 // ---- Worker job descriptors (preallocated in the predictor; one in flight)
 //
 // A job is one quantized activation vector plus one or two disjoint output
-// row ranges. MatVecA8Range is the exact per-row kernel the sequential path
-// uses, so a row's result is independent of which thread evaluates it.
-struct A8RangePart {
-  const int8_t* q8;
-  const float* scales;
+// row ranges over whole matrices. The runner picks the W8 or W4 range kernel
+// (the exact per-row kernels the sequential paths use), so a row's result is
+// independent of which thread evaluates it.
+struct MtpRangePart {
+  const MtpMatrix* m;
   float* y;
   int r0;
   int n_rows;
 };
 
-struct A8MatvecJob {
+struct MtpMatvecJob {
   const int8_t* qx;
   float sx;
-  int cols;
-  A8RangePart parts[2];
+  bool i4;  // W4 dynamic-A8 range kernel instead of W8
+  MtpRangePart parts[2];
+  // Worker-side diagnostics (read by the caller after Join).
+  int64_t compute_ns;
+  int64_t rows;
+  int cpu;
+  MtpKernelCounters kc;
 };
 
-void A8MatvecJobRun(void* ctx) {
-  A8MatvecJob* j = static_cast<A8MatvecJob*>(ctx);
+void MtpMatvecJobRun(void* ctx) {
+  MtpMatvecJob* j = static_cast<MtpMatvecJob*>(ctx);
+  MtpKernelCounters before = MtpThreadKernelCounters();
+  int64_t t0 = NowNs();
+  int64_t rows = 0;
   for (int i = 0; i < 2; i++) {
-    const A8RangePart& p = j->parts[i];
+    const MtpRangePart& p = j->parts[i];
     if (p.n_rows > 0) {
-      MatVecA8Range(p.y, p.q8, p.scales, j->qx, j->sx, p.r0, p.n_rows,
-                    j->cols);
+      if (j->i4) {
+        MatVecQ4A8Range(p.y, p.m->q4, p.m->q4_scales, j->qx, j->sx, p.r0,
+                        p.n_rows, p.m->cols);
+      } else {
+        MatVecA8Range(p.y, p.m->q8, p.m->q8_scales, j->qx, j->sx, p.r0,
+                      p.n_rows, p.m->cols);
+      }
+      rows += p.n_rows;
     }
   }
+  j->compute_ns = NowNs() - t0;
+  j->rows = rows;
+  j->cpu = CurrentCpu();
+  MtpKernelCounters after = MtpThreadKernelCounters();
+  j->kc.quantize_calls = after.quantize_calls - before.quantize_calls;
+  j->kc.sdot_rows = after.sdot_rows - before.sdot_rows;
+  j->kc.scalar_rows = after.scalar_rows - before.scalar_rows;
 }
 
-struct A8ArgmaxJob {
-  const int8_t* q8;
-  const float* scales;
+struct MtpArgmaxJob {
+  const MtpMatrix* m;
   const int8_t* qx;
   float sx;
   int r0;
   int n_rows;
-  int cols;
+  bool i4;
   int best;
   float bestv;
+  // Worker-side diagnostics (read by the caller after Join).
+  int64_t compute_ns;
+  int cpu;
+  MtpKernelCounters kc;
 };
 
-void A8ArgmaxJobRun(void* ctx) {
-  A8ArgmaxJob* j = static_cast<A8ArgmaxJob*>(ctx);
-  j->best = ArgMaxA8Range(j->q8, j->scales, j->qx, j->sx, j->r0, j->n_rows,
-                          j->cols, &j->bestv);
+void MtpArgmaxJobRun(void* ctx) {
+  MtpArgmaxJob* j = static_cast<MtpArgmaxJob*>(ctx);
+  MtpKernelCounters before = MtpThreadKernelCounters();
+  int64_t t0 = NowNs();
+  if (j->i4) {
+    j->best = ArgMaxQ4A8Range(j->m->q4, j->m->q4_scales, j->qx, j->sx, j->r0,
+                              j->n_rows, j->m->cols, &j->bestv);
+  } else {
+    j->best = ArgMaxA8Range(j->m->q8, j->m->q8_scales, j->qx, j->sx, j->r0,
+                            j->n_rows, j->m->cols, &j->bestv);
+  }
+  j->compute_ns = NowNs() - t0;
+  j->cpu = CurrentCpu();
+  MtpKernelCounters after = MtpThreadKernelCounters();
+  j->kc.quantize_calls = after.quantize_calls - before.quantize_calls;
+  j->kc.sdot_rows = after.sdot_rows - before.sdot_rows;
+  j->kc.scalar_rows = after.scalar_rows - before.scalar_rows;
 }
 
 }  // namespace
@@ -112,8 +266,11 @@ MtpWorkerPool::~MtpWorkerPool() { Stop(); }
 bool MtpWorkerPool::Start() {
   if (started_.load(std::memory_order_acquire)) return true;
   // Match the caller's scheduling class so the worker is not demoted to an
-  // efficiency core / background QoS (which would starve the split).
-  worker_nice_ = getpriority(PRIO_PROCESS, 0);
+  // efficiency core / background QoS (which would starve the split). The
+  // nice value is re-published every FrameBegin (see Loop) so later
+  // priority changes on the caller propagate too.
+  desired_nice_.store(getpriority(PRIO_PROCESS, 0),
+                      std::memory_order_relaxed);
   try {
     th_ = std::thread([this] { Loop(); });
   } catch (...) {
@@ -136,19 +293,22 @@ void MtpWorkerPool::Stop() {
 }
 
 void MtpWorkerPool::Post(void (*fn)(void*), void* ctx) {
-  {
-    std::lock_guard<std::mutex> lk(mu_);
-    fn_ = fn;
-    ctx_ = ctx;
-  }
-  // Publish the ticket after the slot is filled. The mutex edge below
-  // cannot lose a wakeup: a worker about to park holds mu_ between its
-  // predicate check and wait, so notify happens after it is parked.
+  // Hot path: plain slot stores ordered by the ticket's release publish.
+  // The worker either spins on the ticket (frame active) or was woken by
+  // FrameBegin's notify before the first Post of the frame; the mutex/
+  // condition variable are never touched per region. The mutex edge below
+  // is a belt-and-braces wake for a Post issued outside a frame bracket:
+  // a worker about to park holds mu_ between its predicate check and its
+  // wait, so this ordering cannot lose the wakeup.
+  fn_ = fn;
+  ctx_ = ctx;
   seq_.fetch_add(1, std::memory_order_acq_rel);
-  {
-    std::lock_guard<std::mutex> lk(mu_);
+  if (!frame_active_.load(std::memory_order_acquire)) {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+    }
+    cv_wake_.notify_all();
   }
-  cv_wake_.notify_all();
 }
 
 void MtpWorkerPool::Join() {
@@ -163,6 +323,7 @@ void MtpWorkerPool::Join() {
     SpinPause();
   }
   {
+    // Safety net only: an intra-frame worker should never be gone 2 ms.
     std::unique_lock<std::mutex> lk(mu_);
     cv_done_.wait(lk, [this, want] {
       return done_seq_.load(std::memory_order_acquire) >= want;
@@ -171,51 +332,90 @@ void MtpWorkerPool::Join() {
   sync_ns_.fetch_add(NowNs() - t0, std::memory_order_relaxed);
 }
 
+void MtpWorkerPool::FrameBegin() {
+#if defined(__APPLE__) || defined(__linux__)
+  // Re-publish the caller's CURRENT nice every frame so the worker mirrors
+  // priority changes made after Start() (e.g. the synthesis thread's -16).
+  desired_nice_.store(getpriority(PRIO_PROCESS, 0),
+                      std::memory_order_relaxed);
+#endif
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    frame_active_.store(true, std::memory_order_release);
+  }
+  cv_wake_.notify_all();
+}
+
+void MtpWorkerPool::FrameEnd() {
+  frame_active_.store(false, std::memory_order_release);
+}
+
 void MtpWorkerPool::Loop() {
 #if defined(__APPLE__)
   // std::thread defaults to a low QoS class on Darwin; pin the worker to
   // the interactive class so it shares performance cores with the caller.
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
-#if defined(__APPLE__) || defined(__linux__)
-  if (worker_nice_ != -1) {
-    setpriority(PRIO_PROCESS, 0, worker_nice_);
-  }
-#endif
 #if defined(__linux__)
   pthread_setname_np(pthread_self(), "mtp-cp-worker");
+  worker_tid_.store((long)syscall(SYS_gettid), std::memory_order_release);
 #endif
   // No phase timing on the worker: MtpTiming keeps main-thread wall clock
   // (including the join wait), which is what the j1/j2 comparison measures.
   MtpSetPhaseTiming(nullptr);
   uint32_t last = 0;
   for (;;) {
-    const int64_t spin_until = NowNs() + kWorkerSpinNs;
-    while (NowNs() < spin_until) {
-      if (seq_.load(std::memory_order_acquire) != last) break;
-      if (stop_.load(std::memory_order_acquire)) break;
-      SpinPause();
-    }
-    if (seq_.load(std::memory_order_acquire) == last &&
-        !stop_.load(std::memory_order_acquire)) {
-      std::unique_lock<std::mutex> lk(mu_);
-      cv_wake_.wait(lk, [this, &last] {
-        return seq_.load(std::memory_order_acquire) != last ||
-               stop_.load(std::memory_order_acquire);
-      });
+    if (seq_.load(std::memory_order_acquire) == last) {
+      if (frame_active_.load(std::memory_order_acquire)) {
+        // Intra-frame: stay hot through the sequential phases; a frame is
+        // tens of milliseconds, so this spin is bounded by FrameEnd.
+        while (seq_.load(std::memory_order_acquire) == last &&
+               !stop_.load(std::memory_order_acquire)) {
+          SpinPause();
+        }
+      } else {
+        // Between frames: short idle spin, then park until FrameBegin.
+        const int64_t spin_until = NowNs() + kWorkerIdleSpinNs;
+        while (NowNs() < spin_until) {
+          if (seq_.load(std::memory_order_acquire) != last) break;
+          if (stop_.load(std::memory_order_acquire)) break;
+          SpinPause();
+        }
+        if (seq_.load(std::memory_order_acquire) == last &&
+            !stop_.load(std::memory_order_acquire)) {
+          std::unique_lock<std::mutex> lk(mu_);
+          // frame_active_ in the predicate (and FrameBegin setting it under
+          // the same mutex) guarantees a parked worker is released by the
+          // per-frame wake, not only by a job ticket. Re-evaluate at the
+          // loop top afterwards: a wake by frame_active_ alone must lead
+          // back into the hot spin, never straight to the job slot (which
+          // would still be empty for the frame's first region).
+          cv_wake_.wait(lk, [this, &last] {
+            return seq_.load(std::memory_order_acquire) != last ||
+                   stop_.load(std::memory_order_acquire) ||
+                   frame_active_.load(std::memory_order_acquire);
+          });
+          continue;
+        }
+      }
     }
     if (stop_.load(std::memory_order_acquire) &&
         seq_.load(std::memory_order_acquire) == last) {
       break;
     }
     last = seq_.load(std::memory_order_acquire);
+    // Mirror the caller's nice value (published per frame by FrameBegin).
+    int nice = desired_nice_.load(std::memory_order_relaxed);
+    if (nice != -1000 && nice != applied_nice_) {
+#if defined(__APPLE__) || defined(__linux__)
+      setpriority(PRIO_PROCESS, 0, nice);
+#endif
+      applied_nice_ = nice;
+    }
     void (*fn)(void*) = fn_;
     void* ctx = ctx_;
     fn(ctx);
     done_seq_.store(last, std::memory_order_release);
-    {
-      std::lock_guard<std::mutex> lk(mu_);
-    }
     cv_done_.notify_all();
   }
 }
@@ -230,7 +430,8 @@ MtpPredictor* MtpPredictor::Create(const char* weights_path, int backend,
   MtpWeights* w = MtpWeights::Load(weights_path);
   if (!w) return nullptr;
   if (backend == kMtpFp32 && !w->HasFp32()) { delete w; return nullptr; }
-  if ((backend == kMtpQ4 || backend == kMtpQ4Sdot) && !w->HasQ4()) {
+  if ((backend == kMtpQ4 || backend == kMtpQ4Sdot || backend == kMtpQ4Scalar) &&
+      !w->HasQ4()) {
     delete w;
     return nullptr;
   }
@@ -246,7 +447,7 @@ MtpPredictor* MtpPredictor::Create(const char* weights_path, int backend,
   // Two-worker mode: exactly one persistent helper thread for the SDOT
   // matvec row split, started here (session setup) and never in the
   // recurrent loop. Failure falls back to the sequential j1 path.
-  if (backend == kMtpI8Sdot && p->threads_ >= 2) {
+  if ((backend == kMtpI8Sdot || backend == kMtpQ4Sdot) && p->threads_ >= 2) {
     p->parallel_ = p->pool_.Start();
   }
   // Precompute the per-position RoPE cos/sin (NeoX, theta = 1e6).
@@ -266,11 +467,64 @@ void MtpPredictor::Reset() {
   memset(kv_v_, 0, sizeof(kv_v_));
 }
 
+bool MtpPredictor::SetAffinity(int main_cpu, int worker_cpu) {
+  pin_main_ = main_cpu;
+  pin_worker_ = worker_cpu;
+#if defined(__linux__)
+  bool ok = true;
+  // The caller-side pin must NOT be applied here: this runs on the engine
+  // loader thread, while PredictFrame later executes on the synthesis
+  // thread. pin_main_ is applied frame-scoped inside PredictFrame (and the
+  // original mask restored afterwards so the rest of the synthesis loop —
+  // Talker, codec orchestration — stays unpinned).
+  if (worker_cpu >= 0) {
+    long tid = pool_.worker_tid();
+    for (int i = 0; i < 1000 && tid == 0; i++) {
+      std::this_thread::yield();
+      tid = pool_.worker_tid();
+    }
+    if (tid == 0) return false;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(worker_cpu, &set);
+    ok = sched_setaffinity((pid_t)tid, sizeof(set), &set) == 0 && ok;
+  }
+  return ok;
+#else
+  return main_cpu < 0 && worker_cpu < 0;
+#endif
+}
+
+void MtpPredictor::ApplyMainPinScoped() {
+#if defined(__linux__)
+  if (pin_main_ < 0 || main_pin_active_) return;
+  cpu_set_t pin;
+  CPU_ZERO(&pin);
+  CPU_SET(pin_main_, &pin);
+  if (sched_getaffinity(0, sizeof(saved_main_mask_), &saved_main_mask_) == 0 &&
+      sched_setaffinity(0, sizeof(pin), &pin) == 0) {
+    main_pin_active_ = true;  // restored in RestoreMainPinScoped()
+  }
+#endif
+}
+
+void MtpPredictor::RestoreMainPinScoped() {
+#if defined(__linux__)
+  if (!main_pin_active_) return;
+  sched_setaffinity(0, sizeof(saved_main_mask_), &saved_main_mask_);
+  main_pin_active_ = false;
+#endif
+}
+
 void MtpPredictor::Gemv(const MtpMatrix& m, const float* x, float* y) const {
   if (backend_ == kMtpI8Sdot) {
     MatVecA8(y, m.q8, m.q8_scales, x, m.rows, m.cols);
   } else if (backend_ == kMtpI8Scalar) {
     MatVecA8Scalar(y, m.q8, m.q8_scales, x, m.rows, m.cols);
+  } else if (backend_ == kMtpQ4Sdot) {
+    MatVecQ4A8(y, m.q4, m.q4_scales, x, m.rows, m.cols);
+  } else if (backend_ == kMtpQ4Scalar) {
+    MatVecQ4A8Scalar(y, m.q4, m.q4_scales, x, m.rows, m.cols);
   } else if (backend_ == kMtpI8) {
     MatVecI8(y, m.q8, m.q8_scales, x, m.rows, m.cols);
   } else if (backend_ == kMtpFp32) {
@@ -285,6 +539,10 @@ int MtpPredictor::HeadArgmax(const MtpMatrix& m, const float* x) const {
     return ArgMaxMatVecA8(m.q8, m.q8_scales, x, m.rows, m.cols);
   } else if (backend_ == kMtpI8Scalar) {
     return ArgMaxMatVecA8Scalar(m.q8, m.q8_scales, x, m.rows, m.cols);
+  } else if (backend_ == kMtpQ4Sdot) {
+    return ArgMaxMatVecQ4A8(m.q4, m.q4_scales, x, m.rows, m.cols);
+  } else if (backend_ == kMtpQ4Scalar) {
+    return ArgMaxMatVecQ4A8Scalar(m.q4, m.q4_scales, x, m.rows, m.cols);
   } else if (backend_ == kMtpI8) {
     return ArgMaxMatVecI8(m.q8, m.q8_scales, x, m.rows, m.cols);
   } else if (backend_ == kMtpFp32) {
@@ -308,8 +566,35 @@ void MtpPredictor::EmbedRow(const MtpMatrix& m, int row, float* dst) const {
 // Every helper follows the same contract: quantize the activation once on
 // the main thread into the shared qx_ buffer, hand the worker a disjoint
 // set of output rows via a preallocated job, compute the main rows with the
-// identical MatVecA8Range kernel, and join. Because rows are independent
-// and the int32 dot is exact, outputs are bit-for-bit equal to j1.
+// identical per-backend range kernel, and join. Because rows are independent
+// and the int32 block dot is exact, outputs are bit-for-bit equal to j1.
+// Each helper also feeds MtpSplitDiag: region count, main/worker compute
+// and wait time, rows per side, kernel dispatch counters, CPU placement,
+// and a byte-span overlap check on the concurrent weight ranges.
+
+void MtpPredictor::DiagMainCpu() {
+  int cpu = CurrentCpu();
+  if (cpu < 0) return;
+  if (last_main_cpu_ != -1 && cpu != last_main_cpu_) diag_.cpu_moves_main++;
+  last_main_cpu_ = cpu;
+  diag_.main_cpu = cpu;
+}
+
+void MtpPredictor::DiagWorkerJob(int64_t compute_ns, int64_t rows, int cpu,
+                                 const MtpKernelCounters& kc) {
+  diag_.worker_ns += compute_ns;
+  diag_.rows_worker += rows;
+  diag_.quant_worker += (int32_t)kc.quantize_calls;
+  diag_.sdot_rows_worker += kc.sdot_rows;
+  diag_.scalar_rows += kc.scalar_rows;
+  if (cpu >= 0) {
+    if (last_worker_cpu_ != -1 && cpu != last_worker_cpu_) {
+      diag_.cpu_moves_worker++;
+    }
+    last_worker_cpu_ = cpu;
+    diag_.worker_cpu = cpu;
+  }
+}
 
 void MtpPredictor::GemvQkvSplit(const MtpMatrix& q, const MtpMatrix& k,
                                 const MtpMatrix& v, const float* x) {
@@ -318,35 +603,64 @@ void MtpPredictor::GemvQkvSplit(const MtpMatrix& q, const MtpMatrix& k,
     sx_ = QuantizeActA8(qx_, x, q.cols);
   }
   MtpPhaseScope _t(&MtpPhaseTiming::matvec_ns);
-  // Balance by MACs: q (2048x1024) on the main thread versus k + v
-  // (2 x 1024x1024) on the worker — 2M MACs per side, disjoint outputs.
-  A8MatvecJob job;
+  diag_.regions++;
+  DiagMainCpu();
+  // 63/37 by rows (all three matrices share cols): the caller (fast core)
+  // takes all of q plus a prefix of k; the worker takes the rest of k plus
+  // all of v. Output ranges are disjoint prefix/suffix splits.
+  const int main_rows = SplitMainRows(q.rows + k.rows + v.rows);
+  const int k_main = main_rows - q.rows;
+  diag_.overlaps +=
+      PartsOverlap(q, 0, q.rows, k, k_main, k.rows - k_main, IsQ4Sdot()) ||
+      PartsOverlap(q, 0, q.rows, v, 0, v.rows, IsQ4Sdot()) ||
+      PartsOverlap(k, 0, k_main, k, k_main, k.rows - k_main, IsQ4Sdot()) ||
+      PartsOverlap(k, 0, k_main, v, 0, v.rows, IsQ4Sdot());
+  MtpMatvecJob job;
   job.qx = qx_;
   job.sx = sx_;
-  job.cols = k.cols;
-  job.parts[0] = {k.q8, k.q8_scales, k_, 0, k.rows};
-  job.parts[1] = {v.q8, v.q8_scales, v_, 0, v.rows};
-  pool_.Post(A8MatvecJobRun, &job);
-  MatVecA8Range(q_, q.q8, q.q8_scales, qx_, sx_, 0, q.rows, q.cols);
+  job.i4 = IsQ4Sdot();
+  job.parts[0] = {&k, k_, k_main, k.rows - k_main};
+  job.parts[1] = {&v, v_, 0, v.rows};
+  pool_.Post(MtpMatvecJobRun, &job);
+  int64_t t0 = NowNs();
+  MatvecRange(q, q_, 0, q.rows);
+  MatvecRange(k, k_, 0, k_main);
+  diag_.main_ns += NowNs() - t0;
+  diag_.rows_main += q.rows + k_main;
+  int64_t tj = NowNs();
   pool_.Join();
+  diag_.wait_ns += NowNs() - tj;
+  DiagWorkerJob(job.compute_ns, job.rows, job.cpu, job.kc);
 }
 
-void MtpPredictor::GemvRowSplit(const MtpMatrix& m, const float* x, float* y,
-                                int main_rows) {
+void MtpPredictor::GemvRowSplit(const MtpMatrix& m, const float* x,
+                                float* y) {
   {
     MtpPhaseScope _t(&MtpPhaseTiming::quantize_ns);
     sx_ = QuantizeActA8(qx_, x, m.cols);
   }
   MtpPhaseScope _t(&MtpPhaseTiming::matvec_ns);
-  A8MatvecJob job;
+  diag_.regions++;
+  DiagMainCpu();
+  // 63/37 prefix/suffix row split (see SplitMainRows).
+  const int main_rows = SplitMainRows(m.rows);
+  diag_.overlaps += PartsOverlap(m, 0, main_rows, m, main_rows,
+                                 m.rows - main_rows, IsQ4Sdot());
+  MtpMatvecJob job;
   job.qx = qx_;
   job.sx = sx_;
-  job.cols = m.cols;
-  job.parts[0] = {m.q8, m.q8_scales, y, main_rows, m.rows - main_rows};
-  job.parts[1] = {nullptr, nullptr, nullptr, 0, 0};
-  pool_.Post(A8MatvecJobRun, &job);
-  MatVecA8Range(y, m.q8, m.q8_scales, qx_, sx_, 0, main_rows, m.cols);
+  job.i4 = IsQ4Sdot();
+  job.parts[0] = {&m, y, main_rows, m.rows - main_rows};
+  job.parts[1] = {nullptr, nullptr, 0, 0};
+  pool_.Post(MtpMatvecJobRun, &job);
+  int64_t t0 = NowNs();
+  MatvecRange(m, y, 0, main_rows);
+  diag_.main_ns += NowNs() - t0;
+  diag_.rows_main += main_rows;
+  int64_t tj = NowNs();
   pool_.Join();
+  diag_.wait_ns += NowNs() - tj;
+  DiagWorkerJob(job.compute_ns, job.rows, job.cpu, job.kc);
 }
 
 void MtpPredictor::GemvPairSplit(const MtpMatrix& a, float* ya,
@@ -357,45 +671,86 @@ void MtpPredictor::GemvPairSplit(const MtpMatrix& a, float* ya,
     sx_ = QuantizeActA8(qx_, x, a.cols);
   }
   MtpPhaseScope _t(&MtpPhaseTiming::matvec_ns);
-  // Two same-size projections over one activation: one whole matrix per
-  // thread (gate on main, up on worker). Output buffers are disjoint.
-  A8MatvecJob job;
+  diag_.regions++;
+  DiagMainCpu();
+  // 63/37 across the pair (same shapes): the caller takes all of a plus a
+  // prefix of b; the worker takes the rest of b. Output buffers disjoint.
+  const int main_rows = SplitMainRows(a.rows + b.rows);
+  const int b_main = main_rows - a.rows;
+  diag_.overlaps +=
+      PartsOverlap(a, 0, a.rows, b, b_main, b.rows - b_main, IsQ4Sdot()) ||
+      PartsOverlap(b, 0, b_main, b, b_main, b.rows - b_main, IsQ4Sdot());
+  MtpMatvecJob job;
   job.qx = qx_;
   job.sx = sx_;
-  job.cols = b.cols;
-  job.parts[0] = {b.q8, b.q8_scales, yb, 0, b.rows};
-  job.parts[1] = {nullptr, nullptr, nullptr, 0, 0};
-  pool_.Post(A8MatvecJobRun, &job);
-  MatVecA8Range(ya, a.q8, a.q8_scales, qx_, sx_, 0, a.rows, a.cols);
+  job.i4 = IsQ4Sdot();
+  job.parts[0] = {&b, yb, b_main, b.rows - b_main};
+  job.parts[1] = {nullptr, nullptr, 0, 0};
+  pool_.Post(MtpMatvecJobRun, &job);
+  int64_t t0 = NowNs();
+  MatvecRange(a, ya, 0, a.rows);
+  MatvecRange(b, yb, 0, b_main);
+  diag_.main_ns += NowNs() - t0;
+  diag_.rows_main += a.rows + b_main;
+  int64_t tj = NowNs();
   pool_.Join();
+  diag_.wait_ns += NowNs() - tj;
+  DiagWorkerJob(job.compute_ns, job.rows, job.cpu, job.kc);
 }
 
-int MtpPredictor::HeadArgmaxSplit(const MtpMatrix& m, const float* x,
-                                  int main_rows) {
+int MtpPredictor::HeadArgmaxSplit(const MtpMatrix& m, const float* x) {
   {
     MtpPhaseScope _t(&MtpPhaseTiming::quantize_ns);
     sx_ = QuantizeActA8(qx_, x, m.cols);
   }
   MtpPhaseScope _t(&MtpPhaseTiming::argmax_ns);
-  A8ArgmaxJob job;
-  job.q8 = m.q8;
-  job.scales = m.q8_scales;
+  diag_.regions++;
+  DiagMainCpu();
+  // 63/37 prefix/suffix row split (see SplitMainRows).
+  const int main_rows = SplitMainRows(m.rows);
+  diag_.overlaps += PartsOverlap(m, 0, main_rows, m, main_rows,
+                                 m.rows - main_rows, IsQ4Sdot());
+  MtpArgmaxJob job;
+  job.m = &m;
   job.qx = qx_;
   job.sx = sx_;
   job.r0 = main_rows;
   job.n_rows = m.rows - main_rows;
-  job.cols = m.cols;
+  job.i4 = IsQ4Sdot();
   job.best = 0;
   job.bestv = -INFINITY;
-  pool_.Post(A8ArgmaxJobRun, &job);
+  pool_.Post(MtpArgmaxJobRun, &job);
+  int64_t t0 = NowNs();
   float main_bestv;
-  int main_best = ArgMaxA8Range(m.q8, m.q8_scales, qx_, sx_, 0, main_rows,
-                                m.cols, &main_bestv);
+  int main_best = ArgmaxRange(m, 0, main_rows, &main_bestv);
+  diag_.main_ns += NowNs() - t0;
+  diag_.rows_main += main_rows;
+  int64_t tj = NowNs();
   pool_.Join();
+  diag_.wait_ns += NowNs() - tj;
+  DiagWorkerJob(job.compute_ns, (int64_t)job.n_rows, job.cpu, job.kc);
   // Combine preserving the sequential tie rule (smallest index wins): every
   // worker index is larger than every main index, so the worker's candidate
   // replaces the main one only on a strictly greater score.
   return job.bestv > main_bestv ? job.best : main_best;
+}
+void MtpPredictor::MatvecRange(const MtpMatrix& m, float* y, int r0,
+                               int n_rows) const {
+  if (backend_ == kMtpQ4Sdot) {
+    MatVecQ4A8Range(y, m.q4, m.q4_scales, qx_, sx_, r0, n_rows, m.cols);
+  } else {
+    MatVecA8Range(y, m.q8, m.q8_scales, qx_, sx_, r0, n_rows, m.cols);
+  }
+}
+
+int MtpPredictor::ArgmaxRange(const MtpMatrix& m, int r0, int n_rows,
+                              float* bestv) const {
+  if (backend_ == kMtpQ4Sdot) {
+    return ArgMaxQ4A8Range(m.q4, m.q4_scales, qx_, sx_, r0, n_rows, m.cols,
+                           bestv);
+  }
+  return ArgMaxA8Range(m.q8, m.q8_scales, qx_, sx_, r0, n_rows, m.cols,
+                       bestv);
 }
 
 // One transformer layer body. x is the residual stream (in/out), x_norm is
@@ -438,7 +793,7 @@ void MtpPredictor::LayerBody(int layer, int pos) {
 
   // --- Output projection + residual + post-attention norm ---
   if (parallel_) {
-    GemvRowSplit(w->proj(layer, 3), attn_out_, proj_, 512);
+    GemvRowSplit(w->proj(layer, 3), attn_out_, proj_);
   } else {
     Gemv(w->proj(layer, 3), attn_out_, proj_);
   }
@@ -455,7 +810,7 @@ void MtpPredictor::LayerBody(int layer, int pos) {
   }
   SwiGLU(gate_up_, swiglu_tmp_, kIntermediate);
   if (parallel_) {
-    GemvRowSplit(w->proj(layer, 6), gate_up_, proj_, 512);
+    GemvRowSplit(w->proj(layer, 6), gate_up_, proj_);
   } else {
     Gemv(w->proj(layer, 6), gate_up_, proj_);
   }
@@ -482,6 +837,11 @@ int MtpPredictor::PredictFrame(const float* hidden, const float* cb0_embed,
   MtpPhaseTiming phase;
   MtpSetPhaseTiming(&phase);
   MtpTiming t;
+  diag_ = MtpSplitDiag();
+  last_main_cpu_ = last_worker_cpu_ = -1;
+  kc_frame_start_ = MtpThreadKernelCounters();
+  ApplyMainPinScoped();  // pin the actual inference thread, this one
+  if (parallel_) pool_.FrameBegin();
   Reset();
 
   // Position 0: talker hidden state (no code predicted).
@@ -499,7 +859,7 @@ int MtpPredictor::PredictFrame(const float* hidden, const float* cb0_embed,
     int pos = g + 1;
     // Final norm + fused head argmax.
     RmsNorm(hidden_, x_, weights_->final_norm(), kHidden, kEps);
-    codes[g] = parallel_ ? HeadArgmaxSplit(weights_->head(g), hidden_, 1024)
+    codes[g] = parallel_ ? HeadArgmaxSplit(weights_->head(g), hidden_)
                          : HeadArgmax(weights_->head(g), hidden_);
     if (g + 1 < kCodebooks) {
       // Embed previous code for the next position (tables 0..13).
@@ -523,6 +883,33 @@ int MtpPredictor::PredictFrame(const float* hidden, const float* cb0_embed,
   // so the Kotlin side can sum it across the run like the other phases.
   t.thread_sync_ns = pool_.sync_ns();
   pool_.ResetSync();
+  // Main-thread kernel dispatch deltas for this frame (the worker's are
+  // accumulated per job in DiagWorkerJob).
+  MtpKernelCounters kend = MtpThreadKernelCounters();
+  diag_.quant_main =
+      (int32_t)(kend.quantize_calls - kc_frame_start_.quantize_calls);
+  diag_.sdot_rows_main = kend.sdot_rows - kc_frame_start_.sdot_rows;
+  diag_.scalar_rows += kend.scalar_rows - kc_frame_start_.scalar_rows;
+  if (parallel_) {
+    pool_.FrameEnd();
+    // Per-thread scheduler state: the core-asymmetry evidence. Sampled at
+    // frame end so the frequencies reflect the sustained DVFS state.
+    MtpThreadSched ms = SchedInfoFor(0);
+    MtpThreadSched ws = SchedInfoFor(pool_.worker_tid());
+    diag_.main_nice = ms.nice;
+    diag_.worker_nice = ws.nice;
+    diag_.main_policy = ms.policy;
+    diag_.worker_policy = ws.policy;
+    diag_.main_affinity = ms.affinity;
+    diag_.worker_affinity = ws.affinity;
+    diag_.main_freq_khz = CpuFreqKhz(diag_.main_cpu);
+    diag_.worker_freq_khz = CpuFreqKhz(diag_.worker_cpu);
+  }
+  // Restore the inference thread's original affinity AFTER sampling the
+  // scheduler state, so the profiler reports the mask that was actually
+  // active during the frame (e.g. a single-bit pin like 0x80 for CPU7).
+  RestoreMainPinScoped();
+  t.split = diag_;
   timing_ = t;
   return 0;
 }

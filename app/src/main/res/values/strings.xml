@@ -391,6 +391,9 @@
     <string name="debug_qwen_native_threads_title">Debug Qwen native CP workers</string>
     <string name="debug_qwen_native_threads_description">Native INT8 SDOT Code Predictor thread split. j2 partitions matvec rows across one persistent worker; j1 is the sequential baseline for A/B benchmarks.</string>
     <string name="debug_qwen_native_threads_value">Native CP: j%1$d</string>
+    <string name="debug_qwen_native_pin_title">Debug Qwen native CP pinning</string>
+    <string name="debug_qwen_native_pin_description">Diagnostic CPU pinning for the native Code Predictor threads. Enter "main,worker" cpu ids (e.g. "5,6") or clear the field to disable. Compare native_cp_split_main_ms vs native_cp_split_worker_ms in the QWEN_RTF log.</string>
+    <string name="debug_qwen_native_pin_value">Native CP pin: %1$s</string>
 
     <!-- Statistics -->
     <string name="statistics_title">Statistics</string>

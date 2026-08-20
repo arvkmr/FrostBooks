@@ -627,6 +627,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_debug_qwen_native_pin"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textAllCaps="false" />
             </LinearLayout>
 
             <RelativeLayout

@@ -81,9 +81,20 @@ object NativeOps {
     external fun nativeMtpDestroy(ctx: Long)
 
     /**
-     * Fills [out] (22 longs) with the last frame's native timing:
+     * Diagnostic CPU pinning of the caller and/or persistent worker thread
+     * (negative disables that side). Returns false when the affinity call
+     * failed or is unsupported (non-Linux).
+     */
+    external fun nativeMtpSetAffinity(ctx: Long, mainCpu: Int, workerCpu: Int): Boolean
+
+    /**
+     * Fills [out] (46 longs) with the last frame's native timing:
      * [0]=total [1]=quantize [2]=matvec [3]=argmax [4]=attention
-     * [5]=norm_ffn [6]=thread_sync [7..21]=step[0..14], all nanoseconds.
+     * [5]=norm_ffn [6]=thread_sync [7..21]=step[0..14], all nanoseconds;
+     * [22..37]=j2 split diagnostics (regions, main/worker compute, wait,
+     * rows, per-thread kernel dispatch, CPU placement, span overlaps);
+     * [38..45]=per-thread scheduler state (nice, policy, affinity mask,
+     * sampled cpu frequency). Split slots are zero in j1 mode.
      */
     external fun nativeMtpGetTiming(ctx: Long, out: LongArray)
 
