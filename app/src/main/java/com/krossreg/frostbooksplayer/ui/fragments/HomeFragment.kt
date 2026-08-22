@@ -31,6 +31,8 @@ import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
+import androidx.appcompat.widget.PopupMenu
 import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeSections
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeViewModel
@@ -39,11 +41,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.ui.openOrDownloadAudiobookshelfEbook
 
 @AndroidEntryPoint
 class HomeFragment : Fragment() {
 
     private val viewModel: HomeViewModel by viewModels()
+    @Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
+    @Inject lateinit var ebookDao: EbookDao
     private var adapterRecent: AudioRecyclerAdapter? = null
     private var adapterStarted: AudioRecyclerAdapter? = null
     private var adapterCollections: AudioRecyclerAdapter? = null
@@ -105,6 +113,9 @@ class HomeFragment : Fragment() {
         currAuthor = view.findViewById(R.id.currAuthor)
         heroNarration = view.findViewById(R.id.heroNarration)
         heroProgressSummary = view.findViewById(R.id.heroProgressSummary)
+        view.findViewById<View>(R.id.home_source_filter_button).setOnClickListener { anchor ->
+            showSourceFilter(anchor)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             currentBackdrop.setRenderEffect(
@@ -122,10 +133,12 @@ class HomeFragment : Fragment() {
                         findNavController().navigate(R.id.navigation_tracks, bundle)
                     }
                     is HomeItem.EbookItem -> {
-                        val bundle = Bundle().apply {
-                            putInt("ebook_id", item.ebook.id)
+                        openOrDownloadAudiobookshelfEbook(item.ebook, audiobookshelfDownloads, ebookDao) { ebook ->
+                            val bundle = Bundle().apply {
+                                putInt("ebook_id", ebook.id)
+                            }
+                            findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                         }
-                        findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                     }
                     is HomeItem.CollectionItem -> { }
                 }
@@ -337,6 +350,31 @@ class HomeFragment : Fragment() {
         }
     }
 
+    private fun showSourceFilter(anchor: View) {
+        val popup = PopupMenu(requireContext(), anchor)
+        popup.menu.add(0, 1, 0, "All")
+        popup.menu.add(0, 2, 1, "On device")
+        popup.menu.add(0, 3, 2, "Audiobookshelf")
+        viewModel.audiobookshelfLibraries.value.orEmpty().forEachIndexed { index, library ->
+            popup.menu.add(1, 100 + index, 3 + index, library.name)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            viewModel.setSourceFilter(
+                when (item.itemId) {
+                    1 -> LibrarySourceFilter.All
+                    2 -> LibrarySourceFilter.OnDevice
+                    3 -> LibrarySourceFilter.Audiobookshelf
+                    else -> viewModel.audiobookshelfLibraries.value.orEmpty()
+                        .getOrNull(item.itemId - 100)
+                        ?.let { LibrarySourceFilter.ServerLibrary(it.libraryId, it.name) }
+                        ?: LibrarySourceFilter.All
+                },
+            )
+            true
+        }
+        popup.show()
+    }
+
     /**
      * Keep a visible next-card cue while softening the RecyclerView's hard clipping edge.
      * Android only draws the fade when more content exists in that direction, so short
@@ -538,8 +576,10 @@ class HomeFragment : Fragment() {
                 findNavController().navigate(R.id.navigation_player, bundle)
             }
             is HomeItem.EbookItem -> {
-                val bundle = Bundle().apply { putInt("ebook_id", item.ebook.id) }
-                findNavController().navigate(R.id.navigation_ebook_reader, bundle)
+                openOrDownloadAudiobookshelfEbook(item.ebook, audiobookshelfDownloads, ebookDao) { ebook ->
+                    val bundle = Bundle().apply { putInt("ebook_id", ebook.id) }
+                    findNavController().navigate(R.id.navigation_ebook_reader, bundle)
+                }
             }
             else -> Unit
         }

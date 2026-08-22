@@ -17,12 +17,18 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.krossreg.frostbooksplayer.core.playback.PlaybackManifest
 import androidx.media3.common.Player
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.objects.MixingAudioPlayer
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import java.nio.ByteBuffer
+import java.net.URI
 
 
 class ExoAudioPlayer
@@ -118,6 +124,10 @@ class ExoAudioPlayer
 
     // Maps a file path to its actual ExoPlayer Window/MediaItem Index
     private val mPathToWindowIndex = mutableMapOf<String, Int>()
+    private var activeManifest: PlaybackManifest? = null
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+    @Volatile private var manifestHeaderOrigin: String? = null
+    @Volatile private var manifestRequestHeaders: Map<String, String> = emptyMap()
 
     private val silenceProcessorChain = ConfigurableSilenceSkippingAudioProcessorChain(
         minimumSilenceDurationSeconds.coerceAtLeast(1) * MICROS_PER_SECOND
@@ -142,12 +152,23 @@ class ExoAudioPlayer
 
     override val currentPlayTime: Float
         get() {
+            activeManifest?.let { manifest ->
+                val chapter = mPlayer.play ?: return mCachedPositionMs.toFloat() / 1000f
+                val asset = manifest.assets.getOrNull(mPlayer.player.currentMediaItemIndex) ?: return 0f
+                val global = asset.startSeconds + mCachedPositionMs / 1000.0
+                val logical = manifest.chapters.getOrNull(chapter.index)
+                if (logical != null) return (global - logical.startSeconds).coerceAtLeast(0.0).toFloat()
+            }
             val play = mPlayer.play ?: return mCachedPositionMs.toFloat() / 1000f
             return (mCachedPositionMs - play.startTimeMs).toFloat() / 1000f
         }
 
     override val currentPlayDuration: Float
         get() {
+            activeManifest?.let { manifest ->
+                val chapter = mPlayer.play ?: return manifest.durationSeconds.toFloat()
+                manifest.chapters.getOrNull(chapter.index)?.let { return (it.endSeconds - it.startSeconds).toFloat() }
+            }
             val play = mPlayer.play ?: return mCachedDurationMs.toFloat() / 1000f
             return play.durationinSecs.takeIf { it > 0f } ?: (mCachedDurationMs.toFloat() / 1000f)
         }
@@ -156,6 +177,7 @@ class ExoAudioPlayer
 
         // Listen for native playlist transitions (e.g., skips or natural chapter completions)
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (activeManifest != null) return
             // If we naturally finished the previous file, report it
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 mPlayer.play?.let {
@@ -286,6 +308,12 @@ class ExoAudioPlayer
                         }
                         
                         if (currentFile != null && mPlayer.player.playbackState == Player.STATE_READY) {
+                            activeManifest?.let { manifest ->
+                                reportManifestProgress(manifest)
+                                removeMessages(UPDATE_MESSAGE)
+                                sendEmptyMessageDelayed(UPDATE_MESSAGE, UPDATE_INTERVAL.toLong())
+                                return
+                            }
 
                             val absolutePosMs = mCachedPositionMs
 
@@ -404,6 +432,22 @@ class ExoAudioPlayer
         val renderersFactory = SilenceSkippingRenderersFactory(mContext!!, silenceProcessorChain)
         val player = ExoPlayer.Builder(mContext!!)
             .setRenderersFactory(renderersFactory)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(mContext!!).setDataSourceFactory(
+                    ResolvingDataSource.Factory(
+                        DefaultDataSource.Factory(mContext!!, httpDataSourceFactory),
+                    ) { dataSpec ->
+                        val scoped = audiobookshelfHeadersForUri(
+                            dataSpec.uri.toString(),
+                            manifestHeaderOrigin,
+                            manifestRequestHeaders,
+                        )
+                        if (scoped.isEmpty()) dataSpec else dataSpec.buildUpon()
+                            .setHttpRequestHeaders(dataSpec.httpRequestHeaders + scoped)
+                            .build()
+                    },
+                ),
+            )
             .setLooper(looper)
             .setSeekBackIncrementMs(30000)
             .setSeekForwardIncrementMs(30000)
@@ -418,6 +462,9 @@ class ExoAudioPlayer
         if (!enThread { flush() }) {
             mTrackList.clear()
             mPathToWindowIndex.clear()
+            activeManifest = null
+            manifestHeaderOrigin = null
+            manifestRequestHeaders = emptyMap()
             mPlayer.player.clearMediaItems()
             mPlayer.play = null
             mPlayer.bStartHasBeenReported = false
@@ -430,6 +477,9 @@ class ExoAudioPlayer
             if (bTrue) {
                 mTrackList.clear()
                 mPathToWindowIndex.clear()
+                activeManifest = null
+                manifestHeaderOrigin = null
+                manifestRequestHeaders = emptyMap()
                 pendingSeekPosition = null
                 // Clear the logical selection before stopping the physical
                 // player. A synchronous Media3 callback from stop() must not be
@@ -458,12 +508,48 @@ class ExoAudioPlayer
         }
     }
 
+    fun replacePlaybackManifest(
+        manifest: PlaybackManifest,
+        logicalChapters: List<AudioFile>,
+        chapterIndex: Int,
+        position: Float,
+    ) {
+        if (!enThread { replacePlaybackManifest(manifest, logicalChapters, chapterIndex, position) }) {
+            flushAndIncludeCurrent(true)
+            activeManifest = manifest
+            mTrackList.addAll(logicalChapters)
+            val headerSets = manifest.assets.map { it.requestHeaders }.distinct()
+            require(headerSets.size <= 1) { "A manifest cannot mix authenticated and public assets" }
+            val authenticatedAsset = manifest.assets.firstOrNull { it.requestHeaders.isNotEmpty() }
+            manifestHeaderOrigin = authenticatedAsset?.uri
+            manifestRequestHeaders = authenticatedAsset?.requestHeaders.orEmpty()
+            val mediaItems = manifest.assets.map { asset ->
+                MediaItem.Builder()
+                    .setUri(asset.uri)
+                    .setMediaId(asset.id)
+                    .setMimeType(asset.mimeType)
+                    .build()
+            }
+            mPlayer.player.setMediaItems(mediaItems)
+            val logicalIndex = chapterIndex.coerceIn(0, logicalChapters.lastIndex)
+            val logical = manifest.chapters.getOrNull(logicalIndex) ?: manifest.chapters.first()
+            val global = (logical.startSeconds + position).coerceIn(0.0, manifest.durationSeconds)
+            val (assetIndex, assetPosition) = manifest.globalToAsset(global)
+            mPlayer.play = logicalChapters[logicalIndex]
+            mPlayer.player.prepare()
+            mPlayer.player.seekTo(assetIndex, (assetPosition * 1000).toLong())
+        }
+    }
+
     override fun addAudioAsset(play: AudioFile) {
         addAudioAssets(listOf(play))
     }
 
     override fun addAudioAssets(play: List<AudioFile>) {
         if (!enThread { addAudioAssets(play) }) {
+            activeManifest = null
+            manifestHeaderOrigin = null
+            manifestRequestHeaders = emptyMap()
             android.util.Log.d("MINI", "addAudioAssets: Adding ${play.size} tracks")
             val startWindowIndex = mPlayer.player.mediaItemCount
             
@@ -571,6 +657,12 @@ class ExoAudioPlayer
             val file = mTrackList[fileIndex]
             mPlayer.play = file
             mPlayer.bStartHasBeenReported = false // Reset so the UI updates
+            activeManifest?.let { manifest ->
+                val chapter = manifest.chapters.getOrNull(fileIndex) ?: return
+                val (assetIndex, assetPosition) = manifest.globalToAsset(chapter.startSeconds)
+                mPlayer.player.seekTo(assetIndex, (assetPosition * 1000).toLong())
+                return
+            }
             
             val windowIndex = mPathToWindowIndex[file.path] ?: 0
             val absolutePositionMs = file.startTimeMs
@@ -591,6 +683,14 @@ class ExoAudioPlayer
             if (currentFile == null) {
                 android.util.Log.d("MINI", "seekTo: currentFile is NULL, seeking to ${seconds * 1000}ms in current window")
                 mPlayer.player.seekTo((seconds * 1000).toLong())
+                return
+            }
+
+            activeManifest?.let { manifest ->
+                val chapter = manifest.chapters.getOrNull(currentFile.index) ?: return
+                val global = (chapter.startSeconds + seconds).coerceIn(chapter.startSeconds, chapter.endSeconds)
+                val (assetIndex, assetPosition) = manifest.globalToAsset(global)
+                mPlayer.player.seekTo(assetIndex, (assetPosition * 1000).toLong())
                 return
             }
 
@@ -623,6 +723,33 @@ class ExoAudioPlayer
 
     val exoPlayer: ExoPlayer
         get() = mPlayer.player
+
+    private fun reportManifestProgress(manifest: PlaybackManifest) {
+        val asset = manifest.assets.getOrNull(mPlayer.player.currentMediaItemIndex) ?: return
+        val globalSeconds = (asset.startSeconds + mCachedPositionMs / 1000.0)
+            .coerceIn(0.0, manifest.durationSeconds)
+        val chapter = manifest.chapterFor(globalSeconds)
+        val logicalFile = mTrackList.getOrNull(chapter.index) ?: return
+        val previous = mPlayer.play
+        if (previous !== logicalFile) {
+            previous?.let { finished ->
+                val previousChapter = manifest.chapters.getOrNull(finished.index)
+                if (previousChapter != null && globalSeconds >= previousChapter.endSeconds && !mPlayer.bFinishHasBeenReported) {
+                    mCallbackHandler.post {
+                        mEventListener?.onPlayItemFinishedPlayback(finished, MixingAudioPlayer.PLAY_COMPLETION_REACHED_END, null)
+                    }
+                }
+            }
+            mPlayer.play = logicalFile
+        }
+        if (!mPlayer.bStartHasBeenReported) {
+            mPlayer.bStartHasBeenReported = true
+            mCallbackHandler.post { mEventListener?.onPlayItemBeganPlayback(logicalFile) }
+        }
+        val relative = (globalSeconds - chapter.startSeconds).coerceIn(0.0, chapter.endSeconds - chapter.startSeconds).toFloat()
+        val duration = (chapter.endSeconds - chapter.startSeconds).toFloat()
+        mCallbackHandler.post { mEventListener?.onProgressUpdate(logicalFile, relative, duration) }
+    }
 
     inner class PlayAndPlayer {
         lateinit var player: ExoPlayer
@@ -810,4 +937,25 @@ private class SilenceSkippingRenderersFactory(
         .setEnableFloatOutput(enableFloatOutput)
         .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
         .build()
+}
+
+internal fun audiobookshelfHeadersForUri(
+    requestUrl: String,
+    allowedOriginUrl: String?,
+    headers: Map<String, String>,
+): Map<String, String> {
+    if (allowedOriginUrl == null || headers.isEmpty()) return emptyMap()
+    val request = runCatching { URI(requestUrl) }.getOrNull() ?: return emptyMap()
+    val allowed = runCatching { URI(allowedOriginUrl) }.getOrNull() ?: return emptyMap()
+    fun effectivePort(uri: URI): Int = when {
+        uri.port >= 0 -> uri.port
+        uri.scheme.equals("https", true) -> 443
+        uri.scheme.equals("http", true) -> 80
+        else -> -1
+    }
+    return if (
+        request.scheme.equals(allowed.scheme, true) &&
+        request.host.equals(allowed.host, true) &&
+        effectivePort(request) == effectivePort(allowed)
+    ) headers else emptyMap()
 }

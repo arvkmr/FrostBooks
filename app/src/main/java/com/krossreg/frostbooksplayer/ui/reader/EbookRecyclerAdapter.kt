@@ -13,6 +13,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import com.krossreg.frostbooksplayer.core.db.RemoteDownloadState
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import java.io.File
 import java.util.concurrent.Executors
@@ -114,6 +117,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         private val author: TextView = itemView.findViewById(R.id.audioAuthor)
         private val circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
         private val checkIcon: ImageView? = itemView.findViewById(R.id.itemCheck)
+        private val sourceBadge: ImageView? = itemView.findViewById(R.id.sourceBadge)
         val foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         val deleteBackground: View? = itemView.findViewById(R.id.delete_background)
 
@@ -248,6 +252,17 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
         fun bind(ebook: EbookEntity) {
             title.text = ebook.name
             author.text = ebook.author
+            sourceBadge?.apply {
+                visibility = if (ebook.origin == MediaOrigin.AUDIOBOOKSHELF) View.VISIBLE else View.GONE
+                if (visibility == View.VISIBLE) {
+                    setImageResource(
+                        if (ebook.availability == MediaAvailability.ON_DEVICE || ebook.downloadState == RemoteDownloadState.DOWNLOADING) {
+                            R.drawable.ic_download
+                        } else R.drawable.ic_download_cloud,
+                    )
+                    alpha = if (ebook.availability == MediaAvailability.UNAVAILABLE) 0.45f else 1f
+                }
+            }
 
             val pv = if (ebook.isFinished) 100 else (ebook.progressPercent * 100).toInt()
             when {

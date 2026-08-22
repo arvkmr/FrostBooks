@@ -9,6 +9,7 @@ import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import dagger.hilt.android.HiltAndroidApp
+import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
 
 @HiltAndroidApp
 class KrossBooksApplication : Application() {
@@ -29,6 +30,10 @@ class KrossBooksApplication : Application() {
         database.openHelper.readableDatabase
         CoverArtBackfill.start(this, database)
         PremiumEntitlementManager.get(this).refresh()
+        // AndroidX Startup initializes WorkManager before Application.onCreate on devices.
+        // Some test hosts deliberately omit that initializer, so scheduling remains best-effort;
+        // connection and foreground entry points schedule the same unique work as well.
+        runCatching { AudiobookshelfSyncScheduler.schedule(this) }
     }
 
     private fun enforceEnglishTtsSelection() {

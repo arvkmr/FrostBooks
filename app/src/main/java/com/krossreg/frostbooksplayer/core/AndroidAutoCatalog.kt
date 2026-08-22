@@ -21,6 +21,10 @@ import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import java.util.LinkedList
 import java.util.Locale
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 
 /** Builds the small, driver-safe browse tree rendered by Android Auto and AAOS. */
 @OptIn(UnstableApi::class)
@@ -166,7 +170,13 @@ internal class AndroidAutoCatalog(
     }
 
     private suspend fun allBooks(): List<AudioBookAndFiles> =
-        audiobookDao.getAllAudioBooksSync().filter { it.bookFiles.isNotEmpty() }
+        audiobookDao.getAllAudioBooksSync().filter {
+            it.bookFiles.isNotEmpty() && (
+                it.book.origin != MediaOrigin.AUDIOBOOKSHELF ||
+                    it.book.availability == MediaAvailability.ON_DEVICE ||
+                    serverReachableFromDevice()
+                )
+        }
 
     private suspend fun searchJoined(query: String): List<AudioBookAndFiles> {
         val normalized = query.trim().lowercase(Locale.getDefault())
@@ -228,7 +238,11 @@ internal class AndroidAutoCatalog(
             }
             putLong(
                 MediaConstants.EXTRAS_KEY_DOWNLOAD_STATUS,
-                MediaConstants.EXTRAS_VALUE_STATUS_DOWNLOADED,
+                if (book.availability == MediaAvailability.ON_DEVICE) {
+                    MediaConstants.EXTRAS_VALUE_STATUS_DOWNLOADED
+                } else {
+                    MediaConstants.EXTRAS_VALUE_STATUS_NOT_DOWNLOADED
+                },
             )
         }
         val metadata = MediaMetadata.Builder()
@@ -287,7 +301,21 @@ internal class AndroidAutoCatalog(
         isFinished = book.isFinished,
         collectionId = book.collectionId,
         lastActivity = book.lastActivity,
+        origin = book.origin,
+        remoteProfileId = book.remoteProfileId,
+        remoteItemId = book.remoteItemId,
+        remoteLibraryId = book.remoteLibraryId,
+        availability = book.availability,
+        downloadState = book.downloadState,
     )
+
+    private fun serverReachableFromDevice(): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
 
     private fun artworkUri(book: AudioBookEntity): Uri = Uri.Builder()
         .scheme(ContentResolver.SCHEME_CONTENT)

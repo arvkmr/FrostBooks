@@ -19,7 +19,13 @@ data class AudioBook(
     var size: Long = 0,
     var isFinished: Boolean = false,
     var collectionId: Long? = null,
-    var lastActivity: Long = 0
+    var lastActivity: Long = 0,
+    var origin: String = "LOCAL",
+    var remoteProfileId: String? = null,
+    var remoteItemId: String? = null,
+    var remoteLibraryId: String? = null,
+    var availability: String = "ON_DEVICE",
+    var downloadState: String = "NONE",
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -40,6 +46,12 @@ data class AudioBook(
         if (isFinished != other.isFinished) return false
         if (collectionId != other.collectionId) return false
         if (lastActivity != other.lastActivity) return false
+        if (origin != other.origin) return false
+        if (remoteProfileId != other.remoteProfileId) return false
+        if (remoteItemId != other.remoteItemId) return false
+        if (remoteLibraryId != other.remoteLibraryId) return false
+        if (availability != other.availability) return false
+        if (downloadState != other.downloadState) return false
 
         // Check if audioFileList is equal (LinkedList.equals checks elements)
         if (audioFileList != other.audioFileList) return false
@@ -65,6 +77,12 @@ data class AudioBook(
         result = 31 * result + isFinished.hashCode()
         result = 31 * result + (collectionId?.hashCode() ?: 0)
         result = 31 * result + lastActivity.hashCode()
+        result = 31 * result + origin.hashCode()
+        result = 31 * result + (remoteProfileId?.hashCode() ?: 0)
+        result = 31 * result + (remoteItemId?.hashCode() ?: 0)
+        result = 31 * result + (remoteLibraryId?.hashCode() ?: 0)
+        result = 31 * result + availability.hashCode()
+        result = 31 * result + downloadState.hashCode()
         return result
     }
 }

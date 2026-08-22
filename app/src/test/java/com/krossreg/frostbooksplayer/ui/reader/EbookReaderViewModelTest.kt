@@ -9,6 +9,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import io.mockk.mockk
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
 
 class EbookReaderViewModelTest {
 
@@ -20,7 +21,8 @@ class EbookReaderViewModelTest {
 
         return EbookReaderViewModel(
             dummyDao,
-            mockk<ReadingActivitySyncCoordinator>(relaxed = true)
+            mockk<ReadingActivitySyncCoordinator>(relaxed = true),
+            mockk<AudiobookshelfProgressSynchronizer>(relaxed = true),
         )
     }
 

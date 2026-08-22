@@ -38,6 +38,8 @@ import kotlinx.coroutines.withContext
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import java.io.File
 import java.util.Locale
 
@@ -46,11 +48,13 @@ class BookShelfViewModel @Inject constructor(
     private val repository: AudioRepository,
     private val audioBookPlayer: AudioBookPlayer,
     private val ttsPlayer: TtsPlayer,
+    private val audiobookshelfDao: AudiobookshelfDao,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
+    val audiobookshelfLibraries = audiobookshelfDao.observeEnabledBookLibraries().asLiveData()
 
     /** True while a library scan is parsing/writing — drives the sync progress bar. */
     val isScanning: LiveData<Boolean> = ScanState.isScanning.asLiveData()
@@ -116,6 +120,10 @@ class BookShelfViewModel @Inject constructor(
 
     private var currentSearchQuery: String = ""
     private var currentSortOrder: SortOrder = SortOrder.DATE_ADDED
+    private var sourceFilter: LibrarySourceFilter = LibrarySourceFilter.fromPreference(
+        appContext.getSharedPreferences(appContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .getString(LibrarySourceFilter.PREFERENCE_KEY, LibrarySourceFilter.All.preferenceValue),
+    )
 
     // Internal state, merged into filteredItems by emitMergedItems()
     private var currentBooks: List<HomeItem> = emptyList()
@@ -244,8 +252,15 @@ class BookShelfViewModel @Inject constructor(
         refreshData()
     }
 
+    fun setSourceFilter(filter: LibrarySourceFilter) {
+        sourceFilter = filter
+        appContext.getSharedPreferences(appContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit().putString(LibrarySourceFilter.PREFERENCE_KEY, filter.preferenceValue).apply()
+        refreshData()
+    }
+
     private fun applyFilterAndSort(items: List<HomeItem>): List<HomeItem> {
-        var result = items
+        var result = items.filter(sourceFilter::matches)
         if (currentSearchQuery.isNotBlank()) {
             val query = currentSearchQuery.lowercase(Locale.getDefault())
             result = result.filter {
@@ -517,10 +532,18 @@ private fun coverSignature(
         h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
         h = 31 * h + b.book.image.size
         h = 31 * h + b.book.imageURL.hashCode()
+        h = 31 * h + b.book.origin.hashCode()
+        h = 31 * h + b.book.availability.hashCode()
+        h = 31 * h + b.book.downloadState.hashCode()
+        h = 31 * h + (b.book.remoteLibraryId?.hashCode() ?: 0)
     }
     for (e in ebooks) {
         h = 31 * h + (e.collectionId?.hashCode() ?: 0)
         h = 31 * h + e.coverPath.hashCode()
+        h = 31 * h + e.origin.hashCode()
+        h = 31 * h + e.availability.hashCode()
+        h = 31 * h + e.downloadState.hashCode()
+        h = 31 * h + (e.remoteLibraryId?.hashCode() ?: 0)
     }
     for (c in collections) {
         h = 31 * h + c.id.hashCode()
@@ -689,6 +712,13 @@ fun AudioBookAndFiles.toAudioBook(): AudioBook {
     audioBook.albumArt = book.image
     audioBook.albumArtURL = book.imageURL
     audioBook.collectionId = book.collectionId
+    audioBook.lastActivity = book.lastActivity
+    audioBook.origin = book.origin
+    audioBook.remoteProfileId = book.remoteProfileId
+    audioBook.remoteItemId = book.remoteItemId
+    audioBook.remoteLibraryId = book.remoteLibraryId
+    audioBook.availability = book.availability
+    audioBook.downloadState = book.downloadState
     
     val sortedFiles = bookFiles.sortedBy { it.index ?: 0 }
     sortedFiles.forEach { fileEntity ->

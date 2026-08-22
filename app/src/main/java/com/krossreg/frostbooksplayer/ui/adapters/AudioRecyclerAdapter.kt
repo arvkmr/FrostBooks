@@ -33,6 +33,9 @@ import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import com.krossreg.frostbooksplayer.core.db.RemoteDownloadState
 import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
@@ -497,6 +500,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         var deleteBackground: View? = itemView.findViewById(R.id.delete_background)
         var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
         var typeIcon: ImageView? = itemView.findViewById(R.id.typeIcon)
+        var sourceBadge: ImageView? = itemView.findViewById(R.id.sourceBadge)
         var circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
         var checkIcon: ImageView? = itemView.findViewById(R.id.itemCheck)
 
@@ -751,6 +755,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
 
             when (item) {
                 is HomeItem.AudioBookItem -> {
+                    bindRemoteBadge(item.book.origin, item.book.availability, item.book.downloadState)
                     typeIcon?.visibility = View.VISIBLE
                     typeIcon?.setImageResource(R.drawable.ic_audiobooks)
                     typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
@@ -759,6 +764,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                     bindAudioBook(item.book, defaultImage, showProgress)
                 }
                 is HomeItem.EbookItem -> {
+                    bindRemoteBadge(item.ebook.origin, item.ebook.availability, item.ebook.downloadState)
                     typeIcon?.visibility = View.VISIBLE
                     typeIcon?.setImageResource(R.drawable.ic_book)
                     typeIcon?.setColorFilter(itemView.context.getColor(R.color.colorAccentGold))
@@ -767,6 +773,29 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                     bindEbook(item.ebook, defaultImage, showProgress)
                 }
                 is HomeItem.CollectionItem -> { /* bound in bindCollection */ }
+            }
+        }
+
+        private fun bindRemoteBadge(origin: String, availability: String, downloadState: String) {
+            val badge = sourceBadge ?: return
+            if (origin != MediaOrigin.AUDIOBOOKSHELF) {
+                badge.visibility = View.GONE
+                return
+            }
+            badge.visibility = View.VISIBLE
+            badge.setImageResource(
+                when {
+                    downloadState == RemoteDownloadState.DOWNLOADING || downloadState == RemoteDownloadState.QUEUED -> R.drawable.ic_download
+                    availability == MediaAvailability.ON_DEVICE -> R.drawable.ic_download
+                    else -> R.drawable.ic_download_cloud
+                },
+            )
+            badge.alpha = if (availability == MediaAvailability.UNAVAILABLE) 0.45f else 1f
+            badge.contentDescription = when {
+                availability == MediaAvailability.UNAVAILABLE -> "Audiobookshelf item unavailable"
+                availability == MediaAvailability.ON_DEVICE -> "Downloaded from Audiobookshelf"
+                downloadState == RemoteDownloadState.DOWNLOADING -> "Downloading from Audiobookshelf"
+                else -> "Available from Audiobookshelf"
             }
         }
 
@@ -935,6 +964,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         }
 
         fun bindCollection(collection: CollectionEntity, defaultImage: Int) {
+            sourceBadge?.visibility = View.GONE
             bookTitle.text = collection.name
             bookAuthor.text = "${collection.bookCount} books"
             bookProgress?.visibility = View.GONE

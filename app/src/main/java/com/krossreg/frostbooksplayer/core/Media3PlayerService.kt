@@ -51,6 +51,12 @@ import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
 
 @OptIn(UnstableApi::class)
 class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
@@ -262,8 +268,16 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
                 // setBook() queues the complete logical chapter list on ExoPlayer's looper and
                 // restores the saved chapter/position. Media3 then calls play() on our forwarding
                 // player, which routes through AudioBookPlayer and its progress/audio-focus path.
-                check(PlayerInstance.getInstance().setBook(selection.book)) {
-                    "Audiobook has no playable chapters"
+                if (selection.book.remoteItemId != null && selection.book.audioFileList.any { it.path.startsWith("abs://") }) {
+                    val remote = EntryPointAccessors.fromApplication(
+                        applicationContext,
+                        AudiobookshelfServiceEntryPoint::class.java,
+                    ).playback()
+                    check(remote.play(selection.book)) { "Audiobookshelf playback is unavailable" }
+                } else {
+                    check(PlayerInstance.getInstance().setBook(selection.book)) {
+                        "Audiobook has no playable chapters"
+                    }
                 }
                 MediaSession.MediaItemsWithStartPosition(
                     listOf(selection.mediaItem),
@@ -281,8 +295,16 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             val selection = androidAutoCatalog.resumeSelection()
                 ?: throw UnsupportedOperationException("No audiobook is available to resume")
             if (isForPlayback) {
-                check(PlayerInstance.getInstance().setBook(selection.book)) {
-                    "Audiobook has no playable chapters"
+                if (selection.book.remoteItemId != null && selection.book.audioFileList.any { it.path.startsWith("abs://") }) {
+                    val remote = EntryPointAccessors.fromApplication(
+                        applicationContext,
+                        AudiobookshelfServiceEntryPoint::class.java,
+                    ).playback()
+                    check(remote.play(selection.book)) { "Audiobookshelf playback is unavailable" }
+                } else {
+                    check(PlayerInstance.getInstance().setBook(selection.book)) {
+                        "Audiobook has no playable chapters"
+                    }
                 }
             }
             MediaSession.MediaItemsWithStartPosition(
@@ -543,6 +565,7 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
+        AudiobookshelfSyncScheduler.syncNow(applicationContext, replace = true)
         mediaCastServer?.stop()
         try {
             val abp = PlayerInstance.getInstance()
@@ -1006,6 +1029,12 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             }
         }
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface AudiobookshelfServiceEntryPoint {
+    fun playback(): AudiobookshelfPlaybackCoordinator
 }
 
 /**

@@ -58,7 +58,7 @@
             android:id="@+id/btn_select"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            app:layout_constraintEnd_toStartOf="@+id/btn_sort"
+            app:layout_constraintEnd_toStartOf="@+id/btn_source_filter"
             app:layout_constraintTop_toTopOf="@+id/search"
             app:layout_constraintBottom_toBottomOf="@+id/search"
             app:srcCompat="@drawable/ic_folder"
@@ -68,6 +68,19 @@
             android:contentDescription="@string/btn_select"
             app:tint="@color/icon_tint"
             />
+
+        <ImageButton
+            android:id="@+id/btn_source_filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:layout_constraintEnd_toStartOf="@+id/btn_sort"
+            app:layout_constraintTop_toTopOf="@+id/search"
+            app:layout_constraintBottom_toBottomOf="@+id/search"
+            app:srcCompat="@drawable/ic_download_cloud"
+            android:background="@android:color/transparent"
+            android:layout_marginEnd="16dp"
+            android:contentDescription="Choose book source"
+            app:tint="@color/icon_tint" />
 
         <ImageButton
             android:id="@+id/btn_sort"

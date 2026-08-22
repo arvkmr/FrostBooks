@@ -30,11 +30,26 @@ import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import dagger.hilt.android.AndroidEntryPoint
+import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import android.content.Context
+import android.net.ConnectivityManager
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AbsDownloadSelection
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
+import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
     private lateinit var player: AudioBookPlayer
+    @Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
+    @Inject lateinit var audiobookshelfProgress: AudiobookshelfProgressSynchronizer
     private var adapter: ChapterRecyclerAdapter? = null
     private val viewModel: BookTracksViewModel by viewModels()
 
@@ -154,8 +169,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
                 adapter?.setBooks(books)
                 adapter?.setOnBookClick { book ->
-                    player.play(book)
-                    navigateToPlayer()
+                    requestPlayback(book, null)
                 }
             }
         }
@@ -178,9 +192,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             if (book != null) {
                 val index = book.audioFileList.indexOf(chapter)
                 if (index != -1) {
-                    player.play(book)
-                    player.playTrack(index)
-                    navigateToPlayer()
+                    requestPlayback(book, index)
                 }
             }
         }
@@ -192,8 +204,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         val startPlayback = {
             val book = viewModel.bookTracks.value
             if (book != null) {
-                player.play(book)
-                navigateToPlayer()
+                requestPlayback(book, null)
             }
         }
 
@@ -203,9 +214,89 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         floatingPlayButton.setOnClickListener { startPlayback() }
 
         updateFloatingPlayButtonVisibility(view)
+
+        viewModel.playbackError.observe(viewLifecycleOwner) { error ->
+            if (!error.isNullOrBlank()) Toast.makeText(requireContext(), error, Toast.LENGTH_LONG).show()
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.audiobookshelfPlayback.notices.collect { notice ->
+                Toast.makeText(requireContext(), notice, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun requestPlayback(book: AudioBook, chapterIndex: Int?) {
+        val isRemote = book.remoteItemId != null && book.availability != MediaAvailability.ON_DEVICE && book.audioFileList.any { it.path.startsWith("abs://") }
+        val metered = requireContext().getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        val prefs = requireContext().getSharedPreferences("abs_preferences", Context.MODE_PRIVATE)
+        val policy = prefs.getString("metered_streaming", "ASK")
+        if (isRemote && metered && policy == "ASK") {
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Stream over a metered network?")
+                .setMessage("Audiobook streaming may use significant mobile data.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton("Always") { _, _ ->
+                    prefs.edit().putString("metered_streaming", "ALWAYS").apply()
+                    viewModel.playBook(book, chapterIndex, allowMeteredOnce = true, onStarted = ::navigateToPlayer)
+                }
+                .setPositiveButton("Once") { _, _ ->
+                    viewModel.playBook(book, chapterIndex, allowMeteredOnce = true, onStarted = ::navigateToPlayer)
+                }
+                .show()
+            return
+        }
+        viewModel.playBook(book, chapterIndex, onStarted = ::navigateToPlayer)
     }
 
     private fun showBookContextMenu(book: AudioBook) {
+        if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
+            val downloaded = book.availability == MediaAvailability.ON_DEVICE
+            val labels = arrayOf(
+                if (downloaded) "Remove download" else "Download audio",
+                if (book.isLiked) "Remove favorite" else "Favorite locally",
+                if (book.isFinished) "Mark unfinished" else "Mark finished",
+                "Clear progress",
+                "Restore previous synced position",
+                "Hide locally",
+            )
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(book.name)
+                .setItems(labels) { _, which ->
+                    when (which) {
+                        0 -> {
+                            val profileId = book.remoteProfileId ?: return@setItems
+                            val itemId = book.remoteItemId ?: return@setItems
+                            if (downloaded) {
+                                viewLifecycleOwner.lifecycleScope.launch {
+                                    audiobookshelfDownloads.remove(profileId, itemId, AbsDownloadSelection.AUDIO)
+                                    viewModel.loadBookTracks(book.audioBookId)
+                                }
+                            } else withAudiobookshelfMeteredPermission(
+                                operation = "Downloading ${book.name}",
+                                preferenceKey = "metered_downloads",
+                            ) {
+                                audiobookshelfDownloads.enqueue(profileId, itemId, AbsDownloadSelection.AUDIO)
+                                Toast.makeText(requireContext(), "Downloading ${book.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        1 -> viewModel.toggleFavorite(book)
+                        2 -> viewModel.toggleCompleted(book)
+                        3 -> viewModel.clearProgress(book)
+                        4 -> viewLifecycleOwner.lifecycleScope.launch {
+                            val restored = audiobookshelfProgress.restoreRewindCheckpoint(book.audioBookId)
+                            Toast.makeText(
+                                requireContext(),
+                                if (restored) "Previous position restored" else "No previous position is available",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            if (restored) viewModel.loadBookTracks(book.audioBookId)
+                        }
+                        5 -> viewModel.deleteBook(book, ::navigateBackAfterDelete)
+                    }
+                }
+                .show()
+            return
+        }
         showAudiobookOptionsDialog(
             context = requireContext(),
             book = book,

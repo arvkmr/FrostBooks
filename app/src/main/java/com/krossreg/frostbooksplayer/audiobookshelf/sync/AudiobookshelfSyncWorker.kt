@@ -1,0 +1,90 @@
+package com.krossreg.frostbooksplayer.audiobookshelf.sync
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalogRepository
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import java.util.concurrent.TimeUnit
+
+class AudiobookshelfSyncWorker(
+    appContext: Context,
+    workerParameters: WorkerParameters,
+) : CoroutineWorker(appContext, workerParameters) {
+    override suspend fun doWork(): Result {
+        val dependencies = EntryPointAccessors.fromApplication(
+            applicationContext,
+            AudiobookshelfWorkerEntryPoint::class.java,
+        )
+        val profile = dependencies.dao().activeProfile() ?: return Result.success()
+        return runCatching {
+            val summary = dependencies.catalog().sync()
+            dependencies.progress().drainPending()
+            dependencies.progress().recoverUnfinishedSessions(profile.id)
+            dependencies.progress().reconcileServerBookmarks(profile.id)
+            summary
+        }.fold(
+            onSuccess = { if (it.complete) Result.success() else Result.retry() },
+            onFailure = { Result.retry() },
+        )
+    }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface AudiobookshelfWorkerEntryPoint {
+    fun catalog(): AudiobookshelfCatalogRepository
+    fun dao(): AudiobookshelfDao
+    fun progress(): AudiobookshelfProgressSynchronizer
+}
+
+object AudiobookshelfSyncScheduler {
+    private const val PERIODIC_WORK = "audiobookshelf-periodic-sync"
+    private const val IMMEDIATE_WORK = "audiobookshelf-immediate-sync"
+    private const val STALE_MILLIS = 15L * 60L * 1000L
+
+    fun schedule(context: Context) {
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = PeriodicWorkRequestBuilder<AudiobookshelfSyncWorker>(6, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            PERIODIC_WORK,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request,
+        )
+    }
+
+    fun syncNow(context: Context, replace: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<AudiobookshelfSyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            IMMEDIATE_WORK,
+            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    suspend fun refreshIfStale(context: Context, dao: AudiobookshelfDao) {
+        val profile = dao.activeProfile() ?: return
+        if (System.currentTimeMillis() - profile.lastSuccessfulSyncAt > STALE_MILLIS) syncNow(context)
+    }
+
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
+    }
+}

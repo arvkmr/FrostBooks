@@ -28,6 +28,8 @@ import com.krossreg.frostbooksplayer.core.objects.MixingAudioPlayer
 import com.krossreg.frostbooksplayer.core.objects.PlayListener
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.objects.StateListener
+import com.krossreg.frostbooksplayer.core.playback.PlaybackManifest
+import java.util.LinkedList
 import com.vmichalak.sonoscontroller.SonosDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,7 @@ class AudioBookPlayer(
     private lateinit var mExoAudioPlayer: ExoAudioPlayer
     private var mCastMixingAudioPlayer: CastMixingAudioPlayer? = null
     private var mSonosMixingAudioPlayer: SonosMixingAudioPlayer? = null
+    @Volatile private var externalOutputChangedListener: ((Boolean) -> Unit)? = null
     private val playerThread = HandlerThread("ExoPlayerThread").apply { start() }
     private val ioScope = CoroutineScope(Dispatchers.IO)
     private val activityTracker = ActivityTracker.get(mContext)
@@ -437,6 +440,13 @@ class AudioBookPlayer(
      *  [mPlayer] temporarily points at a remote Cast/Sonos controller. */
     internal fun getLocalPlayer(): ExoAudioPlayer = mExoAudioPlayer
 
+    fun isExternalOutputActive(): Boolean =
+        mPlayer === mCastMixingAudioPlayer || mPlayer === mSonosMixingAudioPlayer
+
+    fun attachExternalOutputChangedListener(listener: (Boolean) -> Unit) {
+        externalOutputChangedListener = listener
+    }
+
     // ── Cast switching ───────────────────────────────────────────────────
     private fun switchToCastPlayer() {
         val castMixingPlayer = mCastMixingAudioPlayer
@@ -480,6 +490,7 @@ class AudioBookPlayer(
             if (shouldContinuePlaying) mPlayer.play()
         }
         previousSonos?.let { it.destroy(); mSonosMixingAudioPlayer = null }
+        externalOutputChangedListener?.invoke(true)
     }
 
     /** Return to local playback when a Cast receiver cannot fetch the phone-hosted
@@ -563,6 +574,7 @@ class AudioBookPlayer(
             playbackRequested = false
             state = State.PAUSED
         }
+        externalOutputChangedListener?.invoke(false)
     }
 
     /**
@@ -640,6 +652,7 @@ class AudioBookPlayer(
         mPlayer = sonos
         mExoAudioPlayer.pause()
         if (shouldContinuePlaying) mPlayer.play()
+        externalOutputChangedListener?.invoke(true)
     }
 
     /** Stop casting to Sonos and resume locally at the same file/position.
@@ -678,6 +691,7 @@ class AudioBookPlayer(
             playbackRequested = false
             state = State.PAUSED
         }
+        externalOutputChangedListener?.invoke(false)
     }
 
     fun isCastingToSonos(): Boolean = mSonosMixingAudioPlayer != null
@@ -720,6 +734,21 @@ class AudioBookPlayer(
     fun play(files: List<AudioFile>) { mPlayer.addAudioAssets(files); play() }
     fun play(book: AudioBook) {
         if (setBook(book)) play()
+    }
+
+    fun play(book: AudioBook, manifest: PlaybackManifest): Boolean {
+        if (!setRemoteBook(book, manifest)) return false
+        play()
+        return true
+    }
+
+    fun restoreRemoteBook(book: AudioBook, manifest: PlaybackManifest): Boolean {
+        if (!setRemoteBook(book, manifest, markActivity = false)) return false
+        mPlayer.pause()
+        playbackRequested = false
+        pausedAtElapsedRealtime = null
+        state = State.PAUSED
+        return true
     }
 
     fun play() {
@@ -868,6 +897,64 @@ class AudioBookPlayer(
                 mPlayer.seekToFile(index)
                 if (position >= 0) mPlayer.seekTo(position)
             }
+        }
+        return true
+    }
+
+    private fun setRemoteBook(
+        book: AudioBook,
+        manifest: PlaybackManifest,
+        markActivity: Boolean = true,
+    ): Boolean {
+        if (book.audioFileList.isEmpty()) return false
+        stopAudiobookActivity()
+        pausedAtElapsedRealtime = null
+        if (book.isFinished) progressStore.resetBookProgress(book)
+        if (markActivity) {
+            val now = System.currentTimeMillis()
+            audiobookDao?.let { dao -> ioScope.launch { dao.updateLastActivity(book.audioBookId, now) } }
+        }
+        val chapterIndex = book.currentIndex.coerceIn(0, book.audioFileList.lastIndex)
+        val chapterPosition = book.audioFileList[chapterIndex].elapsedSeconds.coerceAtLeast(0f)
+
+        val cast = mCastMixingAudioPlayer
+        val sonos = mSonosMixingAudioPlayer
+        if (mPlayer === mExoAudioPlayer) {
+            activeBook = book
+            mExoAudioPlayer.replacePlaybackManifest(manifest, book.audioFileList, chapterIndex, chapterPosition)
+            return true
+        }
+
+        // Speakers fetch these URLs themselves and therefore cannot receive private
+        // bearer/custom headers. Only token-free direct-play session assets are valid.
+        if (manifest.assets.any { it.requestHeaders.isNotEmpty() }) return false
+        val globalStart = (manifest.chapters.getOrNull(chapterIndex)?.startSeconds ?: 0.0) + chapterPosition
+        val physicalFiles = manifest.assets.mapIndexed { index, asset ->
+            AudioFile(
+                id = index.toLong(),
+                index = index,
+                path = asset.uri,
+                name = "Track ${index + 1}",
+                durationinSecs = asset.durationSeconds.toFloat(),
+                elapsedSeconds = (globalStart - asset.startSeconds).coerceIn(0.0, asset.durationSeconds).toFloat(),
+                audioBookId = book.audioBookId,
+                artist = book.author,
+                album = book.name,
+                cover = book.albumArt,
+                size = 0L,
+            )
+        }
+        val externalBook = book.copy(
+            audioFileList = LinkedList(physicalFiles),
+            currentIndex = manifest.assets.indexOf(manifest.assetFor(globalStart)).coerceAtLeast(0),
+        )
+        activeBook = externalBook
+        val index = externalBook.currentIndex
+        val position = externalBook.audioFileList[index].elapsedSeconds
+        when {
+            mPlayer === cast -> cast.setMediaItems(externalBook.audioFileList, index, (position * 1000).toLong())
+            mPlayer === sonos -> sonos.setMediaItems(externalBook.audioFileList, index, (position * 1000).toLong())
+            else -> return false
         }
         return true
     }

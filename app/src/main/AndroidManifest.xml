@@ -75,6 +75,22 @@
         </activity>
 
         <activity
+            android:name=".audiobookshelf.auth.AudiobookshelfAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:label="Audiobookshelf sign in">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="frostbooks"
+                    android:host="audiobookshelf"
+                    android:path="/oauth" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".ui.PrivacyPolicyActivity"
             android:exported="false"
             android:label="@string/privacy_policy_title" />

@@ -30,12 +30,26 @@ import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookShelfViewModel
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.ui.SelectionActionsBottomSheet
 import com.krossreg.frostbooksplayer.ui.viewmodels.ViewMode
 import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AbsDownloadSelection
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import android.widget.Toast
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
+import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
+import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
+import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.ui.openOrDownloadAudiobookshelfEbook
 
 @AndroidEntryPoint
 class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener, AudioRecyclerAdapter.OnItemLongClickListener, SelectionActionsBottomSheet.SelectionActionsListener {
@@ -46,11 +60,16 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
     private val viewModel: BookShelfViewModel by viewModels()
     @Inject lateinit var repository: AudioRepository
+    @Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
+    @Inject lateinit var audiobookshelfDao: AudiobookshelfDao
+    @Inject lateinit var audiobookshelfProgress: AudiobookshelfProgressSynchronizer
+    @Inject lateinit var ebookDao: EbookDao
     private lateinit var adapter: AudioRecyclerAdapter
 
     private var backButton: ImageButton? = null
     private var btnSort: ImageButton? = null
     private var btnSelect: ImageButton? = null
+    private var btnSourceFilter: ImageButton? = null
     private var fabSelectionActions: FloatingActionButton? = null
     private var selectionCount: TextView? = null
     private var breadcrumbTrail: TextView? = null
@@ -74,6 +93,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         backButton = view.findViewById(R.id.back_button)
         btnSort = view.findViewById(R.id.btn_sort)
         btnSelect = view.findViewById(R.id.btn_select)
+        btnSourceFilter = view.findViewById(R.id.btn_source_filter)
         fabSelectionActions = view.findViewById(R.id.fab_selection_actions)
         selectionCount = view.findViewById(R.id.selection_count)
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
@@ -142,6 +162,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
             setupSearch()
             setupSort()
+            setupSourceFilter()
             setupPullToRescan()
 
             backButton?.setOnClickListener {
@@ -329,6 +350,80 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         }
     }
 
+    private fun setupSourceFilter() {
+        btnSourceFilter?.setOnClickListener { anchor ->
+            val popup = PopupMenu(requireContext(), anchor)
+            popup.menu.add(0, 1, 0, "All")
+            popup.menu.add(0, 2, 1, "On device")
+            popup.menu.add(0, 3, 2, "Audiobookshelf")
+            popup.menu.add(0, 4, 3, "Series & server collections…")
+            viewModel.audiobookshelfLibraries.value.orEmpty().forEachIndexed { index, library ->
+                popup.menu.add(1, 100 + index, 4 + index, library.name)
+            }
+            popup.setOnMenuItemClickListener { menuItem ->
+                val filter = when (menuItem.itemId) {
+                    1 -> LibrarySourceFilter.All
+                    2 -> LibrarySourceFilter.OnDevice
+                    3 -> LibrarySourceFilter.Audiobookshelf
+                    4 -> {
+                        showRemoteGroupings()
+                        return@setOnMenuItemClickListener true
+                    }
+                    else -> viewModel.audiobookshelfLibraries.value.orEmpty()
+                        .getOrNull(menuItem.itemId - 100)
+                        ?.let { LibrarySourceFilter.ServerLibrary(it.libraryId, it.name) }
+                        ?: LibrarySourceFilter.All
+                }
+                viewModel.setSourceFilter(filter)
+                true
+            }
+            popup.show()
+        }
+    }
+
+    private fun showRemoteGroupings() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val groups = audiobookshelfDao.activeGroupings()
+            if (groups.isEmpty()) {
+                Toast.makeText(requireContext(), "No Audiobookshelf series or public collections were found", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Audiobookshelf groups")
+                .setItems(groups.map { "${if (it.groupingType == "SERIES") "Series" else "Collection"} · ${it.name}" }.toTypedArray()) { _, which ->
+                    val group = groups[which]
+                    viewLifecycleOwner.lifecycleScope.launch { showRemoteGroupingItems(group) }
+                }
+                .show()
+        }
+    }
+
+    private suspend fun showRemoteGroupingItems(group: com.krossreg.frostbooksplayer.audiobookshelf.db.AbsGroupingEntity) {
+        val items = audiobookshelfDao.groupingItems(group.profileId, group.groupingType, group.groupingId)
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(group.name)
+            .setItems(items.map { it.title }.toTypedArray()) { _, which ->
+                val remote = items[which]
+                when {
+                    remote.audioBookId != null -> findNavController().navigate(
+                        R.id.navigation_tracks,
+                        Bundle().apply { putLong("bookId", remote.audioBookId) },
+                    )
+                    remote.ebookRowId != null -> viewLifecycleOwner.lifecycleScope.launch {
+                        val ebook = ebookDao.getEbookById(remote.ebookRowId) ?: return@launch
+                        openOrDownloadAudiobookshelfEbook(ebook, audiobookshelfDownloads, ebookDao) { downloaded ->
+                            findNavController().navigate(
+                                R.id.navigation_ebook_reader,
+                                Bundle().apply { putInt("ebook_id", downloaded.id) },
+                            )
+                        }
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun saveSortPreference(value: String) {
         requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
             .edit().putString("audiobooks_sort_order", value).apply()
@@ -343,6 +438,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private fun triggerLibrarySync(): Boolean {
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
+        AudiobookshelfSyncScheduler.syncNow(requireContext().applicationContext, replace = true)
         if (!baseUri.isNullOrEmpty()) {
             // The app-wide scan bar (MainActivity) + ScanState handle progress and the
             // completion snackbar. The pull offset has already closed on release.
@@ -350,7 +446,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             return true
         } else {
             pullToRescan?.finishRescan()
-            return false
+            return true
         }
     }
 
@@ -414,10 +510,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 }
             }
             is HomeItem.EbookItem -> {
-                val bundle = Bundle().apply {
-                    putInt("ebook_id", item.ebook.id)
+                openOrDownloadAudiobookshelfEbook(item.ebook, audiobookshelfDownloads, ebookDao) { ebook ->
+                    val bundle = Bundle().apply {
+                        putInt("ebook_id", ebook.id)
+                    }
+                    findNavController().navigate(R.id.navigation_ebook_reader, bundle)
                 }
-                findNavController().navigate(R.id.navigation_ebook_reader, bundle)
             }
             is HomeItem.CollectionItem -> { /* handled by onCollectionClick */ }
         }
@@ -434,6 +532,72 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
 
     private fun showBookContextMenu(item: HomeItem.AudioBookItem) {
         val book = item.book
+        if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
+            val downloaded = book.availability == MediaAvailability.ON_DEVICE
+            val labels = arrayOf(
+                if (downloaded) "Remove download" else "Download audio",
+                if (downloaded) "Download EPUB too" else "Download audio and EPUB",
+                if (book.isLiked) "Remove favorite" else "Favorite locally",
+                if (book.isFinished) "Mark unfinished" else "Mark finished",
+                "Clear progress",
+                "Restore previous synced position",
+                "Hide locally",
+            )
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(book.name)
+                .setItems(labels) { _, which ->
+                    when (which) {
+                        0 -> {
+                            val profileId = book.remoteProfileId ?: return@setItems
+                            val itemId = book.remoteItemId ?: return@setItems
+                            if (downloaded) {
+                                viewLifecycleOwner.lifecycleScope.launch {
+                                    audiobookshelfDownloads.remove(profileId, itemId, AbsDownloadSelection.AUDIO)
+                                    viewModel.refreshData()
+                                }
+                            } else {
+                                withAudiobookshelfMeteredPermission(
+                                    operation = "Downloading ${book.name}",
+                                    preferenceKey = "metered_downloads",
+                                ) {
+                                    audiobookshelfDownloads.enqueue(profileId, itemId, AbsDownloadSelection.AUDIO)
+                                    Toast.makeText(requireContext(), "Downloading ${book.name}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        1 -> {
+                            val profileId = book.remoteProfileId ?: return@setItems
+                            val itemId = book.remoteItemId ?: return@setItems
+                            withAudiobookshelfMeteredPermission(
+                                operation = "Downloading ${book.name}",
+                                preferenceKey = "metered_downloads",
+                            ) {
+                                audiobookshelfDownloads.enqueue(
+                                    profileId,
+                                    itemId,
+                                    if (downloaded) AbsDownloadSelection.EPUB else AbsDownloadSelection.BOTH,
+                                )
+                                Toast.makeText(requireContext(), "Download queued", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        2 -> viewModel.toggleFavorite(item)
+                        3 -> viewModel.toggleCompleted(item)
+                        4 -> viewModel.clearProgress(item)
+                        5 -> viewLifecycleOwner.lifecycleScope.launch {
+                            val restored = audiobookshelfProgress.restoreRewindCheckpoint(book.audioBookId)
+                            Toast.makeText(
+                                requireContext(),
+                                if (restored) "Previous position restored" else "No previous position is available",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            if (restored) viewModel.refreshData()
+                        }
+                        6 -> viewModel.deleteItem(item)
+                    }
+                }
+                .show()
+            return
+        }
         showAudiobookOptionsDialog(
             context = requireContext(),
             book = book,
@@ -510,6 +674,12 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         if (item is HomeItem.CollectionItem) {
             adapter.setSwipedPosition(-1)
             viewModel.deleteUserCollection(item.collection)
+            return
+        }
+        if (item is HomeItem.AudioBookItem && item.book.origin == MediaOrigin.AUDIOBOOKSHELF) {
+            adapter.setSwipedPosition(-1)
+            if (item.book.availability == MediaAvailability.ON_DEVICE) showBookContextMenu(item)
+            else viewModel.deleteItem(item)
             return
         }
         val typeLabel = if (item is HomeItem.AudioBookItem) "Book" else "Ebook"

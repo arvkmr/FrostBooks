@@ -10,6 +10,12 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
@@ -102,6 +108,7 @@ class PlayPauseAction : ActionCallback {
             return
         }
 
+        val book = toPlay.toAudioBook()
         withContext(Dispatchers.Main) {
             if (!PlayerInstance.isInitialized()) {
                 PlayerInstance.initialize(
@@ -112,18 +119,37 @@ class PlayPauseAction : ActionCallback {
                 )
             }
 
+        }
+
+        val started = if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
+            EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                AudiobookshelfWidgetEntryPoint::class.java,
+            ).playback().play(book)
+        } else withContext(Dispatchers.Main) {
             val player = PlayerInstance.getInstance()
-            val book = toPlay.toAudioBook()
             player.activeBook = book
             val index = book.currentIndex.takeIf { it in book.audioFileList.indices } ?: 0
-            val file = book.audioFileList.getOrNull(index) ?: return@withContext
+            val file = book.audioFileList.getOrNull(index) ?: return@withContext false
             player.resumeRestored(file, file.elapsedSeconds)
             player.play()
+            true
+        }
+
+        if (!started) {
+            WidgetLauncher.openApp(context, isEbook = false)
+            return
         }
 
         updateAppWidgetState(context, glanceId) { prefs -> prefs[WidgetKeys.IS_PLAYING] = true }
         PlayerGlanceWidget().update(context, glanceId)
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface AudiobookshelfWidgetEntryPoint {
+    fun playback(): AudiobookshelfPlaybackCoordinator
 }
 
 /** Rewind 30s — audiobook only. Position isn't shown on the widget, so no re-render. */

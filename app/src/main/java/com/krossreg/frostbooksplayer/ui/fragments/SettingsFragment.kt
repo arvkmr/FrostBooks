@@ -14,6 +14,10 @@ import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.text.InputType
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
@@ -65,6 +69,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsConnectionRequest
+import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfAuthActivity
+import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
+import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalogRepository
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
+import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
+import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCoverCache
+import com.krossreg.frostbooksplayer.PlayerInstance
+import com.google.gson.Gson
 
 @AndroidEntryPoint
 class SettingsFragment : Fragment() {
@@ -80,6 +96,20 @@ class SettingsFragment : Fragment() {
     lateinit var goodreadsSyncCoordinator: GoodreadsSyncCoordinator
     @Inject
     lateinit var audioBookPlayer: AudioBookPlayer
+    @Inject
+    lateinit var audiobookshelfConnection: AudiobookshelfConnectionRepository
+    @Inject
+    lateinit var audiobookshelfCatalog: AudiobookshelfCatalogRepository
+    @Inject
+    lateinit var audiobookshelfDao: AudiobookshelfDao
+    @Inject
+    lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
+    @Inject
+    lateinit var audiobookshelfPlayback: AudiobookshelfPlaybackCoordinator
+    @Inject
+    lateinit var audiobookshelfCoverCache: AudiobookshelfCoverCache
+    @Inject
+    lateinit var gson: Gson
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
 
@@ -102,6 +132,16 @@ class SettingsFragment : Fragment() {
 
             viewModel.setEbooksFolderPath(it.toString())
             EbookScanner(it, requireContext().applicationContext, ebookDao).scanAsync()
+        }
+    }
+
+    private val audiobookshelfDownloadFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            requireContext().contentResolver.takePersistableUriPermission(it, flags)
+            requireContext().getSharedPreferences(DefaultAudiobookshelfDownloadCoordinator.PREFERENCES, Context.MODE_PRIVATE)
+                .edit().putString(DefaultAudiobookshelfDownloadCoordinator.DOWNLOAD_TREE_PREFERENCE, it.toString()).apply()
+            Toast.makeText(requireContext(), "Audiobookshelf download folder saved", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -226,6 +266,7 @@ class SettingsFragment : Fragment() {
         setupPremiumSection(view)
         setupLibrarySection(view)
         setupEbooksSection(view)
+        setupAudiobookshelfSection(view)
         setupStoryGraphSection(view)
         setupGoodreadsSection(view)
         setupPlaybackSection(view)
@@ -300,6 +341,243 @@ class SettingsFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshTtsSettings()
+        view?.let(::updateAudiobookshelfUi)
+    }
+
+    private fun setupAudiobookshelfSection(view: View) {
+        view.findViewById<Button>(R.id.btn_abs_connect).setOnClickListener { showAudiobookshelfPasswordDialog() }
+        view.findViewById<Button>(R.id.btn_abs_openid).setOnClickListener { showAudiobookshelfOpenIdDialog() }
+        view.findViewById<Button>(R.id.btn_abs_sync).setOnClickListener {
+            it.isEnabled = false
+            lifecycleScope.launch {
+                val result = runCatching { audiobookshelfCatalog.sync() }
+                if (!isAdded) return@launch
+                it.isEnabled = true
+                Toast.makeText(
+                    requireContext(),
+                    result.fold(
+                        onSuccess = { summary -> "Synced ${summary.itemsUpserted} items" },
+                        onFailure = { error -> error.message ?: "Audiobookshelf sync failed" },
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+                updateAudiobookshelfUi(view)
+            }
+        }
+        view.findViewById<Button>(R.id.btn_abs_libraries).setOnClickListener { showAudiobookshelfLibraries() }
+        view.findViewById<Button>(R.id.btn_abs_download_folder).setOnClickListener {
+            audiobookshelfDownloadFolderPicker.launch(null)
+        }
+        val meteredButton = view.findViewById<Button>(R.id.btn_abs_metered)
+        updateAudiobookshelfMeteredButton(meteredButton)
+        meteredButton.setOnClickListener { showAudiobookshelfMeteredPolicy(meteredButton) }
+        view.findViewById<Button>(R.id.btn_abs_disconnect).setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Disconnect Audiobookshelf?")
+                .setMessage("Cloud-only entries and credentials will be removed. Completed downloads stay on this device.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Disconnect") { _, _ ->
+                    lifecycleScope.launch {
+                        audiobookshelfConnection.activeProfile()?.let { profile ->
+                            runCatching { audiobookshelfPlayback.syncNow(close = true) }
+                            runCatching { PlayerInstance.getInstance() }.getOrNull()
+                                ?.takeIf { it.activeBook?.remoteProfileId == profile.id }
+                                ?.let { player -> player.activeBook?.audioBookId?.let(player::ejectIfCurrent) }
+                            audiobookshelfDownloads.cancelAll(profile.id)
+                        }
+                        AudiobookshelfSyncScheduler.cancel(requireContext().applicationContext)
+                        audiobookshelfConnection.disconnect()
+                        audiobookshelfCoverCache.clear()
+                        updateAudiobookshelfUi(view)
+                    }
+                }
+                .show()
+        }
+        updateAudiobookshelfUi(view)
+    }
+
+    private fun showAudiobookshelfMeteredPolicy(button: Button) {
+        val values = arrayOf("ASK", "ALWAYS", "NEVER")
+        val labels = arrayOf("Ask each time", "Always allow", "Never allow")
+        val preferences = requireContext().getSharedPreferences(
+            DefaultAudiobookshelfDownloadCoordinator.PREFERENCES,
+            Context.MODE_PRIVATE,
+        )
+        val current = preferences.getString("metered_streaming", "ASK") ?: "ASK"
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Metered streaming and downloads")
+            .setSingleChoiceItems(labels, values.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                preferences.edit()
+                    .putString("metered_streaming", values[which])
+                    .putString("metered_downloads", values[which])
+                    .apply()
+                updateAudiobookshelfMeteredButton(button)
+                dialog.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun updateAudiobookshelfMeteredButton(button: Button) {
+        val policy = requireContext().getSharedPreferences(
+            DefaultAudiobookshelfDownloadCoordinator.PREFERENCES,
+            Context.MODE_PRIVATE,
+        ).getString("metered_streaming", "ASK") ?: "ASK"
+        button.text = "Metered network: ${policy.lowercase().replaceFirstChar(Char::uppercase)}"
+    }
+
+    private fun showAudiobookshelfPasswordDialog() {
+        val form = audiobookshelfForm(includeCredentials = true)
+        val server = form.findViewWithTag<EditText>("server")
+        val username = form.findViewWithTag<EditText>("username")
+        val password = form.findViewWithTag<EditText>("password")
+        val headers = form.findViewWithTag<EditText>("headers")
+        val cleartext = form.findViewWithTag<CheckBox>("cleartext")
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Connect Audiobookshelf")
+            .setView(form)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("Connect", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (server.text.toString().startsWith("http://") && !cleartext.isChecked) {
+                    server.error = "Enable the HTTP warning for a trusted local server, or use HTTPS"
+                    return@setOnClickListener
+                }
+                it.isEnabled = false
+                lifecycleScope.launch {
+                    val result = runCatching {
+                        audiobookshelfConnection.connectWithPassword(
+                            AbsConnectionRequest(
+                                baseUrl = server.text.toString(),
+                                username = username.text.toString(),
+                                password = password.text.toString(),
+                                allowCleartext = cleartext.isChecked,
+                                customHeaders = parseAudiobookshelfHeaders(headers.text.toString()),
+                            ),
+                        )
+                    }
+                    result.onSuccess {
+                        AudiobookshelfSyncScheduler.schedule(requireContext().applicationContext)
+                        AudiobookshelfSyncScheduler.syncNow(requireContext().applicationContext, replace = true)
+                        dialog.dismiss()
+                        view?.let(::updateAudiobookshelfUi)
+                    }.onFailure { error ->
+                        it.isEnabled = true
+                        server.error = error.message ?: "Connection failed"
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showAudiobookshelfOpenIdDialog() {
+        val form = audiobookshelfForm(includeCredentials = false)
+        val server = form.findViewWithTag<EditText>("server")
+        val headers = form.findViewWithTag<EditText>("headers")
+        form.findViewWithTag<CheckBox>("cleartext").visibility = View.GONE
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Audiobookshelf OpenID")
+            .setMessage("OpenID requires HTTPS and will continue in your browser.")
+            .setView(form)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("Continue") { _, _ ->
+                val parsedHeaders = runCatching {
+                    parseAudiobookshelfHeaders(headers.text.toString())
+                }.getOrElse {
+                    Toast.makeText(requireContext(), it.message, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                startActivity(
+                    Intent(requireContext(), AudiobookshelfAuthActivity::class.java)
+                        .putExtra(AudiobookshelfAuthActivity.EXTRA_SERVER_URL, server.text.toString())
+                        .putExtra(
+                            AudiobookshelfAuthActivity.EXTRA_CUSTOM_HEADERS,
+                            gson.toJson(parsedHeaders),
+                        ),
+                )
+            }
+            .show()
+    }
+
+    private fun audiobookshelfForm(includeCredentials: Boolean): LinearLayout = LinearLayout(requireContext()).apply {
+        orientation = LinearLayout.VERTICAL
+        val padding = (24 * resources.displayMetrics.density).toInt()
+        setPadding(padding, 0, padding, 0)
+        addView(EditText(context).apply {
+            tag = "server"
+            hint = "Server URL"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        })
+        if (includeCredentials) {
+            addView(EditText(context).apply { tag = "username"; hint = "Username" })
+            addView(EditText(context).apply {
+                tag = "password"
+                hint = "Password"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            })
+        }
+        addView(EditText(context).apply {
+            tag = "headers"
+            hint = "Custom proxy headers (optional, one Name: value per line)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        })
+        addView(CheckBox(context).apply {
+            tag = "cleartext"
+            text = "Allow insecure HTTP for a trusted local server"
+        })
+    }
+
+    private fun parseAudiobookshelfHeaders(value: String): Map<String, String> {
+        val reserved = setOf("authorization", "x-refresh-token", "x-return-tokens", "host", "cookie")
+        return value.lineSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .associate { line ->
+                val name = line.substringBefore(':').trim()
+                val headerValue = line.substringAfter(':', "").trim()
+                require(name.matches(Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")) && headerValue.isNotEmpty()) {
+                    "Custom headers must use one 'Name: value' pair per line"
+                }
+                require(name.lowercase() !in reserved) { "$name is managed by FrostBooks" }
+                name to headerValue
+            }
+    }
+
+    private fun showAudiobookshelfLibraries() {
+        lifecycleScope.launch {
+            val profile = audiobookshelfConnection.activeProfile() ?: return@launch
+            val libraries = audiobookshelfDao.libraries(profile.id).filter { it.mediaType == "book" }
+            val checked = libraries.map { it.enabled }.toBooleanArray()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Audiobookshelf libraries")
+                .setMultiChoiceItems(libraries.map { it.name }.toTypedArray(), checked) { _, which, enabled -> checked[which] = enabled }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Save") { _, _ ->
+                    lifecycleScope.launch {
+                        libraries.forEachIndexed { index, library ->
+                            audiobookshelfCatalog.setLibraryEnabled(profile.id, library.libraryId, checked[index])
+                        }
+                        AudiobookshelfSyncScheduler.syncNow(requireContext().applicationContext, replace = true)
+                    }
+                }
+                .show()
+        }
+    }
+
+    private fun updateAudiobookshelfUi(view: View) {
+        lifecycleScope.launch {
+            val profile = audiobookshelfConnection.activeProfile()
+            if (!isAdded || !view.isAttachedToWindow) return@launch
+            view.findViewById<TextView>(R.id.abs_status).text = profile?.let {
+                "Connected to ${it.displayName} · ${it.serverVersion}"
+            } ?: "Not connected"
+            view.findViewById<View>(R.id.abs_connect_actions).visibility = if (profile == null) View.VISIBLE else View.GONE
+            view.findViewById<View>(R.id.abs_connected_actions).visibility = if (profile == null) View.GONE else View.VISIBLE
+        }
     }
 
     private fun observeViewModel(view: View) {

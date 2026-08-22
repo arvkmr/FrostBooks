@@ -68,6 +68,9 @@ import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.objects.StateListener
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 
 
 @AndroidEntryPoint
@@ -76,6 +79,7 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var database: AudioDatabase
     @Inject lateinit var repository: AudioRepository
     @Inject lateinit var audioBookPlayer: AudioBookPlayer
+    @Inject lateinit var audiobookshelfPlayback: AudiobookshelfPlaybackCoordinator
 
     private var playerListener: PlayListener? = null
     private var stateListener: StateListener? = null
@@ -180,6 +184,13 @@ class MainActivity : AppCompatActivity() {
 
             if (bookAndFiles != null) {
                 val book = bookAndFiles.toAudioBook()
+                if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                    if (!audiobookshelfPlayback.restore(book)) {
+                        audioBookPlayer.restoreActiveBook(book)
+                    }
+                    updateMiniPlayerUI(book, State.PAUSED)
+                    return@launch
+                }
                 audioBookPlayer.restoreActiveBook(book)
                 val index = book.currentIndex.takeIf { it in book.audioFileList.indices } ?: 0
                 book.audioFileList.getOrNull(index)?.let { file ->
@@ -586,7 +597,20 @@ class MainActivity : AppCompatActivity() {
             if (player.isPlaying()) {
                 player.pause()
             } else {
-                player.play()
+                val active = player.activeBook
+                if (active?.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                    lifecycleScope.launch {
+                        if (!audiobookshelfPlayback.play(active)) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Audiobookshelf playback is unavailable on this network.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                } else {
+                    player.play()
+                }
             }
         }
 
@@ -826,6 +850,12 @@ class MainActivity : AppCompatActivity() {
         if (::miniRewindValue.isInitialized) resetMiniRewindAppearance()
         val player = audioBookPlayer
         updateMiniPlayerUI(player.getCurrentBook(), player.state)
+        lifecycleScope.launch {
+            AudiobookshelfSyncScheduler.refreshIfStale(
+                applicationContext,
+                database.getAudiobookshelfDao(),
+            )
+        }
     }
 
     override fun onDestroy() {

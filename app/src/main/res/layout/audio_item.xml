@@ -38,6 +38,22 @@
             app:layout_constraintEnd_toEndOf="@+id/audioImg"
             tools:src="@drawable/ic_audiobooks" />
 
+        <ImageView
+            android:id="@+id/sourceBadge"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_media_type_badge"
+            android:elevation="8dp"
+            android:padding="5dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="@+id/audioImg"
+            app:layout_constraintEnd_toEndOf="@+id/audioImg"
+            app:srcCompat="@drawable/ic_download_cloud"
+            app:tint="@color/colorAccentGold"
+            tools:visibility="visible" />
+
         <com.google.android.material.progressindicator.LinearProgressIndicator
             android:id="@+id/bookProgress"
             android:layout_width="0dp"

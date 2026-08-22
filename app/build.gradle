@@ -136,6 +136,9 @@ def hilt_version = "2.58"
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.jar"])
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
+    // Room 2.8.4's schema/migration reader is compiled against serialization 1.8.1.
+    // Lifecycle also contributes an older BOM, so align the shared runtime explicitly.
+    implementation platform("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.8.1")
     implementation "androidx.room:room-runtime:$room_version"
     implementation 'androidx.lifecycle:lifecycle-livedata-ktx:2.10.0'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0'
@@ -178,10 +181,13 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
     androidTestImplementation "androidx.room:room-testing:$room_version"
     implementation 'com.google.code.gson:gson:2.13.2'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation project(':pocket_tts_engine')
     implementation 'audio.soniqo:speech:0.0.15'
     implementation project(':sonos-controller')
     implementation 'org.jsoup:jsoup:1.18.3' // For cleaning HTML from EPUBs
     implementation 'androidx.work:work-runtime-ktx:2.11.2'
+    implementation 'androidx.documentfile:documentfile:1.1.0'
     implementation libs.play.billing
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
 }

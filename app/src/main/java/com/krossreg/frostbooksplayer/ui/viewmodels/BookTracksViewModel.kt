@@ -18,11 +18,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.LinkedList
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 
 @HiltViewModel
 class BookTracksViewModel @Inject constructor(
     private val repository: AudioRepository,
     private val audioBookPlayer: AudioBookPlayer,
+    val audiobookshelfPlayback: AudiobookshelfPlaybackCoordinator,
     @param:ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -34,6 +38,37 @@ class BookTracksViewModel @Inject constructor(
 
     private val _isLoading = MutableLiveData<Boolean>()
     val isLoading: LiveData<Boolean> = _isLoading
+
+    private val _playbackError = MutableLiveData<String?>()
+    val playbackError: LiveData<String?> = _playbackError
+
+    fun playBook(
+        book: AudioBook,
+        chapterIndex: Int? = null,
+        allowMeteredOnce: Boolean = false,
+        onStarted: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            val remoteStream = book.origin == MediaOrigin.AUDIOBOOKSHELF &&
+                (book.availability != MediaAvailability.ON_DEVICE || book.audioFileList.any { it.path.startsWith("abs://") })
+            val result = runCatching {
+                if (remoteStream) {
+                    audiobookshelfPlayback.play(book, chapterIndex, allowMeteredOnce)
+                } else {
+                    if (chapterIndex == null) audioBookPlayer.play(book)
+                    else {
+                        audioBookPlayer.play(book)
+                        audioBookPlayer.playTrack(chapterIndex)
+                    }
+                    true
+                }
+            }
+            _isLoading.value = false
+            if (result.getOrDefault(false)) onStarted()
+            else _playbackError.value = result.exceptionOrNull()?.message ?: "Unable to start Audiobookshelf playback"
+        }
+    }
 
     fun loadBookTracks(bookId: Long) {
         _isLoading.value = true
@@ -133,6 +168,13 @@ class BookTracksViewModel @Inject constructor(
             this.addedOn = entity.book.addedOn
             this.isFinished = entity.book.isFinished
             this.collectionId = entity.book.collectionId
+            this.lastActivity = entity.book.lastActivity
+            this.origin = entity.book.origin
+            this.remoteProfileId = entity.book.remoteProfileId
+            this.remoteItemId = entity.book.remoteItemId
+            this.remoteLibraryId = entity.book.remoteLibraryId
+            this.availability = entity.book.availability
+            this.downloadState = entity.book.downloadState
             this.size = entity.bookFiles.sumOf { it.size }
 
             val list = LinkedList<AudioFile>()

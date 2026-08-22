@@ -26,6 +26,24 @@ interface EbookDao {
     @Query("SELECT * FROM ebooks WHERE id = :id LIMIT 1")
     suspend fun getEbookById(id: Int): EbookEntity?
 
+    @Query("SELECT * FROM ebooks WHERE remoteProfileId = :profileId AND remoteItemId = :itemId LIMIT 1")
+    suspend fun getEbookByRemoteItem(profileId: String, itemId: String): EbookEntity?
+
+    @Query("SELECT * FROM ebooks WHERE remoteProfileId = :profileId")
+    suspend fun getRemoteEbooks(profileId: String): List<EbookEntity>
+
+    @Query("DELETE FROM ebooks WHERE origin = 'AUDIOBOOKSHELF' AND availability != 'ON_DEVICE'")
+    suspend fun deleteRemoteOnlyEbooks()
+
+    @Query("UPDATE ebooks SET origin = 'LOCAL', remoteProfileId = NULL, remoteItemId = NULL, remoteLibraryId = NULL, availability = 'ON_DEVICE', downloadState = 'NONE' WHERE origin = 'AUDIOBOOKSHELF' AND availability = 'ON_DEVICE'")
+    suspend fun detachDownloadedRemoteEbooks()
+
+    @Query("UPDATE ebooks SET path = :path, availability = :availability, downloadState = :downloadState WHERE remoteProfileId = :profileId AND remoteItemId = :itemId")
+    suspend fun updateRemoteDownload(profileId: String, itemId: String, path: String, availability: String, downloadState: String)
+
+    @Query("UPDATE ebooks SET isExcluded = :excluded WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
+    suspend fun setRemoteLibraryExcluded(profileId: String, libraryId: String, excluded: Boolean)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEbook(ebook: EbookEntity): Long
 

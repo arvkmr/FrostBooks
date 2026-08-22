@@ -24,6 +24,8 @@ import com.krossreg.frostbooksplayer.core.objects.CachedHomeState
 import com.krossreg.frostbooksplayer.core.objects.toCache
 import com.krossreg.frostbooksplayer.core.objects.toHomeState
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import androidx.lifecycle.asLiveData
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -59,6 +64,7 @@ data class HomeSections(
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val repository: AudioRepository,
+    private val audiobookshelfDao: AudiobookshelfDao,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -76,25 +82,36 @@ class HomeViewModel @Inject constructor(
 
     // ── Home sections via Flow combine — no staleness flags, no MediatorLiveData ──
 
+    private val sourceFilterState = MutableStateFlow(
+        LibrarySourceFilter.fromPreference(
+            context.getSharedPreferences(context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
+                .getString(LibrarySourceFilter.PREFERENCE_KEY, LibrarySourceFilter.All.preferenceValue),
+        ),
+    )
+    val sourceFilter = sourceFilterState.asStateFlow()
+    val audiobookshelfLibraries = audiobookshelfDao.observeEnabledBookLibraries().asLiveData()
+
     private val combinedFlow = combine(
         repository.booksFlow,
         repository.getAllEbooks(),
-        repository.rootCollectionsFlow
-    ) { audioBookEntities, ebooks, collections ->
+        repository.rootCollectionsFlow,
+        sourceFilterState,
+    ) { audioBookEntities, ebooks, collections, sourceFilter ->
         val hash = homeStructuralHash(audioBookEntities, ebooks, collections)
-        Pair(hash, Triple(audioBookEntities, ebooks, collections))
+        Triple(hash, sourceFilter.preferenceValue, Triple(audioBookEntities, ebooks, collections))
     // Debounce waits for a quiet period. A first-library scan writes continually,
     // which can defer every visible update until the scan is complete. Sampling
     // instead publishes the latest state at a small, bounded interval.
     }.sample(150)
-        .distinctUntilChanged { old, new -> old.first == new.first }
-        .map { (_, data) ->
+        .distinctUntilChanged { old, new -> old.first == new.first && old.second == new.second }
+        .map { (_, filterValue, data) ->
             val (audioBookEntities, ebooks, collections) = data
+            val sourceFilter = LibrarySourceFilter.fromPreference(filterValue)
             val audioBooks = audioBookEntities.map { transform(it) }
             val allItems = buildList {
                 addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
                 addAll(ebooks.map { HomeItem.EbookItem(it) })
-            }.sortedByDescending { it.addedOn }
+            }.filter(sourceFilter::matches).sortedByDescending { it.addedOn }
 
             val oneMonthAgo = System.currentTimeMillis() - 2592000000L
 
@@ -111,7 +128,7 @@ class HomeViewModel @Inject constructor(
                         is HomeItem.CollectionItem -> false
                     }
                 }.sortedByDescending { it.lastActivity },
-                collections = collections,
+                collections = if (sourceFilter is LibrarySourceFilter.All || sourceFilter is LibrarySourceFilter.OnDevice) collections else emptyList(),
                 authors = buildAuthors(allItems),
                 finished = allItems.filter { it.isFinished },
                 mostRecent = allItems
@@ -231,10 +248,18 @@ class HomeViewModel @Inject constructor(
             h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
             h = 31 * h + b.book.image.size
             h = 31 * h + b.book.imageURL.hashCode()
+            h = 31 * h + b.book.origin.hashCode()
+            h = 31 * h + b.book.availability.hashCode()
+            h = 31 * h + b.book.downloadState.hashCode()
+            h = 31 * h + (b.book.remoteLibraryId?.hashCode() ?: 0)
         }
         for (e in ebooks) {
             h = 31 * h + (e.collectionId?.hashCode() ?: 0)
             h = 31 * h + e.coverPath.hashCode()
+            h = 31 * h + e.origin.hashCode()
+            h = 31 * h + e.availability.hashCode()
+            h = 31 * h + e.downloadState.hashCode()
+            h = 31 * h + (e.remoteLibraryId?.hashCode() ?: 0)
         }
         for (c in collections) {
             h = 31 * h + c.id.hashCode()
@@ -461,6 +486,12 @@ class HomeViewModel @Inject constructor(
     /** Retained for call-site compatibility; Flow combine auto-updates from Room. */
     fun refresh() {}
 
+    fun setSourceFilter(filter: LibrarySourceFilter) {
+        sourceFilterState.value = filter
+        context.getSharedPreferences(context.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit().putString(LibrarySourceFilter.PREFERENCE_KEY, filter.preferenceValue).apply()
+    }
+
     private fun transform(entity: AudioBookAndFiles): AudioBook {
         val book = AudioBook()
         book.audioBookId = entity.book.audioBookId
@@ -478,6 +509,12 @@ class HomeViewModel @Inject constructor(
         book.addedOn = entity.book.addedOn
         book.isFinished = entity.book.isFinished
         book.lastActivity = entity.book.lastActivity
+        book.origin = entity.book.origin
+        book.remoteProfileId = entity.book.remoteProfileId
+        book.remoteItemId = entity.book.remoteItemId
+        book.remoteLibraryId = entity.book.remoteLibraryId
+        book.availability = entity.book.availability
+        book.downloadState = entity.book.downloadState
 
         var totalSize = 0L
         val sortedFiles = entity.bookFiles.sortedBy { it.index ?: 0 }

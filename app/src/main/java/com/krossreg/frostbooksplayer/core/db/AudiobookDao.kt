@@ -149,6 +149,26 @@ interface AudiobookDao {
       @Transaction
       suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles?
 
+      @Query("SELECT * FROM audiobooks WHERE remoteProfileId = :profileId AND remoteItemId = :itemId LIMIT 1")
+      @Transaction
+      suspend fun getAudioBookByRemoteItem(profileId: String, itemId: String): AudioBookAndFiles?
+
+      @Query("SELECT * FROM audiobooks WHERE remoteProfileId = :profileId")
+      @Transaction
+      suspend fun getRemoteBooks(profileId: String): List<AudioBookAndFiles>
+
+      @Query("DELETE FROM audiobooks WHERE origin = 'AUDIOBOOKSHELF' AND availability != 'ON_DEVICE'")
+      suspend fun deleteRemoteOnlyBooks()
+
+      @Query("UPDATE audiobooks SET origin = 'LOCAL', remoteProfileId = NULL, remoteItemId = NULL, remoteLibraryId = NULL, availability = 'ON_DEVICE', downloadState = 'NONE' WHERE origin = 'AUDIOBOOKSHELF' AND availability = 'ON_DEVICE'")
+      suspend fun detachDownloadedRemoteBooks()
+
+      @Query("UPDATE audiobooks SET availability = :availability, downloadState = :downloadState WHERE remoteProfileId = :profileId AND remoteItemId = :itemId")
+      suspend fun updateRemoteAvailability(profileId: String, itemId: String, availability: String, downloadState: String)
+
+      @Query("UPDATE audiobooks SET isExcluded = :excluded WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
+      suspend fun setRemoteLibraryExcluded(profileId: String, libraryId: String, excluded: Boolean)
+
       @Query("UPDATE audiobooks SET image = :image, imageURL = :imageURL WHERE audioBookId = :audioBookId")
       suspend fun updateImage(audioBookId: Long, image: ByteArray, imageURL: String)
 

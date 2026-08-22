@@ -1,0 +1,410 @@
+package com.krossreg.frostbooksplayer.audiobookshelf.catalog
+
+import androidx.room.withTransaction
+import com.google.gson.Gson
+import com.krossreg.frostbooksplayer.audiobookshelf.api.*
+import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
+import com.krossreg.frostbooksplayer.audiobookshelf.db.*
+import com.krossreg.frostbooksplayer.core.db.*
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.UUID
+import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+
+data class AbsSyncSummary(
+    val librariesSynced: Int,
+    val itemsUpserted: Int,
+    val failedLibraries: List<String>,
+) {
+    val complete: Boolean get() = failedLibraries.isEmpty()
+}
+
+interface AudiobookshelfCatalogRepository {
+    fun libraries(profileId: String): Flow<List<AbsLibraryEntity>>
+    suspend fun setLibraryEnabled(profileId: String, libraryId: String, enabled: Boolean)
+    suspend fun sync(): AbsSyncSummary
+    suspend fun refreshExpandedItem(profileId: String, itemId: String): AbsItemEntity
+}
+
+class DefaultAudiobookshelfCatalogRepository(
+    private val database: AudioDatabase,
+    private val dao: AudiobookshelfDao,
+    private val api: AudiobookshelfApi,
+    private val connection: AudiobookshelfConnectionRepository,
+    private val coverCache: AudiobookshelfCoverCache,
+    private val gson: Gson,
+) : AudiobookshelfCatalogRepository {
+    override fun libraries(profileId: String): Flow<List<AbsLibraryEntity>> = dao.observeLibraries(profileId)
+
+    override suspend fun setLibraryEnabled(profileId: String, libraryId: String, enabled: Boolean) {
+        database.withTransaction {
+            dao.setLibraryEnabled(profileId, libraryId, enabled)
+            database.getAudioBookDao().setRemoteLibraryExcluded(profileId, libraryId, !enabled)
+            database.getEbookDao().setRemoteLibraryExcluded(profileId, libraryId, !enabled)
+        }
+    }
+
+    override suspend fun sync(): AbsSyncSummary {
+        val profile = connection.activeProfile() ?: throw IllegalStateException("Audiobookshelf is not connected")
+        val remoteLibraries = connection.authorized { api.libraries(it) }.libraries
+            ?: throw IOException("Audiobookshelf returned a malformed library response")
+        val existing = dao.libraries(profile.id).associateBy(AbsLibraryEntity::libraryId)
+        val libraryRows = remoteLibraries.map { library ->
+            AbsLibraryEntity(
+                profileId = profile.id,
+                libraryId = library.id,
+                name = library.name,
+                mediaType = library.mediaType,
+                enabled = existing[library.id]?.enabled ?: (library.mediaType == "book"),
+                displayOrder = library.displayOrder,
+                lastSuccessfulSyncAt = existing[library.id]?.lastSuccessfulSyncAt ?: 0L,
+            )
+        }
+        dao.upsertLibraries(libraryRows)
+
+        var itemCount = 0
+        var libraryCount = 0
+        val failures = mutableListOf<String>()
+        for (library in libraryRows.filter { it.enabled && it.mediaType == "book" }) {
+            val syncId = UUID.randomUUID().toString()
+            val succeeded = runCatching {
+                var page = 0
+                var seen = 0
+                do {
+                    val response = connection.authorized { api.libraryItems(it, library.libraryId, page, PAGE_SIZE) }
+                    val results = response.results
+                        ?: throw IOException("Audiobookshelf returned a malformed item page")
+                    for (item in results) {
+                        val coverPath = coverCache.cover(profile.id, item.id)
+                        database.withTransaction { upsertCatalogItem(profile.id, library.libraryId, item, syncId, coverPath) }
+                    }
+                    itemCount += results.size
+                    seen += results.size
+                    page += 1
+                } while (results.isNotEmpty() && seen < response.total)
+
+                syncGroupings(profile.id, library.libraryId)
+                reconcileDeletion(profile.id, library.libraryId, syncId)
+                libraryCount += 1
+            }.isSuccess
+            if (!succeeded) failures += library.name
+        }
+        if (failures.isEmpty()) {
+            val remoteIds = remoteLibraries.mapTo(HashSet(), AbsLibraryDto::id)
+            existing.values.filter { it.libraryId !in remoteIds }.forEach { removed ->
+                reconcileDeletion(profile.id, removed.libraryId, "removed:${UUID.randomUUID()}")
+                dao.deleteLibrary(profile.id, removed.libraryId)
+            }
+            dao.updateLastSync(profile.id, System.currentTimeMillis())
+        }
+        return AbsSyncSummary(libraryCount, itemCount, failures)
+    }
+
+    override suspend fun refreshExpandedItem(profileId: String, itemId: String): AbsItemEntity {
+        val existing = dao.item(profileId, itemId) ?: throw IllegalArgumentException("Unknown Audiobookshelf item")
+        val expanded = connection.authorized { api.expandedItem(it, itemId, includeProgress = true) }
+        val coverPath = coverCache.cover(profileId, itemId)
+        database.withTransaction {
+            upsertCatalogItem(profileId, existing.libraryId, expanded, existing.lastSeenSyncId, coverPath)
+            replaceTracksAndChapters(profileId, expanded)
+        }
+        return dao.item(profileId, itemId) ?: existing
+    }
+
+    private suspend fun upsertCatalogItem(
+        profileId: String,
+        libraryId: String,
+        remote: AbsLibraryItemDto,
+        syncId: String,
+        coverPath: String?,
+    ) {
+        val media = remote.media
+        val metadata = media?.metadata
+        val previous = dao.item(profileId, remote.id)
+        val hasAudio = media != null && (media.duration > 0.0 || media.numTracks > 0 || media.numAudioFiles > 0 || !media.tracks.isNullOrEmpty() || !media.audioFiles.isNullOrEmpty())
+        val ebook = media?.ebookFile
+        val hasEbook = ebook != null && (
+            ebook.mimeType.equals("application/epub+zip", true) ||
+                ebook.metadata?.ext.equals("epub", true) ||
+                ebook.metadata?.filename?.endsWith(".epub", true) == true
+            )
+        val author = metadata?.authorName?.takeIf(String::isNotBlank)
+            ?: metadata?.authors?.joinToString(", ") { it.name }.orEmpty()
+        val narrator = metadata?.narratorName?.takeIf(String::isNotBlank)
+            ?: metadata?.narrators?.joinToString(", ").orEmpty()
+        val title = metadata?.title?.takeIf(String::isNotBlank) ?: "Untitled"
+        val audioBookId = if (hasAudio) previous?.audioBookId ?: stableId("audio:$profileId:${remote.id}") else null
+        var ebookRowId = if (hasEbook) previous?.ebookRowId else null
+
+        val progress = remote.progress
+        if (hasAudio && audioBookId != null) {
+            val old = database.getAudioBookDao().getAudioBookByRemoteItem(profileId, remote.id)
+            val book = AudioBookEntity(
+                id = old?.book?.id ?: 0,
+                name = title,
+                author = author,
+                narrator = narrator,
+                year = metadata?.publishedYear.orEmpty(),
+                source = old?.book?.source.orEmpty(),
+                genre = metadata?.genres?.joinToString(", ").orEmpty(),
+                currentIndex = chapterIndex(media?.chapters.orEmpty(), progress?.currentTime ?: 0.0),
+                image = old?.book?.image ?: ByteArray(0),
+                imageURL = coverPath ?: old?.book?.imageURL.orEmpty(),
+                audioBookId = audioBookId,
+                collectionId = old?.book?.collectionId,
+                isLiked = old?.book?.isLiked ?: false,
+                addedOn = remote.addedAt.takeIf { it > 0L } ?: old?.book?.addedOn ?: System.currentTimeMillis(),
+                isFinished = progress?.isFinished ?: old?.book?.isFinished ?: false,
+                isExcluded = old?.book?.isExcluded ?: false,
+                lastActivity = old?.book?.lastActivity ?: 0L,
+                origin = MediaOrigin.AUDIOBOOKSHELF,
+                remoteProfileId = profileId,
+                remoteItemId = remote.id,
+                remoteLibraryId = libraryId,
+                availability = old?.book?.availability ?: MediaAvailability.REMOTE_ONLY,
+                downloadState = old?.book?.downloadState ?: RemoteDownloadState.NONE,
+            )
+            val files = logicalChapterFiles(profileId, remote.id, audioBookId, media, progress?.currentTime ?: 0.0)
+            if (old == null) database.getAudioBookDao().insertBookAndFiles(book, files)
+            else database.getAudioBookDao().replaceBookMetadataAndFiles(book, files)
+        }
+
+        if (hasEbook) {
+            val old = database.getEbookDao().getEbookByRemoteItem(profileId, remote.id)
+            val row = EbookEntity(
+                id = old?.id ?: 0,
+                name = title,
+                author = author,
+                path = old?.path.orEmpty(),
+                coverPath = coverPath ?: old?.coverPath.orEmpty(),
+                collectionId = old?.collectionId,
+                addedOn = remote.addedAt.takeIf { it > 0L } ?: old?.addedOn ?: System.currentTimeMillis(),
+                progressPercent = progress?.ebookProgress?.toFloat()?.coerceIn(0f, 1f) ?: old?.progressPercent ?: 0f,
+                lastReadPosition = old?.lastReadPosition ?: 0,
+                lastReadChapter = old?.lastReadChapter ?: 0,
+                isFinished = progress?.isFinished ?: old?.isFinished ?: false,
+                isLiked = old?.isLiked ?: false,
+                isExcluded = old?.isExcluded ?: false,
+                ebookId = old?.ebookId ?: stableId("ebook:$profileId:${remote.id}"),
+                lastActivity = old?.lastActivity ?: 0L,
+                origin = MediaOrigin.AUDIOBOOKSHELF,
+                remoteProfileId = profileId,
+                remoteItemId = remote.id,
+                remoteLibraryId = libraryId,
+                availability = old?.availability ?: MediaAvailability.REMOTE_ONLY,
+                downloadState = old?.downloadState ?: RemoteDownloadState.NONE,
+            )
+            ebookRowId = if (old == null) database.getEbookDao().insertEbook(row).toInt() else {
+                database.getEbookDao().updateEbook(row)
+                old.id
+            }
+        }
+
+        dao.upsertItem(
+            AbsItemEntity(
+                profileId = profileId,
+                itemId = remote.id,
+                libraryId = libraryId,
+                title = title,
+                subtitle = metadata?.subtitle.orEmpty(),
+                authorName = author,
+                narratorName = narrator,
+                description = metadata?.description.orEmpty(),
+                publishedYear = metadata?.publishedYear.orEmpty(),
+                genresJson = gson.toJson(metadata?.genres.orEmpty()),
+                durationSeconds = media?.duration ?: 0.0,
+                addedAt = remote.addedAt,
+                updatedAt = remote.updatedAt,
+                hasAudio = hasAudio,
+                hasEbook = hasEbook,
+                ebookFileIno = ebook?.ino,
+                ebookFilename = ebook?.metadata?.filename,
+                ebookMimeType = ebook?.mimeType,
+                ebookSize = ebook?.size,
+                audioBookId = audioBookId,
+                ebookRowId = ebookRowId,
+                hiddenLocally = previous?.hiddenLocally ?: false,
+                lastSeenSyncId = syncId,
+            ),
+        )
+        dao.upsertItemLink(AbsItemLinkEntity(profileId, remote.id, audioBookId, ebookRowId))
+        progress?.let {
+            val existingProgress = dao.progress(profileId, remote.id)
+            if (existingProgress == null || it.lastUpdate >= existingProgress.localDirtyAt) {
+                dao.upsertProgress(
+                    AbsProgressEntity(
+                        profileId = profileId,
+                        itemId = remote.id,
+                        currentTimeSeconds = it.currentTime,
+                        durationSeconds = it.duration.takeIf { value -> value > 0.0 } ?: media?.duration ?: 0.0,
+                        ebookProgress = it.ebookProgress,
+                        finished = it.isFinished,
+                        serverLastUpdate = it.lastUpdate,
+                        localDirtyAt = 0L,
+                        undoCurrentTimeSeconds = if (existingProgress != null && it.currentTime + 30 < existingProgress.currentTimeSeconds) existingProgress.currentTimeSeconds else null,
+                        undoCapturedAt = if (existingProgress != null && it.currentTime + 30 < existingProgress.currentTimeSeconds) System.currentTimeMillis() else null,
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun replaceTracksAndChapters(profileId: String, remote: AbsLibraryItemDto) {
+        val item = dao.item(profileId, remote.id) ?: return
+        val media = remote.media ?: return
+        val previousTracks = dao.tracks(profileId, remote.id)
+        dao.deleteTracks(profileId, remote.id)
+        val filesByIndex = media.audioFiles.orEmpty().associateBy { it.index }
+        dao.upsertTracks(media.tracks.orEmpty().map { track ->
+            val file = filesByIndex[track.index]
+            AbsAudioTrackEntity(
+                profileId = profileId,
+                itemId = remote.id,
+                trackIndex = track.index,
+                ino = file?.ino.orEmpty(),
+                filename = file?.metadata?.filename ?: track.metadata?.filename ?: "Track ${track.index + 1}",
+                mimeType = track.mimeType ?: file?.mimeType.orEmpty(),
+                startOffsetSeconds = track.startOffset,
+                durationSeconds = track.duration,
+                size = file?.size ?: 0L,
+                contentUrl = track.contentUrl,
+                localDocumentUri = previousTracks.firstOrNull {
+                    it.trackIndex == track.index || (file?.ino?.isNotBlank() == true && it.ino == file.ino)
+                }?.localDocumentUri,
+            )
+        })
+        val audioBookId = item.audioBookId ?: return
+        dao.deleteChapters(profileId, remote.id)
+        val chapters = normalizedChapters(media)
+        dao.upsertChapters(chapters.mapIndexed { index, chapter ->
+            AbsChapterEntity(
+                profileId = profileId,
+                itemId = remote.id,
+                chapterIndex = index,
+                audioBookId = audioBookId,
+                title = chapter.title.ifBlank { "Chapter ${index + 1}" },
+                startSeconds = chapter.start,
+                endSeconds = chapter.end,
+                logicalLocator = "abs://$profileId/${remote.id}/chapter/$index",
+            )
+        })
+    }
+
+    private suspend fun syncGroupings(profileId: String, libraryId: String) {
+        val series = connection.authorized { api.librarySeries(it, libraryId) }.results
+            ?: throw IOException("Audiobookshelf returned malformed series data")
+        val collections = connection.authorized { api.libraryCollections(it, libraryId) }.results
+            ?: throw IOException("Audiobookshelf returned malformed collection data")
+        database.withTransaction {
+            dao.deleteGroupingItemsOfType(profileId, "SERIES", libraryId)
+            dao.deleteGroupingsOfType(profileId, "SERIES", libraryId)
+            dao.deleteGroupingItemsOfType(profileId, "COLLECTION", libraryId)
+            dao.deleteGroupingsOfType(profileId, "COLLECTION", libraryId)
+            upsertGroupings(profileId, libraryId, "SERIES", series)
+            upsertGroupings(profileId, libraryId, "COLLECTION", collections)
+        }
+    }
+
+    private suspend fun upsertGroupings(profileId: String, libraryId: String, type: String, groups: List<AbsGroupingDto>) {
+        dao.upsertGroupings(groups.map { AbsGroupingEntity(profileId, type, it.id, libraryId, it.name, it.description.orEmpty(), it.updatedAt) })
+        dao.upsertGroupingItems(groups.flatMap { group ->
+            group.books.orEmpty().map { book -> AbsGroupingItemEntity(profileId, type, group.id, libraryId, book.id) }
+        })
+    }
+
+    private suspend fun reconcileDeletion(profileId: String, libraryId: String, syncId: String) {
+        val stale = dao.itemIdsNotSeen(profileId, libraryId, syncId)
+        database.withTransaction {
+            stale.forEach { itemId ->
+                database.getAudioBookDao().getAudioBookByRemoteItem(profileId, itemId)?.let { remote ->
+                    if (remote.book.availability == MediaAvailability.ON_DEVICE) {
+                        val tracks = dao.tracks(profileId, itemId)
+                        val global = dao.progress(profileId, itemId)?.currentTimeSeconds ?: 0.0
+                        remote.book.origin = MediaOrigin.LOCAL
+                        remote.book.downloadState = RemoteDownloadState.NONE
+                        remote.book.currentIndex = tracks.indexOfLast { global >= it.startOffsetSeconds }.coerceAtLeast(0)
+                        val localFiles = tracks.mapNotNull { track ->
+                            track.localDocumentUri?.let { uri ->
+                                AudioBookFileEntity(
+                                    audioBookId = remote.book.audioBookId,
+                                    index = track.trackIndex,
+                                    path = uri,
+                                    name = track.filename,
+                                    durationInSecs = track.durationSeconds.toFloat(),
+                                    elapsedSeconds = (global - track.startOffsetSeconds)
+                                        .coerceIn(0.0, track.durationSeconds).toFloat(),
+                                    size = track.size,
+                                )
+                            }
+                        }
+                        if (localFiles.size == tracks.size && localFiles.isNotEmpty()) {
+                            database.getAudioBookDao().replaceBookMetadataAndFiles(remote.book, localFiles)
+                        } else {
+                            database.getAudioBookDao().deleteBookAndFiles(remote.book)
+                        }
+                    } else database.getAudioBookDao().deleteBookAndFiles(remote.book)
+                }
+                database.getEbookDao().getEbookByRemoteItem(profileId, itemId)?.let { remote ->
+                    if (remote.availability == MediaAvailability.ON_DEVICE) {
+                        database.getEbookDao().updateEbook(remote.copy(origin = MediaOrigin.LOCAL, downloadState = RemoteDownloadState.NONE))
+                    } else database.getEbookDao().deleteEbook(remote)
+                }
+                dao.deleteItemLink(profileId, itemId)
+                dao.deleteTracks(profileId, itemId)
+                dao.deleteChapters(profileId, itemId)
+                dao.deleteItemProgress(profileId, itemId)
+                dao.deleteItemBookmarks(profileId, itemId)
+                dao.deleteItemGroupingMembership(profileId, itemId)
+                dao.deleteDownloadParts(profileId, itemId)
+            }
+            dao.deleteItemsNotSeen(profileId, libraryId, syncId)
+        }
+    }
+
+    private fun logicalChapterFiles(
+        profileId: String,
+        itemId: String,
+        audioBookId: Long,
+        media: AbsMediaDto?,
+        currentTime: Double,
+    ): List<AudioBookFileEntity> {
+        val chapters = normalizedChapters(media)
+        return chapters.mapIndexed { index, chapter ->
+            val duration = (chapter.end - chapter.start).coerceAtLeast(0.001)
+            AudioBookFileEntity(
+                audioBookId = audioBookId,
+                index = index,
+                path = "abs://$profileId/$itemId/chapter/$index",
+                name = chapter.title.ifBlank { "Chapter ${index + 1}" },
+                durationInSecs = duration.toFloat(),
+                elapsedSeconds = (currentTime - chapter.start).coerceIn(0.0, duration).toFloat(),
+                startTimeMs = 0L,
+                size = 0L,
+            )
+        }
+    }
+
+    private fun normalizedChapters(media: AbsMediaDto?): List<AbsChapterDto> {
+        if (media == null) return emptyList()
+        if (!media.chapters.isNullOrEmpty()) return media.chapters
+        val duration = media.duration.coerceAtLeast(0.001)
+        return listOf(AbsChapterDto(id = 0, start = 0.0, end = duration, title = "Full book"))
+    }
+
+    private fun chapterIndex(chapters: List<AbsChapterDto>, globalSeconds: Double): Int =
+        chapters.indexOfLast { globalSeconds >= it.start }.coerceAtLeast(0)
+
+    private fun stableId(value: String): Long {
+        val raw = ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(value.toByteArray())).long
+        return when {
+            raw == 0L -> -1L
+            raw > 0L -> -raw
+            else -> raw
+        }
+    }
+
+    companion object {
+        private const val PAGE_SIZE = 100
+    }
+}

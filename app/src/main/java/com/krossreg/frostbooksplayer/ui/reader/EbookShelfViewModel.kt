@@ -18,17 +18,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
+import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
 
 @HiltViewModel
 class EbookShelfViewModel @Inject constructor(
     private val ebookDao: EbookDao,
     private val repository: AudioRepository,
     private val ttsPlayer: TtsPlayer,
+    private val audiobookshelfDao: AudiobookshelfDao,
+    private val audiobookshelfProgress: AudiobookshelfProgressSynchronizer,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
     private val _sortOrder = MutableStateFlow(SortOrder.DATE_ADDED)
+    private val _sourceFilter = MutableStateFlow(
+        LibrarySourceFilter.fromPreference(
+            appContext.getSharedPreferences(appContext.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
+                .getString(LibrarySourceFilter.PREFERENCE_KEY, LibrarySourceFilter.All.preferenceValue),
+        ),
+    )
+    val audiobookshelfLibraries = audiobookshelfDao.observeEnabledBookLibraries().asLiveData()
 
     val isScanning: LiveData<Boolean> = ScanState.isScanning.asLiveData()
 
@@ -39,9 +52,10 @@ class EbookShelfViewModel @Inject constructor(
     val allEbooks: LiveData<List<EbookEntity>> = combine(
         ebookDao.getAllEbooks(),
         _searchQuery,
-        _sortOrder
-    ) { ebooks, query, sort ->
-        var filtered = ebooks
+        _sortOrder,
+        _sourceFilter,
+    ) { ebooks, query, sort, sourceFilter ->
+        var filtered = ebooks.filter { sourceFilter.matches(HomeItem.EbookItem(it)) }
         if (query.isNotBlank()) {
             val lowerQuery = query.lowercase(Locale.getDefault())
             filtered = filtered.filter { 
@@ -61,6 +75,12 @@ class EbookShelfViewModel @Inject constructor(
 
     fun setSortOrder(order: SortOrder) {
         _sortOrder.value = order
+    }
+
+    fun setSourceFilter(filter: LibrarySourceFilter) {
+        _sourceFilter.value = filter
+        appContext.getSharedPreferences(appContext.getString(com.krossreg.frostbooksplayer.R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit().putString(LibrarySourceFilter.PREFERENCE_KEY, filter.preferenceValue).apply()
     }
 
     fun deleteEbook(ebook: EbookEntity) {
@@ -109,6 +129,7 @@ class EbookShelfViewModel @Inject constructor(
     fun clearProgress(ebook: EbookEntity) {
         viewModelScope.launch {
             ebookDao.clearProgress(ebook.id)
+            audiobookshelfProgress.ebookProgress(ebook.copy(progressPercent = 0f, lastReadPosition = 0, lastReadChapter = 0, isFinished = false), explicitReset = true)
         }
     }
 }

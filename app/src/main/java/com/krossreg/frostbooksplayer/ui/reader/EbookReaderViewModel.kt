@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
 
 /**
  * Produces the one canonical chapter-local string used by rendering, sentence
@@ -59,7 +60,8 @@ internal fun EbookEntity.withReaderProgress(
 @HiltViewModel
 class EbookReaderViewModel @Inject constructor(
     private val ebookDao: EbookDao,
-    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator
+    private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator,
+    private val audiobookshelfProgress: AudiobookshelfProgressSynchronizer,
 ) : ViewModel() {
 
     /**
@@ -565,6 +567,7 @@ class EbookReaderViewModel @Inject constructor(
                 reachedEnd = finished,
             )
             ebookDao.updateEbook(updated)
+            audiobookshelfProgress.ebookProgress(updated)
             if (markAsCurrentBook && !currentBook.isFinished && finished) {
                 readingActivitySyncCoordinator.recordFinished(updated)
             }
@@ -577,6 +580,7 @@ class EbookReaderViewModel @Inject constructor(
         val book = _ebook.value ?: return
         if (book.isFinished) return
         readingActivitySyncCoordinator.recordProgress(book, progress ?: book.progressPercent)
+        viewModelScope.launch(Dispatchers.IO) { audiobookshelfProgress.ebookProgress(book) }
     }
 
     fun recordReadingActivityStarted(channel: String) {

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
 
 class AudioRepository(
     private val audioBookDao: AudiobookDao,
@@ -15,6 +16,7 @@ class AudioRepository(
     private val readingActivitySyncCoordinator: ReadingActivitySyncCoordinator? = null,
     private val activityEventDao: ActivityEventDao? = null,
     private val listenReadDao: ListenReadDao? = null,
+    private val audiobookshelfProgress: AudiobookshelfProgressSynchronizer? = null,
 ) {
 
 
@@ -182,6 +184,7 @@ class AudioRepository(
                 )
             }
         }
+        audiobookshelfProgress?.audiobookFinished(audioBookId, isFinished)
     }
 
     suspend fun updateAudioBookLikedStatus(audioBookId: Long, isLiked: Boolean) {
@@ -193,6 +196,7 @@ class AudioRepository(
         audioFileDao.resetAllChapters(audioBookId)
         audioBookDao.updateCurrentIndex(audioBookId, 0)
         audioBookDao.updateFinishedStatus(audioBookId, false)
+        audiobookshelfProgress?.clearAudiobook(audioBookId)
     }
 
     suspend fun updateBookImage(audioBookId: Long, image: ByteArray, imageURL: String) {
@@ -233,15 +237,19 @@ class AudioRepository(
 
     // Bookmark operations
     suspend fun insertBookmark(bookmark: BookmarkEntity): Long {
-        return bookmarkDao.insert(bookmark)
+        val id = bookmarkDao.insert(bookmark)
+        audiobookshelfProgress?.bookmarkCreated(bookmark.copy(id = id))
+        return id
     }
 
     suspend fun updateBookmark(bookmark: BookmarkEntity) {
         bookmarkDao.update(bookmark)
+        audiobookshelfProgress?.bookmarkUpdated(bookmark)
     }
 
     suspend fun deleteBookmark(bookmark: BookmarkEntity) {
         bookmarkDao.delete(bookmark)
+        audiobookshelfProgress?.bookmarkDeleted(bookmark)
     }
 
     suspend fun deleteBookmarkById(bookmarkId: Long) {
@@ -280,6 +288,7 @@ class AudioRepository(
     suspend fun updateEbookFinishedStatus(ebook: EbookEntity, isFinished: Boolean) {
         ebookDao.updateFinishedStatus(ebook.id, isFinished)
         if (isFinished) readingActivitySyncCoordinator?.recordFinished(ebook)
+        audiobookshelfProgress?.ebookProgress(ebook.copy(isFinished = isFinished))
     }
 
     suspend fun deleteEbook(ebook: EbookEntity) {

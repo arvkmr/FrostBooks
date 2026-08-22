@@ -292,6 +292,112 @@
                 android:textAllCaps="false"
                 android:visibility="gone" />
 
+            <!-- AUDIOBOOKSHELF SECTION -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="12dp"
+                android:text="AUDIOBOOKSHELF"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/abs_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Not connected"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Connect one Audiobookshelf 2.26+ server. Enabled book libraries appear alongside on-device books."
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <LinearLayout
+                android:id="@+id/abs_connect_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_abs_connect"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="8dp"
+                    android:backgroundTint="@color/color_accent"
+                    android:text="Sign in"
+                    android:textAllCaps="false"
+                    android:textColor="@color/button_text_color" />
+
+                <Button
+                    android:id="@+id/btn_abs_openid"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/color_accent"
+                    android:text="OpenID"
+                    android:textAllCaps="false"
+                    android:textColor="@color/button_text_color" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/abs_connected_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/btn_abs_sync"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="@color/color_accent"
+                    android:text="Sync now"
+                    android:textAllCaps="false"
+                    android:textColor="@color/button_text_color" />
+
+                <Button
+                    android:id="@+id/btn_abs_libraries"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Choose libraries"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_abs_download_folder"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Choose download folder"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_abs_metered"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Metered network: Ask"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_abs_disconnect"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Disconnect"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
 
 
             <!-- PLAYBACK SECTION -->
