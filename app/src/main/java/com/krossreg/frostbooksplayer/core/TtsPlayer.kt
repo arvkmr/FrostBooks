@@ -18,17 +18,17 @@ import androidx.media3.cast.CastPlayer
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
-import com.example.pocket_tts_engine.PocketTtsListener
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
+import com.krossreg.frostbooksplayer.core.tts.NarrationListener
+import com.krossreg.frostbooksplayer.core.tts.TtsEngines
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
@@ -37,7 +37,6 @@ import java.io.File
 @OptIn(UnstableApi::class)
 class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
 
-    private val ttsManager = PocketTtsManager.getInstance(context)
     private val activityTracker = ActivityTracker.get(context)
     private var currentEbook: EbookEntity? = null
     private var mPlayWhenReady = false
@@ -45,6 +44,9 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private var castPlaybackRate = 1f
     private var artworkData: ByteArray? = null
     private val readerNarrationQueue = ReaderNarrationQueue()
+
+    /** The narration engine selected at call time — survives engine switches made after construction. */
+    private fun activeEngine() = TtsEngines.active(context)
 
     // Byte-offset timeline for Cast playback. Populated as sentences are
     // synthesized and advanced from the receiver's media position, so prepare
@@ -56,8 +58,6 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private var currentTimelineIdx = -1
     private var progressHandler: Handler? = null
     private var progressRunnable: Runnable? = null
-
-    private val bytesPerMs = PocketTtsManager.PCM_BYTES_PER_MILLISECOND.toLong()
 
     private var castPlayer: CastPlayer? = null
     var isCasting = false
@@ -76,21 +76,25 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     init {
-        ttsManager.addListener(object : PocketTtsListener {
-            override fun onSentenceStarted(text: String, originalText: String) {}
+        // Register on every engine so session state tracks whichever one is
+        // currently selected, including switches made after construction.
+        TtsEngines.allEngines(context).forEach { engine ->
+            engine.addListener(object : NarrationListener {
+                override fun onSentenceStarted(text: String, originalText: String) {}
 
-            override fun onNarrationComplete() {
-                readerNarrationQueue.clear()
-                mPlayWhenReady = false
-                activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
-                invalidateState()
-            }
+                override fun onNarrationComplete() {
+                    readerNarrationQueue.clear()
+                    mPlayWhenReady = false
+                    activityTracker.stop(ActivityTracker.CHANNEL_EBOOK_TTS)
+                    invalidateState()
+                }
 
-            override fun onPlaybackStateChanged(isPlaying: Boolean) {
-                updateActivityTracking(isPlaying)
-                invalidateState()
-            }
-        })
+                override fun onPlaybackStateChanged(isPlaying: Boolean) {
+                    updateActivityTracking(isPlaying)
+                    invalidateState()
+                }
+            })
+        }
 
         // Google Cast requires CastContext creation and listener registration on
         // the main looper. Posting also makes ebook-first startup deterministic.
@@ -106,7 +110,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             if (playbackState == Player.STATE_ENDED) {
                                 stopProgressPolling()
-                                ttsManager.fireNarrationComplete()
+                                activeEngine().fireNarrationComplete()
                             }
                             invalidateState()
                         }
@@ -122,13 +126,13 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                     castContext.sessionManager.addSessionManagerListener(object : SessionManagerListener<CastSession> {
                         override fun onSessionStarted(session: CastSession, sessionId: String) {
                             isCasting = true
-                            ttsManager.stop() // Stop local playback immediately
+                            activeEngine().stop() // Stop local playback immediately
                             currentEbook?.let { updateMediaItem(it) }
                             invalidateState()
                         }
                         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
                             isCasting = true
-                            ttsManager.stop() // Stop local playback immediately
+                            activeEngine().stop() // Stop local playback immediately
                             currentEbook?.let { updateMediaItem(it) }
                             invalidateState()
                         }
@@ -248,7 +252,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
     fun onPlayStarted(effectiveRate: Float = narrationRate) {
         narrationRate = effectiveRate.takeIf { it.isFinite() && it > 0f } ?: 1f
         mPlayWhenReady = true
-        updateActivityTracking(if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying())
+        updateActivityTracking(if (isCasting) castPlayer?.isPlaying == true else activeEngine().isPlaying())
         invalidateState()
     }
 
@@ -270,7 +274,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                 .build()
         }
 
-        val playbackState = if (ttsManager.isNarrating()) Player.STATE_READY else Player.STATE_IDLE
+        val playbackState = if (activeEngine().isNarrating()) Player.STATE_READY else Player.STATE_IDLE
         
         return State.Builder()
             .setAvailableCommands(
@@ -298,7 +302,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     fun setNarrationRate(rate: Float) {
         narrationRate = rate.takeIf { it.isFinite() && it > 0f } ?: 1f
-        val playing = if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying()
+        val playing = if (isCasting) castPlayer?.isPlaying == true else activeEngine().isPlaying()
         if (playing) updateActivityTracking(true)
     }
 
@@ -310,7 +314,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         if (!isCasting) return
         val mediaCastServer = PlayerInstance.mediaCastServer ?: return
 
-        ttsManager.stop()
+        activeEngine().stop()
         stopProgressPolling()
 
         try { castPlayer?.stop() } catch (_: Exception) {}
@@ -364,7 +368,10 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                     return
                 }
                 // Cast's position is content time: it begins after receiver
-                // preparation and already accounts for playback speed.
+                // preparation and already accounts for playback speed. The
+                // byte rate follows the ACTIVE engine — a Supertonic stream is
+                // 44.1 kHz while Pocket streams at 24 kHz.
+                val bytesPerMs = activeEngine().bytesPerMillisecond()
                 val byteOffset = player.currentPosition.coerceAtLeast(0L) * bytesPerMs
 
                 synchronized(timelineLock) {
@@ -373,7 +380,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                         val span = timeline[i]
                         if (byteOffset >= span.startByte) {
                             currentTimelineIdx = i
-                            ttsManager.fireSentenceStarted(span.text)
+                            activeEngine().fireSentenceStarted(span.text)
                             i++
                         } else {
                             break
@@ -398,7 +405,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
         if (isCasting) {
             if (playWhenReady) castPlayer?.play() else castPlayer?.pause()
         } else {
-            if (playWhenReady) ttsManager.resume() else ttsManager.pause()
+            if (playWhenReady) activeEngine().resume() else activeEngine().pause()
         }
         invalidateState()
         return Futures.immediateVoidFuture()
@@ -412,7 +419,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
             castPlayer?.stop()
             stopProgressPolling()
         } else {
-            ttsManager.stop()
+            activeEngine().stop()
         }
         invalidateState()
         return Futures.immediateVoidFuture()

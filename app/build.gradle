@@ -179,7 +179,7 @@ dependencies {
     androidTestImplementation "androidx.room:room-testing:$room_version"
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation project(':pocket_tts_engine')
-    implementation 'audio.soniqo:speech:0.0.15'
+    implementation 'audio.soniqo:speech:0.0.17'
     implementation project(':sonos-controller')
     implementation 'org.jsoup:jsoup:1.18.3' // For cleaning HTML from EPUBs
     implementation 'androidx.work:work-runtime-ktx:2.11.2'

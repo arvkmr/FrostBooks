@@ -10,7 +10,6 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
-import com.example.pocket_tts_engine.PocketTtsManager
 import java.io.File
 import java.io.Closeable
 import java.io.FileInputStream
@@ -28,6 +27,8 @@ import java.net.NetworkInterface
 import java.net.Inet4Address
 import java.net.InetAddress
 import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.core.tts.TtsEngines
+import com.krossreg.frostbooksplayer.core.tts.WavHeaders
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import androidx.media3.common.Format
 import androidx.media3.muxer.FragmentedMp4Muxer
@@ -54,7 +55,6 @@ import kotlin.math.ceil
 class MediaCastServer(private val context: Context) {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var isRunning = false
-    private val ttsManager = PocketTtsManager.getInstance(context)
     private val pcmCache = mutableMapOf<String, CompletableDeferred<ByteArray>>()
     private val cacheLock = Any()
     private val prefetchScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -439,30 +439,8 @@ class MediaCastServer(private val context: Context) {
         output.flush()
     }
 
-    private fun createStreamingWavHeader(): ByteArray {
-        val header = ByteBuffer.allocate(44)
-        header.order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray())
-        header.putInt(-1) // 0xFFFFFFFF — unknown total size for streaming
-        header.put("WAVE".toByteArray())
-        header.put("fmt ".toByteArray())
-        header.putInt(16)
-        header.putShort(1.toShort()) // PCM
-        header.putShort(PocketTtsManager.PCM_CHANNEL_COUNT.toShort())
-        header.putInt(PocketTtsManager.PCM_SAMPLE_RATE_HZ)
-        header.putInt(
-            PocketTtsManager.PCM_SAMPLE_RATE_HZ *
-                PocketTtsManager.PCM_CHANNEL_COUNT *
-                PocketTtsManager.PCM_BYTES_PER_SAMPLE
-        )
-        header.putShort(
-            (PocketTtsManager.PCM_CHANNEL_COUNT * PocketTtsManager.PCM_BYTES_PER_SAMPLE).toShort()
-        )
-        header.putShort((PocketTtsManager.PCM_BYTES_PER_SAMPLE * 8).toShort())
-        header.put("data".toByteArray())
-        header.putInt(-1) // 0xFFFFFFFF — unknown data size for streaming
-        return header.array()
-    }
+    private fun createStreamingWavHeader(): ByteArray =
+        WavHeaders.streaming(narrationEngine().sampleRateHz)
 
     private fun handleArtRequest(requestLine: String, output: OutputStream, isHead: Boolean) {
         val bookId = requestParameter(requestLine, "id")?.toLongOrNull() ?: 0L
@@ -1071,12 +1049,16 @@ class MediaCastServer(private val context: Context) {
         }
     }
 
+    /**
+     * The engine selected right now supplies both the PCM and the sample rate
+     * for every TTS request served. A stream started under one engine keeps
+     * that rate until the next [startTtsStream]; switching engines mid-cast
+     * stops local playback and the next cast session picks up the new engine.
+     */
+    private fun narrationEngine() = TtsEngines.active(context)
+
     private fun synthesizeToPcm(text: String, temperature: Float, lsdSteps: Int): ByteArray {
-        // lsdSteps must be >= 1 (the C++ flow loop is `for j in 0..<lsdSteps`,
-        // so lsdSteps=0 leaves x as random noise — that was the original
-        // "garbled audio on cast" bug).
-        val steps = lsdSteps.coerceAtLeast(1)
-        return ttsManager.synthesizeAudioChunk(text, temperature, steps) ?: ByteArray(0)
+        return narrationEngine().synthesizeBlocking(text, temperature, lsdSteps) ?: ByteArray(0)
     }
 
     /**
@@ -1191,31 +1173,8 @@ class MediaCastServer(private val context: Context) {
         }
     }
 
-    private fun createWavHeader(pcmDataSize: Int): ByteArray {
-        val totalDataLen = pcmDataSize + 36
-        val header = ByteBuffer.allocate(44)
-        header.order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray())
-        header.putInt(totalDataLen)
-        header.put("WAVE".toByteArray())
-        header.put("fmt ".toByteArray())
-        header.putInt(16)
-        header.putShort(1.toShort()) // PCM
-        header.putShort(PocketTtsManager.PCM_CHANNEL_COUNT.toShort())
-        header.putInt(PocketTtsManager.PCM_SAMPLE_RATE_HZ)
-        header.putInt(
-            PocketTtsManager.PCM_SAMPLE_RATE_HZ *
-                PocketTtsManager.PCM_CHANNEL_COUNT *
-                PocketTtsManager.PCM_BYTES_PER_SAMPLE
-        )
-        header.putShort(
-            (PocketTtsManager.PCM_CHANNEL_COUNT * PocketTtsManager.PCM_BYTES_PER_SAMPLE).toShort()
-        )
-        header.putShort((PocketTtsManager.PCM_BYTES_PER_SAMPLE * 8).toShort())
-        header.put("data".toByteArray())
-        header.putInt(pcmDataSize)
-        return header.array()
-    }
+    private fun createWavHeader(pcmDataSize: Int): ByteArray =
+        WavHeaders.complete(narrationEngine().sampleRateHz, pcmDataSize)
 
     private fun getMimeType(fileName: String): String {
         return when {

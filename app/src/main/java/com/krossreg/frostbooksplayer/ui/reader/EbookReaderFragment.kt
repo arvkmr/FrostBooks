@@ -44,13 +44,15 @@ import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
-import com.example.pocket_tts_engine.PocketTtsListener
-import com.example.pocket_tts_engine.PocketTtsManager
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.BuildConfig
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.EpubParser
+import com.krossreg.frostbooksplayer.core.tts.NarrationEngine
+import com.krossreg.frostbooksplayer.core.tts.NarrationListener
+import com.krossreg.frostbooksplayer.core.tts.TtsEngineId
+import com.krossreg.frostbooksplayer.core.tts.TtsEngines
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
@@ -102,7 +104,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     @Inject lateinit var listenReadRepository: ListenReadRepository
     @Inject lateinit var listenReadCoordinator: ListenReadCoordinator
     private val viewModel: EbookReaderViewModel by viewModels()
-    private var ttsManager: PocketTtsManager? = null
+    private var ttsEngine: NarrationEngine? = null
     private var isTtsPlaying = false
     private var ttsNarrationActive = false
     private var ttsStartJob: Job? = null
@@ -292,11 +294,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
         // Re-attach to TTS if it's already playing in the background
         if (!isListenReadMode) {
-            ttsManager = PocketTtsManager.getInstance(requireContext())
+            ttsEngine = TtsEngines.active(requireContext())
             val ttsPlayer = PlayerInstance.getTtsPlayer()
-            if (ttsManager?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
+            if (ttsEngine?.isNarrating() == true && ttsPlayer.isReaderNarrationFor(ebookId)) {
                 ttsNarrationActive = true
-                isTtsPlaying = ttsManager?.isPlaying() ?: false
+                isTtsPlaying = ttsEngine?.isPlaying() ?: false
                 playTtsButton.setImageResource(if (isTtsPlaying) R.drawable.ic_pause else R.drawable.ic_btn_play)
                 attachTtsListener()
             }
@@ -426,7 +428,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
                     viewModel.appendNarrationSentences(event.sentences)
-                    ttsManager?.enqueue(
+                    ttsEngine?.enqueue(
                         event.sentences.map { it.text },
                         temp,
                         lsdSteps,
@@ -1002,7 +1004,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private fun finishNarrationAtLastChapter(chapterIndex: Int) {
         val lastChapterIndex = viewModel.chapters.value?.lastIndex ?: return
         if (chapterIndex == lastChapterIndex && !PlayerInstance.getTtsPlayer().isCasting) {
-            ttsManager?.finishNarration()
+            ttsEngine?.finishNarration()
         }
     }
 
@@ -1012,6 +1014,11 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         stopSilentReading()
 
         val context = requireContext()
+        if (TtsEngines.selectedId(context) == TtsEngineId.SUPERTONIC3) {
+            startSupertonicTts(context)
+            return
+        }
+
         val sharedPrefs = context.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val baseVoice = sharedPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
@@ -1033,6 +1040,49 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     allowCoreModelDownload,
                 )
             },
+        )
+    }
+
+    /**
+     * Narration via the Supertonic-3 engine: no Pocket voice resolution, just
+     * the model bundle (downloaded on first use behind a confirmation dialog)
+     * and the SDK synthesizer. Text goes to the G2P-free engine raw.
+     */
+    private fun startSupertonicTts(context: Context) {
+        val sharedPrefs = context.getSharedPreferences(
+            getString(R.string.preferences_open_books),
+            Context.MODE_PRIVATE,
+        )
+        TtsCoreDownloadConfirmation.requestSupertonicIfNeeded(
+            context = context,
+            onReady = { allowModelDownload ->
+                if (!isAdded) return@requestSupertonicIfNeeded
+                ttsStartJob = viewLifecycleOwner.lifecycleScope.launch {
+                    val preparing = TtsPreparationDialog(context)
+                    preparing.show()
+                    try {
+                        val alreadyReady =
+                            TtsCoreDownloadConfirmation.areSupertonicModelsReady(context)
+                        if (!allowModelDownload && !alreadyReady) {
+                            Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val engine = TtsEngines.active(context)
+                        val ready = TtsEngines.ensureReady(context) { message ->
+                            preparing.updateProcessing(message)
+                        }
+                        if (!ready) {
+                            Toast.makeText(context, R.string.tts_generation_failed, Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        ttsEngine = engine
+                        beginTtsNarration(sharedPrefs, effectiveRate = 1f)
+                    } finally {
+                        preparing.dismiss()
+                    }
+                }
+            },
+            onCancelled = {},
         )
     }
 
@@ -1061,7 +1111,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     return@launch
                 }
 
-                val tts = ttsManager ?: PocketTtsManager.getInstance(context).also { ttsManager = it }
+                val tts = TtsEngines.pocket(context).pocketManager
+                ttsEngine = TtsEngines.pocket(context)
                 preparing.updateProcessing(getString(R.string.tts_loading_voice))
                 if (tts.isInitialized() && tts.isEngineReadyFor(language)) {
                     tts.switchVoice(voice)
@@ -1129,7 +1180,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         if (ttsPlayer.isCasting) {
             ttsPlayer.castSentences(sentencesToNarrate.map { it.text }, temp, lsdSteps)
         } else {
-            ttsManager?.narrate(
+            ttsEngine?.narrate(
                 sentencesToNarrate.map { it.text },
                 temp,
                 lsdSteps,
@@ -1146,9 +1197,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     private fun attachTtsListener() {
         val snackbar = Snackbar.make(requireView(), "Initializing AI Narration", Snackbar.LENGTH_INDEFINITE)
-        if (ttsManager?.isNarrating() == false) snackbar.show()
+        if (ttsEngine?.isNarrating() == false) snackbar.show()
 
-        ttsManager?.setListener(object : PocketTtsListener {
+        ttsEngine?.setListener(object : NarrationListener {
             override fun onSentenceStarted(text: String, originalText: String) {
                 if (snackbar.isShown) snackbar.dismiss()
                 lifecycleScope.launch(Dispatchers.Main) {
@@ -1718,7 +1769,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         viewModel.recordReadingActivityStopped(ActivityTracker.CHANNEL_EBOOK_TTS)
         ttsStartJob?.cancel()
         ttsStartJob = null
-        ttsManager?.stop()
+        ttsEngine?.stop()
         PlayerInstance.getTtsPlayer().let { ttsPlayer ->
             ttsPlayer.endReaderNarration(ebookId)
             ttsPlayer.stop()
@@ -1733,8 +1784,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     }
 
     private fun refreshTtsVoice() {
-        val tts = ttsManager ?: return
-        if (!tts.isNarrating()) return
+        // Seamless voice switching is a Pocket-engine surface: Pocket voices
+        // have pre-generated speed variants. Supertonic narrates with the
+        // bundle's fixed style and nothing to swap.
+        val engine = TtsEngines.pocket(requireContext())
+        val tts = engine.pocketManager
+        if (ttsEngine?.engineId != TtsEngineId.POCKET_TTS || !tts.isNarrating()) return
 
         val sharedPrefs = requireContext().getSharedPreferences(
             getString(R.string.preferences_open_books),
@@ -1851,6 +1906,23 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     @OptIn(UnstableApi::class)
     override fun onSettingsChanged() {
         applyReaderSettings()
+        syncEngineAfterSelectionChange()
+    }
+
+    /**
+     * The reader sheet can switch engines while narration is active. The
+     * selection stops both engines, so drop the finished session and re-point
+     * at the newly selected engine — otherwise chapter prefetch would keep
+     * feeding the stopped one.
+     */
+    private fun syncEngineAfterSelectionChange() {
+        if (!isAdded) return
+        val current = TtsEngines.active(requireContext())
+        if (current.engineId == ttsEngine?.engineId) return
+        if (ttsNarrationActive || isTtsPlaying || ttsStartJob?.isActive == true) {
+            stopTts()
+        }
+        ttsEngine = current
     }
 
     fun handleVolumeKeys(keyCode: Int): Boolean {
@@ -1970,7 +2042,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         super.onDestroyView()
         if (!isListenReadMode) {
             PlayerInstance.getTtsPlayer().removeListener(ttsPlayerListener)
-            ttsManager?.setListener(null)
+            ttsEngine?.setListener(null)
         }
         syncAlignmentJob?.cancel()
         syncStatusJob?.cancel()

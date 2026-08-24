@@ -131,6 +131,51 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:text="Narration Engine"
+            android:textAppearance="@style/TextStyleLight"
+            android:textColor="@color/colorNeutral60" />
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/toggle_reader_engine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            app:singleSelection="true"
+            app:selectionRequired="true">
+
+            <Button
+                android:id="@+id/btn_reader_engine_pocket"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Pocket-TTS"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/btn_reader_engine_supertonic"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Supertonic-3"
+                android:textAllCaps="false" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <TextView
+            android:id="@+id/text_reader_engine_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textAppearance="@style/TextStyleLight"
+            android:textColor="@color/colorNeutral60"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/label_reader_speed"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
             android:text="TTS Speed"
             android:textAppearance="@style/TextStyleLight"
             android:textColor="@color/colorNeutral60" />
@@ -181,6 +226,7 @@
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
         <LinearLayout
+            android:id="@+id/row_reader_voice"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
@@ -215,6 +261,7 @@
             android:visibility="gone" />
 
         <LinearLayout
+            android:id="@+id/row_reader_temp"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"

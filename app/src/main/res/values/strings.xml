@@ -334,6 +334,19 @@
     <string name="tts_downloading_asset_detail">%1$s · %2$d%%</string>
     <string name="tts_test_message">This is a test of the selected voice.</string>
 
+    <!-- Narration engine selection -->
+    <string name="label_tts_engine">Narration Engine</string>
+    <string name="tts_engine_pocket">Pocket-TTS</string>
+    <string name="tts_engine_supertonic">Supertonic-3</string>
+    <string name="tts_engine_status_pocket">On-device neural voice with selectable and cloned voices.</string>
+    <string name="tts_engine_status_supertonic">LiteRT flow-matching voice · 31 languages · fixed narrator style.</string>
+    <string name="tts_engine_unavailable_32bit">Unavailable: Supertonic-3 requires a 64-bit device.</string>
+    <string name="tts_engine_reader_pocket_hint">Speed variants, voices, and expressiveness apply to Pocket‑TTS.</string>
+    <string name="tts_supertonic_download_title">Download Supertonic‑3 narration?</string>
+    <string name="tts_supertonic_download_message">Supertonic‑3 narrates ebooks on device with a fixed narrator style in 31 languages. The model files download once over Wi‑Fi or mobile data and can be re-downloaded if deleted.</string>
+    <string name="tts_supertonic_downloading">Downloading Supertonic‑3 models…</string>
+    <string name="tts_supertonic_download_progress">Downloading Supertonic‑3 models… %1$d / %2$d MB</string>
+
     <!-- Generic Actions -->
     <string name="btn_ok">OK</string>
     <string name="btn_cancel">Cancel</string>

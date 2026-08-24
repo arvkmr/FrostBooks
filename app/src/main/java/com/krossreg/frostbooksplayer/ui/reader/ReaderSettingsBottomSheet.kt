@@ -13,13 +13,14 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.example.pocket_tts_engine.PocketTtsLanguage
-import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.slider.Slider
 import com.google.android.material.tabs.TabLayout
 import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.tts.TtsEngineId
+import com.krossreg.frostbooksplayer.core.tts.TtsEngines
 import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
@@ -119,6 +120,34 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             }
         }
 
+        // Narration Engine — Pocket voices/speed controls only apply to the
+        // Pocket engine, so they hide while Supertonic-3 is selected.
+        val toggleEngine = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_reader_engine)
+        if (TtsEngines.availability(requireContext(), TtsEngineId.SUPERTONIC3).available) {
+            when (TtsEngines.selectedId(requireContext())) {
+                TtsEngineId.POCKET_TTS -> toggleEngine.check(R.id.btn_reader_engine_pocket)
+                TtsEngineId.SUPERTONIC3 -> toggleEngine.check(R.id.btn_reader_engine_supertonic)
+            }
+        } else {
+            toggleEngine.check(R.id.btn_reader_engine_pocket)
+            view.findViewById<Button>(R.id.btn_reader_engine_supertonic).isEnabled = false
+            view.findViewById<Button>(R.id.btn_reader_engine_supertonic).alpha = 0.5f
+        }
+        applyEngineDependentControls(view)
+        toggleEngine.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || !isAdded) return@addOnButtonCheckedListener
+            val requested = when (checkedId) {
+                R.id.btn_reader_engine_pocket -> TtsEngineId.POCKET_TTS
+                R.id.btn_reader_engine_supertonic -> TtsEngineId.SUPERTONIC3
+                else -> return@addOnButtonCheckedListener
+            }
+            if (requested != TtsEngines.selectedId(requireContext())) {
+                TtsEngines.select(requireContext(), requested)
+                listener?.onSettingsChanged()
+            }
+            applyEngineDependentControls(view)
+        }
+
         // Voice Speed
         val toggleSpeed = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_reader_speed)
         when (ttsPrefs.getString("tts_speed", "normal")) {
@@ -175,8 +204,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             tempVal.text = "%.1f".format(value)
             ttsPrefs.edit { putFloat("tts_temperature", value) }
             // In reader we don't need to restart engine just to update temp if we pass it to speak()
-            // But we can update the manager's cached value
-            PocketTtsManager.getInstance(requireContext()).updateParameters(value, ttsPrefs.getInt("tts_lsd_steps", 1))
+            // But we can update the active engine's cached value (Supertonic ignores it).
+            TtsEngines.active(requireContext()).updateParameters(value, ttsPrefs.getInt("tts_lsd_steps", 1))
         }
 
         // Volume Page Turn
@@ -189,6 +218,27 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         view.findViewById<Button>(R.id.btn_close_settings).setOnClickListener {
             dismiss()
+        }
+    }
+
+    /** Shows Pocket-only controls (voices, speed variants, expressiveness) only under the Pocket engine. */
+    private fun applyEngineDependentControls(view: View) {
+        val pocketSelected =
+            TtsEngines.selectedId(requireContext()) == TtsEngineId.POCKET_TTS
+        val pocketVisibility = if (pocketSelected) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.label_reader_speed).visibility = pocketVisibility
+        view.findViewById<View>(R.id.toggle_reader_speed).visibility = pocketVisibility
+        view.findViewById<View>(R.id.row_reader_voice).visibility = pocketVisibility
+        view.findViewById<View>(R.id.progress_reader_voice_load).visibility = View.GONE
+        view.findViewById<View>(R.id.row_reader_temp).visibility = pocketVisibility
+        view.findViewById<View>(R.id.reader_slider_tts_temp).visibility = pocketVisibility
+
+        val status = view.findViewById<TextView>(R.id.text_reader_engine_status)
+        if (pocketSelected) {
+            status.visibility = View.VISIBLE
+            status.text = getString(R.string.tts_engine_reader_pocket_hint)
+        } else {
+            status.visibility = View.GONE
         }
     }
 
@@ -232,7 +282,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
         lifecycleScope.launch {
             try {
-                val tts = PocketTtsManager.getInstance(requireContext())
+                val tts = TtsEngines.pocket(requireContext()).pocketManager
                 val wasNarrating = tts.isNarrating()
 
                 if (voiceManager.isSpeedVariantAvailable(cleanBaseName, speed)) {

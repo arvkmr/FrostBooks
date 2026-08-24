@@ -43,6 +43,8 @@ import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.tts.TtsEngineId
+import com.krossreg.frostbooksplayer.core.tts.TtsEngines
 import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
@@ -82,6 +84,8 @@ class SettingsFragment : Fragment() {
     lateinit var audioBookPlayer: AudioBookPlayer
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
+    /** Guards against the observer re-entering the toggle listener during programmatic checks. */
+    private var suppressEngineCallback = false
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
@@ -387,6 +391,64 @@ class SettingsFragment : Fragment() {
         btnChooseLanguage.isEnabled = false
         btnChooseLanguage.alpha = 0.6f
 
+        setupEngineToggle(view)
+    }
+
+    /** Engine selection: mirrors the qwen-tts branch's toggle pattern. Pocket-only controls hide under Supertonic. */
+    private fun setupEngineToggle(view: View) {
+        val toggle: MaterialButtonToggleGroup = view.findViewById(R.id.toggle_tts_engine)
+        val btnSupertonic: Button = view.findViewById(R.id.btn_tts_engine_supertonic)
+
+        val supertonicAvailability =
+            TtsEngines.availability(requireContext(), TtsEngineId.SUPERTONIC3)
+        if (!supertonicAvailability.available) {
+            btnSupertonic.isEnabled = false
+            btnSupertonic.alpha = 0.5f
+        }
+
+        viewModel.ttsEngine.observe(viewLifecycleOwner) { engine ->
+            // Re-check without re-triggering listeners.
+            val targetId = when (engine) {
+                TtsEngineId.POCKET_TTS -> R.id.btn_tts_engine_pocket
+                TtsEngineId.SUPERTONIC3 -> R.id.btn_tts_engine_supertonic
+            }
+            suppressEngineCallback = true
+            toggle.check(targetId)
+            suppressEngineCallback = false
+            updateEngineDependentControls(view, engine)
+        }
+
+        toggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || suppressEngineCallback || !isAdded) return@addOnButtonCheckedListener
+            val requested = when (checkedId) {
+                R.id.btn_tts_engine_pocket -> TtsEngineId.POCKET_TTS
+                R.id.btn_tts_engine_supertonic -> TtsEngineId.SUPERTONIC3
+                else -> return@addOnButtonCheckedListener
+            }
+            if (requested == viewModel.ttsEngine.value) return@addOnButtonCheckedListener
+            if (TtsEngines.select(requireContext(), requested)) {
+                viewModel.setTtsEngine(requested)
+            }
+        }
+    }
+
+    private fun updateEngineDependentControls(view: View, engine: TtsEngineId) {
+        val pocketVisibility = if (engine == TtsEngineId.POCKET_TTS) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.row_tts_temperature).visibility = pocketVisibility
+        view.findViewById<View>(R.id.slider_tts_temp).visibility = pocketVisibility
+        view.findViewById<View>(R.id.label_tts_voice_title).visibility = pocketVisibility
+        view.findViewById<View>(R.id.label_tts_voice_desc).visibility = pocketVisibility
+        view.findViewById<View>(R.id.row_choose_voice).visibility = pocketVisibility
+        view.findViewById<View>(R.id.label_clone_voice_title).visibility = pocketVisibility
+        view.findViewById<View>(R.id.label_clone_voice_desc).visibility = pocketVisibility
+        view.findViewById<Button>(R.id.btn_clone_voice).visibility = pocketVisibility
+
+        val status = view.findViewById<TextView>(R.id.text_tts_engine_status)
+        status.visibility = View.VISIBLE
+        status.text = when (engine) {
+            TtsEngineId.SUPERTONIC3 -> getString(R.string.tts_engine_status_supertonic)
+            TtsEngineId.POCKET_TTS -> getString(R.string.tts_engine_status_pocket)
+        }
     }
 
     private fun showVoiceCloningSourceDialog() {
