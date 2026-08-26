@@ -1,7 +1,6 @@
 package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.app.AlertDialog
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -26,6 +25,7 @@ import com.krossreg.frostbooksplayer.core.objects.Bookmark
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.ui.adapters.BookmarksRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarksViewModel
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import java.io.File
@@ -156,7 +156,7 @@ class BookmarksFragment : Fragment() {
             } else {
                 val imgFile = File(albumArtURL)
                 if (imgFile.exists()) {
-                    val bitmap = BitmapFactory.decodeFile(albumArtURL)
+                    val bitmap = ImageUtils.decodeSampledBitmapFromFile(albumArtURL, 512, 512)
                     coverImg.setImageBitmap(bitmap)
                 } else {
                     coverImg.setImageResource(R.drawable.book_default)

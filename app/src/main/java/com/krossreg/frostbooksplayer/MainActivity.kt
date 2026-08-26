@@ -41,9 +41,9 @@ import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.drawerlayout.widget.DrawerLayout
 import com.krossreg.frostbooksplayer.core.objects.ScanState
-import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.ui.fragments.SKIP_REPEAT_WINDOW_MILLIS
 import com.krossreg.frostbooksplayer.ui.fragments.SkipTapSequence
@@ -112,6 +112,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scanProgress: com.google.android.material.progressindicator.LinearProgressIndicator
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Opt in explicitly on every supported Android version. Android 15+ enforces
+        // this for targetSdk 35+, while the compat call gives older devices the same
+        // layout contract used by setupWindowInsets().
+        enableEdgeToEdge()
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         lastItemIsEbook = sharedPref.getBoolean("last_item_is_ebook", false)
 
@@ -392,10 +396,7 @@ class MainActivity : AppCompatActivity() {
         val navigationView = findViewById<NavigationView>(R.id.navigation_drawer)
         navigationView.setNavigationItemSelectedListener { item ->
             val handled = when (item.itemId) {
-                R.id.drawer_discover -> {
-                    startActivity(Intent(this, DiscoverBooksActivity::class.java))
-                    true
-                }
+                R.id.drawer_add_library -> navigateToDrawerDestination(R.id.navigation_settings)
                 R.id.drawer_bookmarks -> navigateToDrawerDestination(R.id.navigation_bookmark)
                 R.id.drawer_history -> navigateToDrawerDestination(R.id.navigation_history)
                 R.id.drawer_feedback -> {

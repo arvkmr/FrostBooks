@@ -63,7 +63,11 @@ class AndroidAutoArtworkProvider : ContentProvider() {
                             ?.use { artwork -> artwork.copyTo(output) }
                     } ?: 0L
                     if (bytesWritten == 0L) {
-                        BitmapFactory.decodeResource(appContext.resources, R.drawable.book_default)
+                        BitmapFactory.decodeResource(
+                            appContext.resources,
+                            R.drawable.book_default,
+                            BitmapFactory.Options().apply { inSampleSize = 1 },
+                        )
                             ?.compress(Bitmap.CompressFormat.PNG, 100, output)
                     }
                 }

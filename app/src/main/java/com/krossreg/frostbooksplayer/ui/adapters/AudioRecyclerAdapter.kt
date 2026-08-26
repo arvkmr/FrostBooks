@@ -467,7 +467,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         fun readGridFromDisk(context: Context, pathKey: String, contentSig: String): Bitmap? {
             return try {
                 val file = File(gridCacheDir(context), gridFilePrefix(pathKey) + contentSig + ".png")
-                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+                if (file.exists()) ImageUtils.decodeSampledBitmapFromFile(file.absolutePath, 512, 512) else null
             } catch (e: Exception) {
                 null
             }

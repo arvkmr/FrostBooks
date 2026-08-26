@@ -1,7 +1,6 @@
 package com.krossreg.frostbooksplayer.ui.fragments
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -33,7 +32,6 @@ import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.ui.selectCurrentHomeItem
-import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeSections
 import com.krossreg.frostbooksplayer.ui.viewmodels.HomeViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -325,7 +323,7 @@ class HomeFragment : Fragment() {
         currentlyPlayingContainer.setOnClickListener { openDisplayedItem() }
 
         view.findViewById<View>(R.id.empty_library_action).setOnClickListener {
-            startActivity(Intent(requireContext(), DiscoverBooksActivity::class.java))
+            findNavController().navigate(R.id.navigation_settings)
         }
         view.findViewById<View>(R.id.home_menu_button).setOnClickListener {
             (activity as? MainActivity)?.openNavigationDrawer()

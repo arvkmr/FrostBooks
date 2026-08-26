@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.activity.enableEdgeToEdge
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -32,6 +33,7 @@ class WalkthroughActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         
         // Enforce light mode only for this activity. Changing the default mode
@@ -42,8 +44,6 @@ class WalkthroughActivity : AppCompatActivity() {
 
         // Draw edge-to-edge, then inset the content below so it doesn't sit under
         // the system bars (the app targets SDK 36, where edge-to-edge is enforced).
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
         setContentView(R.layout.activity_walkthrough)
 
         // The walkthrough always renders on a light background, so force dark

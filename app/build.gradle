@@ -34,8 +34,8 @@ android {
         applicationId "com.krossreg.frostbooksplayer"
         minSdkVersion 26
         targetSdkVersion 36
-        versionCode 5
-        versionName "1.0.4"
+        versionCode 6
+        versionName "1.0.6"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
@@ -151,6 +151,9 @@ dependencies {
     implementation libs.media3.cast
     implementation "androidx.media3:media3-muxer:1.10.1"
     implementation libs.play.services.cast.framework
+    // Keep GoogleApiActivity's system-bar handling on the current implementation;
+    // older play-services-base releases call Android 15-deprecated Window APIs.
+    implementation "com.google.android.gms:play-services-base:18.10.1"
 
     // Jetpack Glance — home-screen player widget.
     implementation libs.glance.appwidget

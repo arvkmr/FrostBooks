@@ -279,7 +279,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
-                android:text="@string/discover_books"
+                android:text="@string/add_your_library"
                 android:textColor="@color/button_text_color"
                 app:backgroundTint="@color/colorAccentBlue"
                 app:cornerRadius="12dp" />

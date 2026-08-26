@@ -30,7 +30,6 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.krossreg.frostbooksplayer.widget.WidgetUpdater
-import android.graphics.BitmapFactory
 import com.google.android.material.snackbar.Snackbar
 import androidx.core.graphics.toColorInt
 import androidx.core.text.PrecomputedTextCompat
@@ -55,6 +54,7 @@ import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
@@ -385,6 +385,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                             scrollView.scrollBy(0, container.height)
                         }
                         isLoadingPrevious = false
+                        pendingSyncAlignment?.let { requestSyncChapter(it.ebookChapterIndex) }
                         updateBottomMask(scrollView.scrollY)
                         maintainSeamlessScrollWindow("prependAttached")
                     }
@@ -593,7 +594,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     val ebook = viewModel.ebook.value ?: return@launch
                     val imageData = EpubParser.getImage(requireContext(), Uri.parse(ebook.path), imageHref)
                     if (imageData != null) {
-                        val bitmap = BitmapFactory.decodeByteArray(imageData, 0, imageData.size)
+                        val metrics = resources.displayMetrics
+                        val bitmap = ImageUtils.decodeSampledBitmapFromBytes(
+                            imageData,
+                            metrics.widthPixels,
+                            metrics.heightPixels * 2,
+                        )
                         withContext(Dispatchers.Main) {
                             if (isAdded) imageView.setImageBitmap(bitmap)
                         }
@@ -633,9 +639,12 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private fun applyPendingHighlightIfReady() {
         pendingTtsHighlight?.let { highlightAndScrollToSentence(it) }
         (pendingSyncAlignment ?: lastSyncAlignment)
-            ?.takeIf { alignment -> loadedChapters.any { it.index == alignment.ebookChapterIndex } }
             ?.let { alignment ->
-                if (!isAlignmentHighlighted(alignment)) highlightAndScrollToAlignment(alignment)
+                if (loadedChapters.any { it.index == alignment.ebookChapterIndex }) {
+                    if (!isAlignmentHighlighted(alignment)) highlightAndScrollToAlignment(alignment)
+                } else {
+                    requestSyncChapter(alignment.ebookChapterIndex)
+                }
             }
     }
 
@@ -923,6 +932,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
                     container.post {
                         isLoadingNext = false
+                        pendingSyncAlignment?.let { requestSyncChapter(it.ebookChapterIndex) }
                         updateBottomMask(scrollView.scrollY)
                         maintainSeamlessScrollWindow("appendAttached")
                     }
@@ -945,7 +955,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private fun setImmersiveMode(immersive: Boolean) {
         val window = requireActivity().window
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1439,7 +1448,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                         "loadedChapters=${loadedChapters.map { it.index }} current=${currentHighlightSummary()}",
                 )
                 pendingSyncAlignment = alignment
-                requestTtsChapter(alignment.ebookChapterIndex)
+                requestSyncChapter(alignment.ebookChapterIndex)
                 return
             }
         val displayRange = displayRangeForAlignment(alignment, chapter, positionMs)
@@ -1701,8 +1710,30 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             highlightTop = highlightTop,
             highlightBottom = highlightBottom,
         ) ?: return
-        if (DeviceUtils.isEinkDevice()) scrollView.scrollTo(0, targetY)
+        if (DeviceUtils.isEinkDevice() || isListenReadMode) scrollView.scrollTo(0, targetY)
         else scrollView.smoothScrollTo(0, targetY)
+    }
+
+    /**
+     * Extend the existing reader window toward a synchronized chapter. Replacing
+     * the whole window here used to race the normal append/prepend observers,
+     * strand their loading flags, and occasionally render the wrong chapter.
+     */
+    private fun requestSyncChapter(chapterIndex: Int) {
+        val chapterCount = viewModel.chapters.value?.size ?: return
+        if (chapterIndex !in 0 until chapterCount || loadedChapters.isEmpty()) return
+        val lowest = loadedChapters.first().index
+        val highest = loadedChapters.last().index
+        when {
+            chapterIndex < lowest && !isLoadingPrevious -> {
+                isLoadingPrevious = true
+                viewModel.prevChapter(prepend = true)
+            }
+            chapterIndex > highest && !isLoadingNext -> {
+                isLoadingNext = true
+                viewModel.nextChapter(append = true, tag = "listenReadAlignment")
+            }
+        }
     }
 
     private fun requestTtsChapter(chapterIndex: Int) {
@@ -1977,7 +2008,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         PlayerInstance.getInstance().removePlayListener(audiobookPlayListener)
         PlayerInstance.getInstance().removeStateListener(audiobookStateListener)
         setImmersiveMode(false)
-        activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, true) }
+        // MainActivity remains edge-to-edge after leaving the reader; its root inset
+        // listener restores safe padding for ordinary screens.
+        activity?.window?.let { window -> WindowCompat.setDecorFitsSystemWindows(window, false) }
     }
 
     override fun onResume() {

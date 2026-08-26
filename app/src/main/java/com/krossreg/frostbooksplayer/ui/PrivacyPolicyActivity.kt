@@ -8,12 +8,14 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.enableEdgeToEdge
 
 /** Displays the packaged, read-only copy of the FrostBooks privacy policy. */
 class PrivacyPolicyActivity : AppCompatActivity() {
     private lateinit var webView: WebView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
@@ -42,6 +44,7 @@ class PrivacyPolicyActivity : AppCompatActivity() {
                 }
             }
             loadUrl(PRIVACY_POLICY_ASSET)
+            applySystemBarPadding()
         }
         setContentView(webView)
     }

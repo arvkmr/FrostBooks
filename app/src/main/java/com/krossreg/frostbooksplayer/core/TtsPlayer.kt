@@ -2,7 +2,6 @@ package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +22,7 @@ import com.krossreg.frostbooksplayer.PlayerInstance
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.statistics.ActivityTracker
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -181,7 +181,7 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
                 try {
                     val file = File(path)
                     if (file.exists()) {
-                        BitmapFactory.decodeFile(path)
+                        ImageUtils.decodeSampledBitmapFromFile(path, 1024, 1024)
                     } else null
                 } catch (e: Exception) { null }
             }
