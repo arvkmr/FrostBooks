@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -68,6 +69,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import javax.inject.Inject
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsConnectionRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfAuthActivity
@@ -465,7 +470,8 @@ class SettingsFragment : Fragment() {
                         view?.let(::updateAudiobookshelfUi)
                     }.onFailure { error ->
                         it.isEnabled = true
-                        server.error = error.message ?: "Connection failed"
+                        Log.e("Audiobookshelf", "Connection failed", error)
+                        server.error = audiobookshelfConnectionError(error)
                     }
                 }
             }
@@ -528,7 +534,21 @@ class SettingsFragment : Fragment() {
         addView(CheckBox(context).apply {
             tag = "cleartext"
             text = "Allow insecure HTTP for a trusted local server"
+            isChecked = true
         })
+    }
+
+    private fun audiobookshelfConnectionError(error: Throwable): String {
+        val causes = generateSequence(error) { it.cause }.toList()
+        return when {
+            causes.any { it is UnknownHostException } -> "Cannot resolve this server address"
+            causes.any { it is ConnectException } -> "The server refused the connection"
+            causes.any { it is SocketTimeoutException } -> "The connection timed out"
+            causes.any { it is SSLException } -> "TLS failed. Enable HTTP for a trusted local/Tailscale server"
+            else -> causes.lastOrNull()?.message?.takeIf(String::isNotBlank)
+                ?: error.message?.takeIf(String::isNotBlank)
+                ?: "Connection failed"
+        }
     }
 
     private fun parseAudiobookshelfHeaders(value: String): Map<String, String> {

@@ -192,6 +192,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val forceDirect = player.isExternalOutputActive()
         val request = AbsPlayRequestDto(
             forceDirectPlay = forceDirect,
+            supportedMimeTypes = SUPPORTED_AUDIO_MIME_TYPES,
             deviceInfo = deviceInfo(),
         )
         val config = connection.authorizedConfig()
@@ -533,5 +534,17 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     companion object {
         private const val PLAY_METHOD_DIRECT = 0
         private const val PLAY_METHOD_TRANSCODE = 2
+        private val SUPPORTED_AUDIO_MIME_TYPES = listOf(
+            MimeTypes.AUDIO_MPEG,
+            MimeTypes.AUDIO_MP4,
+            MimeTypes.AUDIO_AAC,
+            MimeTypes.AUDIO_FLAC,
+            MimeTypes.AUDIO_OGG,
+            MimeTypes.AUDIO_OPUS,
+            MimeTypes.AUDIO_WAV,
+            MimeTypes.AUDIO_WEBM,
+            "audio/x-m4a",
+            "audio/x-wav",
+        )
     }
 }

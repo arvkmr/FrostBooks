@@ -74,6 +74,7 @@ class AudiobookshelfCatalogRepositoryTest {
             limit = 100,
             page = 0,
         )
+        coEvery { api.expandedItem(any(), "item", true) } returns combinedItem()
 
         val result = repository.sync()
 
@@ -93,6 +94,7 @@ class AudiobookshelfCatalogRepositoryTest {
         coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
             results = listOf(combinedItem()), total = 1,
         )
+        coEvery { api.expandedItem(any(), "item", true) } returns combinedItem()
         repository.sync()
         coEvery { api.libraryItems(any(), "library", 0, 100) } throws IOException("network lost")
 
@@ -101,6 +103,52 @@ class AudiobookshelfCatalogRepositoryTest {
         assertFalse(result.complete)
         assertNotNull(database.getAudiobookshelfDao().item(profile.id, "item"))
         assertNotNull(database.getAudioBookDao().getAudioBookByRemoteItem(profile.id, "item"))
+    }
+
+    @Test
+    fun expandedTracksBecomeChaptersAndServerSeriesBecomeCollections() = runTest {
+        val minified = AbsLibraryItemDto(
+            id = "multi-book-item",
+            libraryId = "library",
+            media = AbsMediaDto(
+                metadata = AbsMetadataDto(title = "Saga"),
+                duration = 300.0,
+                numTracks = 2,
+                numAudioFiles = 2,
+            ),
+        )
+        val expanded = minified.copy(
+            media = minified.media?.copy(
+                tracks = listOf(
+                    AbsTrackDto(index = 0, startOffset = 0.0, duration = 120.0, title = "Book One.m4b"),
+                    AbsTrackDto(index = 1, startOffset = 120.0, duration = 180.0, title = "Book Two.m4b"),
+                ),
+                audioFiles = listOf(
+                    AbsAudioFileDto(index = 0, ino = "one", duration = 120.0, metadata = AbsFileMetadataDto(filename = "Book One.m4b")),
+                    AbsAudioFileDto(index = 1, ino = "two", duration = 180.0, metadata = AbsFileMetadataDto(filename = "Book Two.m4b")),
+                ),
+                chapters = emptyList(),
+            ),
+        )
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(minified), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "multi-book-item", true) } returns expanded
+        coEvery { api.librarySeries(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("series", name = "Saga", books = listOf(minified))),
+        )
+
+        repository.sync()
+
+        val remote = database.getAudioBookDao().getAudioBookByRemoteItem(profile.id, "multi-book-item")
+        val chapters = database.getAudiobookshelfDao().chapters(profile.id, "multi-book-item")
+        val collection = database.getCollectionDao().getRootCollectionsSync().single()
+        assertEquals(listOf("Book One.m4b", "Book Two.m4b"), remote?.bookFiles?.sortedBy { it.index }?.map { it.name })
+        assertEquals(listOf("Book One.m4b", "Book Two.m4b"), chapters.map { it.title })
+        assertEquals("Saga", collection.name)
+        assertEquals(1, collection.bookCount)
+        assertEquals(collection.id, remote?.book?.collectionId)
+        assertTrue(collection.path.startsWith("audiobookshelf-group://profile/library/series/"))
     }
 
     private fun combinedItem() = AbsLibraryItemDto(

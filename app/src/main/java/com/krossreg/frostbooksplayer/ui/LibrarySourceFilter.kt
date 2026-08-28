@@ -14,17 +14,17 @@ sealed class LibrarySourceFilter(val preferenceValue: String) {
         OnDevice -> when (item) {
             is HomeItem.AudioBookItem -> item.book.availability == MediaAvailability.ON_DEVICE
             is HomeItem.EbookItem -> item.ebook.availability == MediaAvailability.ON_DEVICE
-            is HomeItem.CollectionItem -> true
+            is HomeItem.CollectionItem -> !item.collection.path.isAudiobookshelfGrouping()
         }
         Audiobookshelf -> when (item) {
             is HomeItem.AudioBookItem -> item.book.origin == MediaOrigin.AUDIOBOOKSHELF
             is HomeItem.EbookItem -> item.ebook.origin == MediaOrigin.AUDIOBOOKSHELF
-            is HomeItem.CollectionItem -> false
+            is HomeItem.CollectionItem -> item.collection.path.isAudiobookshelfGrouping()
         }
         is ServerLibrary -> when (item) {
             is HomeItem.AudioBookItem -> item.book.remoteLibraryId == libraryId
             is HomeItem.EbookItem -> item.ebook.remoteLibraryId == libraryId
-            is HomeItem.CollectionItem -> false
+            is HomeItem.CollectionItem -> item.collection.path.isAudiobookshelfGroupingFor(libraryId)
         }
     }
 
@@ -39,3 +39,8 @@ sealed class LibrarySourceFilter(val preferenceValue: String) {
         }
     }
 }
+
+private fun String.isAudiobookshelfGrouping(): Boolean = startsWith("audiobookshelf-group://")
+
+private fun String.isAudiobookshelfGroupingFor(libraryId: String): Boolean =
+    isAudiobookshelfGrouping() && split('/').getOrNull(3) == libraryId

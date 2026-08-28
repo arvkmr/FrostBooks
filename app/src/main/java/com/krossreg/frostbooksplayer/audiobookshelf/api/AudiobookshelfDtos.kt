@@ -157,6 +157,7 @@ data class AbsPlayRequestDto(
     val mediaPlayer: String = "FrostBooks",
     val forceDirectPlay: Boolean = false,
     val forceTranscode: Boolean = false,
+    val supportedMimeTypes: List<String> = emptyList(),
     val deviceInfo: AbsDeviceInfoDto,
 )
 

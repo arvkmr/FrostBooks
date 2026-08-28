@@ -41,6 +41,12 @@ interface EbookDao {
     @Query("UPDATE ebooks SET path = :path, availability = :availability, downloadState = :downloadState WHERE remoteProfileId = :profileId AND remoteItemId = :itemId")
     suspend fun updateRemoteDownload(profileId: String, itemId: String, path: String, availability: String, downloadState: String)
 
+    @Query("UPDATE ebooks SET collectionId = NULL WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
+    suspend fun clearRemoteCollectionAssignments(profileId: String, libraryId: String)
+
+    @Query("UPDATE ebooks SET collectionId = :collectionId WHERE remoteProfileId = :profileId AND remoteItemId = :itemId")
+    suspend fun setRemoteCollection(profileId: String, itemId: String, collectionId: Long)
+
     @Query("UPDATE ebooks SET isExcluded = :excluded WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
     suspend fun setRemoteLibraryExcluded(profileId: String, libraryId: String, excluded: Boolean)
 

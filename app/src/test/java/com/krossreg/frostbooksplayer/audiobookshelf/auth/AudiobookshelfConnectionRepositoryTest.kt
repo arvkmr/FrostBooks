@@ -15,6 +15,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -75,6 +76,40 @@ class AudiobookshelfConnectionRepositoryTest {
     }
 
     @Test
+    fun addsHttpSchemeToBareTrustedServerAddress() = runTest {
+        val statusConfig = slot<com.krossreg.frostbooksplayer.audiobookshelf.api.AbsServerConfig>()
+        coEvery { api.status(capture(statusConfig)) } returns supportedStatus()
+        coEvery { api.login(any(), "reader", "secret") } returns successfulAuth()
+        coEvery { api.authorize(any()) } returns successfulAuth()
+
+        val profile = repository.connectWithPassword(
+            AbsConnectionRequest(
+                "raspberrypi.tail4670f9.ts.net:13378/audiobookshelf",
+                "reader",
+                "secret",
+                allowCleartext = true,
+            ),
+        )
+
+        assertEquals("http://raspberrypi.tail4670f9.ts.net:13378/audiobookshelf", statusConfig.captured.baseUrl)
+        assertEquals(statusConfig.captured.baseUrl, profile.baseUrl)
+    }
+
+    @Test
+    fun addsHttpsSchemeToBareServerAddressWhenHttpIsDisabled() = runTest {
+        val statusConfig = slot<com.krossreg.frostbooksplayer.audiobookshelf.api.AbsServerConfig>()
+        coEvery { api.status(capture(statusConfig)) } returns supportedStatus()
+        coEvery { api.login(any(), "reader", "secret") } returns successfulAuth()
+        coEvery { api.authorize(any()) } returns successfulAuth()
+
+        repository.connectWithPassword(
+            AbsConnectionRequest("books.example.test/audiobookshelf", "reader", "secret"),
+        )
+
+        assertEquals("https://books.example.test/audiobookshelf", statusConfig.captured.baseUrl)
+    }
+
+    @Test
     fun rejectsOpenIdCallbackWithWrongStateBeforeTokenExchange() = runTest {
         val request = AbsOpenIdRequest(
             profileId = "profile",
@@ -131,6 +166,16 @@ class AudiobookshelfConnectionRepositoryTest {
         assertEquals(listOf("new-access", "new-access"), results)
         coVerify(exactly = 1) { api.refresh(any(), "refresh") }
     }
+
+    private fun supportedStatus() = AbsStatusDto(
+        isInit = true,
+        language = "en-us",
+        serverVersion = "2.36.0",
+    )
+
+    private fun successfulAuth() = AbsAuthResponseDto(
+        user = AbsUserDto(username = "reader", accessToken = "access", refreshToken = "refresh"),
+    )
 
     private class MemoryCredentialStore : AudiobookshelfCredentialStore {
         private val auth = mutableMapOf<String, AbsCredentials>()

@@ -87,6 +87,35 @@ class AudiobookshelfApiContractTest {
     }
 
     @Test
+    fun playbackAdvertisesMedia3MimeTypesSoSupportedBooksDirectPlay() = runTest {
+        server.enqueue(MockResponse().setBody("""{"id":"session","playMethod":0,"audioTracks":[]}"""))
+
+        api.startPlayback(
+            config(accessToken = "token"),
+            "item-id",
+            AbsPlayRequestDto(
+                supportedMimeTypes = listOf("audio/mpeg", "audio/mp4", "audio/flac"),
+                deviceInfo = AbsDeviceInfoDto(
+                    clientVersion = "1",
+                    deviceId = "device",
+                    deviceName = "Phone",
+                    manufacturer = "Maker",
+                    model = "Model",
+                    sdkVersion = 36,
+                ),
+            ),
+        )
+
+        val request = server.takeRequest()
+        val json = Gson().fromJson(request.body.readUtf8(), com.google.gson.JsonObject::class.java)
+        assertEquals("/bookshelf/api/items/item-id/play", request.path)
+        assertEquals(
+            listOf("audio/mpeg", "audio/mp4", "audio/flac"),
+            json.getAsJsonArray("supportedMimeTypes").map { it.asString },
+        )
+    }
+
+    @Test
     fun redirectsAreNotFollowedAndCrossOriginTargetsAreRejected() = runTest {
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://attacker.invalid/status"))
 

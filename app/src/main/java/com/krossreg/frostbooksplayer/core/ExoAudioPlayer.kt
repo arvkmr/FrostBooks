@@ -139,8 +139,9 @@ class ExoAudioPlayer
     private var mMainHandler: Handler? = null
     private val mCallbackHandler = Handler(Looper.getMainLooper())
 
-    private var mCachedPositionMs: Long = 0
-    private var mCachedDurationMs: Long = 0
+    @Volatile private var mCachedPositionMs: Long = 0
+    @Volatile private var mCachedDurationMs: Long = 0
+    @Volatile private var mCachedMediaItemIndex: Int = 0
 
     // Track pending seek position when seek is called before player is ready
     private var pendingSeekPosition: Float? = null
@@ -154,7 +155,10 @@ class ExoAudioPlayer
         get() {
             activeManifest?.let { manifest ->
                 val chapter = mPlayer.play ?: return mCachedPositionMs.toFloat() / 1000f
-                val asset = manifest.assets.getOrNull(mPlayer.player.currentMediaItemIndex) ?: return 0f
+                // UI callers read this property from the main thread, while ExoPlayer
+                // is owned by ExoPlayerThread. Use the player-thread snapshot instead
+                // of accessing ExoPlayer directly (Media3 enforces thread affinity).
+                val asset = manifest.assets.getOrNull(mCachedMediaItemIndex) ?: return 0f
                 val global = asset.startSeconds + mCachedPositionMs / 1000.0
                 val logical = manifest.chapters.getOrNull(chapter.index)
                 if (logical != null) return (global - logical.startSeconds).coerceAtLeast(0.0).toFloat()
@@ -305,6 +309,7 @@ class ExoAudioPlayer
                         if (mPlayer.player.playbackState != Player.STATE_IDLE) {
                             mCachedPositionMs = mPlayer.player.currentPosition
                             mCachedDurationMs = mPlayer.player.duration
+                            mCachedMediaItemIndex = mPlayer.player.currentMediaItemIndex
                         }
                         
                         if (currentFile != null && mPlayer.player.playbackState == Player.STATE_READY) {
@@ -536,6 +541,8 @@ class ExoAudioPlayer
             val global = (logical.startSeconds + position).coerceIn(0.0, manifest.durationSeconds)
             val (assetIndex, assetPosition) = manifest.globalToAsset(global)
             mPlayer.play = logicalChapters[logicalIndex]
+            mCachedMediaItemIndex = assetIndex
+            mCachedPositionMs = (assetPosition * 1000).toLong()
             mPlayer.player.prepare()
             mPlayer.player.seekTo(assetIndex, (assetPosition * 1000).toLong())
         }
@@ -660,6 +667,8 @@ class ExoAudioPlayer
             activeManifest?.let { manifest ->
                 val chapter = manifest.chapters.getOrNull(fileIndex) ?: return
                 val (assetIndex, assetPosition) = manifest.globalToAsset(chapter.startSeconds)
+                mCachedMediaItemIndex = assetIndex
+                mCachedPositionMs = (assetPosition * 1000).toLong()
                 mPlayer.player.seekTo(assetIndex, (assetPosition * 1000).toLong())
                 return
             }
@@ -690,6 +699,8 @@ class ExoAudioPlayer
                 val chapter = manifest.chapters.getOrNull(currentFile.index) ?: return
                 val global = (chapter.startSeconds + seconds).coerceIn(chapter.startSeconds, chapter.endSeconds)
                 val (assetIndex, assetPosition) = manifest.globalToAsset(global)
+                mCachedMediaItemIndex = assetIndex
+                mCachedPositionMs = (assetPosition * 1000).toLong()
                 mPlayer.player.seekTo(assetIndex, (assetPosition * 1000).toLong())
                 return
             }

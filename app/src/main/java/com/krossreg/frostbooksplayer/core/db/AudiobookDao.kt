@@ -166,6 +166,12 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET availability = :availability, downloadState = :downloadState WHERE remoteProfileId = :profileId AND remoteItemId = :itemId")
       suspend fun updateRemoteAvailability(profileId: String, itemId: String, availability: String, downloadState: String)
 
+      @Query("UPDATE audiobooks SET collectionId = NULL WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
+      suspend fun clearRemoteCollectionAssignments(profileId: String, libraryId: String)
+
+      @Query("UPDATE audiobooks SET collectionId = :collectionId WHERE remoteProfileId = :profileId AND remoteItemId = :itemId")
+      suspend fun setRemoteCollection(profileId: String, itemId: String, collectionId: Long)
+
       @Query("UPDATE audiobooks SET isExcluded = :excluded WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
       suspend fun setRemoteLibraryExcluded(profileId: String, libraryId: String, excluded: Boolean)
 

@@ -44,7 +44,6 @@ import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownl
 import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import android.widget.Toast
-import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
 import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
@@ -61,7 +60,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private val viewModel: BookShelfViewModel by viewModels()
     @Inject lateinit var repository: AudioRepository
     @Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
-    @Inject lateinit var audiobookshelfDao: AudiobookshelfDao
     @Inject lateinit var audiobookshelfProgress: AudiobookshelfProgressSynchronizer
     @Inject lateinit var ebookDao: EbookDao
     private lateinit var adapter: AudioRecyclerAdapter
@@ -356,19 +354,14 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             popup.menu.add(0, 1, 0, "All")
             popup.menu.add(0, 2, 1, "On device")
             popup.menu.add(0, 3, 2, "Audiobookshelf")
-            popup.menu.add(0, 4, 3, "Series & server collections…")
             viewModel.audiobookshelfLibraries.value.orEmpty().forEachIndexed { index, library ->
-                popup.menu.add(1, 100 + index, 4 + index, library.name)
+                popup.menu.add(1, 100 + index, 3 + index, library.name)
             }
             popup.setOnMenuItemClickListener { menuItem ->
                 val filter = when (menuItem.itemId) {
                     1 -> LibrarySourceFilter.All
                     2 -> LibrarySourceFilter.OnDevice
                     3 -> LibrarySourceFilter.Audiobookshelf
-                    4 -> {
-                        showRemoteGroupings()
-                        return@setOnMenuItemClickListener true
-                    }
                     else -> viewModel.audiobookshelfLibraries.value.orEmpty()
                         .getOrNull(menuItem.itemId - 100)
                         ?.let { LibrarySourceFilter.ServerLibrary(it.libraryId, it.name) }
@@ -379,49 +372,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             }
             popup.show()
         }
-    }
-
-    private fun showRemoteGroupings() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val groups = audiobookshelfDao.activeGroupings()
-            if (groups.isEmpty()) {
-                Toast.makeText(requireContext(), "No Audiobookshelf series or public collections were found", Toast.LENGTH_LONG).show()
-                return@launch
-            }
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Audiobookshelf groups")
-                .setItems(groups.map { "${if (it.groupingType == "SERIES") "Series" else "Collection"} · ${it.name}" }.toTypedArray()) { _, which ->
-                    val group = groups[which]
-                    viewLifecycleOwner.lifecycleScope.launch { showRemoteGroupingItems(group) }
-                }
-                .show()
-        }
-    }
-
-    private suspend fun showRemoteGroupingItems(group: com.krossreg.frostbooksplayer.audiobookshelf.db.AbsGroupingEntity) {
-        val items = audiobookshelfDao.groupingItems(group.profileId, group.groupingType, group.groupingId)
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(group.name)
-            .setItems(items.map { it.title }.toTypedArray()) { _, which ->
-                val remote = items[which]
-                when {
-                    remote.audioBookId != null -> findNavController().navigate(
-                        R.id.navigation_tracks,
-                        Bundle().apply { putLong("bookId", remote.audioBookId) },
-                    )
-                    remote.ebookRowId != null -> viewLifecycleOwner.lifecycleScope.launch {
-                        val ebook = ebookDao.getEbookById(remote.ebookRowId) ?: return@launch
-                        openOrDownloadAudiobookshelfEbook(ebook, audiobookshelfDownloads, ebookDao) { downloaded ->
-                            findNavController().navigate(
-                                R.id.navigation_ebook_reader,
-                                Bundle().apply { putInt("ebook_id", downloaded.id) },
-                            )
-                        }
-                    }
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun saveSortPreference(value: String) {

@@ -42,6 +42,7 @@ class DefaultAudiobookshelfCatalogRepository(
             dao.setLibraryEnabled(profileId, libraryId, enabled)
             database.getAudioBookDao().setRemoteLibraryExcluded(profileId, libraryId, !enabled)
             database.getEbookDao().setRemoteLibraryExcluded(profileId, libraryId, !enabled)
+            if (!enabled) removeMirroredCollections(profileId, libraryId)
         }
     }
 
@@ -76,8 +77,17 @@ class DefaultAudiobookshelfCatalogRepository(
                     val results = response.results
                         ?: throw IOException("Audiobookshelf returned a malformed item page")
                     for (item in results) {
+                        // Shelf/list responses are deliberately minified by Audiobookshelf and do
+                        // not contain tracks, chapters, or ebook-file details. Persisting them as
+                        // complete items produced a single invented "Full book" chapter.
+                        val expanded = connection.authorized {
+                            api.expandedItem(it, item.id, includeProgress = true)
+                        }
                         val coverPath = coverCache.cover(profile.id, item.id)
-                        database.withTransaction { upsertCatalogItem(profile.id, library.libraryId, item, syncId, coverPath) }
+                        database.withTransaction {
+                            upsertCatalogItem(profile.id, library.libraryId, expanded, syncId, coverPath)
+                            replaceTracksAndChapters(profile.id, expanded)
+                        }
                     }
                     itemCount += results.size
                     seen += results.size
@@ -94,6 +104,7 @@ class DefaultAudiobookshelfCatalogRepository(
             val remoteIds = remoteLibraries.mapTo(HashSet(), AbsLibraryDto::id)
             existing.values.filter { it.libraryId !in remoteIds }.forEach { removed ->
                 reconcileDeletion(profile.id, removed.libraryId, "removed:${UUID.randomUUID()}")
+                database.withTransaction { removeMirroredCollections(profile.id, removed.libraryId) }
                 dao.deleteLibrary(profile.id, removed.libraryId)
             }
             dao.updateLastSync(profile.id, System.currentTimeMillis())
@@ -303,6 +314,7 @@ class DefaultAudiobookshelfCatalogRepository(
             dao.deleteGroupingsOfType(profileId, "COLLECTION", libraryId)
             upsertGroupings(profileId, libraryId, "SERIES", series)
             upsertGroupings(profileId, libraryId, "COLLECTION", collections)
+            mirrorGroupingsAsCollections(profileId, libraryId, series, collections)
         }
     }
 
@@ -387,10 +399,129 @@ class DefaultAudiobookshelfCatalogRepository(
 
     private fun normalizedChapters(media: AbsMediaDto?): List<AbsChapterDto> {
         if (media == null) return emptyList()
-        if (!media.chapters.isNullOrEmpty()) return media.chapters
+        val declared = media.chapters.orEmpty()
+            .filter { it.end > it.start }
+            .sortedBy(AbsChapterDto::start)
+        if (declared.isNotEmpty()) return declared
+
+        val tracks = media.tracks.orEmpty()
+            .filter { it.duration > 0.0 }
+            .sortedWith(compareBy<AbsTrackDto> { it.startOffset }.thenBy { it.index })
+        if (tracks.isNotEmpty()) {
+            return tracks.mapIndexed { index, track ->
+                AbsChapterDto(
+                    id = index,
+                    start = track.startOffset,
+                    end = track.startOffset + track.duration,
+                    title = track.title?.takeIf(String::isNotBlank)
+                        ?: track.metadata?.filename?.takeIf(String::isNotBlank)
+                        ?: "Track ${index + 1}",
+                )
+            }
+        }
+
+        var offset = 0.0
+        val files = media.audioFiles.orEmpty().filter { it.duration > 0.0 }
+        if (files.isNotEmpty()) {
+            return files.sortedBy { it.index }.mapIndexed { index, file ->
+                val start = offset
+                offset += file.duration
+                AbsChapterDto(
+                    id = index,
+                    start = start,
+                    end = offset,
+                    title = file.metadata?.filename?.takeIf(String::isNotBlank) ?: "Track ${index + 1}",
+                )
+            }
+        }
         val duration = media.duration.coerceAtLeast(0.001)
         return listOf(AbsChapterDto(id = 0, start = 0.0, end = duration, title = "Full book"))
     }
+
+    private suspend fun mirrorGroupingsAsCollections(
+        profileId: String,
+        libraryId: String,
+        series: List<AbsGroupingDto>,
+        collections: List<AbsGroupingDto>,
+    ) {
+        val collectionDao = database.getCollectionDao()
+        val audiobookDao = database.getAudioBookDao()
+        val ebookDao = database.getEbookDao()
+        val groups = buildList {
+            addAll(series.map { "SERIES" to it })
+            addAll(collections.map { "COLLECTION" to it })
+        }
+        val prefix = mirroredCollectionPrefix(profileId, libraryId)
+        val existing = collectionDao.getAllCollectionsSync()
+            .filter { it.path.startsWith(prefix) }
+            .associateBy(CollectionEntity::path)
+        val paths = groups.mapTo(HashSet()) { (type, group) -> mirroredCollectionPath(prefix, type, group.id) }
+
+        audiobookDao.clearRemoteCollectionAssignments(profileId, libraryId)
+        ebookDao.clearRemoteCollectionAssignments(profileId, libraryId)
+        for (stale in existing.values.filter { it.path !in paths }) collectionDao.delete(stale)
+
+        val mirroredIds = HashMap<Pair<String, String>, Long>()
+        groups.forEach { (type, group) ->
+            val path = mirroredCollectionPath(prefix, type, group.id)
+            val previous = existing[path]
+            val id = previous?.id ?: stableId("collection:$profileId:$libraryId:$type:${group.id}")
+            mirroredIds[type to group.id] = id
+        }
+
+        val assignments = LinkedHashMap<String, Long>()
+        groups
+            .sortedWith(
+                compareBy<Pair<String, AbsGroupingDto>> { it.second.books.orEmpty().size }
+                    .thenBy { if (it.first == "SERIES") 0 else 1 }
+                    .thenBy { it.second.name },
+            )
+            .forEach { (type, group) ->
+                val collectionId = mirroredIds.getValue(type to group.id)
+                group.books.orEmpty().forEach { assignments.putIfAbsent(it.id, collectionId) }
+            }
+        val assignedCounts = assignments.values.groupingBy { it }.eachCount()
+
+        groups.forEach { (type, group) ->
+            val path = mirroredCollectionPath(prefix, type, group.id)
+            val previous = existing[path]
+            val id = mirroredIds.getValue(type to group.id)
+            collectionDao.insert(
+                CollectionEntity(
+                    id = id,
+                    name = group.name,
+                    path = path,
+                    bookCount = assignedCounts[id] ?: 0,
+                    coverArt = previous?.coverArt,
+                    isUserCreated = false,
+                ),
+            )
+        }
+
+        // The core library model has one primary collection per item. Prefer the most
+        // specific (smallest) server group while retaining every server grouping in the
+        // many-to-many ABS tables for browsing and future overlap-aware UI.
+        assignments.forEach { (itemId, collectionId) ->
+            audiobookDao.setRemoteCollection(profileId, itemId, collectionId)
+            ebookDao.setRemoteCollection(profileId, itemId, collectionId)
+        }
+    }
+
+    private suspend fun removeMirroredCollections(profileId: String, libraryId: String) {
+        val collectionDao = database.getCollectionDao()
+        val prefix = mirroredCollectionPrefix(profileId, libraryId)
+        val mirrored = collectionDao.getAllCollectionsSync().filter { it.path.startsWith(prefix) }
+        if (mirrored.isEmpty()) return
+        database.getAudioBookDao().clearRemoteCollectionAssignments(profileId, libraryId)
+        database.getEbookDao().clearRemoteCollectionAssignments(profileId, libraryId)
+        for (collection in mirrored) collectionDao.delete(collection)
+    }
+
+    private fun mirroredCollectionPrefix(profileId: String, libraryId: String) =
+        "audiobookshelf-group://$profileId/$libraryId/"
+
+    private fun mirroredCollectionPath(prefix: String, type: String, groupingId: String) =
+        "$prefix${type.lowercase()}/$groupingId"
 
     private fun chapterIndex(chapters: List<AbsChapterDto>, globalSeconds: Double): Int =
         chapters.indexOfLast { globalSeconds >= it.start }.coerceAtLeast(0)

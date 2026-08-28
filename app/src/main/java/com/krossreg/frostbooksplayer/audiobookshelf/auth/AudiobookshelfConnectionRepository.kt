@@ -255,6 +255,15 @@ class DefaultAudiobookshelfConnectionRepository(
             dao.deleteIncompleteDownloadParts(profile.id)
             dao.deleteItemsWithoutCompletedDownloads(profile.id)
             dao.deleteLibraries(profile.id)
+            val collectionDao = database.getCollectionDao()
+            val mirroredCollections = collectionDao.getAllCollectionsSync()
+                .filter { it.path.startsWith("audiobookshelf-group://${profile.id}/") }
+            val mirroredIds = mirroredCollections.map { it.id }
+            if (mirroredIds.isNotEmpty()) {
+                database.getAudioBookDao().spillBooksFromCollections(mirroredIds)
+                database.getEbookDao().spillEbooksFromCollections(mirroredIds)
+                for (collection in mirroredCollections) collectionDao.delete(collection)
+            }
             dao.deleteProfile(profile.id)
         }
         credentials.clear(profile.id)
@@ -262,7 +271,12 @@ class DefaultAudiobookshelfConnectionRepository(
     }
 
     private fun normalizeAndValidateUrl(raw: String, allowCleartext: Boolean): String {
-        val value = raw.trim().trimEnd('/')
+        val entered = raw.trim().trimEnd('/')
+        val value = if (SCHEME_PATTERN.containsMatchIn(entered)) {
+            entered
+        } else {
+            "${if (allowCleartext) "http" else "https"}://$entered"
+        }
         val uri = runCatching { URI(value) }.getOrNull() ?: throw IllegalArgumentException("Enter a valid server URL")
         require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) { "Enter a valid server URL" }
         require(uri.scheme.equals("https", true) || (uri.scheme.equals("http", true) && allowCleartext)) {
@@ -304,5 +318,6 @@ class DefaultAudiobookshelfConnectionRepository(
     companion object {
         const val MINIMUM_VERSION = "2.26.0"
         const val OAUTH_REDIRECT = "frostbooks://audiobookshelf/oauth"
+        private val SCHEME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
     }
 }

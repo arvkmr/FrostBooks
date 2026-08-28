@@ -15,7 +15,9 @@ import java.io.Closeable
 import java.io.InputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 interface AudiobookshelfApi {
     suspend fun status(config: AbsServerConfig): AbsStatusDto
@@ -81,9 +83,11 @@ class OkHttpAudiobookshelfApi(
             .addQueryParameter("response_type", "code")
             .build()
         val response = execute(config, Request.Builder().url(url).get(), allowRedirectResponse = true)
-        response.use {
-            if (it.code !in 300..399) throw AudiobookshelfHttpException(it.code, "OpenID discovery returned ${it.code}")
-            return it.header("Location") ?: throw IOException("OpenID response did not include a redirect")
+        return withContext(Dispatchers.IO) {
+            response.use {
+                if (it.code !in 300..399) throw AudiobookshelfHttpException(it.code, "OpenID discovery returned ${it.code}")
+                it.header("Location") ?: throw IOException("OpenID response did not include a redirect")
+            }
         }
     }
 
@@ -149,13 +153,15 @@ class OkHttpAudiobookshelfApi(
     }
 
     override suspend fun bytes(config: AbsServerConfig, path: String, rangeStart: Long?): AbsBytesResponse {
-        return stream(config, path, rangeStart).use {
-            return AbsBytesResponse(
-                bytes = it.input.readBytes(),
-                contentLength = it.contentLength,
-                contentRange = it.contentRange,
-                statusCode = it.statusCode,
-            )
+        return withContext(Dispatchers.IO) {
+            stream(config, path, rangeStart).use {
+                AbsBytesResponse(
+                    bytes = it.input.readBytes(),
+                    contentLength = it.contentLength,
+                    contentRange = it.contentRange,
+                    statusCode = it.statusCode,
+                )
+            }
         }
     }
 
@@ -194,12 +200,17 @@ class OkHttpAudiobookshelfApi(
 
     private suspend inline fun <reified T> request(config: AbsServerConfig, builder: Request.Builder): T {
         val response = execute(config, builder)
-        response.use {
-            if (!it.isSuccessful) throw httpError(it)
-            if (T::class == Unit::class) return Unit as T
-            val body = it.body?.string().orEmpty()
-            if (body.isBlank()) throw IOException("Audiobookshelf returned an empty response")
-            return gson.fromJson(body, T::class.java)
+        return withContext(Dispatchers.IO) {
+            response.use {
+                if (!it.isSuccessful) throw httpError(it)
+                if (T::class == Unit::class) {
+                    Unit as T
+                } else {
+                    val body = it.body?.string().orEmpty()
+                    if (body.isBlank()) throw IOException("Audiobookshelf returned an empty response")
+                    gson.fromJson(body, T::class.java)
+                }
+            }
         }
     }
 
