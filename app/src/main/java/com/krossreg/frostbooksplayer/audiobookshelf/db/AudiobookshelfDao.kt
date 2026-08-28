@@ -8,6 +8,8 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
+import com.krossreg.frostbooksplayer.core.db.EbookEntity
 
 @Dao
 interface AudiobookshelfDao {
@@ -52,6 +54,41 @@ interface AudiobookshelfDao {
 
     @Query("SELECT i.* FROM abs_items i INNER JOIN abs_grouping_items gi ON gi.profileId = i.profileId AND gi.itemId = i.itemId WHERE gi.profileId = :profileId AND gi.groupingType = :groupingType AND gi.groupingId = :groupingId ORDER BY i.title")
     suspend fun groupingItems(profileId: String, groupingType: String, groupingId: String): List<AbsItemEntity>
+
+    @Transaction
+    @Query("""
+        SELECT a.* FROM audiobooks a
+        INNER JOIN abs_item_links l ON l.audioBookId = a.audioBookId
+        INNER JOIN abs_grouping_items gi
+            ON gi.profileId = l.profileId AND gi.itemId = l.itemId
+        WHERE gi.profileId = :profileId
+          AND gi.groupingType = :groupingType
+          AND gi.groupingId = :groupingId
+          AND a.isExcluded = 0
+        ORDER BY a.name
+    """)
+    suspend fun groupingAudiobooks(
+        profileId: String,
+        groupingType: String,
+        groupingId: String,
+    ): List<AudioBookAndFiles>
+
+    @Query("""
+        SELECT e.* FROM ebooks e
+        INNER JOIN abs_item_links l ON l.ebookRowId = e.id
+        INNER JOIN abs_grouping_items gi
+            ON gi.profileId = l.profileId AND gi.itemId = l.itemId
+        WHERE gi.profileId = :profileId
+          AND gi.groupingType = :groupingType
+          AND gi.groupingId = :groupingId
+          AND e.isExcluded = 0
+        ORDER BY e.name
+    """)
+    suspend fun groupingEbooks(
+        profileId: String,
+        groupingType: String,
+        groupingId: String,
+    ): List<EbookEntity>
 
     @Upsert
     suspend fun upsertItem(item: AbsItemEntity)

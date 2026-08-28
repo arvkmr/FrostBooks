@@ -25,6 +25,7 @@ import com.krossreg.frostbooksplayer.core.objects.toCache
 import com.krossreg.frostbooksplayer.core.objects.toHomeState
 import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
+import com.krossreg.frostbooksplayer.ui.audiobookshelfGroupingOrNull
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -443,6 +444,26 @@ class HomeViewModel @Inject constructor(
         expandedAuthorName.value = null
         expandedItems.value = emptyList()
         viewModelScope.launch {
+            val collection = repository.getCollectionById(collectionId)
+            val grouping = collection?.path?.audiobookshelfGroupingOrNull()
+            if (grouping != null) {
+                val books = audiobookshelfDao.groupingAudiobooks(
+                    grouping.profileId,
+                    grouping.groupingType,
+                    grouping.groupingId,
+                ).map(::transform)
+                val ebooks = audiobookshelfDao.groupingEbooks(
+                    grouping.profileId,
+                    grouping.groupingType,
+                    grouping.groupingId,
+                )
+                expandedItems.postValue(
+                    (books.map { HomeItem.AudioBookItem(it) } +
+                        ebooks.map { HomeItem.EbookItem(it) })
+                        .sortedForCollection()
+                )
+                return@launch
+            }
             val subIds = repository.getAllSubCollectionIds(collectionId)
             val allBooks = mutableListOf<AudioBook>()
             val allEbooks = mutableListOf<EbookEntity>()

@@ -151,6 +151,29 @@ class AudiobookshelfCatalogRepositoryTest {
         assertTrue(collection.path.startsWith("audiobookshelf-group://profile/library/series/"))
     }
 
+    @Test
+    fun overlappingServerGroupsRetainAllMembershipsWhenOnePrimaryCollectionWins() = runTest {
+        val item = combinedItem()
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(item), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "item", true) } returns item
+        coEvery { api.librarySeries(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("series", name = "Series", books = listOf(item))),
+        )
+        coEvery { api.libraryCollections(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("collection", name = "Collection", books = listOf(item))),
+        )
+
+        repository.sync()
+
+        val dao = database.getAudiobookshelfDao()
+        assertEquals(1, dao.groupingAudiobooks(profile.id, "SERIES", "series").size)
+        assertEquals(1, dao.groupingAudiobooks(profile.id, "COLLECTION", "collection").size)
+        assertEquals(1, dao.groupingEbooks(profile.id, "SERIES", "series").size)
+        assertEquals(1, dao.groupingEbooks(profile.id, "COLLECTION", "collection").size)
+    }
+
     private fun combinedItem() = AbsLibraryItemDto(
         id = "item",
         libraryId = "library",

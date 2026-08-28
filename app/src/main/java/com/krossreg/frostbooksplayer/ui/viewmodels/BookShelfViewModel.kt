@@ -39,6 +39,7 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
+import com.krossreg.frostbooksplayer.ui.audiobookshelfGroupingOrNull
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import java.io.File
 import java.util.Locale
@@ -228,7 +229,7 @@ class BookShelfViewModel @Inject constructor(
                 val currentTrail = _breadcrumbTrail.value
                 if (!currentTrail.isNullOrEmpty()) {
                     val currentCollection = currentTrail.last()
-                    val books = repository.getBooksInCollection(currentCollection.id)
+                    val books = booksInCollection(currentCollection)
                     currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
                     emitMergedItems()
                 }
@@ -391,7 +392,7 @@ class BookShelfViewModel @Inject constructor(
             val currentTrail = _breadcrumbTrail.value ?: emptyList()
             _breadcrumbTrail.value = currentTrail + collection
 
-            val books = repository.getBooksInCollection(collection.id)
+            val books = booksInCollection(collection)
             currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
             emitMergedItems()
 
@@ -459,7 +460,7 @@ class BookShelfViewModel @Inject constructor(
             } else {
                 val parentCollection = newTrail.last()
                 _currentViewMode.value = ViewMode.COLLECTION
-                val books = repository.getBooksInCollection(parentCollection.id)
+                val books = booksInCollection(parentCollection)
                 currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
                 emitMergedItems()
 
@@ -489,6 +490,16 @@ class BookShelfViewModel @Inject constructor(
         _filteredItems.value = emptyList()
         _filteredCollections.value = emptyList()
         refreshData()
+    }
+
+    private suspend fun booksInCollection(collection: CollectionEntity): List<AudioBookAndFiles> {
+        val grouping = collection.path.audiobookshelfGroupingOrNull()
+            ?: return repository.getBooksInCollection(collection.id)
+        return audiobookshelfDao.groupingAudiobooks(
+            grouping.profileId,
+            grouping.groupingType,
+            grouping.groupingId,
+        )
     }
     
     override fun onCleared() {

@@ -480,8 +480,6 @@ class DefaultAudiobookshelfCatalogRepository(
                 val collectionId = mirroredIds.getValue(type to group.id)
                 group.books.orEmpty().forEach { assignments.putIfAbsent(it.id, collectionId) }
             }
-        val assignedCounts = assignments.values.groupingBy { it }.eachCount()
-
         groups.forEach { (type, group) ->
             val path = mirroredCollectionPath(prefix, type, group.id)
             val previous = existing[path]
@@ -491,7 +489,10 @@ class DefaultAudiobookshelfCatalogRepository(
                     id = id,
                     name = group.name,
                     path = path,
-                    bookCount = assignedCounts[id] ?: 0,
+                    // Display the authoritative server membership count. The legacy
+                    // collectionId assignment below can represent only one group per
+                    // item and must not make overlapping server groups appear empty.
+                    bookCount = group.books.orEmpty().map { it.id }.distinct().size,
                     coverArt = previous?.coverArt,
                     isUserCreated = false,
                 ),

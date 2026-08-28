@@ -14,17 +14,18 @@ sealed class LibrarySourceFilter(val preferenceValue: String) {
         OnDevice -> when (item) {
             is HomeItem.AudioBookItem -> item.book.availability == MediaAvailability.ON_DEVICE
             is HomeItem.EbookItem -> item.ebook.availability == MediaAvailability.ON_DEVICE
-            is HomeItem.CollectionItem -> !item.collection.path.isAudiobookshelfGrouping()
+            is HomeItem.CollectionItem -> item.collection.path.audiobookshelfGroupingOrNull() == null
         }
         Audiobookshelf -> when (item) {
             is HomeItem.AudioBookItem -> item.book.origin == MediaOrigin.AUDIOBOOKSHELF
             is HomeItem.EbookItem -> item.ebook.origin == MediaOrigin.AUDIOBOOKSHELF
-            is HomeItem.CollectionItem -> item.collection.path.isAudiobookshelfGrouping()
+            is HomeItem.CollectionItem -> item.collection.path.audiobookshelfGroupingOrNull() != null
         }
         is ServerLibrary -> when (item) {
             is HomeItem.AudioBookItem -> item.book.remoteLibraryId == libraryId
             is HomeItem.EbookItem -> item.ebook.remoteLibraryId == libraryId
-            is HomeItem.CollectionItem -> item.collection.path.isAudiobookshelfGroupingFor(libraryId)
+            is HomeItem.CollectionItem ->
+                item.collection.path.audiobookshelfGroupingOrNull()?.libraryId == libraryId
         }
     }
 
@@ -40,7 +41,24 @@ sealed class LibrarySourceFilter(val preferenceValue: String) {
     }
 }
 
-private fun String.isAudiobookshelfGrouping(): Boolean = startsWith("audiobookshelf-group://")
+internal data class AudiobookshelfGroupingRef(
+    val profileId: String,
+    val libraryId: String,
+    val groupingType: String,
+    val groupingId: String,
+)
 
-private fun String.isAudiobookshelfGroupingFor(libraryId: String): Boolean =
-    isAudiobookshelfGrouping() && split('/').getOrNull(3) == libraryId
+internal fun String.audiobookshelfGroupingOrNull(): AudiobookshelfGroupingRef? {
+    val parts = removePrefix(AUDIOBOOKSHELF_GROUPING_PREFIX).split('/', limit = 4)
+    if (!startsWith(AUDIOBOOKSHELF_GROUPING_PREFIX) || parts.size != 4 || parts.any(String::isBlank)) {
+        return null
+    }
+    return AudiobookshelfGroupingRef(
+        profileId = parts[0],
+        libraryId = parts[1],
+        groupingType = parts[2].uppercase(),
+        groupingId = parts[3],
+    )
+}
+
+private const val AUDIOBOOKSHELF_GROUPING_PREFIX = "audiobookshelf-group://"
