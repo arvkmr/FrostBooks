@@ -50,6 +50,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     private val audioFileDao: AudioFileDao,
     private val audiobookDao: AudiobookDao,
     private val gson: Gson,
+    private val activeSessionRegistry: AudiobookshelfActiveSessionRegistry,
 ) : AudiobookshelfPlaybackCoordinator, PlayListener, StateListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -215,7 +216,14 @@ class DefaultAudiobookshelfPlaybackCoordinator(
             globalSeconds = global,
             manifest = manifest,
         )
-        dao.upsertSession(activeSession.entity(session.playMethod.toString()))
+        activeSessionRegistry.activate(sessionId)
+        try {
+            dao.upsertSession(activeSession.entity(session.playMethod.toString()))
+        } catch (error: Exception) {
+            activeSessionRegistry.deactivate(sessionId)
+            throw error
+        }
+        active?.takeUnless { it.downloaded }?.let { activeSessionRegistry.deactivate(it.sessionId) }
         active = activeSession
         val started = withContext(Dispatchers.Main) {
             if (autoPlay) player.play(resolvedBook, manifest)
@@ -436,6 +444,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
             )
             if (close) {
                 if (!session.downloaded) dao.deleteSession(session.sessionId)
+                activeSessionRegistry.deactivate(session.sessionId)
                 active = null
                 periodicSync?.cancel()
             } else if (!session.downloaded) dao.upsertSession(session.entity("REMOTE"))

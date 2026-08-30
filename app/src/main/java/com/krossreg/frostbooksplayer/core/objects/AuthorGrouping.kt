@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.core.objects
 
-import kotlin.text.iterator
+import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * Pure, Android-free grouping of author names.
@@ -27,26 +28,23 @@ object AuthorGrouping {
      */
     fun normalize(name: String): String {
         val sb = StringBuilder(name.length)
-        for (c in name.trim().lowercase()) {
-            if (c.isLetterOrDigit()) sb.append(c) else sb.append(' ')
+        var separatorPending = false
+        for (c in name) {
+            if (c.isLetterOrDigit()) {
+                if (separatorPending && sb.isNotEmpty()) sb.append(' ')
+                sb.append(c.lowercaseChar())
+                separatorPending = false
+            } else if (sb.isNotEmpty()) {
+                separatorPending = true
+            }
         }
-        return sb.toString().split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        return sb.toString()
     }
 
     /** True when two author names are close enough to be the same person. */
     fun areSimilar(a: String, b: String): Boolean {
-        val na = normalize(a)
-        val nb = normalize(b)
-        if (na.isEmpty() || nb.isEmpty()) return na == nb
-        if (na == nb) return true
-        // Same set of name tokens regardless of order: "King, Stephen" ~ "Stephen King".
-        val ta = na.split(' ').toSet()
-        val tb = nb.split(' ').toSet()
-        if (ta == tb) return true
-        // Collapsed initials: "j k rowling" ~ "jk rowling".
-        if (na.replace(" ", "") == nb.replace(" ", "")) return true
-        // Small typos / spelling drift.
-        return similarityRatio(na, nb) >= SIMILARITY_THRESHOLD
+        val matcher = SimilarityMatcher()
+        return matcher.areSimilar(NormalizedName(a), NormalizedName(b))
     }
 
     /**
@@ -56,56 +54,99 @@ object AuthorGrouping {
      * proper capitalization survive.
      */
     fun <T> group(items: List<T>, nameOf: (T) -> String): List<Cluster<T>> {
-        val members = mutableListOf<MutableList<T>>()
-        val names = mutableListOf<MutableList<String>>()
+        if (items.isEmpty()) return emptyList()
+
+        // Collapse exact spellings first. A large library commonly contains hundreds of books
+        // but only dozens of author spellings; fuzzy matching every book against every prior
+        // book made this path quadratic and allocated strings, sets and Levenshtein arrays for
+        // every comparison.
+        val variantsByName = LinkedHashMap<String, MutableList<T>>()
         for (item in items) {
-            val name = nameOf(item)
-            val idx = names.indexOfFirst { bucket -> bucket.any { areSimilar(it, name) } }
+            variantsByName.getOrPut(nameOf(item).trim()) { mutableListOf() }.add(item)
+        }
+
+        val matcher = SimilarityMatcher()
+        val buckets = mutableListOf<MutableList<NameVariant<T>>>()
+        variantsByName.forEach { (name, members) ->
+            val variant = NameVariant(name, NormalizedName(name), members)
+            val idx = buckets.indexOfFirst { bucket ->
+                bucket.any { matcher.areSimilar(it.normalized, variant.normalized) }
+            }
             if (idx >= 0) {
-                members[idx].add(item)
-                names[idx].add(name)
+                buckets[idx].add(variant)
             } else {
-                members.add(mutableListOf(item))
-                names.add(mutableListOf(name))
+                buckets.add(mutableListOf(variant))
             }
         }
-        return members.indices.map { i -> Cluster(pickDisplayName(names[i]), members[i]) }
+
+        return buckets.map { variants ->
+            val memberCount = variants.sumOf { it.items.size }
+            val members = ArrayList<T>(memberCount)
+            variants.forEach { members.addAll(it.items) }
+            Cluster(pickDisplayName(variants), members)
+        }
     }
 
-    private fun pickDisplayName(names: List<String>): String =
-        names.map { it.trim() }
-            .groupingBy { it }.eachCount().entries
+    private fun <T> pickDisplayName(variants: List<NameVariant<T>>): String =
+        variants
             .sortedWith(
-                compareByDescending<Map.Entry<String, Int>> { it.value }
-                    .thenByDescending { it.key.length }
-                    .thenBy { it.key }
+                compareByDescending<NameVariant<T>> { it.items.size }
+                    .thenByDescending { it.name.length }
+                    .thenBy { it.name }
             )
-            .first().key
+            .first().name
 
-    private fun similarityRatio(a: String, b: String): Double {
-        val maxLen = maxOf(a.length, b.length)
-        if (maxLen == 0) return 1.0
-        return 1.0 - levenshtein(a, b).toDouble() / maxLen
+    private data class NameVariant<T>(
+        val name: String,
+        val normalized: NormalizedName,
+        val items: MutableList<T>,
+    )
+
+    private class NormalizedName(original: String) {
+        val value = normalize(original)
+        val tokens = value.splitToSequence(' ').filter(String::isNotEmpty).toSet()
+        val collapsed = value.filterNot(Char::isWhitespace)
     }
 
-    private fun levenshtein(a: String, b: String): Int {
-        if (a == b) return 0
-        if (a.isEmpty()) return b.length
-        if (b.isEmpty()) return a.length
-        var prev = IntArray(b.length + 1) { it }
-        var curr = IntArray(b.length + 1)
-        for (i in 1..a.length) {
-            curr[0] = i
-            for (j in 1..b.length) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                curr[j] = minOf(
-                    curr[j - 1] + 1,      // insertion
-                    prev[j] + 1,          // deletion
-                    prev[j - 1] + cost    // substitution
-                )
-            }
-            val tmp = prev; prev = curr; curr = tmp
+    /** Reuses its edit-distance buffers across all comparisons in one grouping pass. */
+    private class SimilarityMatcher {
+        private var previous = IntArray(0)
+        private var current = IntArray(0)
+
+        fun areSimilar(a: NormalizedName, b: NormalizedName): Boolean {
+            if (a.value.isEmpty() || b.value.isEmpty()) return a.value == b.value
+            if (a.value == b.value || a.tokens == b.tokens || a.collapsed == b.collapsed) return true
+
+            val maxLength = maxOf(a.value.length, b.value.length)
+            val maxDistance = floor(maxLength * (1.0 - SIMILARITY_THRESHOLD)).toInt()
+            if (abs(a.value.length - b.value.length) > maxDistance) return false
+            return levenshtein(a.value, b.value) <= maxDistance
         }
-        return prev[b.length]
+
+        private fun levenshtein(a: String, b: String): Int {
+            ensureCapacity(b.length + 1)
+            for (j in 0..b.length) previous[j] = j
+            for (i in 1..a.length) {
+                current[0] = i
+                for (j in 1..b.length) {
+                    val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                    current[j] = minOf(
+                        current[j - 1] + 1,
+                        previous[j] + 1,
+                        previous[j - 1] + cost,
+                    )
+                }
+                val swap = previous
+                previous = current
+                current = swap
+            }
+            return previous[b.length]
+        }
+
+        private fun ensureCapacity(size: Int) {
+            if (previous.size >= size) return
+            previous = IntArray(size)
+            current = IntArray(size)
+        }
     }
 }

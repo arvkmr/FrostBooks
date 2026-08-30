@@ -82,4 +82,22 @@ class AuthorGroupingTest {
         val rowling = clusters.first { it.displayName.contains("Rowling") }
         assertEquals(setOf("A", "B"), rowling.items.map { it.title }.toSet())
     }
+
+    @Test
+    fun `group handles a large library with repeated author spellings`() {
+        val names = List(10_000) { index ->
+            when (index % 4) {
+                0 -> "J.K. Rowling"
+                1 -> "JK Rowling"
+                2 -> "King, Stephen"
+                else -> "Stephen King"
+            }
+        }
+
+        val clusters = AuthorGrouping.group(names) { it }
+
+        assertEquals(2, clusters.size)
+        assertEquals(10_000, clusters.sumOf { it.items.size })
+        assertEquals(listOf(5_000, 5_000), clusters.map { it.items.size }.sorted())
+    }
 }

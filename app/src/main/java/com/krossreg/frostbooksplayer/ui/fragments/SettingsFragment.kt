@@ -357,6 +357,9 @@ class SettingsFragment : Fragment() {
             lifecycleScope.launch {
                 val result = runCatching { audiobookshelfCatalog.sync() }
                 if (!isAdded) return@launch
+                // Room observers update the shelves automatically; refresh the Settings count
+                // as well so this screen immediately reflects additions/removals from the server.
+                viewModel.updateBookCount()
                 it.isEnabled = true
                 Toast.makeText(
                     requireContext(),

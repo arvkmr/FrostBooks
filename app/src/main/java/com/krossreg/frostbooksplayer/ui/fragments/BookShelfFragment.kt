@@ -44,7 +44,8 @@ import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownl
 import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import android.widget.Toast
-import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
+import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
+import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalogRepository
 import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
 import com.krossreg.frostbooksplayer.core.db.EbookDao
@@ -61,6 +62,8 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     @Inject lateinit var repository: AudioRepository
     @Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
     @Inject lateinit var audiobookshelfProgress: AudiobookshelfProgressSynchronizer
+    @Inject lateinit var audiobookshelfConnection: AudiobookshelfConnectionRepository
+    @Inject lateinit var audiobookshelfCatalog: AudiobookshelfCatalogRepository
     @Inject lateinit var ebookDao: EbookDao
     private lateinit var adapter: AudioRecyclerAdapter
 
@@ -77,6 +80,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     private var btnSearch: ImageButton? = null
     private var pullToRescan: PullToRescanLayout? = null
     private var currentItems: List<HomeItem> = emptyList()
+    private var isAudiobookshelfSyncing = false
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -204,7 +208,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             // The app-wide scan bar lives in MainActivity. Disable another rescan gesture while
             // any scan is active, and clear any remaining pull offset when it finishes.
             viewModel.isScanning.observe(viewLifecycleOwner) { scanning ->
-                pullToRescan?.setRescanEnabled(!scanning)
+                updatePullToRescanEnabled()
                 if (!scanning) pullToRescan?.finishRescan()
                 if (scanning) viewModel.exitSelectionMode()
             }
@@ -278,6 +282,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         super.onResume()
         // Re-read in case it was changed in Settings while we were away.
         applyCoverStyle()
+        // A foreground Audiobookshelf sync in Settings can update an open server collection,
+        // whose membership is queried on demand rather than observed as LiveData.
+        viewModel.refreshData()
     }
 
     /** Apply the user's "single vs grid" cover preference to collection tiles. */
@@ -386,18 +393,47 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     private fun triggerLibrarySync(): Boolean {
+        if (isAudiobookshelfSyncing) return false
+
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val baseUri = sharedPref.getString(getString(R.string.pref_key_books_directory), "")
-        AudiobookshelfSyncScheduler.syncNow(requireContext().applicationContext, replace = true)
         if (!baseUri.isNullOrEmpty()) {
             // The app-wide scan bar (MainActivity) + ScanState handle progress and the
             // completion snackbar. The pull offset has already closed on release.
             LibraryBuilderSAF(Uri.parse(baseUri), requireContext().applicationContext, repository).scanAsync()
-            return true
-        } else {
-            pullToRescan?.finishRescan()
-            return true
         }
+
+        isAudiobookshelfSyncing = true
+        updatePullToRescanEnabled()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = runCatching {
+                    if (audiobookshelfConnection.activeProfile() == null) null
+                    else audiobookshelfCatalog.sync()
+                }
+                result.getOrNull()?.let { viewModel.refreshData() }
+                result.exceptionOrNull()?.let { error ->
+                    if (isAdded) {
+                        Toast.makeText(
+                            requireContext(),
+                            error.message ?: "Audiobookshelf sync failed",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            } finally {
+                isAudiobookshelfSyncing = false
+                updatePullToRescanEnabled()
+                if (viewModel.isScanning.value != true) pullToRescan?.finishRescan()
+            }
+        }
+        return true
+    }
+
+    private fun updatePullToRescanEnabled() {
+        pullToRescan?.setRescanEnabled(
+            viewModel.isScanning.value != true && !isAudiobookshelfSyncing,
+        )
     }
 
     private fun updateLayoutManager(isGrid: Boolean) {

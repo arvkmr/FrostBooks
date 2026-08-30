@@ -11,6 +11,7 @@ import com.krossreg.frostbooksplayer.core.db.BookmarkEntity
 import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsBookmarkEntity
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfActiveSessionRegistry
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -21,6 +22,7 @@ class AudiobookshelfProgressSynchronizer(
     private val connection: AudiobookshelfConnectionRepository,
     private val api: AudiobookshelfApi,
     private val gson: Gson,
+    private val activeSessionRegistry: AudiobookshelfActiveSessionRegistry,
 ) {
     suspend fun reconcileServerBookmarks(profileId: String) {
         val remote = connection.authorized { api.authorize(it) }.user?.bookmarks ?: return
@@ -88,6 +90,7 @@ class AudiobookshelfProgressSynchronizer(
 
     suspend fun recoverUnfinishedSessions(profileId: String) {
         for (session in dao.unfinishedSessions(profileId)) {
+            if (activeSessionRegistry.isActive(session.sessionId)) continue
             val success = runCatching {
                 connection.authorized { config ->
                     api.syncSession(

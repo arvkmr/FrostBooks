@@ -174,6 +174,55 @@ class AudiobookshelfCatalogRepositoryTest {
         assertEquals(1, dao.groupingEbooks(profile.id, "COLLECTION", "collection").size)
     }
 
+    @Test
+    fun seriesMetadataKeepsBookOffRootShelfWhenSeriesResponseOmitsBooks() = runTest {
+        val base = combinedItem()
+        val item = base.copy(
+            media = base.media?.copy(
+                metadata = base.media.metadata?.copy(
+                    series = listOf(AbsSeriesSequenceDto(id = "series", name = "Saga", sequence = "1")),
+                ),
+            ),
+        )
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(item), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "item", true) } returns item
+        coEvery { api.librarySeries(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("series", name = "Saga", books = null)),
+        )
+
+        repository.sync()
+
+        val remote = database.getAudioBookDao().getAudioBookByRemoteItem(profile.id, "item")
+        val collection = database.getCollectionDao().getRootCollectionsSync().single()
+        assertEquals(collection.id, remote?.book?.collectionId)
+        assertTrue(database.getAudioBookDao().getRootLevelBooksSync().isEmpty())
+        assertEquals(
+            1,
+            database.getAudiobookshelfDao().groupingAudiobooks(profile.id, "SERIES", "series").size,
+        )
+    }
+
+    @Test
+    fun largeCatalogPagePersistsAcrossBoundedWriteBatches() = runTest {
+        val items = (0 until 25).map { index ->
+            combinedItem().copy(id = "item-$index")
+        }
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = items, total = items.size,
+        )
+        items.forEach { item ->
+            coEvery { api.expandedItem(any(), item.id, true) } returns item
+        }
+
+        val result = repository.sync()
+
+        assertTrue(result.complete)
+        assertEquals(25, result.itemsUpserted)
+        assertEquals(25, database.getAudioBookDao().getRootLevelBooksSync().size)
+    }
+
     private fun combinedItem() = AbsLibraryItemDto(
         id = "item",
         libraryId = "library",

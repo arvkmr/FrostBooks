@@ -31,6 +31,7 @@ import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalo
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCoverCache
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.DefaultAudiobookshelfCatalogRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfActiveSessionRegistry
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.DefaultAudiobookshelfPlaybackCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
@@ -174,6 +175,7 @@ object AppModule {
         audioFileDao: AudioFileDao,
         audiobookDao: AudiobookDao,
         gson: Gson,
+        activeSessionRegistry: AudiobookshelfActiveSessionRegistry,
     ): AudiobookshelfPlaybackCoordinator = DefaultAudiobookshelfPlaybackCoordinator(
         context,
         player,
@@ -184,6 +186,7 @@ object AppModule {
         audioFileDao,
         audiobookDao,
         gson,
+        activeSessionRegistry,
     )
 
     @Provides
@@ -204,6 +207,7 @@ object AppModule {
         connection: AudiobookshelfConnectionRepository,
         api: AudiobookshelfApi,
         gson: Gson,
+        activeSessionRegistry: AudiobookshelfActiveSessionRegistry,
     ): AudiobookshelfProgressSynchronizer = AudiobookshelfProgressSynchronizer(
         audiobookDao,
         bookmarkDao,
@@ -211,6 +215,7 @@ object AppModule {
         connection,
         api,
         gson,
+        activeSessionRegistry,
     )
 
     @Provides

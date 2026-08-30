@@ -70,12 +70,14 @@ class DefaultAudiobookshelfCatalogRepository(
         for (library in libraryRows.filter { it.enabled && it.mediaType == "book" }) {
             val syncId = UUID.randomUUID().toString()
             val succeeded = runCatching {
+                val seriesMemberships = mutableListOf<SeriesMembership>()
                 var page = 0
                 var seen = 0
                 do {
                     val response = connection.authorized { api.libraryItems(it, library.libraryId, page, PAGE_SIZE) }
                     val results = response.results
                         ?: throw IOException("Audiobookshelf returned a malformed item page")
+                    val catalogBatch = ArrayList<Pair<AbsLibraryItemDto, String?>>(CATALOG_WRITE_BATCH_SIZE)
                     for (item in results) {
                         // Shelf/list responses are deliberately minified by Audiobookshelf and do
                         // not contain tracks, chapters, or ebook-file details. Persisting them as
@@ -83,18 +85,27 @@ class DefaultAudiobookshelfCatalogRepository(
                         val expanded = connection.authorized {
                             api.expandedItem(it, item.id, includeProgress = true)
                         }
+                        expanded.media?.metadata?.series.orEmpty().forEach { series ->
+                            seriesMemberships += SeriesMembership(
+                                itemId = expanded.id,
+                                libraryId = library.libraryId,
+                                seriesId = series.id?.takeIf(String::isNotBlank),
+                                seriesName = series.name.trim(),
+                            )
+                        }
                         val coverPath = coverCache.cover(profile.id, item.id)
-                        database.withTransaction {
-                            upsertCatalogItem(profile.id, library.libraryId, expanded, syncId, coverPath)
-                            replaceTracksAndChapters(profile.id, expanded)
+                        catalogBatch += expanded to coverPath
+                        if (catalogBatch.size == CATALOG_WRITE_BATCH_SIZE) {
+                            persistCatalogBatch(profile.id, library.libraryId, syncId, catalogBatch)
                         }
                     }
+                    persistCatalogBatch(profile.id, library.libraryId, syncId, catalogBatch)
                     itemCount += results.size
                     seen += results.size
                     page += 1
                 } while (results.isNotEmpty() && seen < response.total)
 
-                syncGroupings(profile.id, library.libraryId)
+                syncGroupings(profile.id, library.libraryId, seriesMemberships)
                 reconcileDeletion(profile.id, library.libraryId, syncId)
                 libraryCount += 1
             }.isSuccess
@@ -121,6 +132,22 @@ class DefaultAudiobookshelfCatalogRepository(
             replaceTracksAndChapters(profileId, expanded)
         }
         return dao.item(profileId, itemId) ?: existing
+    }
+
+    private suspend fun persistCatalogBatch(
+        profileId: String,
+        libraryId: String,
+        syncId: String,
+        batch: MutableList<Pair<AbsLibraryItemDto, String?>>,
+    ) {
+        if (batch.isEmpty()) return
+        database.withTransaction {
+            batch.forEach { (expanded, coverPath) ->
+                upsertCatalogItem(profileId, libraryId, expanded, syncId, coverPath)
+                replaceTracksAndChapters(profileId, expanded)
+            }
+        }
+        batch.clear()
     }
 
     private suspend fun upsertCatalogItem(
@@ -302,9 +329,18 @@ class DefaultAudiobookshelfCatalogRepository(
         })
     }
 
-    private suspend fun syncGroupings(profileId: String, libraryId: String) {
-        val series = connection.authorized { api.librarySeries(it, libraryId) }.results
+    private suspend fun syncGroupings(
+        profileId: String,
+        libraryId: String,
+        seriesMemberships: List<SeriesMembership>,
+    ) {
+        val remoteSeries = connection.authorized { api.librarySeries(it, libraryId) }.results
             ?: throw IOException("Audiobookshelf returned malformed series data")
+        // Depending on the Audiobookshelf version and minification settings, the series
+        // endpoint can omit its `books` array even though each expanded item's metadata still
+        // names its series. Merge both representations so a series member always receives a
+        // primary collectionId and cannot leak onto the root shelf as a standalone book.
+        val series = mergeSeriesMembership(remoteSeries, seriesMemberships)
         val collections = connection.authorized { api.libraryCollections(it, libraryId) }.results
             ?: throw IOException("Audiobookshelf returned malformed collection data")
         database.withTransaction {
@@ -316,6 +352,35 @@ class DefaultAudiobookshelfCatalogRepository(
             upsertGroupings(profileId, libraryId, "COLLECTION", collections)
             mirrorGroupingsAsCollections(profileId, libraryId, series, collections)
         }
+    }
+
+    private fun mergeSeriesMembership(
+        remoteSeries: List<AbsGroupingDto>,
+        seriesMemberships: List<SeriesMembership>,
+    ): List<AbsGroupingDto> {
+        val merged = remoteSeries.toMutableList()
+        seriesMemberships.forEach { membership ->
+            val index = merged.indexOfFirst { group ->
+                if (membership.seriesId != null) group.id == membership.seriesId
+                else membership.seriesName.isNotEmpty() &&
+                    group.name.trim().equals(membership.seriesName, ignoreCase = true)
+            }
+            val item = AbsLibraryItemDto(membership.itemId, membership.libraryId)
+            if (index >= 0) {
+                val group = merged[index]
+                merged[index] = group.copy(
+                    books = (group.books.orEmpty() + item).distinctBy(AbsLibraryItemDto::id),
+                )
+            } else if (membership.seriesId != null && membership.seriesName.isNotEmpty()) {
+                merged += AbsGroupingDto(
+                    id = membership.seriesId,
+                    libraryId = membership.libraryId,
+                    name = membership.seriesName,
+                    books = listOf(item),
+                )
+            }
+        }
+        return merged
     }
 
     private suspend fun upsertGroupings(profileId: String, libraryId: String, type: String, groups: List<AbsGroupingDto>) {
@@ -538,5 +603,13 @@ class DefaultAudiobookshelfCatalogRepository(
 
     companion object {
         private const val PAGE_SIZE = 100
+        private const val CATALOG_WRITE_BATCH_SIZE = 10
     }
+
+    private data class SeriesMembership(
+        val itemId: String,
+        val libraryId: String,
+        val seriesId: String?,
+        val seriesName: String,
+    )
 }
