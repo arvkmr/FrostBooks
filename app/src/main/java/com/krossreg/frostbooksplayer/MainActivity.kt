@@ -48,6 +48,7 @@ import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.ui.fragments.SKIP_REPEAT_WINDOW_MILLIS
 import com.krossreg.frostbooksplayer.ui.fragments.SkipTapSequence
 import com.krossreg.frostbooksplayer.ui.fragments.formatSkipDuration
+import com.krossreg.frostbooksplayer.ui.playback.PlaybackButtonAnimator
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.widget.PlayerGlanceWidget
@@ -94,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniPlayerTitle: TextView
     private lateinit var miniPlayerAuthor: TextView
     private lateinit var miniPlayBtn: ImageButton
+    private lateinit var miniPlayButtonAnimator: PlaybackButtonAnimator
     private lateinit var miniRewindBtn: ImageButton
     private lateinit var miniRewindValue: TextView
 
@@ -585,6 +587,12 @@ class MainActivity : AppCompatActivity() {
         miniPlayerTitle = findViewById(R.id.mplayerTitle)
         miniPlayerAuthor = findViewById(R.id.textView)
         miniPlayBtn = findViewById(R.id.miniPlayBtn)
+        miniPlayButtonAnimator = PlaybackButtonAnimator(
+            button = miniPlayBtn,
+            playDrawable = R.drawable.ic_btn_play_m,
+            pauseDrawable = R.drawable.ic_btn_stop_m,
+            loadingDrawable = R.drawable.ic_btn_loading_m,
+        )
         miniRewindBtn = findViewById(R.id.miniRewindBtn)
         miniRewindValue = findViewById(R.id.miniRewindValue)
 
@@ -597,10 +605,12 @@ class MainActivity : AppCompatActivity() {
             if (player.isPlaying()) {
                 player.pause()
             } else {
-                val active = player.activeBook
-                if (active?.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                val active = player.activeBook ?: return@setOnClickListener
+                miniPlayButtonAnimator.renderLoadingRequest()
+                if (active.origin == MediaOrigin.AUDIOBOOKSHELF) {
                     lifecycleScope.launch {
                         if (!audiobookshelfPlayback.play(active)) {
+                            miniPlayButtonAnimator.render(player.state)
                             Toast.makeText(
                                 this@MainActivity,
                                 "Audiobookshelf playback is unavailable on this network.",
@@ -783,9 +793,7 @@ class MainActivity : AppCompatActivity() {
 
         miniPlayerTitle.text = book.name
         miniPlayerAuthor.text = book.author
-        miniPlayBtn.setImageResource(
-            if (state == State.PLAYING) R.drawable.ic_btn_stop_m else R.drawable.ic_btn_play_m
-        )
+        miniPlayButtonAnimator.render(state)
 
         loadCover(book.albumArtURL, miniPlayerImg)
         updateMiniPlayerVisibility()
@@ -859,6 +867,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::miniPlayButtonAnimator.isInitialized) miniPlayButtonAnimator.dispose()
         super.onDestroy()
         miniSkipResetHandler.removeCallbacks(resetMiniSkipBackwardRunnable)
         playbackPreferences().unregisterOnSharedPreferenceChangeListener(skipPreferenceListener)

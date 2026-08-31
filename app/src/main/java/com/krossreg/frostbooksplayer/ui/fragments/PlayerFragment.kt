@@ -59,6 +59,7 @@ import com.krossreg.frostbooksplayer.ui.adapters.CastDeviceAdapter
 import com.krossreg.frostbooksplayer.ui.adapters.CastTarget
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.toAudioBook
+import com.krossreg.frostbooksplayer.ui.playback.PlaybackButtonAnimator
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
@@ -124,6 +125,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private lateinit var stopBtn: ImageButton
+    private lateinit var playButtonAnimator: PlaybackButtonAnimator
     private lateinit var progressBar: SeekBar
     private lateinit var progressLockButton: ImageButton
     private lateinit var trackStart: TextView
@@ -172,6 +174,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
         // ... find views ...
         stopBtn = view.findViewById(R.id.stopBtn)
+        playButtonAnimator = PlaybackButtonAnimator(
+            button = stopBtn,
+            playDrawable = R.drawable.ic_btn_play,
+            pauseDrawable = R.drawable.ic_btn_stop,
+            loadingDrawable = R.drawable.ic_btn_loading,
+        )
         progressBar = view.findViewById(R.id.progressBar)
         progressLockButton = view.findViewById(R.id.progressLockButton)
         trackStart = view.findViewById(R.id.trackStart)
@@ -235,7 +243,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         stopBtn.setOnClickListener {
             if (player.state == State.PLAYING) {
                 player.pause()
-            } else {
+            } else if (player.activeBook != null) {
+                playButtonAnimator.renderLoadingRequest()
                 player.play()
             }
         }
@@ -441,10 +450,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         bookTitle.text = book.name
         author.text = book.author
 
-        // Update play/pause button based on state
-        stopBtn.setImageResource(
-            if (state == State.PLAYING) R.drawable.ic_btn_stop else R.drawable.ic_btn_play
-        )
+        playButtonAnimator.render(state)
 
         val isStalled = state == State.STALLED
         progressBar.isIndeterminate = isStalled
@@ -1136,6 +1142,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             MediaRouter.getInstance(requireContext().applicationContext)
                 .removeCallback(castDiscoveryCallback)
         } catch (_: Exception) {}
+    }
+
+    override fun onDestroyView() {
+        if (::playButtonAnimator.isInitialized) playButtonAnimator.dispose()
+        super.onDestroyView()
     }
 
     /**
