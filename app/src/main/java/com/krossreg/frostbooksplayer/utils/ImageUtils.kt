@@ -5,6 +5,21 @@ import android.graphics.BitmapFactory
 
 object ImageUtils {
 
+    fun decodeSampledBitmapFromBytes(data: ByteArray, reqWidth: Int, reqHeight: Int): Bitmap? {
+        if (data.isEmpty() || reqWidth <= 0 || reqHeight <= 0) return null
+        return try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null
+
+            options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight)
+            options.inJustDecodeBounds = false
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun isValidImageData(data: ByteArray?): Boolean {
         if (data == null || data.isEmpty()) return false
         return try {

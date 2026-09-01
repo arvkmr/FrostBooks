@@ -27,6 +27,10 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.lifecycleScope
+import androidx.work.WorkManager
+import audio.soniqo.speech.ModelManager
+import audio.soniqo.speech.SttModel
+import audio.soniqo.speech.TtsModel
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
 import com.google.android.material.button.MaterialButtonToggleGroup
@@ -34,6 +38,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.krossreg.frostbooksplayer.BuildConfig
+import com.krossreg.frostbooksplayer.PlayerInstance
+import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.cloning.AudiobookVoiceSourceActivity
 import com.krossreg.frostbooksplayer.cloning.VoiceCloningConsent
@@ -48,6 +54,8 @@ import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.db.ListenReadDao
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadConfig
 import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
@@ -84,7 +92,6 @@ import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshe
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCoverCache
-import com.krossreg.frostbooksplayer.PlayerInstance
 import com.google.gson.Gson
 
 @AndroidEntryPoint
@@ -115,6 +122,8 @@ class SettingsFragment : Fragment() {
     lateinit var audiobookshelfCoverCache: AudiobookshelfCoverCache
     @Inject
     lateinit var gson: Gson
+    @Inject
+    lateinit var listenReadDao: ListenReadDao
     private lateinit var voiceManager: VoiceManager
     private lateinit var premium: PremiumEntitlementManager
 
@@ -279,6 +288,7 @@ class SettingsFragment : Fragment() {
         setupAppearanceSection(view)
         setupDebugSection(view)
         setupPrivacySection(view)
+        setupDeleteSpeechDataButton(view)
         setupResetButton(view)
 
         observeViewModel(view)
@@ -1164,6 +1174,53 @@ class SettingsFragment : Fragment() {
                 .show()
         }
     }
+
+    private fun setupDeleteSpeechDataButton(view: View) {
+        val button: Button = view.findViewById(R.id.btn_delete_speech_data)
+        button.setOnClickListener {
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.delete_speech_data_title)
+                .setMessage(R.string.delete_speech_data_message)
+                .setPositiveButton(R.string.delete_speech_data_action) { _, _ ->
+                    button.isEnabled = false
+                    PlayerInstance.peekTtsPlayer()?.stop()
+                    val appContext = requireContext().applicationContext
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val deleted = withContext(Dispatchers.IO) { deleteSpeechData(appContext) }
+                        if (!isAdded) return@launch
+                        button.isEnabled = true
+                        Toast.makeText(
+                            requireContext(),
+                            if (deleted) R.string.delete_speech_data_success else R.string.delete_speech_data_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show()
+        }
+    }
+
+    private suspend fun deleteSpeechData(context: Context): Boolean = runCatching {
+        WorkManager.getInstance(context)
+            .cancelUniqueWork(ListenReadConfig.WORK_NAME)
+            .result
+            .get()
+
+        PocketTtsAssetManager(context).deleteAssets()
+        check(File(
+            ModelManager.modelDir(
+                context = context,
+                sttModel = SttModel.PARAKEET_EOU,
+                ttsModel = TtsModel.POCKET,
+            ),
+        ).let { !it.exists() || it.deleteRecursively() })
+
+        listenReadDao.deleteAllTranscripts()
+        listenReadDao.deleteAllChapterStates()
+        context.getSharedPreferences(context.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
+            .edit { remove(ListenReadConfig.MODEL_DOWNLOAD_CONSENT) }
+    }.isSuccess
 
     private companion object {
         const val PREMIUM_PRODUCTS_AVAILABLE = false

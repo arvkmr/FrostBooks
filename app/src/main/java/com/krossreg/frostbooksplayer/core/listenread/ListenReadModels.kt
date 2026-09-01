@@ -65,8 +65,8 @@ object ListenReadRangePlanner {
     fun urgentFirst(
         currentPositionMs: Long?,
         durationMs: Long,
-        behindMs: Long = 30_000L,
-        aheadMs: Long = 60_000L,
+        behindMs: Long = 6_000L,
+        aheadMs: Long = 30_000L,
     ): List<ListenReadProcessingRange> {
         if (durationMs <= 0L) return emptyList()
         if (currentPositionMs == null) return listOf(ListenReadProcessingRange(0L, durationMs))
@@ -179,6 +179,7 @@ object ListenReadPlaybackPosition {
     fun findCurrentOrPrevious(
         alignments: List<ListenReadAlignment>,
         positionMs: Long,
+        maxPreviousAgeMs: Long = 30_000L,
     ): ListenReadAlignment? {
         var low = 0
         var high = alignments.lastIndex
@@ -193,6 +194,6 @@ object ListenReadPlaybackPosition {
                 high = middle - 1
             }
         }
-        return newest
+        return newest?.takeIf { positionMs - it.segmentEndMs <= maxPreviousAgeMs }
     }
 }

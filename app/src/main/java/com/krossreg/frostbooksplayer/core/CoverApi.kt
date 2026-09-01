@@ -2,9 +2,9 @@ package com.krossreg.frostbooksplayer.core
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Log
 import com.google.gson.Gson
+import com.krossreg.frostbooksplayer.utils.ImageUtils
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -253,7 +253,9 @@ class CoverApi(private val context: Context) {
             val bytes = inputStream.readBytes()
             
             // Validate it's an image
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            // Search providers can return poster-sized originals. The app stores cover art,
+            // so decoding beyond this size only increases peak memory and cache size.
+            val bitmap = ImageUtils.decodeSampledBitmapFromBytes(bytes, 1600, 1600) ?: return null
             
             val outputStream = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.JPEG, 85, outputStream)

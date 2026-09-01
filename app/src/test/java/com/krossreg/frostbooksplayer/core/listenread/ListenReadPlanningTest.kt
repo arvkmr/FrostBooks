@@ -33,9 +33,9 @@ class ListenReadPlanningTest {
     fun `urgent range continues ahead before backfilling earlier chapter audio`() {
         assertEquals(
             listOf(
-                ListenReadProcessingRange(270_000, 360_000),
-                ListenReadProcessingRange(360_000, 600_000),
-                ListenReadProcessingRange(0, 270_000),
+                ListenReadProcessingRange(294_000, 330_000),
+                ListenReadProcessingRange(330_000, 600_000),
+                ListenReadProcessingRange(0, 294_000),
             ),
             ListenReadRangePlanner.urgentFirst(300_000, 600_000),
         )
@@ -45,8 +45,8 @@ class ListenReadPlanningTest {
     fun `chapter-start range stays continuously ahead`() {
         assertEquals(
             listOf(
-                ListenReadProcessingRange(0, 60_000),
-                ListenReadProcessingRange(60_000, 600_000),
+                ListenReadProcessingRange(0, 30_000),
+                ListenReadProcessingRange(30_000, 600_000),
             ),
             ListenReadRangePlanner.urgentFirst(0, 600_000),
         )
@@ -73,6 +73,7 @@ class ListenReadPlanningTest {
         assertEquals(first, ListenReadPlaybackPosition.findCurrentOrPrevious(listOf(first, second), 11_000))
         assertEquals(second, ListenReadPlaybackPosition.findCurrentOrPrevious(listOf(first, second), 25_000))
         assertEquals(null, ListenReadPlaybackPosition.findCurrentOrPrevious(listOf(first, second), -1))
+        assertEquals(null, ListenReadPlaybackPosition.findCurrentOrPrevious(listOf(first, second), 60_000))
         assertEquals(false, ListenReadPlaybackPosition.isSeek(4_000, 5_000))
         assertEquals(true, ListenReadPlaybackPosition.isSeek(4_000, 20_000))
     }

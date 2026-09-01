@@ -130,35 +130,11 @@
     <string name="authors">Authors</string>
     <string name="started">Started</string>
     <string name="home_empty_title">Your next story starts here</string>
-    <string name="home_empty_message">Discover a public-domain classic to download, or add your own library folders in Settings.</string>
-    <string name="discover_books">Discover books</string>
-    <string name="discover_back">Back</string>
-    <string name="discover_description">Download public-domain books into your FrostBooks library. Copyright rules vary by country.</string>
-    <string name="discover_audiobooks_heading">Audiobooks from LibriVox</string>
-    <string name="discover_ebooks_heading">Top 25 eBooks from Project Gutenberg</string>
-    <string name="discover_loading_top">Loading today’s most downloaded books…</string>
-    <string name="discover_book_metadata">%1$s • %2$s</string>
-    <string name="discover_download">Download</string>
-    <string name="discover_downloading">Downloading</string>
-    <string name="discover_downloaded">Downloaded</string>
-    <string name="discover_retry">Retry</string>
-    <string name="discover_queued">Queued</string>
-    <string name="discover_percent_short">%1$d%%</string>
-    <string name="discover_chapter_short">Chapter %1$d</string>
-    <string name="discover_choose_audiobook_folder">Choose the FrostBooks audiobook folder where this download should be saved.</string>
-    <string name="discover_choose_ebook_folder">Choose the FrostBooks eBook folder where this download should be saved.</string>
-    <string name="discover_folder_permission_failed">FrostBooks could not keep write access to that folder. Please choose another folder.</string>
-    <string name="discover_top_fallback">Project Gutenberg is temporarily unavailable. Showing the most recently saved top 25 list.</string>
-    <string name="discover_download_channel">Book downloads</string>
-    <string name="discover_download_preparing">Preparing download…</string>
-    <string name="discover_download_percent">Downloading • %1$d%%</string>
-    <string name="discover_extracting_chapters">Saving chapter %1$d…</string>
-    <string name="discover_download_invalid">This download request is incomplete.</string>
-    <string name="discover_download_failed">The book could not be downloaded.</string>
+    <string name="home_empty_message">Add your audiobook and ebook folders to start building your library.</string>
+    <string name="add_your_library">Add your library</string>
 
     <!-- Navigation drawer and history -->
     <string name="open_navigation_menu">Open navigation menu</string>
-    <string name="drawer_discover">Discover</string>
     <string name="drawer_feedback">Feedback</string>
     <string name="feedback_email" translatable="false">arveenkb@gmail.com</string>
     <string name="feedback_subject">FrostBooks feedback</string>
@@ -312,6 +288,8 @@
 
     <string name="btn_reset_all_data">Reset all app data</string>
     <string name="desc_reset_all_data">Removes all FrostBooks data, including downloaded TTS models, voice files, cloned voices, artwork, sync data, cookies, and settings. External audiobook and ebook files are not deleted.</string>
+    <string name="btn_delete_speech_data">Delete TTS and speech data</string>
+    <string name="desc_delete_speech_data">Removes downloaded narration and speech-to-text models, voice files, cloned voices, and Listen &amp; Read transcription data. Your library, progress, and settings are kept.</string>
     <string name="privacy_policy_title">Privacy policy</string>
     <string name="privacy_policy_description">Read how FrostBooks handles local data and optional external features.</string>
     <string name="error_loading_content">Error loading the content</string>
@@ -346,6 +324,11 @@
     <!-- Reset Dialog -->
     <string name="reset_data_title">Reset all app data?</string>
     <string name="reset_data_message">This removes the FrostBooks database, settings, downloaded TTS models, voice WAVs, cloned voices, internal artwork, sync queues and logs, WebView cookies, and caches. FrostBooks will close. External audiobook and ebook files remain untouched.</string>
+    <string name="delete_speech_data_title">Delete TTS and speech data?</string>
+    <string name="delete_speech_data_message">Downloaded narration and speech-to-text models, voice files, cloned voices, and generated Listen &amp; Read transcriptions will be removed. They can be downloaded or generated again later.</string>
+    <string name="delete_speech_data_action">Delete</string>
+    <string name="delete_speech_data_success">TTS and speech data deleted</string>
+    <string name="delete_speech_data_failed">Could not delete all TTS and speech data</string>
     <string name="reset_data_failed">Android could not reset FrostBooks data. Try Clear storage in Android Settings.</string>
 
     <string name="label_audiobooks">Audiobooks</string>

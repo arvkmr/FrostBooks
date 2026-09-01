@@ -1080,6 +1080,24 @@
                 android:textColor="@color/colorNeutral60" />
 
             <Button
+                android:id="@+id/btn_delete_speech_data"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_delete_speech_data"
+                android:textAllCaps="false" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="20dp"
+                android:gravity="center"
+                android:text="@string/desc_delete_speech_data"
+                android:textAppearance="@style/TextStyleLight"
+                android:textColor="@color/colorNeutral60" />
+
+            <Button
                 android:id="@+id/btn_reset_data"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

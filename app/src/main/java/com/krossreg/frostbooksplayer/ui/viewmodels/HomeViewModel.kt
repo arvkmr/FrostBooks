@@ -53,8 +53,8 @@ data class HomeSections(
     val collections: List<CollectionEntity>,
     val authors: List<CollectionEntity>,
     val finished: List<HomeItem>,
-    /** Most-recently-engaged non-finished item (audiobook or ebook) — drives the
-     *  Home "currently listening" card. "Engaged" = lastActivity moved past addedOn,
+    /** Most-recently-engaged non-finished item (audiobook or ebook) — used by the
+     *  Home current-book card when no audiobook is actively playing. "Engaged" = lastActivity moved past addedOn,
      *  which is true once a book is played or an ebook is read, but false for items
      *  that were only scanned in (so it can't be gated on progress%, which stays 0
      *  while reading the first chapter of an ebook). */

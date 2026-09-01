@@ -15,6 +15,7 @@ import android.widget.*
 import androidx.core.content.edit
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -29,6 +30,7 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
+import com.krossreg.frostbooksplayer.ui.applySystemBarPadding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,8 +63,11 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
     private lateinit var tvTitle: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_audiobook_voice_source)
+
+        findViewById<View>(R.id.voice_source_root).applySystemBarPadding()
 
         VoiceCloningConsent.requestAcceptance(
             context = this,

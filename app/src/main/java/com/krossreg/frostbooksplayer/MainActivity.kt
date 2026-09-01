@@ -41,9 +41,9 @@ import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.asLiveData
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.drawerlayout.widget.DrawerLayout
 import com.krossreg.frostbooksplayer.core.objects.ScanState
-import com.krossreg.frostbooksplayer.discovery.DiscoverBooksActivity
 import com.krossreg.frostbooksplayer.ui.walkthrough.WalkthroughActivity
 import com.krossreg.frostbooksplayer.ui.fragments.SKIP_REPEAT_WINDOW_MILLIS
 import com.krossreg.frostbooksplayer.ui.fragments.SkipTapSequence
@@ -67,6 +67,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.krossreg.frostbooksplayer.core.objects.PlayListener
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.objects.StateListener
+import com.krossreg.frostbooksplayer.ui.shouldPreferActiveAudiobook
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
@@ -117,6 +118,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scanProgress: com.google.android.material.progressindicator.LinearProgressIndicator
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Opt in explicitly on every supported Android version. Android 15+ enforces
+        // this for targetSdk 35+, while the compat call gives older devices the same
+        // layout contract used by setupWindowInsets().
+        enableEdgeToEdge()
         val sharedPref = this.getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         lastItemIsEbook = sharedPref.getBoolean("last_item_is_ebook", false)
 
@@ -205,11 +210,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Align the mini-player's "last item is an ebook" flag with the same
-        // lastActivity-based decision the widget and Home card use, so all three agree
-        // on the last-opened item (the SharedPref value read in onCreate is just a
-        // flash-free starting guess). The paused audiobook restore above never moves
-        // lastActivity, so it can't flip this.
+        // Align the mini-player's fallback selection with lastActivity. Live audiobook
+        // playback can temporarily override this value without losing which item was
+        // actually opened most recently.
         lifecycleScope.launch {
             val recentBook = withContext(Dispatchers.IO) { database.getAudioBookDao().getMostRecentlyActiveBook() }
             val recentEbook = withContext(Dispatchers.IO) { database.getEbookDao().getMostRecentlyActiveEbook() }
@@ -406,10 +409,7 @@ class MainActivity : AppCompatActivity() {
         val navigationView = findViewById<NavigationView>(R.id.navigation_drawer)
         navigationView.setNavigationItemSelectedListener { item ->
             val handled = when (item.itemId) {
-                R.id.drawer_discover -> {
-                    startActivity(Intent(this, DiscoverBooksActivity::class.java))
-                    true
-                }
+                R.id.drawer_add_library -> navigateToDrawerDestination(R.id.navigation_settings)
                 R.id.drawer_bookmarks -> navigateToDrawerDestination(R.id.navigation_bookmark)
                 R.id.drawer_history -> navigateToDrawerDestination(R.id.navigation_history)
                 R.id.drawer_feedback -> {
@@ -740,10 +740,9 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Records whether the most-recently-opened item is an ebook (vs an audiobook) —
-     * the single signal that hides/shows the audiobook-only mini-player, kept in sync
-     * with the lastActivity-based choice the widget and Home card make. Updated only on
-     * genuine opens (entering the reader, or playback actually starting), never by the
-     * paused audiobook restore at startup.
+     * the fallback signal that hides/shows the audiobook-only mini-player. Active
+     * audiobook playback overrides it until playback is paused or completed. Updated
+     * only on genuine opens, never by the paused audiobook restore at startup.
      */
     private fun setLastItemIsEbook(value: Boolean) {
         if (lastItemIsEbook == value) return
@@ -769,7 +768,15 @@ class MainActivity : AppCompatActivity() {
         val isPlayerFragment = currentId == R.id.navigation_player
         val isReaderFragment = currentId == R.id.navigation_ebook_reader
         val activeBook = player.activeBook
-        val shouldShow = !isPlayerFragment && !isReaderFragment && !playerInBackStack && activeBook != null && !lastItemIsEbook
+        // Opening an ebook still records it as the most-recently-opened item, but it
+        // must not take ownership of the mini player while an audiobook continues in
+        // the background. STALLED also counts because requested playback may buffer.
+        val audiobookOwnsCurrentSelection = shouldPreferActiveAudiobook(activeBook, player.state)
+        val shouldShow = !isPlayerFragment &&
+            !isReaderFragment &&
+            !playerInBackStack &&
+            activeBook != null &&
+            (!lastItemIsEbook || audiobookOwnsCurrentSelection)
 
         android.util.Log.d("MINI", "VisibilityCheck: shouldShow=$shouldShow, currentId=$currentId, hasBook=${activeBook != null}, bookName=${activeBook?.name}")
 

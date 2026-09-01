@@ -95,11 +95,6 @@
             android:exported="false"
             android:label="@string/privacy_policy_title" />
 
-        <activity
-            android:name=".discovery.DiscoverBooksActivity"
-            android:exported="false"
-            android:label="@string/discover_books" />
-
         <receiver
             android:name=".widget.PlayerGlanceWidgetReceiver"
             android:label="@string/widget_label"

@@ -8,13 +8,16 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.activity.enableEdgeToEdge
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.ui.applySystemBarPadding
 import com.krossreg.frostbooksplayer.ui.theme.AppThemeMode
 
 /** Shows Goodreads' own sign-in page; FrostBooks never sees the submitted password. */
 class GoodreadsLoginActivity : AppCompatActivity() {
     private var completed = false
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         val preference = getSharedPreferences(
             getString(R.string.preferences_open_books),
             Context.MODE_PRIVATE
@@ -37,6 +40,7 @@ class GoodreadsLoginActivity : AppCompatActivity() {
                 }
             }
             loadUrl("${GoodreadsSession.BASE_URL}/user/sign_in")
+            applySystemBarPadding()
         }
         setContentView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
