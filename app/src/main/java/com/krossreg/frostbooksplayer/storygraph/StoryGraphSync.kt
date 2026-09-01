@@ -428,7 +428,7 @@ class StoryGraphSyncCoordinator(
     }
 
     private suspend fun enqueueCurrentBooks() {
-        audiobookDao.getAllAudioBooksSync()
+        audiobookDao.getLibraryBooksSync()
             .filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }
             .filter { qualifiesForStartedSync(activityEventDao.getActiveDurationMs(listOf(ActivityTypes.AUDIOBOOK), it.book.audioBookId)) }
             .forEach { book -> recordNow("audio:${book.book.audioBookId}", "audio", book.book.audioBookId, book.book.name, book.book.author, StoryGraphStatus.READING) }

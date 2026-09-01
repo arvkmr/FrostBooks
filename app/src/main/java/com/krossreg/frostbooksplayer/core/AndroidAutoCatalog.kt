@@ -15,6 +15,7 @@ import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
+import com.krossreg.frostbooksplayer.core.db.toAudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
@@ -170,7 +171,7 @@ internal class AndroidAutoCatalog(
     }
 
     private suspend fun allBooks(): List<AudioBookAndFiles> =
-        audiobookDao.getAllAudioBooksSync().filter {
+        audiobookDao.getLibraryBooksSync().map { it.toAudioBookAndFiles() }.filter {
             it.bookFiles.isNotEmpty() && (
                 it.book.origin != MediaOrigin.AUDIOBOOKSHELF ||
                     it.book.availability == MediaAvailability.ON_DEVICE ||

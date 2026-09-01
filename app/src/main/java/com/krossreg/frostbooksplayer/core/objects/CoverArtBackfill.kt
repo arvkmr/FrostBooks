@@ -8,6 +8,7 @@ import com.krossreg.frostbooksplayer.core.CoverApi
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.db.toAudioBookAndFiles
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,11 +32,24 @@ object CoverArtBackfill {
     data class Result(
         val regenerated: Int,
         val skipped: Int,
+        val clearedCollectionCovers: Int,
     )
 
     fun start(context: Context, database: AudioDatabase) {
         scope.launch {
-            run(context, database, overwrite = false)
+            val result = run(context, database, overwrite = false)
+            val remaining = runCatching {
+                database.getAudioBookDao().getInlineArtworkCount()
+            }.getOrElse { error ->
+                Log.w(TAG, "Could not verify inline artwork after migration", error)
+                -1
+            }
+            Log.i(
+                TAG,
+                "Artwork migration finished: processed=${result.regenerated}, " +
+                    "skipped=${result.skipped}, inlineRemaining=$remaining, " +
+                    "collectionCoversCleared=${result.clearedCollectionCovers}",
+            )
         }
     }
 
@@ -47,13 +61,33 @@ object CoverArtBackfill {
         rebuildMutex.withLock {
             var regenerated = 0
             var skipped = 0
+            var clearedCollectionCovers = 0
             val outputDirectory = File(context.filesDir, "square_covers")
             val sourceDirectory = File(context.filesDir, "cover_sources")
 
             try {
-                database.getAudioBookDao().getAllAudioBooksSync().forEach { joined ->
+                val audiobookDao = database.getAudioBookDao()
+                clearedCollectionCovers = database.getCollectionDao().clearDerivedCoverArt()
+                val inlineArtworkIds = audiobookDao.getBookIdsWithInlineArtwork().toSet()
+
+                // Load legacy BLOBs one book at a time. A single SELECT * over a large library
+                // was itself capable of exhausting the heap before the backfill could clear it.
+                inlineArtworkIds.forEach { audioBookId ->
+                    val joined = audiobookDao.getAudioBookSync(audioBookId)
+                    if (joined == null) {
+                        skipped++
+                        return@forEach
+                    }
                     val book = joined.book
-                    if (!overwrite && book.imageURL.isGeneratedSquare()) return@forEach
+                    if (!overwrite && book.imageURL.isGeneratedSquare()) {
+                        audiobookDao.updateImage(
+                            audioBookId = book.audioBookId,
+                            image = ByteArray(0),
+                            imageURL = book.imageURL,
+                        )
+                        regenerated++
+                        return@forEach
+                    }
 
                     val archive = File(sourceDirectory, "audiobook_${book.audioBookId}.original")
                     val source = when {
@@ -78,9 +112,46 @@ object CoverArtBackfill {
                         return@forEach
                     }
 
-                    database.getAudioBookDao().updateImage(
+                    audiobookDao.updateImage(
                         audioBookId = book.audioBookId,
-                        image = if (book.image.isNotEmpty()) generated.bytes else book.image,
+                        image = ByteArray(0),
+                        imageURL = generated.file.absolutePath,
+                    )
+                    regenerated++
+                }
+
+                // Books that were already path-backed still receive square-cover normalization,
+                // but this lightweight projection never reads the image column.
+                audiobookDao.getLibraryBooksSync().forEach { lightweight ->
+                    val joined = lightweight.toAudioBookAndFiles()
+                    val book = joined.book
+                    if (book.audioBookId in inlineArtworkIds) return@forEach
+                    if (!overwrite && book.imageURL.isGeneratedSquare()) return@forEach
+
+                    val archive = File(sourceDirectory, "audiobook_${book.audioBookId}.original")
+                    val source = when {
+                        archive.isFile -> archive.readBytes()
+                        !book.imageURL.isGeneratedSquare() -> book.imageURL.asLocalFile()?.readBytes()
+                        else -> recoverAudiobookArtwork(context, joined)
+                    }
+                    if (source == null) {
+                        skipped++
+                        return@forEach
+                    }
+
+                    val currentGenerated = book.imageURL.asGeneratedFile()
+                    val destination = currentGenerated ?: File(
+                        outputDirectory,
+                        "audiobook_${book.audioBookId}_${SquareCoverArt.FILE_VERSION}.jpg",
+                    )
+                    val generated = SquareCoverArt.generateIfNeeded(source, destination, archive)
+                    if (generated == null) {
+                        skipped++
+                        return@forEach
+                    }
+                    audiobookDao.updateImage(
+                        audioBookId = book.audioBookId,
+                        image = ByteArray(0),
                         imageURL = generated.file.absolutePath,
                     )
                     regenerated++
@@ -120,7 +191,11 @@ object CoverArtBackfill {
                 Log.w(TAG, "Could not finish square-cover backfill", error)
             }
 
-            Result(regenerated = regenerated, skipped = skipped)
+            Result(
+                regenerated = regenerated,
+                skipped = skipped,
+                clearedCollectionCovers = clearedCollectionCovers,
+            )
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.lifecycle.asLiveData
 import com.krossreg.frostbooksplayer.core.db.ActivityEventDao
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
 import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.core.db.toAudioBookAndFiles
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,11 +30,16 @@ class StatisticsViewModel @Inject constructor(
 
     val uiState: LiveData<StatisticsUiState> = combine(
         activityEventDao.observeAll(),
-        audiobookDao.getAudioBooksFlow(),
+        audiobookDao.observeLibraryBooksFlow(),
         ebookDao.getAllEbooks(),
         selectedPeriod
     ) { events, audiobooks, ebooks, period ->
-        StatisticsCalculator.calculate(events, audiobooks, ebooks, period)
+        StatisticsCalculator.calculate(
+            events,
+            audiobooks.map { it.toAudioBookAndFiles() },
+            ebooks,
+            period,
+        )
     }.flowOn(Dispatchers.Default).asLiveData()
 
     fun selectPeriod(period: StatisticsPeriod) {

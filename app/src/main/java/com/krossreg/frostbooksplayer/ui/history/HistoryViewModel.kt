@@ -20,7 +20,7 @@ class HistoryViewModel @Inject constructor(
 ) : ViewModel() {
     val days: LiveData<List<HistoryDay>> = combine(
         activityEventDao.observeAll(),
-        audiobookDao.getAudioBooksFlow(),
+        audiobookDao.observeLibraryBooksFlow(),
         ebookDao.getAllEbooks()
     ) { events, audiobooks, ebooks ->
         val audiobookMetadata = audiobooks.associate { bookAndFiles ->

@@ -23,6 +23,7 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
+import com.krossreg.frostbooksplayer.core.db.toAudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
@@ -95,7 +96,8 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
     private fun loadBooks() {
         CoroutineScope(Dispatchers.IO).launch {
             val database = AudioDatabase.getDatabase(applicationContext)
-            val bookList = database.getAudioBookDao().getAllAudioBooksSync()
+            val bookList = database.getAudioBookDao().getLibraryBooksSync()
+                .map { it.toAudioBookAndFiles() }
             withContext(Dispatchers.Main) {
                 books = bookList
                 filteredBooks = books

@@ -5,21 +5,25 @@ import android.graphics.drawable.Animatable
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.ImageButton
+import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
+import androidx.core.content.ContextCompat
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
 
 /**
  * Keeps a transport button in sync with playback while giving state changes a small,
- * tactile transition. STALLED is rendered as a real, continuously animated loading ring;
- * E-ink devices and users who disable system animations get the same ring as a static icon.
+ * tactile transition. STALLED morphs the play glyph into a rotating, wiggly loading loop;
+ * E-ink devices and users who disable system animations get the final loop as a static icon.
  */
 class PlaybackButtonAnimator(
     private val button: ImageButton,
     @param:DrawableRes private val playDrawable: Int,
     @param:DrawableRes private val pauseDrawable: Int,
-    @param:DrawableRes private val loadingDrawable: Int,
+    @param:ColorRes private val loadingBackgroundColor: Int,
+    @param:ColorRes private val loadingForegroundColor: Int,
+    private val loadingSizeDp: Int,
 ) {
     private enum class VisualState { PLAY, LOADING, PAUSE }
 
@@ -58,6 +62,29 @@ class PlaybackButtonAnimator(
             return
         }
 
+        // The loading drawable begins as the same play triangle, so install it without a
+        // cross-fade and let the user see the geometry itself bend into the snake loop.
+        if (target == VisualState.LOADING) {
+            applyDrawable(target)
+            button.alpha = 1f
+            button.animate()
+                .scaleX(0.94f)
+                .scaleY(0.94f)
+                .setDuration(120L)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .withEndAction {
+                    if (generation != transitionGeneration) return@withEndAction
+                    button.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(210L)
+                        .setInterpolator(OvershootInterpolator(1.2f))
+                        .start()
+                }
+                .start()
+            return
+        }
+
         button.animate()
             .alpha(0.35f)
             .scaleX(0.82f)
@@ -86,14 +113,21 @@ class PlaybackButtonAnimator(
     }
 
     private fun applyDrawable(state: VisualState) {
-        button.setImageResource(
-            when (state) {
-                VisualState.PLAY -> playDrawable
-                VisualState.LOADING -> loadingDrawable
-                VisualState.PAUSE -> pauseDrawable
+        when (state) {
+            VisualState.PLAY -> button.setImageResource(playDrawable)
+            VisualState.PAUSE -> button.setImageResource(pauseDrawable)
+            VisualState.LOADING -> {
+                button.setImageDrawable(
+                    WigglyLoadingDrawable(
+                        backgroundColor = ContextCompat.getColor(button.context, loadingBackgroundColor),
+                        foregroundColor = ContextCompat.getColor(button.context, loadingForegroundColor),
+                        density = button.resources.displayMetrics.density,
+                        intrinsicSizeDp = loadingSizeDp,
+                    )
+                )
+                startLoadingDrawable()
             }
-        )
-        if (state == VisualState.LOADING && shouldAnimateMotion()) startLoadingDrawable()
+        }
     }
 
     private fun updateContentDescription(state: VisualState) {
@@ -107,7 +141,8 @@ class PlaybackButtonAnimator(
     }
 
     private fun startLoadingDrawable() {
-        if (shouldAnimateMotion()) (button.drawable as? Animatable)?.start()
+        val loading = button.drawable as? WigglyLoadingDrawable ?: return
+        if (shouldAnimateMotion()) loading.start() else loading.showStaticLoading()
     }
 
     private fun stopLoadingDrawable() {

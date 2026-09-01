@@ -67,6 +67,109 @@ data class AudioBookAndFiles(
     val bookFiles: List<AudioBookFileEntity>
 )
 
+/**
+ * Audiobook metadata used by library-sized queries. The legacy [AudioBookEntity.image] BLOB is
+ * intentionally absent: covers are path-backed and loading every compressed image on each Room
+ * invalidation can consume hundreds of megabytes across simultaneous observers.
+ */
+data class AudioBookLibraryEntity(
+    val id: Int,
+    val name: String,
+    val author: String,
+    val narrator: String,
+    val year: String,
+    val source: String,
+    val genre: String,
+    val currentIndex: Int,
+    val imageURL: String,
+    val audioBookId: Long,
+    val collectionId: Long?,
+    val isLiked: Boolean,
+    val addedOn: Long,
+    val isFinished: Boolean,
+    val isExcluded: Boolean,
+    val lastActivity: Long,
+    val origin: String,
+    val remoteProfileId: String?,
+    val remoteItemId: String?,
+    val remoteLibraryId: String?,
+    val availability: String,
+    val downloadState: String,
+)
+
+data class AudioBookLibraryAndFiles(
+    @Embedded val book: AudioBookLibraryEntity,
+    @Relation(
+        parentColumn = "audioBookId",
+        entityColumn = "audioBookId",
+    )
+    val bookFiles: List<AudioBookFileEntity>,
+)
+
+fun AudioBookLibraryAndFiles.toAudioBookAndFiles(): AudioBookAndFiles = AudioBookAndFiles(
+    book = AudioBookEntity(
+        id = book.id,
+        name = book.name,
+        author = book.author,
+        narrator = book.narrator,
+        year = book.year,
+        source = book.source,
+        genre = book.genre,
+        currentIndex = book.currentIndex,
+        image = ByteArray(0),
+        imageURL = book.imageURL,
+        audioBookId = book.audioBookId,
+        collectionId = book.collectionId,
+        isLiked = book.isLiked,
+        addedOn = book.addedOn,
+        isFinished = book.isFinished,
+        isExcluded = book.isExcluded,
+        lastActivity = book.lastActivity,
+        origin = book.origin,
+        remoteProfileId = book.remoteProfileId,
+        remoteItemId = book.remoteItemId,
+        remoteLibraryId = book.remoteLibraryId,
+        availability = book.availability,
+        downloadState = book.downloadState,
+    ),
+    bookFiles = bookFiles,
+)
+
+fun AudioBookAndFiles.toLibraryBook(): AudioBookLibraryAndFiles = AudioBookLibraryAndFiles(
+    book = AudioBookLibraryEntity(
+        id = book.id,
+        name = book.name,
+        author = book.author,
+        narrator = book.narrator,
+        year = book.year,
+        source = book.source,
+        genre = book.genre,
+        currentIndex = book.currentIndex,
+        imageURL = book.imageURL,
+        audioBookId = book.audioBookId,
+        collectionId = book.collectionId,
+        isLiked = book.isLiked,
+        addedOn = book.addedOn,
+        isFinished = book.isFinished,
+        isExcluded = book.isExcluded,
+        lastActivity = book.lastActivity,
+        origin = book.origin,
+        remoteProfileId = book.remoteProfileId,
+        remoteItemId = book.remoteItemId,
+        remoteLibraryId = book.remoteLibraryId,
+        availability = book.availability,
+        downloadState = book.downloadState,
+    ),
+    bookFiles = bookFiles,
+)
+
+/** Explicit projection kept next to the model so new library queries cannot regress to SELECT *. */
+internal const val AUDIOBOOK_LIBRARY_COLUMNS = """
+    id, name, author, narrator, year, source, genre, currentIndex, imageURL, audioBookId,
+    collectionId, isLiked, addedOn, isFinished, isExcluded, lastActivity, origin,
+    remoteProfileId, remoteItemId, remoteLibraryId, availability, downloadState
+"""
+
 data class CollectionAddedOn(
     val collectionId: Long,
     val maxAddedOn: Long

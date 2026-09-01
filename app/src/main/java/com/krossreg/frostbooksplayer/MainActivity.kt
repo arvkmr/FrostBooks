@@ -591,7 +591,9 @@ class MainActivity : AppCompatActivity() {
             button = miniPlayBtn,
             playDrawable = R.drawable.ic_btn_play_m,
             pauseDrawable = R.drawable.ic_btn_stop_m,
-            loadingDrawable = R.drawable.ic_btn_loading_m,
+            loadingBackgroundColor = android.R.color.white,
+            loadingForegroundColor = R.color.color_accent,
+            loadingSizeDp = 48,
         )
         miniRewindBtn = findViewById(R.id.miniRewindBtn)
         miniRewindValue = findViewById(R.id.miniRewindValue)

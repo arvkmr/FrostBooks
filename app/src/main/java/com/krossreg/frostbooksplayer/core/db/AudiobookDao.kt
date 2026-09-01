@@ -7,14 +7,31 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface AudiobookDao {
 
+      /**
+       * All regular writes go through this guard. Once artwork has a durable path, retaining the
+       * same compressed image in Room only duplicates storage and makes library invalidations
+       * capable of exhausting the heap.
+       */
+      suspend fun insert(audioBookEntity: AudioBookEntity) {
+          audioBookEntity.dropRedundantInlineArtwork()
+          insertUnchecked(audioBookEntity)
+      }
+
+      /** Room binding; regular production writes must use [insert]. */
       @Insert
-      suspend fun insert(audioBookEntity: AudioBookEntity)
+      suspend fun insertUnchecked(audioBookEntity: AudioBookEntity)
 
       @Delete
       suspend fun delete(audioBookEntity: AudioBookEntity)
 
+      suspend fun update(audioBookEntity: AudioBookEntity) {
+          audioBookEntity.dropRedundantInlineArtwork()
+          updateUnchecked(audioBookEntity)
+      }
+
+      /** Room binding; regular production writes must use [update]. */
       @Update
-      suspend fun update(audioBookEntity: AudioBookEntity)
+      suspend fun updateUnchecked(audioBookEntity: AudioBookEntity)
 
       /**
        * A library move changes both the book source and its playable chapter URIs.
@@ -133,17 +150,23 @@ interface AudiobookDao {
       @Transaction
       suspend fun getAudioBookSync(audioBookId: Long): AudioBookAndFiles?
 
-      @Query("select * from audiobooks where isExcluded = 0")
+      @Query("SELECT $AUDIOBOOK_LIBRARY_COLUMNS FROM audiobooks WHERE isExcluded = 0")
       @Transaction
-      fun getAudioBooks(): LiveData<List<AudioBookAndFiles>>
+      fun observeLibraryBooks(): LiveData<List<AudioBookLibraryAndFiles>>
 
-      @Query("select * from audiobooks where isExcluded = 0")
+      @Query("SELECT $AUDIOBOOK_LIBRARY_COLUMNS FROM audiobooks WHERE isExcluded = 0")
       @Transaction
-      fun getAudioBooksFlow(): Flow<List<AudioBookAndFiles>>
+      fun observeLibraryBooksFlow(): Flow<List<AudioBookLibraryAndFiles>>
 
-      @Query("select * from audiobooks where isExcluded = 0")
+      @Query("SELECT $AUDIOBOOK_LIBRARY_COLUMNS FROM audiobooks WHERE isExcluded = 0")
       @Transaction
-      suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles>
+      suspend fun getLibraryBooksSync(): List<AudioBookLibraryAndFiles>
+
+      @Query("SELECT audioBookId FROM audiobooks WHERE length(image) > 0 ORDER BY id")
+      suspend fun getBookIdsWithInlineArtwork(): List<Long>
+
+      @Query("SELECT COUNT(*) FROM audiobooks WHERE length(image) > 0")
+      suspend fun getInlineArtworkCount(): Int
 
       @Query("select * from audiobooks where source = :source")
       @Transaction
@@ -153,9 +176,8 @@ interface AudiobookDao {
       @Transaction
       suspend fun getAudioBookByRemoteItem(profileId: String, itemId: String): AudioBookAndFiles?
 
-      @Query("SELECT * FROM audiobooks WHERE remoteProfileId = :profileId")
-      @Transaction
-      suspend fun getRemoteBooks(profileId: String): List<AudioBookAndFiles>
+      @Query("SELECT audioBookId FROM audiobooks WHERE remoteProfileId = :profileId")
+      suspend fun getRemoteBookIds(profileId: String): List<Long>
 
       @Query("DELETE FROM audiobooks WHERE origin = 'AUDIOBOOKSHELF' AND availability != 'ON_DEVICE'")
       suspend fun deleteRemoteOnlyBooks()
@@ -175,7 +197,7 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET isExcluded = :excluded WHERE remoteProfileId = :profileId AND remoteLibraryId = :libraryId")
       suspend fun setRemoteLibraryExcluded(profileId: String, libraryId: String, excluded: Boolean)
 
-      @Query("UPDATE audiobooks SET image = :image, imageURL = :imageURL WHERE audioBookId = :audioBookId")
+      @Query("UPDATE audiobooks SET image = CASE WHEN length(:imageURL) > 0 THEN X'' ELSE :image END, imageURL = :imageURL WHERE audioBookId = :audioBookId")
       suspend fun updateImage(audioBookId: Long, image: ByteArray, imageURL: String)
 
       @Query("SELECT COUNT(*) FROM audiobooks WHERE isExcluded = 0")
@@ -184,21 +206,17 @@ interface AudiobookDao {
       @Query("DELETE FROM audiobooks")
       suspend fun deleteAllBooks()
 
-      @Query("select * from audiobooks where collectionId = :collectionId and isExcluded = 0")
+      @Query("SELECT $AUDIOBOOK_LIBRARY_COLUMNS FROM audiobooks WHERE collectionId = :collectionId AND isExcluded = 0")
       @Transaction
-      fun getBooksInCollection(collectionId: Long): LiveData<List<AudioBookAndFiles>>
+      suspend fun getLibraryBooksInCollectionSync(collectionId: Long): List<AudioBookLibraryAndFiles>
 
-      @Query("select * from audiobooks where collectionId = :collectionId and isExcluded = 0")
+      @Query("SELECT $AUDIOBOOK_LIBRARY_COLUMNS FROM audiobooks WHERE collectionId IS NULL AND isExcluded = 0")
       @Transaction
-      suspend fun getBooksInCollectionSync(collectionId: Long): List<AudioBookAndFiles>
+      fun observeRootLibraryBooks(): LiveData<List<AudioBookLibraryAndFiles>>
 
-      @Query("select * from audiobooks where collectionId IS NULL and isExcluded = 0")
+      @Query("SELECT $AUDIOBOOK_LIBRARY_COLUMNS FROM audiobooks WHERE collectionId IS NULL AND isExcluded = 0")
       @Transaction
-      fun getRootLevelBooks(): LiveData<List<AudioBookAndFiles>>
-
-      @Query("select * from audiobooks where collectionId IS NULL and isExcluded = 0")
-      @Transaction
-      suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles>
+      suspend fun getRootLibraryBooksSync(): List<AudioBookLibraryAndFiles>
 
       @Query("SELECT collectionId, MAX(addedOn) AS maxAddedOn FROM audiobooks WHERE collectionId IS NOT NULL AND isExcluded = 0 GROUP BY collectionId")
       suspend fun getMaxAddedOnPerCollection(): List<CollectionAddedOn>
@@ -209,4 +227,8 @@ interface AudiobookDao {
       @Query("UPDATE audiobooks SET collectionId = NULL WHERE collectionId IN (:collectionIds)")
       suspend fun spillBooksFromCollections(collectionIds: List<Long>)
 
+}
+
+private fun AudioBookEntity.dropRedundantInlineArtwork() {
+    if (imageURL.isNotBlank() && image.isNotEmpty()) image = ByteArray(0)
 }

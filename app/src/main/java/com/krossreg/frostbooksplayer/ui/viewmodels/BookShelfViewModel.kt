@@ -41,7 +41,6 @@ import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.ui.audiobookshelfGroupingOrNull
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
-import java.io.File
 import java.util.Locale
 
 @HiltViewModel
@@ -395,26 +394,6 @@ class BookShelfViewModel @Inject constructor(
             val books = booksInCollection(collection)
             currentBooks = getAudioBooksAsDomainModels(books).map { HomeItem.AudioBookItem(it) }
             emitMergedItems()
-
-            // Update collection if needed
-            if (collection.coverArt == null || collection.coverArt.isEmpty()) {
-                if (books.isNotEmpty()) {
-                    val firstBook = books[0]
-                    if (firstBook.book.image?.isNotEmpty() == true) {
-                        val updatedCollection = collection.copy(coverArt = firstBook.book.image)
-                        repository.updateCollection(updatedCollection)
-                    } else if (firstBook.book.imageURL.isNotEmpty()) {
-                        try {
-                            val file = File(firstBook.book.imageURL)
-                            if (file.exists()) {
-                                val bytes = file.readBytes()
-                                val updatedCollection = collection.copy(coverArt = bytes)
-                                repository.updateCollection(updatedCollection)
-                            }
-                        } catch (e: Exception) {}
-                    }
-                }
-            }
 
             subCollectionsLiveData = repository.getCollectionsInCollection(collection.id)
             subCollectionsObserver = Observer { collections ->

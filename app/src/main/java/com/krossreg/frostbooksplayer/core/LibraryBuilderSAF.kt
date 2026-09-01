@@ -247,13 +247,9 @@ class LibraryBuilderSAF(
         }
     }
 
-    /**
-     * After scanning completes, update bookCount and coverArt for all collections.
-     * For parent collections, the count includes books from all sub-collections,
-     * and the cover is set to the first book found in the hierarchy.
-     */
+    /** Update collection counts after scanning; artwork is derived from book cover paths. */
     private suspend fun updateAllCollectionBookCounts() {
-        Log.d(TAG, "Updating book counts and covers for all collections...")
+        Log.d(TAG, "Updating book counts for all collections...")
         
         // Get all collections synchronously from the repository
         val allCollections = withContext(Dispatchers.IO) {
@@ -265,8 +261,6 @@ class LibraryBuilderSAF(
             val allAffectedCollectionIds = repository.getAllSubCollectionIds(collection.id)
             
             var totalBooks = 0
-            var firstBookWithCover: AudioBookEntity? = null
-            
             for (id in allAffectedCollectionIds) {
                 val booksInColl = repository.getBooksInCollection(id)
                 totalBooks += booksInColl.size
@@ -275,12 +269,6 @@ class LibraryBuilderSAF(
                 val ebooksInColl = repository.getEbooksByCollectionSync(id)
                 totalBooks += ebooksInColl.size
                 
-                // If we haven't found a cover yet, check the books in this sub-collection
-                if (firstBookWithCover == null) {
-                    firstBookWithCover = booksInColl.firstOrNull { 
-                        it.book.image.isNotEmpty() || it.book.imageURL.isNotEmpty() 
-                    }?.book
-                }
             }
 
             if (totalBooks == 0) {
@@ -294,28 +282,9 @@ class LibraryBuilderSAF(
                 continue
             }
             
-            var updated = collection.copy(bookCount = totalBooks)
-            
-            // Automatically set collection cover if it doesn't have one
-            if (updated.coverArt == null || updated.coverArt.isEmpty()) {
-                firstBookWithCover?.let { book ->
-                    if (book.image.isNotEmpty()) {
-                        updated = updated.copy(coverArt = book.image)
-                    } else if (book.imageURL.isNotEmpty()) {
-                        try {
-                            val file = File(book.imageURL)
-                            if (file.exists()) {
-                                updated = updated.copy(coverArt = file.readBytes())
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to read cover art from ${book.imageURL}", e)
-                        }
-                    }
-                }
-            }
-            
+            val updated = collection.copy(bookCount = totalBooks, coverArt = null)
             repository.updateCollection(updated)
-            Log.d(TAG, "  - Collection '${collection.name}' (id: ${collection.id}): $totalBooks books, cover set: ${updated.coverArt != null}")
+            Log.d(TAG, "  - Collection '${collection.name}' (id: ${collection.id}): $totalBooks books")
         }
         
         Log.d(TAG, "Book count and cover update complete")
@@ -324,38 +293,17 @@ class LibraryBuilderSAF(
     /**
      * Update the directly containing collection and each of its ancestors as soon
      * as a book is committed. This gives Room observers a truthful count and a
-     * single-cover image throughout the scan instead of leaving every collection
-     * at its default until [updateAllCollectionBookCounts] runs at the end.
+     * throughout the scan instead of leaving every collection at its default until
+     * [updateAllCollectionBookCounts] runs at the end.
      */
-    private suspend fun updateCollectionSummariesForAddedBook(
-        collectionId: Long?,
-        coverPath: String,
-    ) {
+    private suspend fun updateCollectionSummariesForAddedBook(collectionId: Long?) {
         if (collectionId == null) return
 
         var currentId: Long? = collectionId
         val visited = mutableSetOf<Long>()
-        var coverArt: ByteArray? = null
-        var triedLoadingCover = false
         while (currentId != null && visited.add(currentId)) {
             val collection = repository.getCollectionById(currentId) ?: break
             repository.adjustCollectionBookCount(collection.id, 1)
-
-            if (!triedLoadingCover &&
-                (collection.coverArt == null || collection.coverArt.isEmpty())) {
-                triedLoadingCover = true
-                coverArt = coverPath.takeIf(String::isNotBlank)?.let { path ->
-                    try {
-                        File(path).takeIf(File::exists)?.readBytes()
-                    } catch (error: Exception) {
-                        Log.w(TAG, "Unable to read scanned cover for collection summary", error)
-                        null
-                    }
-                }
-            }
-            if (coverArt != null) {
-                repository.setCollectionCoverArtIfMissing(collection.id, coverArt)
-            }
             currentId = collection.parentCollectionId
         }
     }
@@ -610,10 +558,7 @@ class LibraryBuilderSAF(
                     existingFolderBook.book.collectionId == null) {
                     existingFolderBook.book.collectionId = parentCollectionId
                     repository.updateAudioBook(existingFolderBook.book)
-                    updateCollectionSummariesForAddedBook(
-                        collectionId = parentCollectionId,
-                        coverPath = existingFolderBook.book.imageURL,
-                    )
+                    updateCollectionSummariesForAddedBook(parentCollectionId)
                 }
             }
             mTotalItemsScanned++
@@ -1337,7 +1282,7 @@ class LibraryBuilderSAF(
             AutomaticChapterManager.clearGenerated(context, oldBook.audioBookId)
         }
         if (wasUnassigned) {
-            updateCollectionSummariesForAddedBook(parentCollectionId, extracted.imageUrl)
+            updateCollectionSummariesForAddedBook(parentCollectionId)
         }
         if (extracted.hasExtractionFailure) {
             markMediaReindexNeeded(oldBook.audioBookId)
@@ -1383,10 +1328,7 @@ class LibraryBuilderSAF(
                 if (existingBook.book.collectionId == null) {
                     existingBook.book.collectionId = parentCollectionId
                     repository.updateAudioBook(existingBook.book)
-                    updateCollectionSummariesForAddedBook(
-                        collectionId = parentCollectionId,
-                        coverPath = existingBook.book.imageURL,
-                    )
+                    updateCollectionSummariesForAddedBook(parentCollectionId)
                 }
             }
             return false
@@ -1438,7 +1380,7 @@ class LibraryBuilderSAF(
         } else {
             AutomaticChapterManager.clearGenerated(context, audioBookId)
         }
-        updateCollectionSummariesForAddedBook(parentCollectionId, extracted.imageUrl)
+        updateCollectionSummariesForAddedBook(parentCollectionId)
         if (extracted.hasExtractionFailure) {
             Log.w(TAG, "    - Added '$displayName' with a deferred media re-index marker")
         } else {

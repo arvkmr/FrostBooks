@@ -197,7 +197,7 @@ class AudiobookshelfCatalogRepositoryTest {
         val remote = database.getAudioBookDao().getAudioBookByRemoteItem(profile.id, "item")
         val collection = database.getCollectionDao().getRootCollectionsSync().single()
         assertEquals(collection.id, remote?.book?.collectionId)
-        assertTrue(database.getAudioBookDao().getRootLevelBooksSync().isEmpty())
+        assertTrue(database.getAudioBookDao().getRootLibraryBooksSync().isEmpty())
         assertEquals(
             1,
             database.getAudiobookshelfDao().groupingAudiobooks(profile.id, "SERIES", "series").size,
@@ -220,7 +220,7 @@ class AudiobookshelfCatalogRepositoryTest {
 
         assertTrue(result.complete)
         assertEquals(25, result.itemsUpserted)
-        assertEquals(25, database.getAudioBookDao().getRootLevelBooksSync().size)
+        assertEquals(25, database.getAudioBookDao().getRootLibraryBooksSync().size)
     }
 
     private fun combinedItem() = AbsLibraryItemDto(

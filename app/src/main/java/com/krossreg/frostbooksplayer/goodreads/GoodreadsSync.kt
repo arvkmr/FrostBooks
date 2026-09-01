@@ -937,7 +937,7 @@ class GoodreadsSyncCoordinator(
         }
     }
     private suspend fun enqueueCurrentBooks() {
-        audiobookDao.getAllAudioBooksSync()
+        audiobookDao.getLibraryBooksSync()
             .filter { !it.book.isFinished && it.book.lastActivity > it.book.addedOn }
             .filter { qualifiesForStartedSync(activityEventDao.getActiveDurationMs(listOf(ActivityTypes.AUDIOBOOK), it.book.audioBookId)) }
             .forEach { b -> recordNow("audio:${b.book.audioBookId}", "audio", b.book.audioBookId, b.book.name, b.book.author, GoodreadsStatus.READING) }

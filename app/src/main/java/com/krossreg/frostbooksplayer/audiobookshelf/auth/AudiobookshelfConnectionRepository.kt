@@ -199,7 +199,9 @@ class DefaultAudiobookshelfConnectionRepository(
     override suspend fun disconnect() {
         val profile = dao.activeProfile() ?: return
         database.withTransaction {
-            database.getAudioBookDao().getRemoteBooks(profile.id).forEach { remote ->
+            database.getAudioBookDao().getRemoteBookIds(profile.id).forEach { audioBookId ->
+                val remote = database.getAudioBookDao().getAudioBookSync(audioBookId)
+                    ?: return@forEach
                 if (remote.book.availability == MediaAvailability.ON_DEVICE) {
                     val itemId = remote.book.remoteItemId.orEmpty()
                     val tracks = dao.tracks(profile.id, itemId)

@@ -1,8 +1,10 @@
 package com.krossreg.frostbooksplayer.core.db
 
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.ReadingActivitySyncCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
@@ -20,9 +22,16 @@ class AudioRepository(
 ) {
 
 
-    val books: LiveData<List<AudioBookAndFiles>> = audioBookDao.getAudioBooks()
-    val booksFlow: Flow<List<AudioBookAndFiles>> = audioBookDao.getAudioBooksFlow()
-    val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = audioBookDao.getRootLevelBooks()
+    val books: LiveData<List<AudioBookAndFiles>> = audioBookDao.observeLibraryBooks().map { books ->
+        books.map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
+    }
+    val booksFlow: Flow<List<AudioBookAndFiles>> = audioBookDao.observeLibraryBooksFlow().map { books ->
+        books.map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
+    }
+    val rootLevelBooks: LiveData<List<AudioBookAndFiles>> =
+        audioBookDao.observeRootLibraryBooks().map { books ->
+            books.map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
+        }
     val rootCollections: LiveData<List<CollectionEntity>> = collectionDao.getRootCollections()
     val rootCollectionsFlow: Flow<List<CollectionEntity>> = collectionDao.getRootCollectionsFlow()
     val allCollections: LiveData<List<CollectionEntity>> = collectionDao.getAllCollections()
@@ -54,10 +63,6 @@ class AudioRepository(
         collectionDao.adjustBookCount(collectionId, delta)
     }
 
-    suspend fun setCollectionCoverArtIfMissing(collectionId: Long, coverArt: ByteArray) {
-        collectionDao.setCoverArtIfMissing(collectionId, coverArt)
-    }
-
     suspend fun deleteCollection(collection: CollectionEntity) {
         collectionDao.delete(collection)
     }
@@ -75,11 +80,13 @@ class AudioRepository(
     }
 
     suspend fun getBooksInCollection(collectionId: Long): List<AudioBookAndFiles> {
-        return audioBookDao.getBooksInCollectionSync(collectionId)
+        return audioBookDao.getLibraryBooksInCollectionSync(collectionId)
+            .map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
     }
 
     suspend fun getRootLevelBooksSync(): List<AudioBookAndFiles> {
-        return audioBookDao.getRootLevelBooksSync()
+        return audioBookDao.getRootLibraryBooksSync()
+            .map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
     }
 
     suspend fun getMaxAddedOnPerCollection(): Map<Long, Long> {
@@ -139,7 +146,8 @@ class AudioRepository(
     }
 
     suspend fun getAllAudioBooksSync(): List<AudioBookAndFiles> {
-        return audioBookDao.getAllAudioBooksSync()
+        return audioBookDao.getLibraryBooksSync()
+            .map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
     }
 
     suspend fun getBookCount(): Int {
@@ -200,7 +208,14 @@ class AudioRepository(
     }
 
     suspend fun updateBookImage(audioBookId: Long, image: ByteArray, imageURL: String) {
-        audioBookDao.updateImage(audioBookId, image, imageURL)
+        // Path-backed artwork is the canonical representation. Retain bytes only as a
+        // last-resort fallback if a caller could not persist a file; the startup backfill
+        // externalizes that exceptional case one row at a time.
+        audioBookDao.updateImage(
+            audioBookId = audioBookId,
+            image = if (imageURL.isNotBlank()) ByteArray(0) else image,
+            imageURL = imageURL,
+        )
     }
 
     suspend fun updateAudioBookLastActivity(audioBookId: Long, timestamp: Long = System.currentTimeMillis()) {

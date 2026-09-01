@@ -178,6 +178,7 @@ class DefaultAudiobookshelfCatalogRepository(
         val progress = remote.progress
         if (hasAudio && audioBookId != null) {
             val old = database.getAudioBookDao().getAudioBookByRemoteItem(profileId, remote.id)
+            val resolvedCoverPath = coverPath ?: old?.book?.imageURL.orEmpty()
             val book = AudioBookEntity(
                 id = old?.book?.id ?: 0,
                 name = title,
@@ -187,8 +188,8 @@ class DefaultAudiobookshelfCatalogRepository(
                 source = old?.book?.source.orEmpty(),
                 genre = metadata?.genres?.joinToString(", ").orEmpty(),
                 currentIndex = chapterIndex(media?.chapters.orEmpty(), progress?.currentTime ?: 0.0),
-                image = old?.book?.image ?: ByteArray(0),
-                imageURL = coverPath ?: old?.book?.imageURL.orEmpty(),
+                image = old?.book?.image?.takeIf { resolvedCoverPath.isBlank() } ?: ByteArray(0),
+                imageURL = resolvedCoverPath,
                 audioBookId = audioBookId,
                 collectionId = old?.book?.collectionId,
                 isLiked = old?.book?.isLiked ?: false,
@@ -558,7 +559,7 @@ class DefaultAudiobookshelfCatalogRepository(
                     // collectionId assignment below can represent only one group per
                     // item and must not make overlapping server groups appear empty.
                     bookCount = group.books.orEmpty().map { it.id }.distinct().size,
-                    coverArt = previous?.coverArt,
+                    coverArt = null,
                     isUserCreated = false,
                 ),
             )

@@ -178,7 +178,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             button = stopBtn,
             playDrawable = R.drawable.ic_btn_play,
             pauseDrawable = R.drawable.ic_btn_stop,
-            loadingDrawable = R.drawable.ic_btn_loading,
+            loadingBackgroundColor = R.color.color_accent,
+            loadingForegroundColor = android.R.color.white,
+            loadingSizeDp = 56,
         )
         progressBar = view.findViewById(R.id.progressBar)
         progressLockButton = view.findViewById(R.id.progressLockButton)
@@ -1101,8 +1103,8 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     }
                     repository.updateBookImage(book.audioBookId, bytes, file.absolutePath)
                     val saved = repository.getAudioBookById(book.audioBookId)?.book
-                    if (saved?.imageURL == file.absolutePath && saved.image.contentEquals(bytes)) {
-                        bytes to file.absolutePath
+                    if (saved?.imageURL == file.absolutePath && saved.image.isEmpty()) {
+                        file.absolutePath
                     } else {
                         null
                     }
@@ -1119,10 +1121,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
             AudioRecyclerAdapter.invalidateBookCover(book.audioBookId)
             if (player.getCurrentBook()?.audioBookId == book.audioBookId) {
-                book.albumArt = storedCover.first
-                book.albumArtURL = storedCover.second
+                book.albumArt = null
+                book.albumArtURL = storedCover
                 player.activeBook = book
-                loadCover(storedCover.second)
+                loadCover(storedCover)
             }
             Toast.makeText(context, R.string.cover_updated, Toast.LENGTH_SHORT).show()
         }

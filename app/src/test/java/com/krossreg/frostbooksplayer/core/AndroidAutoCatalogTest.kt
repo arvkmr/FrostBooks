@@ -10,6 +10,7 @@ import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioBookEntity
 import com.krossreg.frostbooksplayer.core.db.AudioBookFileEntity
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
+import com.krossreg.frostbooksplayer.core.db.toLibraryBook
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -62,10 +63,10 @@ class AndroidAutoCatalogTest {
     @Test
     fun recentlyAdded_replacesFavoritesAndSortsNewestFirst() = runTest {
         val dao = mockk<AudiobookDao>()
-        coEvery { dao.getAllAudioBooksSync() } returns listOf(
-            audiobook(id = 1L, name = "Old", addedOn = 100L),
-            audiobook(id = 2L, name = "Newest", addedOn = 300L),
-            audiobook(id = 3L, name = "Middle", addedOn = 200L),
+        coEvery { dao.getLibraryBooksSync() } returns listOf(
+            audiobook(id = 1L, name = "Old", addedOn = 100L).toLibraryBook(),
+            audiobook(id = 2L, name = "Newest", addedOn = 300L).toLibraryBook(),
+            audiobook(id = 3L, name = "Middle", addedOn = 200L).toLibraryBook(),
         )
         val catalog = AndroidAutoCatalog(context, dao)
 

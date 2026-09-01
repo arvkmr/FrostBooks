@@ -106,8 +106,8 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     fun setCollectionProgress(progress: Map<Long, Int>) {
         if (collectionProgress == progress) return
         collectionProgress = progress
-        if (audiobooks.isNotEmpty()) {
-            notifyItemRangeChanged(0, audiobooks.size, PAYLOAD_COLLECTION_PROGRESS)
+        if (itemCount > 0) {
+            notifyItemRangeChanged(0, itemCount, PAYLOAD_COLLECTION_PROGRESS)
         }
     }
 
@@ -143,8 +143,11 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     }
 
     private fun rebindCollections() {
-        if (audiobooks.isNotEmpty()) {
-            notifyItemRangeChanged(0, audiobooks.size)
+        // COLLECTIONS_ONLY keeps its rows in `collections`, so `audiobooks.size` is zero.
+        // This is especially important at startup: collection entities arrive before the
+        // asynchronously derived cover map, and the already-visible holders must be rebound.
+        if (itemCount > 0) {
+            notifyItemRangeChanged(0, itemCount, PAYLOAD_COLLECTION_COVERS)
         }
     }
 
@@ -201,6 +204,16 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                 }
                 handled = true
             }
+            if (payloads.contains(PAYLOAD_COLLECTION_COVERS)) {
+                if (itemType == VIEW_TYPE_COLLECTION) {
+                    collectionForPosition(position)?.let { collection ->
+                        holder.applySwipeState(false, animate = false)
+                        holder.bindCollection(collection, defaultImage)
+                    }
+                }
+                // Book rows can ignore a collection-cover update without a full rebind.
+                handled = true
+            }
             if (!handled) {
                 onBindViewHolder(holder, position)
             }
@@ -253,17 +266,25 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         }
     }
 
-    fun setCollections(newCollections: List<CollectionEntity>) {
+    fun setCollections(newCollections: List<CollectionEntity>, sync: Boolean = false) {
         if (viewType == ViewType.BOOKS_ONLY) return
         val oldCollections = ArrayList(this.collections)
         diffJob?.cancel()
-        diffJob = adapterScope.launch {
-            val diffResult = withContext(Dispatchers.Default) {
-                DiffUtil.calculateDiff(CollectionDiffCallback(oldCollections, newCollections))
-            }
-            this@AudioRecyclerAdapter.collections.clear()
-            this@AudioRecyclerAdapter.collections.addAll(newCollections)
+        fun applyDiff(diffResult: DiffUtil.DiffResult) {
+            collections.clear()
+            collections.addAll(newCollections)
             diffResult.dispatchUpdatesTo(this@AudioRecyclerAdapter)
+        }
+
+        if (sync) {
+            applyDiff(DiffUtil.calculateDiff(CollectionDiffCallback(oldCollections, newCollections)))
+        } else {
+            diffJob = adapterScope.launch {
+                val diffResult = withContext(Dispatchers.Default) {
+                    DiffUtil.calculateDiff(CollectionDiffCallback(oldCollections, newCollections))
+                }
+                applyDiff(diffResult)
+            }
         }
     }
     
@@ -340,6 +361,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         const val PAYLOAD_SWIPE = "SWIPE_STATE_CHANGED"
         const val PAYLOAD_PROGRESS = "PROGRESS_CHANGED"
         const val PAYLOAD_COLLECTION_PROGRESS = "COLLECTION_PROGRESS_CHANGED"
+        const val PAYLOAD_COLLECTION_COVERS = "COLLECTION_COVERS_CHANGED"
         private const val SWIPE_ANIM_DURATION = 200L
         private val ioExecutor = Executors.newFixedThreadPool(4)
         // Post UI updates here rather than relying on the view's Context being an Activity.
@@ -863,8 +885,8 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                 // No artwork data at all — show the default as a placeholder while
                 // we attempt to fetch a cover from the web. fetchFromWeb() replaces
                 // it if a cover is found, and leaves the default in place on failure.
-                // On success the bytes are persisted to the DB (image column), so this
-                // only runs once per book — subsequent binds take the bytes branch above.
+                // On success the generated file path is persisted, so this only runs once
+                // per book and future binds decode the small path-backed cover on demand.
                 bookImage.setImageResource(defaultImage)
                 fetchFromWeb(book)
             }
