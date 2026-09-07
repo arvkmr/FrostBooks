@@ -37,7 +37,21 @@ data class AbsLibraryDto(
     val name: String,
     val mediaType: String,
     val displayOrder: Int = 0,
+    val folders: List<AbsLibraryFolderDto>? = null,
 )
+
+data class AbsLibraryFolderDto(
+    val id: String,
+    val fullPath: String? = null,
+    val path: String? = null,
+) {
+    val displayName: String
+        get() = (fullPath ?: path).orEmpty()
+            .trimEnd('/', '\\')
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .ifBlank { "Library folder" }
+}
 
 data class AbsLibrariesResponseDto(val libraries: List<AbsLibraryDto>? = null)
 

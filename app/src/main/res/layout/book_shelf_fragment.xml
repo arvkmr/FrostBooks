@@ -80,6 +80,7 @@
             android:background="@android:color/transparent"
             android:layout_marginEnd="16dp"
             android:contentDescription="Choose book source"
+            android:visibility="gone"
             app:tint="@color/icon_tint" />
 
         <ImageButton
@@ -157,6 +158,20 @@
             android:clipToPadding="false"
             tools:listitem="@layout/bookshelf_item"
             />
+
+        <TextView
+            android:id="@+id/library_empty_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="32dp"
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp"
+            android:gravity="center"
+            android:text="@string/library_empty_message"
+            android:textAppearance="@style/TextStyleLight"
+            android:textColor="@color/colorNeutral60"
+            android:textSize="14sp"
+            android:visibility="gone" />
 
         <!-- Drawn above the moving shelf so it is readable as soon as overscroll begins. Once
              the shelf has moved by one line height, the prompt naturally sits in the gap. -->

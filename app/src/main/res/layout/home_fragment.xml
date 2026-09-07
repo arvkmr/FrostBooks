@@ -61,19 +61,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Choose book source"
             android:src="@drawable/ic_download_cloud"
-            app:layout_constraintBottom_toBottomOf="@id/home_title"
-            app:layout_constraintEnd_toStartOf="@id/home_bookmarks_button"
-            app:layout_constraintTop_toTopOf="@id/home_title"
-            app:tint="@color/colorNeutral100" />
-
-        <ImageButton
-            android:id="@+id/home_bookmarks_button"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/bookmarks_open"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_nav_bookmarks"
+            android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="@id/home_title"
             app:layout_constraintEnd_toStartOf="@id/home_statistics_button"
             app:layout_constraintTop_toTopOf="@id/home_title"

@@ -51,6 +51,8 @@ import com.krossreg.frostbooksplayer.core.objects.PlayListener
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.objects.StateListener
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadCoordinator
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.core.sonos.SonosDiscoveryManager
@@ -98,6 +100,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
     private val castDiscoveryCallback = object : MediaRouter.Callback() {}
     @Inject lateinit var repository: AudioRepository
+    @Inject lateinit var audiobookshelfPlayback: AudiobookshelfPlaybackCoordinator
     @Inject lateinit var listenReadRepository: ListenReadRepository
     @Inject lateinit var listenReadCoordinator: ListenReadCoordinator
     private var isSeeking = false
@@ -163,6 +166,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         override fun run() {
             updateSleepTimerButton()
             updateCastButton()
+            updatePlaybackSpeedButton()
             sleepUpdateHandler.postDelayed(this, 1000L)
         }
     }
@@ -203,7 +207,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         skipBackwardValue = view.findViewById(R.id.skipBackwardValue)
         skipForwardValue = view.findViewById(R.id.skipForwardValue)
         val bookmarkBtn = view.findViewById<ImageButton>(R.id.bookmark)
-        val speedBtn = view.findViewById<ImageButton>(R.id.speedButton)
+        val speedBtn = view.findViewById<Button>(R.id.speedButton)
         sleepBtn = view.findViewById(R.id.sleepTimerButton)
         sleepCountdown = view.findViewById(R.id.sleepTimerCountdown)
         castBtn = view.findViewById(R.id.castButton)
@@ -226,14 +230,19 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     Log.d("PERF", "DB book sync load took ${System.currentTimeMillis() - startBookLoad}ms")
                     if (bookAndFiles != null) {
                         val book = bookAndFiles.toAudioBook()
-                        player.activeBook = book
-
-                        val lastFileIndex = book.currentIndex
-                        if (lastFileIndex in book.audioFileList.indices) {
-                            val lastFile = book.audioFileList[lastFileIndex]
-                            player.resumeRestored(lastFile, lastFile.elapsedSeconds)
-                        } else if (book.audioFileList.isNotEmpty()) {
-                            player.resumeRestored(book.audioFileList[0], 0f)
+                        if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                            if (!audiobookshelfPlayback.restore(book)) {
+                                player.restoreActiveBook(book)
+                            }
+                        } else {
+                            player.activeBook = book
+                            val lastFileIndex = book.currentIndex
+                            if (lastFileIndex in book.audioFileList.indices) {
+                                val lastFile = book.audioFileList[lastFileIndex]
+                                player.resumeRestored(lastFile, lastFile.elapsedSeconds)
+                            } else if (book.audioFileList.isNotEmpty()) {
+                                player.resumeRestored(book.audioFileList[0], 0f)
+                            }
                         }
                         updateUI(book, player.state)
                     }
@@ -247,7 +256,21 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 player.pause()
             } else if (player.activeBook != null) {
                 playButtonAnimator.renderLoadingRequest()
-                player.play()
+                val active = player.activeBook ?: return@setOnClickListener
+                if (active.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                    lifecycleScope.launch {
+                        if (!audiobookshelfPlayback.play(active)) {
+                            playButtonAnimator.render(player.state)
+                            Toast.makeText(
+                                requireContext(),
+                                "Audiobookshelf playback is unavailable on this network.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                } else {
+                    player.play()
+                }
             }
         }
 
@@ -411,6 +434,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             coverImg.setImageResource(R.drawable.book_default)
         }
         updateSkipButtonValues()
+        updatePlaybackSpeedButton()
         // Keep the sleep-timer button's active state and countdown in sync.
         sleepUpdateHandler.removeCallbacks(sleepUpdateRunnable)
         sleepUpdateHandler.post(sleepUpdateRunnable)
@@ -847,6 +871,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .show()
     }
 
+    private fun updatePlaybackSpeedButton() {
+        val button = view?.findViewById<Button>(R.id.speedButton) ?: return
+        val label = java.text.DecimalFormat("0.##'x'").format(player.getPlaybackSpeed())
+        if (button.text.toString() != label) button.text = label
+        val description = getString(R.string.playback_speed_current, label)
+        if (button.contentDescription != description) button.contentDescription = description
+    }
+
     private fun showSpeedDialog() {
         if (player.isCastingToSonos()) {
             Toast.makeText(context, "Playback speed isn't supported on Sonos", Toast.LENGTH_SHORT).show()
@@ -880,6 +912,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             .setView(dialogView)
             .setPositiveButton("Set") { _, _ ->
                 player.setPlaybackSpeed(slider.value)
+                updatePlaybackSpeedButton()
                 val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                 sharedPref.edit { putFloat("default_speed", slider.value) }
                 Toast.makeText(context, "Speed set to ${String.format("%.2fx", slider.value)}", Toast.LENGTH_SHORT).show()

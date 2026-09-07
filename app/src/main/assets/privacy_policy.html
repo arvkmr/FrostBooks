@@ -92,7 +92,7 @@
       <p class="eyebrow">Privacy policy</p>
       <h1>Your library belongs to you.</h1>
       <p class="lede">FrostBooks is an offline-first audiobook player and ebook reader. It has no developer-operated account, analytics service, or advertising service. This policy explains the limited cases where a feature sends data to another service or device.</p>
-      <p class="effective">Effective July 22, 2026</p>
+      <p class="effective">Effective September 2, 2026</p>
     </div>
   </header>
 
@@ -149,6 +149,11 @@
       </div>
 
       <div class="data-card">
+        <h3>Optional Audiobookshelf connection</h3>
+        <p>If you connect your own Audiobookshelf server, FrostBooks sends authentication requests and synchronizes library metadata, covers, bookmarks, and listening or reading progress with that server. You can explicitly choose a local audiobook file or book folder to upload; FrostBooks then sends the selected files and the title, author, and series details you enter directly to the library folder you select on that server. Downloads and uploads can continue in the background. Disconnecting removes the local credentials and connection data, but content already stored on your Audiobookshelf server remains under your control there.</p>
+      </div>
+
+      <div class="data-card">
         <h3>Local-network casting</h3>
         <p>When you select a Google Cast or Sonos device, FrostBooks sends the selected audio, synthesized narration, artwork, and playback metadata directly across your local network to that device. FrostBooks' local media stream may use unencrypted HTTP, as required by compatible receivers, so use casting only on a network you trust. The Google Cast SDK also sends encrypted, anonymized Cast interaction and device/app metadata to Google for aggregate product performance and diagnostics; Google states that those logs do not contain identifiers traceable to a specific user.</p>
       </div>
@@ -169,7 +174,7 @@
     <section id="permissions">
       <p class="number">04</p>
       <h2>Permissions and storage</h2>
-      <p>FrostBooks uses Android's Storage Access Framework so you choose the audiobook and ebook folders the app may read. It does not request broad all-files access. Network and Wi-Fi state permissions support online lookups, TTS downloads, sync, Cast, and Sonos discovery. Notification and foreground-service permissions support background playback.</p>
+      <p>FrostBooks uses Android's Storage Access Framework so you choose the audiobook and ebook folders and individual files the app may read. It does not request broad all-files access. Network and Wi-Fi state permissions support online lookups, Audiobookshelf transfers and sync, TTS downloads, Cast, and Sonos discovery. Notification and foreground-service permissions support background playback and transfers.</p>
     </section>
 
     <section id="retention">
@@ -182,7 +187,7 @@
     <section id="security">
       <p class="number">06</p>
       <h2>Security</h2>
-      <p>Internet features use HTTPS. Private app data is protected by Android's application sandbox, and Android backup is disabled for FrostBooks v1 so app state and cloned voices are not copied into Android cloud backup. Local-network casting is the exception noted above and should be used only on a trusted network. No method of storage or transmission is completely secure.</p>
+      <p>Internet features use HTTPS unless you explicitly allow HTTP for a self-hosted Audiobookshelf server. Private app data is protected by Android's application sandbox, and Android backup is disabled for FrostBooks v1 so app state and cloned voices are not copied into Android cloud backup. Cleartext Audiobookshelf connections and local-network casting should be used only on a network you trust. No method of storage or transmission is completely secure.</p>
     </section>
 
     <section id="children">
@@ -206,7 +211,7 @@
 
   <footer>
     <span>FrostBooks</span>
-    <span>Privacy policy · Effective July 22, 2026</span>
+    <span>Privacy policy · Effective September 2, 2026</span>
   </footer>
 </body>
 </html>

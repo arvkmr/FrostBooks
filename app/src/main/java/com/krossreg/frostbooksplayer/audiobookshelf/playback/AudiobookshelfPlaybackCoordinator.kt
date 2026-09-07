@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
+import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MimeTypes
 import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.BuildConfig
@@ -11,6 +12,8 @@ import com.krossreg.frostbooksplayer.audiobookshelf.api.*
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalogRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.db.*
+import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.download.safeAbsDownloadName
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
@@ -37,6 +40,7 @@ interface AudiobookshelfPlaybackCoordinator {
     val notices: kotlinx.coroutines.flow.SharedFlow<String>
     suspend fun play(book: AudioBook, chapterIndex: Int? = null, allowMeteredOnce: Boolean = false): Boolean
     suspend fun restore(book: AudioBook): Boolean
+    suspend fun refreshActiveProgress(): Boolean
     suspend fun syncNow(close: Boolean = false)
 }
 
@@ -59,6 +63,8 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     private var periodicSync: Job? = null
     private val syncMutex = Mutex()
     private val loadMutex = Mutex()
+    private var lastProgressRefreshKey: Pair<String, String>? = null
+    private var lastProgressRefreshAt = 0L
 
     init {
         player.addPlayListener(this)
@@ -97,6 +103,26 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         autoPlay = false,
     )
 
+    /**
+     * Refreshes the already-loaded Audiobookshelf book when the app returns to the foreground.
+     * This is deliberately targeted rather than waiting for the much heavier catalog sync.
+     */
+    override suspend fun refreshActiveProgress(): Boolean = loadMutex.withLock {
+        val book = player.activeBook ?: return@withLock false
+        val profileId = book.remoteProfileId ?: return@withLock false
+        val itemId = book.remoteItemId ?: return@withLock false
+        val refreshed = refreshServerProgress(profileId, itemId, skipIfJustRefreshed = true)
+        if (!refreshed.serverAccepted) return@withLock false
+
+        val globalSeconds = refreshed.progress?.currentTimeSeconds ?: return@withLock false
+        active?.takeIf { it.profileId == profileId && it.itemId == itemId }
+            ?.applyServerProgress(globalSeconds)
+        withContext(Dispatchers.Main) {
+            player.applyExternalProgress(globalSeconds.toFloat())
+        }
+        true
+    }
+
     private suspend fun load(
         book: AudioBook,
         chapterIndex: Int?,
@@ -115,7 +141,16 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val profileId = book.remoteProfileId ?: return false
         val itemId = book.remoteItemId ?: return false
         active?.let { syncNow(close = true) }
-        val downloadedTracks = dao.tracks(profileId, itemId)
+
+        // Progress is the first network read for a book. In particular, do this before the
+        // downloaded-copy fast path so local media resumes at a position recorded by another
+        // device instead of immediately restoring the stale on-device checkpoint.
+        val refreshedProgress = refreshServerProgress(profileId, itemId)
+        val downloadedTracks = recoverDownloadedTrackUris(
+            profileId,
+            itemId,
+            dao.tracks(profileId, itemId),
+        )
         val downloadedChapters = dao.chapters(profileId, itemId)
         val hasCompleteLocalMapping = downloadedTracks.isNotEmpty() &&
             downloadedTracks.all { !it.localDocumentUri.isNullOrBlank() }
@@ -159,7 +194,9 @@ class DefaultAudiobookshelfPlaybackCoordinator(
                 },
                 durationSeconds = downloadedTracks.maxOf { it.startOffsetSeconds + it.durationSeconds },
             )
-            val global = dao.progress(profileId, itemId)?.currentTimeSeconds ?: 0.0
+            val global = refreshedProgress.progress?.currentTimeSeconds
+                ?: dao.progress(profileId, itemId)?.currentTimeSeconds
+                ?: 0.0
             val resolvedBook = logicalBook(book, manifest, global, chapterIndex)
             active = ActiveSession(
                 profileId,
@@ -184,12 +221,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
             }
         }
         catalog.refreshExpandedItem(profileId, itemId)
-        val serverProgress = connection.authorized { api.progress(it, itemId) }
-        val storedProgress = dao.progress(profileId, itemId)
-        val selectedProgress = chooseProgress(storedProgress, serverProgress)
-        selectedProgress?.let {
-            dao.upsertProgress(it.copy(profileId = profileId, itemId = itemId))
-        }
+        val selectedProgress = refreshedProgress.progress ?: dao.progress(profileId, itemId)
         val forceDirect = player.isExternalOutputActive()
         val request = AbsPlayRequestDto(
             forceDirectPlay = forceDirect,
@@ -236,6 +268,115 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         return true
     }
 
+    /**
+     * Repairs a downloaded book whose Room association was lost while its SAF files remained.
+     * The download layout is deterministic, so discovery is read-only and does not require a
+     * second download or direct filesystem access.
+     */
+    private suspend fun recoverDownloadedTrackUris(
+        profileId: String,
+        itemId: String,
+        tracks: List<AbsAudioTrackEntity>,
+    ): List<AbsAudioTrackEntity> {
+        if (tracks.isEmpty() || tracks.all { !it.localDocumentUri.isNullOrBlank() }) return tracks
+        val storedTree = context.getSharedPreferences(
+            DefaultAudiobookshelfDownloadCoordinator.PREFERENCES,
+            Context.MODE_PRIVATE,
+        ).getString(DefaultAudiobookshelfDownloadCoordinator.DOWNLOAD_TREE_PREFERENCE, null)
+            ?: return tracks
+        val treeUri = android.net.Uri.parse(storedTree)
+        val readableGrant = context.contentResolver.persistedUriPermissions.any {
+            it.uri == treeUri && it.isReadPermission
+        }
+        if (!readableGrant) return tracks
+
+        val item = dao.item(profileId, itemId) ?: return tracks
+        val tree = DocumentFile.fromTreeUri(context, treeUri) ?: return tracks
+        val authorFolder = tree.findFile(
+            safeAbsDownloadName(item.authorName.ifBlank { "Unknown author" }),
+        )?.takeIf(DocumentFile::isDirectory) ?: return tracks
+        val itemFolder = authorFolder.findFile(
+            safeAbsDownloadName("${item.title}-${item.itemId.take(8)}"),
+        )?.takeIf(DocumentFile::isDirectory) ?: return tracks
+        val recovered = tracks.map { track ->
+            if (!track.localDocumentUri.isNullOrBlank()) track
+            else {
+                val filename = safeAbsDownloadName(
+                    "${(track.trackIndex + 1).toString().padStart(3, '0')}-${track.filename.ifBlank { "Track.audio" }}",
+                )
+                val document = itemFolder.findFile(filename)?.takeIf(DocumentFile::isFile)
+                track.copy(localDocumentUri = document?.uri?.toString())
+            }
+        }
+        if (recovered.any { it.localDocumentUri.isNullOrBlank() }) return tracks
+
+        dao.upsertTracks(recovered)
+        audiobookDao.updateRemoteAvailability(
+            profileId,
+            itemId,
+            MediaAvailability.ON_DEVICE,
+            RemoteDownloadState.DOWNLOADED,
+        )
+        return recovered
+    }
+
+    private suspend fun refreshServerProgress(
+        profileId: String,
+        itemId: String,
+        skipIfJustRefreshed: Boolean = false,
+    ): ProgressRefresh {
+        val now = System.currentTimeMillis()
+        if (
+            skipIfJustRefreshed &&
+            lastProgressRefreshKey == (profileId to itemId) &&
+            now - lastProgressRefreshAt < FOREGROUND_REFRESH_DEBOUNCE_MS
+        ) {
+            return ProgressRefresh(dao.progress(profileId, itemId), serverAccepted = false)
+        }
+
+        val stored = dao.progress(profileId, itemId)
+        val server = runCatching {
+            connection.authorized { api.progress(it, itemId) }
+        }.getOrNull()
+        lastProgressRefreshKey = profileId to itemId
+        lastProgressRefreshAt = System.currentTimeMillis()
+
+        val selected = chooseProgress(stored, server)
+        selected?.let { dao.upsertProgress(it.copy(profileId = profileId, itemId = itemId)) }
+        val serverAccepted = server != null && (stored == null || server.lastUpdate >= stored.localDirtyAt)
+        if (serverAccepted && selected != null) {
+            persistCoreProgress(profileId, itemId, selected)
+        }
+        return ProgressRefresh(selected, serverAccepted)
+    }
+
+    /** Keep Room's core audiobook rows aligned with the ABS checkpoint used by playback. */
+    private suspend fun persistCoreProgress(
+        profileId: String,
+        itemId: String,
+        progress: AbsProgressEntity,
+    ) {
+        val joined = audiobookDao.getAudioBookByRemoteItem(profileId, itemId) ?: return
+        val chapters = dao.chapters(profileId, itemId)
+        if (chapters.isEmpty()) return
+        val selected = chapters.lastOrNull { progress.currentTimeSeconds >= it.startSeconds }
+            ?: chapters.first()
+        joined.book.currentIndex = selected.chapterIndex
+        joined.book.isFinished = progress.finished
+        val chapterByLocator = chapters.associateBy(AbsChapterEntity::logicalLocator)
+        val updatedFiles = joined.bookFiles.map { file ->
+            val chapter = chapterByLocator[file.path]
+                ?: chapters.getOrNull(file.index ?: -1)
+                ?: return@map file
+            file.copy(
+                elapsedSeconds = (progress.currentTimeSeconds - chapter.startSeconds)
+                    .coerceIn(0.0, chapter.endSeconds - chapter.startSeconds)
+                    .toFloat(),
+            )
+        }
+        audiobookDao.updateBookAndFiles(joined.book, updatedFiles)
+    }
+
     private fun chooseProgress(local: AbsProgressEntity?, server: AbsProgressDto?): AbsProgressEntity? {
         if (server == null) return local
         if (local == null || server.lastUpdate >= local.localDirtyAt) {
@@ -256,6 +397,11 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         }
         return local
     }
+
+    private data class ProgressRefresh(
+        val progress: AbsProgressEntity?,
+        val serverAccepted: Boolean,
+    )
 
     private fun buildManifest(
         config: AbsServerConfig,
@@ -522,6 +668,11 @@ class DefaultAudiobookshelfPlaybackCoordinator(
             return seekDetected
         }
 
+        @Synchronized fun applyServerProgress(value: Double, now: Long = System.currentTimeMillis()) {
+            globalSeconds = value.coerceIn(0.0, duration)
+            lastProgressAt = now
+        }
+
         @Synchronized fun syncPayload() = AbsSessionSyncDto(globalSeconds, timeListened, duration)
 
         @Synchronized fun acknowledgeListeningTime(seconds: Long) {
@@ -543,6 +694,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     companion object {
         private const val PLAY_METHOD_DIRECT = 0
         private const val PLAY_METHOD_TRANSCODE = 2
+        private const val FOREGROUND_REFRESH_DEBOUNCE_MS = 1_000L
         private val SUPPORTED_AUDIO_MIME_TYPES = listOf(
             MimeTypes.AUDIO_MPEG,
             MimeTypes.AUDIO_MP4,

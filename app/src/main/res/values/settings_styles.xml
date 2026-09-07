@@ -1,0 +1,16 @@
+<resources>
+    <style name="SettingsSectionHeader" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:minHeight">56dp</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:textAppearance">@style/TextStyleH3</item>
+        <item name="android:textColor">@color/colorNeutral100</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:drawableEnd">@drawable/ic_down</item>
+        <item name="android:drawablePadding">16dp</item>
+    </style>
+</resources>

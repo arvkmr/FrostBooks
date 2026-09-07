@@ -12,6 +12,7 @@ import androidx.annotation.DrawableRes
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
+import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 
 private data class BookOption(
@@ -26,7 +27,8 @@ fun showAudiobookOptionsDialog(
     onToggleFavorite: () -> Unit,
     onToggleCompleted: () -> Unit,
     onClearProgress: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onUpload: (() -> Unit)? = null,
 ) {
     val options = mutableListOf(
         BookOption(
@@ -51,6 +53,14 @@ fun showAudiobookOptionsDialog(
         )
     }
 
+    onUpload?.let { upload ->
+        options += BookOption(
+            label = "Upload to Audiobookshelf",
+            icon = R.drawable.ic_upload_cloud,
+            action = upload,
+        )
+    }
+
     options += BookOption(
         label = "Delete",
         icon = R.drawable.ic_delete_2,
@@ -58,6 +68,24 @@ fun showAudiobookOptionsDialog(
     )
 
     showBookOptionsDialog(context, book.name, options)
+}
+
+fun showCollectionOptionsDialog(
+    context: Context,
+    collection: CollectionEntity,
+    onUpload: () -> Unit,
+) {
+    showBookOptionsDialog(
+        context = context,
+        title = collection.name,
+        options = listOf(
+            BookOption(
+                label = "Upload collection to Audiobookshelf",
+                icon = R.drawable.ic_upload_cloud,
+                action = onUpload,
+            ),
+        ),
+    )
 }
 
 fun showEbookOptionsDialog(

@@ -24,6 +24,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import androidx.constraintlayout.widget.ConstraintLayout
+import com.krossreg.frostbooksplayer.ui.ShelfCoverSize
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.krossreg.frostbooksplayer.R
@@ -82,6 +83,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     private var collections: MutableList<CollectionEntity> = ArrayList()
     private var viewType: ViewType = ViewType.MIXED
     private var useListLayout: Boolean = false
+    private var coverSizePercent = ShelfCoverSize.DEFAULT_PERCENT
     private var showProgress: Boolean = false
     // collectionId -> completion percent (0..100), precomputed by the ViewModel.
     private var collectionProgress: Map<Long, Int> = emptyMap()
@@ -170,6 +172,12 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             this.useListLayout = useList
             notifyDataSetChanged()
         }
+    }
+
+    fun setCoverSize(percent: Int) {
+        if (coverSizePercent == percent) return
+        coverSizePercent = percent
+        if (useListLayout) notifyItemRangeChanged(0, itemCount)
     }
 
     fun setSwipedPosition(position: Int) {
@@ -309,6 +317,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        if (useListLayout) ShelfCoverSize.apply(holder.bookImage, coverSizePercent)
         when (getItemViewType(position)) {
             VIEW_TYPE_COLLECTION -> {
                 val collection = collectionForPosition(position) ?: return
@@ -573,9 +582,9 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                 if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
                 if (isSelectionMode) return@setOnLongClickListener false
 
-                val book = getAudioBookAt(pos) ?: return@setOnLongClickListener false
+                val item = audiobooks.getOrNull(pos) ?: return@setOnLongClickListener false
                 if (swipedPosition != -1) setSwipedPosition(-1)
-                longClickListener?.onItemLongClick(book, foregroundView)
+                longClickListener?.onItemLongClick(item, foregroundView)
                 true
             }
 

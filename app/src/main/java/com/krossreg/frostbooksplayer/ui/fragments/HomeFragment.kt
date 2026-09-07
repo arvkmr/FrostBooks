@@ -114,8 +114,13 @@ class HomeFragment : Fragment() {
         currAuthor = view.findViewById(R.id.currAuthor)
         heroNarration = view.findViewById(R.id.heroNarration)
         heroProgressSummary = view.findViewById(R.id.heroProgressSummary)
-        view.findViewById<View>(R.id.home_source_filter_button).setOnClickListener { anchor ->
+        val sourceFilterButton = view.findViewById<View>(R.id.home_source_filter_button)
+        sourceFilterButton.setOnClickListener { anchor ->
             showSourceFilter(anchor)
+        }
+        viewModel.isAudiobookshelfConnected.observe(viewLifecycleOwner) { connected ->
+            sourceFilterButton.visibility = if (connected) View.VISIBLE else View.GONE
+            if (!connected) viewModel.setSourceFilter(LibrarySourceFilter.All)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -340,9 +345,6 @@ class HomeFragment : Fragment() {
         }
         view.findViewById<View>(R.id.home_menu_button).setOnClickListener {
             (activity as? MainActivity)?.openNavigationDrawer()
-        }
-        view.findViewById<View>(R.id.home_bookmarks_button).setOnClickListener {
-            findNavController().navigate(R.id.navigation_bookmark)
         }
         view.findViewById<View>(R.id.home_statistics_button).setOnClickListener {
             findNavController().navigate(R.id.navigation_statistics)

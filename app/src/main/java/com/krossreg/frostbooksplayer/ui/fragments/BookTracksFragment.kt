@@ -28,6 +28,8 @@ import com.krossreg.frostbooksplayer.ui.viewmodels.BookTracksViewModel
 import com.krossreg.frostbooksplayer.ui.adapters.ChapterRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
+import com.krossreg.frostbooksplayer.ui.showAudiobookshelfAudioRemovalConfirmationDialog
+import com.krossreg.frostbooksplayer.ui.showAudiobookshelfHideConfirmationDialog
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import dagger.hilt.android.AndroidEntryPoint
 import android.widget.Toast
@@ -105,6 +107,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             viewModel.bookTracks.value?.let(::showBookContextMenu)
         }
 
+        var scrolledToCurrentChapter = false
         viewModel.bookTracks.observe(viewLifecycleOwner) { currentBook ->
             bookOptionsButton.visibility = if (currentBook != null) View.VISIBLE else View.GONE
             if (currentBook != null) {
@@ -124,6 +127,22 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
 
                 val fileList = currentBook.audioFileList
                 adapter?.setChapters(fileList)
+
+                if (!scrolledToCurrentChapter && fileList.isNotEmpty()) {
+                    val isActiveBook = activeBook?.audioBookId == currentBook.audioBookId
+                    val activeFile = if (isActiveBook) player.getCurrentFile() else null
+                    // Chapters in a single M4B share a path, so match their start offsets too.
+                    val activeIndex = fileList.indexOfFirst {
+                        activeFile != null && it.path == activeFile.path && it.startTimeMs == activeFile.startTimeMs
+                    }
+                    val chapterIndex = if (activeIndex >= 0) activeIndex else {
+                        (if (isActiveBook) activeBook?.currentIndex else currentBook.currentIndex) ?: 0
+                    }
+                    (chapRecyclerView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(
+                        chapterIndex.coerceIn(0, fileList.lastIndex), 0,
+                    )
+                    scrolledToCurrentChapter = true
+                }
 
                 totalChapters.text = "${fileList.size} Chapters"
 
@@ -267,9 +286,11 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                             val profileId = book.remoteProfileId ?: return@setItems
                             val itemId = book.remoteItemId ?: return@setItems
                             if (downloaded) {
-                                viewLifecycleOwner.lifecycleScope.launch {
-                                    audiobookshelfDownloads.remove(profileId, itemId, AbsDownloadSelection.AUDIO)
-                                    viewModel.loadBookTracks(book.audioBookId)
+                                showAudiobookshelfAudioRemovalConfirmationDialog(requireContext(), book.name) {
+                                    viewLifecycleOwner.lifecycleScope.launch {
+                                        audiobookshelfDownloads.remove(profileId, itemId, AbsDownloadSelection.AUDIO)
+                                        viewModel.loadBookTracks(book.audioBookId)
+                                    }
                                 }
                             } else withAudiobookshelfMeteredPermission(
                                 operation = "Downloading ${book.name}",
@@ -291,7 +312,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                             ).show()
                             if (restored) viewModel.loadBookTracks(book.audioBookId)
                         }
-                        5 -> viewModel.deleteBook(book, ::navigateBackAfterDelete)
+                        5 -> showAudiobookshelfHideConfirmationDialog(requireContext(), book.name) {
+                            viewModel.deleteBook(book, ::navigateBackAfterDelete)
+                        }
                     }
                 }
                 .show()

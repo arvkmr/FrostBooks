@@ -17,6 +17,7 @@ import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import com.krossreg.frostbooksplayer.core.db.RemoteDownloadState
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
+import com.krossreg.frostbooksplayer.ui.ShelfCoverSize
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -35,6 +36,13 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     private var deleteClickListener: OnDeleteClickListener? = null
     private var longClickListener: OnItemLongClickListener? = null
     private var swipedPosition: Int = -1
+    private var coverSizePercent = ShelfCoverSize.DEFAULT_PERCENT
+
+    fun setCoverSize(percent: Int) {
+        if (coverSizePercent == percent) return
+        coverSizePercent = percent
+        notifyItemRangeChanged(0, itemCount)
+    }
 
     private val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var diffJob: Job? = null
@@ -78,6 +86,7 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     }
 
     override fun onBindViewHolder(holder: EbookViewHolder, position: Int) {
+        holder.applyCoverSize(coverSizePercent)
         holder.applySwipeState(position == swipedPosition, animate = false)
         holder.bind(ebooks[position])
     }
@@ -112,6 +121,8 @@ class EbookRecyclerAdapter : RecyclerView.Adapter<EbookRecyclerAdapter.EbookView
     }
 
     inner class EbookViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        fun applyCoverSize(percent: Int) = ShelfCoverSize.apply(img, percent)
+
         private val img: ImageView = itemView.findViewById(R.id.audioImg)
         private val title: TextView = itemView.findViewById(R.id.audioTitle)
         private val author: TextView = itemView.findViewById(R.id.audioAuthor)

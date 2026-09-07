@@ -6,13 +6,20 @@ import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
+import okio.Buffer
+import okio.source
 import java.io.IOException
 import java.io.Closeable
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +46,7 @@ interface AudiobookshelfApi {
     suspend fun createBookmark(config: AbsServerConfig, itemId: String, bookmark: AbsBookmarkMutationDto)
     suspend fun updateBookmark(config: AbsServerConfig, itemId: String, bookmark: AbsBookmarkMutationDto)
     suspend fun deleteBookmark(config: AbsServerConfig, itemId: String, timeSeconds: Double)
+    suspend fun upload(config: AbsServerConfig, upload: AbsUploadRequest)
     suspend fun bytes(config: AbsServerConfig, path: String, rangeStart: Long? = null): AbsBytesResponse
     suspend fun stream(config: AbsServerConfig, path: String, rangeStart: Long? = null): AbsStreamResponse
 }
@@ -150,6 +158,33 @@ class OkHttpAudiobookshelfApi(
     override suspend fun deleteBookmark(config: AbsServerConfig, itemId: String, timeSeconds: Double) {
         val time = if (timeSeconds % 1.0 == 0.0) timeSeconds.toLong().toString() else timeSeconds.toString()
         request<Unit>(config, Request.Builder().url(url(config, "api/me/item/$itemId/bookmark/$time")).delete())
+    }
+
+    override suspend fun upload(config: AbsServerConfig, upload: AbsUploadRequest) {
+        val totalBytes = upload.files
+            .map { it.contentLength }
+            .takeIf { lengths -> lengths.all { it != null && it >= 0L } }
+            ?.sumOf { it!! }
+            ?: -1L
+        val uploadedBytes = AtomicLong(0L)
+        upload.onProgress?.invoke(0L, totalBytes)
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("title", upload.title)
+            .addFormDataPart("author", upload.author)
+            .addFormDataPart("series", upload.series)
+            .addFormDataPart("library", upload.libraryId)
+            .addFormDataPart("folder", upload.folderId)
+        upload.files.forEachIndexed { index, file ->
+            multipart.addFormDataPart(
+                index.toString(),
+                file.filename,
+                StreamingRequestBody(file) { byteCount ->
+                    upload.onProgress?.invoke(uploadedBytes.addAndGet(byteCount), totalBytes)
+                },
+            )
+        }
+        request<Unit>(config, Request.Builder().url(url(config, "api/upload")).post(multipart.build()))
     }
 
     override suspend fun bytes(config: AbsServerConfig, path: String, rangeStart: Long?): AbsBytesResponse {
@@ -283,5 +318,49 @@ class OkHttpAudiobookshelfApi(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val RESERVED_HEADERS = setOf("authorization", "x-refresh-token", "x-return-tokens", "host", "cookie")
+    }
+}
+
+data class AbsUploadRequest(
+    val title: String,
+    val author: String = "",
+    val series: String = "",
+    val libraryId: String,
+    val folderId: String,
+    val files: List<AbsUploadFile>,
+    val onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+)
+
+class AbsUploadFile(
+    val filename: String,
+    val contentType: String?,
+    val contentLength: Long?,
+    val openStream: () -> InputStream,
+)
+
+private class StreamingRequestBody(
+    private val file: AbsUploadFile,
+    private val onBytesWritten: (Long) -> Unit,
+) : RequestBody() {
+    override fun contentType() = file.contentType?.toMediaTypeOrNull()
+
+    override fun contentLength(): Long = file.contentLength?.takeIf { it >= 0L } ?: -1L
+
+    override fun writeTo(sink: BufferedSink) {
+        file.openStream().use { input ->
+            input.source().use { source ->
+                val buffer = Buffer()
+                while (true) {
+                    val read = source.read(buffer, UPLOAD_BUFFER_SIZE)
+                    if (read == -1L) break
+                    sink.write(buffer, read)
+                    onBytesWritten(read)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val UPLOAD_BUFFER_SIZE = 64L * 1024L
     }
 }

@@ -381,7 +381,7 @@
         app:layout_constraintTop_toTopOf="@+id/sleepTimerButton"
         tools:text="30" />
 
-    <ImageButton
+    <androidx.appcompat.widget.AppCompatButton
         android:id="@+id/speedButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -393,5 +393,12 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintHorizontal_bias="0.5"
         app:layout_constraintStart_toEndOf="@+id/sleepTimerButton"
-        app:srcCompat="@drawable/ic__x" />
+        android:paddingStart="0dp"
+        android:paddingEnd="0dp"
+        android:maxLines="1"
+        android:text="1x"
+        android:textAllCaps="false"
+        android:textSize="18sp"
+        android:textAppearance="@style/TextStyleH3"
+        android:textColor="@color/icon_tint" />
 </androidx.constraintlayout.widget.ConstraintLayout>

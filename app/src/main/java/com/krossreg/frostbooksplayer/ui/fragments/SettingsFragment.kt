@@ -23,6 +23,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.asLiveData
@@ -66,6 +68,7 @@ import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphLoginActivity
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.ui.SettingsViewModel
+import com.krossreg.frostbooksplayer.ui.ShelfCoverSize
 import com.krossreg.frostbooksplayer.ui.PrivacyPolicyActivity
 import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
@@ -91,6 +94,7 @@ import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncSched
 import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AudiobookshelfUploadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCoverCache
 import com.google.gson.Gson
 
@@ -118,6 +122,8 @@ class SettingsFragment : Fragment() {
     lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
     @Inject
     lateinit var audiobookshelfPlayback: AudiobookshelfPlaybackCoordinator
+    @Inject
+    lateinit var audiobookshelfUploads: AudiobookshelfUploadCoordinator
     @Inject
     lateinit var audiobookshelfCoverCache: AudiobookshelfCoverCache
     @Inject
@@ -273,6 +279,7 @@ class SettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        setupCollapsibleSections(view)
         voiceManager = VoiceManager(requireContext())
         premium = PremiumEntitlementManager.Companion.get(requireContext())
         premium.refresh()
@@ -292,6 +299,49 @@ class SettingsFragment : Fragment() {
         setupResetButton(view)
 
         observeViewModel(view)
+    }
+
+    private fun setupCollapsibleSections(view: View) {
+        val sections = listOf(
+            R.id.header_library to R.id.content_library,
+            R.id.header_playback to R.id.content_playback,
+            R.id.header_tts to R.id.content_tts,
+            R.id.header_appearance to R.id.content_appearance,
+            R.id.header_reading_sync to R.id.content_reading_sync,
+            R.id.header_premium_products to R.id.content_premium_products,
+            R.id.header_data to R.id.content_data,
+        )
+        sections.forEach { (headerId, contentId) ->
+            val header = view.findViewById<Button>(headerId)
+            val content = view.findViewById<View>(contentId)
+            ViewCompat.setAccessibilityHeading(header, true)
+
+            fun setExpanded(expanded: Boolean) {
+                // Change the container only, preserving conditional visibility of its controls.
+                content.visibility = if (expanded) View.VISIBLE else View.GONE
+                header.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    0, 0,
+                    if (expanded) R.drawable.ic_settings_section_up else R.drawable.ic_down,
+                    0,
+                )
+                ViewCompat.setStateDescription(header, getString(
+                    if (expanded) R.string.settings_section_expanded
+                    else R.string.settings_section_collapsed,
+                ))
+                val expandAction = AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_EXPAND
+                val collapseAction = AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_COLLAPSE
+                ViewCompat.removeAccessibilityAction(header, if (expanded) expandAction.id else collapseAction.id)
+                ViewCompat.replaceAccessibilityAction(
+                    header, if (expanded) collapseAction else expandAction, null,
+                ) { _, _ ->
+                    header.performClick()
+                }
+            }
+
+            header.setOnClickListener { setExpanded(content.visibility != View.VISIBLE) }
+            // Expansion belongs to this visit, so every newly opened Settings view starts closed.
+            setExpanded(false)
+        }
     }
 
     private fun setupDebugSection(view: View) {
@@ -402,6 +452,7 @@ class SettingsFragment : Fragment() {
                                 ?.takeIf { it.activeBook?.remoteProfileId == profile.id }
                                 ?.let { player -> player.activeBook?.audioBookId?.let(player::ejectIfCurrent) }
                             audiobookshelfDownloads.cancelAll(profile.id)
+                            audiobookshelfUploads.cancelAll(profile.id)
                         }
                         AudiobookshelfSyncScheduler.cancel(requireContext().applicationContext)
                         audiobookshelfConnection.disconnect()
@@ -1111,6 +1162,16 @@ class SettingsFragment : Fragment() {
                 val style = if (checkedId == R.id.btn_cover_single) "single" else "grid"
                 sharedPrefs.edit { putString("cover_style", style) }
             }
+        }
+
+        val coverSizeSlider = view.findViewById<Slider>(R.id.slider_shelf_cover_size)
+        val coverSizeValue = view.findViewById<TextView>(R.id.shelf_cover_size_value)
+        coverSizeSlider.value = ShelfCoverSize.read(sharedPrefs).toFloat()
+        coverSizeValue.text = getString(R.string.shelf_cover_size_percent, coverSizeSlider.value.toInt())
+        coverSizeSlider.setLabelFormatter { value -> getString(R.string.shelf_cover_size_percent, value.toInt()) }
+        coverSizeSlider.addOnChangeListener { _, value, fromUser ->
+            coverSizeValue.text = getString(R.string.shelf_cover_size_percent, value.toInt())
+            if (fromUser) sharedPrefs.edit { putInt(ShelfCoverSize.PREFERENCE, value.toInt()) }
         }
 
         val theme = sharedPrefs.getString("app_theme", AppThemeMode.AUTOMATIC_PREFERENCE)

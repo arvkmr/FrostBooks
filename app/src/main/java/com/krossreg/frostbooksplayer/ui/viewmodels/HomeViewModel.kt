@@ -91,6 +91,9 @@ class HomeViewModel @Inject constructor(
     )
     val sourceFilter = sourceFilterState.asStateFlow()
     val audiobookshelfLibraries = audiobookshelfDao.observeEnabledBookLibraries().asLiveData()
+    val isAudiobookshelfConnected = audiobookshelfDao.observeActiveProfile()
+        .map { profile -> profile != null }
+        .asLiveData()
 
     private val combinedFlow = combine(
         repository.booksFlow,

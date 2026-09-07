@@ -21,6 +21,8 @@ import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +43,20 @@ import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.ui.audiobookshelfGroupingOrNull
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsGroupingCover
 import java.util.Locale
+
+data class AudiobookshelfCollectionUpload(
+    val collection: CollectionEntity,
+    val books: List<AudioBook>,
+    val seriesByBookId: Map<Long, String> = emptyMap(),
+    val authorByBookId: Map<Long, String> = emptyMap(),
+)
+
+data class AudiobookshelfBookPlacement(
+    val author: String,
+    val series: String,
+)
 
 @HiltViewModel
 class BookShelfViewModel @Inject constructor(
@@ -55,6 +70,9 @@ class BookShelfViewModel @Inject constructor(
     val rootLevelBooks: LiveData<List<AudioBookAndFiles>> = repository.rootLevelBooks
     val rootCollections: LiveData<List<CollectionEntity>> = repository.rootCollections
     val audiobookshelfLibraries = audiobookshelfDao.observeEnabledBookLibraries().asLiveData()
+    val isAudiobookshelfConnected = audiobookshelfDao.observeActiveProfile()
+        .flowMap { profile -> profile != null }
+        .asLiveData()
 
     /** True while a library scan is parsing/writing — drives the sync progress bar. */
     val isScanning: LiveData<Boolean> = ScanState.isScanning.asLiveData()
@@ -85,12 +103,20 @@ class BookShelfViewModel @Inject constructor(
      * signature), not on every playback progress tick.
      */
     val collectionCovers: LiveData<Map<Long, List<CoverRef>>> =
-        combine(repository.books.asFlow(), repository.getAllEbooks(), repository.allCollections.asFlow()) { books, ebooks, collections ->
-            Pair(coverSignature(books, ebooks, collections), Triple(books, ebooks, collections))
+        combine(
+            repository.books.asFlow(),
+            repository.getAllEbooks(),
+            repository.allCollections.asFlow(),
+            audiobookshelfDao.observeGroupingAudiobookCovers(),
+        ) { books, ebooks, collections, groupingCovers ->
+            val inputs = CollectionCoverInputs(books, ebooks, collections, groupingCovers)
+            coverSignature(inputs) to inputs
         }
             .distinctUntilChanged { a, b -> a.first == b.first }
-            .flowMap { (_, data) ->
-                val (books, ebooks, collections) = data
+            .flowMap { (_, inputs) ->
+                val books = inputs.books
+                val ebooks = inputs.ebooks
+                val collections = inputs.collections
                 val audioCovers = books.map {
                     it.book.collectionId to CoverRef.of(it.book.image, it.book.imageURL)
                 }
@@ -98,8 +124,22 @@ class BookShelfViewModel @Inject constructor(
                     it.collectionId to (it.coverPath.takeIf { p -> p.isNotEmpty() }
                         ?.let { CoverRef.Path(it) })
                 }
+                val groupingIds = collections.mapNotNull { collection ->
+                    collection.path.audiobookshelfGroupingOrNull()?.let { grouping ->
+                        GroupingKey(
+                            grouping.profileId,
+                            grouping.libraryId,
+                            grouping.groupingType,
+                            grouping.groupingId,
+                        ) to collection.id
+                    }
+                }.toMap()
+                val remoteGroupingCovers = inputs.groupingCovers.mapNotNull { cover ->
+                    val collectionId = groupingIds[cover.groupingKey()] ?: return@mapNotNull null
+                    collectionId to CoverRef.Path(cover.coverPath)
+                }
                 CollectionCovers.gather(
-                    audioCovers + ebookCovers,
+                    audioCovers + ebookCovers + remoteGroupingCovers,
                     collections.map { it.id to it.parentCollectionId }
                 )
             }
@@ -373,7 +413,36 @@ class BookShelfViewModel @Inject constructor(
     fun getAudioBooksAsDomainModels(audioBookAndFiles: List<AudioBookAndFiles>): List<AudioBook> {
         return audioBookAndFiles.map { it.toAudioBook() }
     }
-    
+
+    suspend fun uploadableLocalCollection(collectionId: Long): AudiobookshelfCollectionUpload? =
+        withContext(Dispatchers.IO) {
+            val collections = repository.getAllCollectionsSync()
+            val collectionsById = collections.associateBy { it.id }
+            val collection = collectionsById[collectionId]
+                ?.takeIf { it.path.audiobookshelfGroupingOrNull() == null }
+                ?: return@withContext null
+            val books = repository.getAllAudioBooksSync()
+                .filter { item ->
+                    item.book.origin == MediaOrigin.LOCAL &&
+                        item.book.availability == MediaAvailability.ON_DEVICE &&
+                        item.bookFiles.any { it.path.isNotBlank() } &&
+                        item.book.collectionId.belongsToCollection(collectionId, collectionsById)
+                }
+                .map(AudioBookAndFiles::toAudioBook)
+                .distinctBy { it.audioBookId }
+                .sortedWith(compareBy(NaturalOrder.comparator) { it.name })
+            if (books.isEmpty()) return@withContext null
+            val placements = books.associate { book ->
+                book.audioBookId to uploadPlacement(book, collectionsById, collection.name)
+            }
+            AudiobookshelfCollectionUpload(
+                collection = collection,
+                books = books,
+                seriesByBookId = placements.mapValues { it.value.series },
+                authorByBookId = placements.mapValues { it.value.author },
+            )
+        }
+
     private var subCollectionsLiveData: LiveData<List<CollectionEntity>>? = null
     private var subCollectionsObserver: Observer<List<CollectionEntity>>? = null
     
@@ -512,13 +581,26 @@ class BookShelfViewModel @Inject constructor(
  * Unchanged across playback progress ticks (which don't touch covers or membership), so it lets
  * the covers flow skip recomputation until something cover-relevant actually changes.
  */
-private fun coverSignature(
-    books: List<AudioBookAndFiles>,
-    ebooks: List<EbookEntity>,
-    collections: List<CollectionEntity>
-): Int {
+private data class CollectionCoverInputs(
+    val books: List<AudioBookAndFiles>,
+    val ebooks: List<EbookEntity>,
+    val collections: List<CollectionEntity>,
+    val groupingCovers: List<AbsGroupingCover>,
+)
+
+private data class GroupingKey(
+    val profileId: String,
+    val libraryId: String,
+    val groupingType: String,
+    val groupingId: String,
+)
+
+private fun AbsGroupingCover.groupingKey() =
+    GroupingKey(profileId, libraryId, groupingType, groupingId)
+
+private fun coverSignature(inputs: CollectionCoverInputs): Int {
     var h = 1
-    for (b in books) {
+    for (b in inputs.books) {
         h = 31 * h + (b.book.collectionId?.hashCode() ?: 0)
         h = 31 * h + b.book.image.size
         h = 31 * h + b.book.imageURL.hashCode()
@@ -527,7 +609,7 @@ private fun coverSignature(
         h = 31 * h + b.book.downloadState.hashCode()
         h = 31 * h + (b.book.remoteLibraryId?.hashCode() ?: 0)
     }
-    for (e in ebooks) {
+    for (e in inputs.ebooks) {
         h = 31 * h + (e.collectionId?.hashCode() ?: 0)
         h = 31 * h + e.coverPath.hashCode()
         h = 31 * h + e.origin.hashCode()
@@ -535,9 +617,16 @@ private fun coverSignature(
         h = 31 * h + e.downloadState.hashCode()
         h = 31 * h + (e.remoteLibraryId?.hashCode() ?: 0)
     }
-    for (c in collections) {
+    for (c in inputs.collections) {
         h = 31 * h + c.id.hashCode()
         h = 31 * h + (c.parentCollectionId?.hashCode() ?: 0)
+    }
+    for (cover in inputs.groupingCovers) {
+        h = 31 * h + cover.profileId.hashCode()
+        h = 31 * h + cover.libraryId.hashCode()
+        h = 31 * h + cover.groupingType.hashCode()
+        h = 31 * h + cover.groupingId.hashCode()
+        h = 31 * h + cover.coverPath.hashCode()
     }
     return h
 }
@@ -680,6 +769,32 @@ private fun <T> Flow<T>.throttleLatest(periodMillis: Long): Flow<T> = channelFlo
 sealed class ViewMode {
     object ROOT : ViewMode()
     object COLLECTION : ViewMode()
+}
+
+private fun uploadPlacement(
+    book: AudioBook,
+    collectionsById: Map<Long, CollectionEntity>,
+    fallbackSeries: String,
+): AudiobookshelfBookPlacement {
+    val seriesCollection = book.collectionId?.let(collectionsById::get)
+    val authorCollection = seriesCollection?.parentCollectionId?.let(collectionsById::get)
+    return AudiobookshelfBookPlacement(
+        author = book.author.trim().ifBlank { authorCollection?.name.orEmpty().trim() },
+        series = seriesCollection?.name.orEmpty().trim().ifBlank { fallbackSeries.trim() },
+    )
+}
+
+private fun Long?.belongsToCollection(
+    targetCollectionId: Long,
+    collectionsById: Map<Long, CollectionEntity>,
+): Boolean {
+    var currentId = this
+    val visited = mutableSetOf<Long>()
+    while (currentId != null && visited.add(currentId)) {
+        if (currentId == targetCollectionId) return true
+        currentId = collectionsById[currentId]?.parentCollectionId
+    }
+    return false
 }
 
 private fun String.isSafLibraryPath(): Boolean =

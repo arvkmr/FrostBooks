@@ -14,6 +14,14 @@ import com.krossreg.frostbooksplayer.core.db.AUDIOBOOK_LIBRARY_COLUMNS
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.db.toAudioBookAndFiles
 
+data class AbsGroupingCover(
+    val profileId: String,
+    val libraryId: String,
+    val groupingType: String,
+    val groupingId: String,
+    val coverPath: String,
+)
+
 @Dao
 interface AudiobookshelfDao {
     @Query("SELECT * FROM abs_profiles WHERE active = 1 LIMIT 1")
@@ -52,6 +60,9 @@ interface AudiobookshelfDao {
     @Query("SELECT * FROM abs_items WHERE profileId = :profileId AND itemId = :itemId LIMIT 1")
     suspend fun item(profileId: String, itemId: String): AbsItemEntity?
 
+    @Query("SELECT COUNT(*) FROM abs_items i INNER JOIN abs_profiles p ON p.id = i.profileId WHERE p.active = 1")
+    suspend fun activeCatalogItemCount(): Int
+
     @Query("SELECT g.* FROM abs_groupings g INNER JOIN abs_profiles p ON p.id = g.profileId WHERE p.active = 1 ORDER BY g.groupingType DESC, g.name")
     suspend fun activeGroupings(): List<AbsGroupingEntity>
 
@@ -87,6 +98,26 @@ interface AudiobookshelfDao {
         groupingType,
         groupingId,
     ).map(AudioBookLibraryAndFiles::toAudioBookAndFiles)
+
+    /**
+     * Path-only artwork projection for every Audiobookshelf grouping membership. A remote item can
+     * belong to several series/collections even though the core audiobook row has only one
+     * collectionId, so collection tiles must be derived from this many-to-many table.
+     */
+    @Query("""
+        SELECT gi.profileId AS profileId,
+               gi.libraryId AS libraryId,
+               gi.groupingType AS groupingType,
+               gi.groupingId AS groupingId,
+               a.imageURL AS coverPath
+        FROM abs_grouping_items gi
+        INNER JOIN abs_item_links l
+            ON l.profileId = gi.profileId AND l.itemId = gi.itemId
+        INNER JOIN audiobooks a ON a.audioBookId = l.audioBookId
+        WHERE a.isExcluded = 0 AND length(a.imageURL) > 0
+        ORDER BY gi.profileId, gi.libraryId, gi.groupingType, gi.groupingId, a.addedOn DESC, a.name
+    """)
+    fun observeGroupingAudiobookCovers(): Flow<List<AbsGroupingCover>>
 
     @Query("""
         SELECT e.* FROM ebooks e
@@ -137,6 +168,9 @@ interface AudiobookshelfDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGroupingItems(items: List<AbsGroupingItemEntity>)
+
+    @Query("SELECT COUNT(DISTINCT itemId) FROM abs_grouping_items WHERE profileId = :profileId AND groupingType = :groupingType AND groupingId = :groupingId")
+    suspend fun groupingItemCount(profileId: String, groupingType: String, groupingId: String): Int
 
     @Query("DELETE FROM abs_groupings WHERE profileId = :profileId AND groupingType = :groupingType AND libraryId = :libraryId")
     suspend fun deleteGroupingsOfType(profileId: String, groupingType: String, libraryId: String)

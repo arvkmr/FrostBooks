@@ -565,7 +565,9 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
-        AudiobookshelfSyncScheduler.syncNow(applicationContext, replace = true)
+        // Do not cancel and replace an in-flight catalog reconciliation just because the playback
+        // service is stopping. KEEP coalesces this request with any app-start/settings sync.
+        AudiobookshelfSyncScheduler.syncNow(applicationContext)
         mediaCastServer?.stop()
         try {
             val abp = PlayerInstance.getInstance()

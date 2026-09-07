@@ -36,6 +36,8 @@ import com.krossreg.frostbooksplayer.audiobookshelf.playback.DefaultAudiobookshe
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AudiobookshelfUploadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.DefaultAudiobookshelfUploadCoordinator
 import com.krossreg.frostbooksplayer.goodreads.GoodreadsSyncCoordinator
 import com.krossreg.frostbooksplayer.storygraph.StoryGraphSyncCoordinator
 import com.krossreg.frostbooksplayer.PlayerInstance
@@ -197,6 +199,14 @@ object AppModule {
         dao: AudiobookshelfDao,
         player: AudioBookPlayer,
     ): AudiobookshelfDownloadCoordinator = DefaultAudiobookshelfDownloadCoordinator(context, db, dao, player)
+
+    @Provides
+    @Singleton
+    fun provideAudiobookshelfUploadCoordinator(
+        @ApplicationContext context: Context,
+        connection: AudiobookshelfConnectionRepository,
+        api: AudiobookshelfApi,
+    ): AudiobookshelfUploadCoordinator = DefaultAudiobookshelfUploadCoordinator(context, connection, api)
 
     @Provides
     @Singleton

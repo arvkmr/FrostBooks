@@ -731,6 +731,24 @@ class AudioBookPlayer(
         playTrack(result.first, result.second)
     }
 
+    /**
+     * Applies an externally synchronized book position without changing the requested transport
+     * state. Unlike [seek], this will not start a paused player.
+     */
+    fun applyExternalProgress(totalSeconds: Float): Boolean {
+        val book = activeBook ?: return false
+        val target = ChapterMath.seekToChapter(book.audioFileList, totalSeconds) ?: return false
+        var chapterStart = 0f
+        book.audioFileList.forEachIndexed { index, file ->
+            file.elapsedSeconds = (totalSeconds - chapterStart).coerceIn(0f, file.durationinSecs)
+            if (index == target.first) book.currentIndex = index
+            chapterStart += file.durationinSecs
+        }
+        mPlayer.seekToFile(target.first)
+        mPlayer.seekTo(target.second)
+        return true
+    }
+
     fun play(files: List<AudioFile>) { mPlayer.addAudioAssets(files); play() }
     fun play(book: AudioBook) {
         if (setBook(book)) play()
@@ -849,6 +867,13 @@ class AudioBookPlayer(
             Log.e(
                 "AudioBookPlayer",
                 "Refusing to load audiobook ${book.audioBookId} (${book.name}): no chapters",
+            )
+            return false
+        }
+        if (book.audioFileList.any { it.path.startsWith("abs://") }) {
+            Log.e(
+                "AudioBookPlayer",
+                "Refusing to load Audiobookshelf logical chapters without a playback manifest: ${book.audioBookId}",
             )
             return false
         }

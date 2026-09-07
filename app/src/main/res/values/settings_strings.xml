@@ -1,0 +1,9 @@
+<resources>
+    <string name="label_shelf_cover_size">Library cover size</string>
+    <string name="desc_shelf_cover_size">Adjust cover images in Bookshelf and Ebooks.</string>
+    <string name="shelf_cover_size_percent">%1$d%%</string>
+    <string name="library_empty_message">No books in this library.</string>
+    <string name="playback_speed_current">Playback speed: %1$s</string>
+    <string name="settings_section_expanded">Expanded</string>
+    <string name="settings_section_collapsed">Collapsed</string>
+</resources>

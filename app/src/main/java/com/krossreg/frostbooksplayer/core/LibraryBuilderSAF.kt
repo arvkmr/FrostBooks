@@ -223,7 +223,7 @@ class LibraryBuilderSAF(
         val allCollections = repository.getAllCollectionsSync()
         for (collection in allCollections) {
             // Only prune if the collection belongs to the tree we just scanned
-            if (!collection.path.startsWith(rootUriStr)) continue
+            if (!collection.belongsToScannedTree(rootUriStr)) continue
 
             val collectionUri = Uri.parse(collection.path)
             if (!documentExists(context, collectionUri)) {
@@ -254,7 +254,7 @@ class LibraryBuilderSAF(
         // Get all collections synchronously from the repository
         val allCollections = withContext(Dispatchers.IO) {
             repository.getAllCollectionsSync()
-        }
+        }.filter { it.belongsToScannedTree(rootUri.toString()) }
         
         for (collection in allCollections) {
             // This returns all sub-collection IDs AND the current collection ID
@@ -1402,6 +1402,15 @@ class LibraryBuilderSAF(
         }
     }
 }
+
+/**
+ * Collection maintenance performed by a SAF scan must never cross into user-created or remote
+ * collection namespaces. Pull-to-refresh starts the local scan and Audiobookshelf sync together;
+ * touching every collection here used to delete server groupings that did not own a book's single
+ * legacy collectionId, until the slower server sync recreated them minutes later.
+ */
+internal fun CollectionEntity.belongsToScannedTree(rootUri: String): Boolean =
+    path.startsWith(rootUri)
 
 internal fun resolveMediaDurationUs(platformDurationUs: Long, media3DurationUs: Long): Long =
     when {

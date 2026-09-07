@@ -11,10 +11,18 @@ import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsOpenIdRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsProfileEntity
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,9 +34,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class AudiobookshelfCatalogRepositoryTest {
     private lateinit var database: AudioDatabase
     private lateinit var api: AudiobookshelfApi
+    private lateinit var coverCache: AudiobookshelfCoverCache
     private lateinit var repository: AudiobookshelfCatalogRepository
     private val profile = AbsProfileEntity(
         id = "profile",
@@ -46,7 +56,7 @@ class AudiobookshelfCatalogRepositoryTest {
             .build()
         api = mockk()
         val connection = FakeConnection(profile)
-        val coverCache = mockk<AudiobookshelfCoverCache>()
+        coverCache = mockk()
         coEvery { coverCache.cover(any(), any()) } returns null
         repository = DefaultAudiobookshelfCatalogRepository(
             database,
@@ -154,6 +164,7 @@ class AudiobookshelfCatalogRepositoryTest {
     @Test
     fun overlappingServerGroupsRetainAllMembershipsWhenOnePrimaryCollectionWins() = runTest {
         val item = combinedItem()
+        coEvery { coverCache.cover(profile.id, item.id) } returns "/covers/item.jpg"
         coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
             results = listOf(item), total = 1,
         )
@@ -172,6 +183,61 @@ class AudiobookshelfCatalogRepositoryTest {
         assertEquals(1, dao.groupingAudiobooks(profile.id, "COLLECTION", "collection").size)
         assertEquals(1, dao.groupingEbooks(profile.id, "SERIES", "series").size)
         assertEquals(1, dao.groupingEbooks(profile.id, "COLLECTION", "collection").size)
+        val groupingCovers = dao.observeGroupingAudiobookCovers().first()
+        assertEquals(
+            setOf("SERIES" to "series", "COLLECTION" to "collection"),
+            groupingCovers.map { it.groupingType to it.groupingId }.toSet(),
+        )
+        assertTrue(groupingCovers.all { it.coverPath == "/covers/item.jpg" })
+    }
+
+    @Test
+    fun groupingsAppearFirstAndFillWhileLaterItemsAreStillExpanding() = runTest {
+        val first = combinedItem().copy(id = "first")
+        val second = combinedItem().copy(id = "second")
+        val firstExpansionStarted = CompletableDeferred<Unit>()
+        val releaseFirstExpansion = CompletableDeferred<Unit>()
+        val secondExpansionStarted = CompletableDeferred<Unit>()
+        val releaseSecondExpansion = CompletableDeferred<Unit>()
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(first, second),
+            total = 2,
+        )
+        coEvery { api.librarySeries(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("series", name = "Series", books = listOf(first, second))),
+        )
+        coEvery { api.libraryCollections(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("collection", name = "Collection", books = listOf(first, second))),
+        )
+        coEvery { api.expandedItem(any(), "first", true) } coAnswers {
+            firstExpansionStarted.complete(Unit)
+            releaseFirstExpansion.await()
+            first
+        }
+        coEvery { api.expandedItem(any(), "second", true) } coAnswers {
+            secondExpansionStarted.complete(Unit)
+            releaseSecondExpansion.await()
+            second
+        }
+
+        val sync = backgroundScope.async { repository.sync() }
+        firstExpansionStarted.await()
+
+        assertEquals(
+            setOf("Series", "Collection"),
+            database.getCollectionDao().getRootCollectionsSync().map { it.name }.toSet(),
+        )
+
+        releaseFirstExpansion.complete(Unit)
+        secondExpansionStarted.await()
+        assertEquals(
+            1,
+            database.getAudiobookshelfDao().groupingAudiobooks(profile.id, "SERIES", "series").size,
+        )
+
+        releaseSecondExpansion.complete(Unit)
+        assertTrue(sync.await().complete)
+        assertEquals(2, database.getAudiobookshelfDao().groupingAudiobooks(profile.id, "SERIES", "series").size)
     }
 
     @Test
@@ -221,6 +287,88 @@ class AudiobookshelfCatalogRepositoryTest {
         assertTrue(result.complete)
         assertEquals(25, result.itemsUpserted)
         assertEquals(25, database.getAudioBookDao().getRootLibraryBooksSync().size)
+    }
+
+    @Test
+    fun concurrentSyncRequestsAreSerializedBeforeReconciliation() = runTest {
+        val item = combinedItem()
+        val firstExpansionStarted = CompletableDeferred<Unit>()
+        val releaseFirstExpansion = CompletableDeferred<Unit>()
+        var expansionCount = 0
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(item), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "item", true) } coAnswers {
+            expansionCount += 1
+            if (expansionCount == 1) {
+                firstExpansionStarted.complete(Unit)
+                releaseFirstExpansion.await()
+            }
+            item
+        }
+
+        val first = backgroundScope.async { repository.sync() }
+        firstExpansionStarted.await()
+        val second = backgroundScope.async { repository.sync() }
+        runCurrent()
+
+        // The second request must wait; two live sync IDs can delete each other's rows.
+        coVerify(exactly = 1) { api.libraries(any()) }
+
+        releaseFirstExpansion.complete(Unit)
+        assertTrue(first.await().complete)
+        assertTrue(second.await().complete)
+        assertNotNull(database.getAudiobookshelfDao().item(profile.id, "item"))
+        assertEquals(1, database.getAudioBookDao().getLibraryBooksSync().size)
+    }
+
+    @Test
+    fun syncReattachesSafAudioFromDownloadedBookDetachedByInterruptedReconciliation() = runTest {
+        val base = combinedItem()
+        val item = base.copy(
+            media = base.media?.copy(
+                tracks = listOf(
+                    AbsTrackDto(
+                        index = 1,
+                        duration = 120.0,
+                        mimeType = "audio/mp4",
+                        metadata = AbsTrackMetadataDto(filename = "Book.m4b"),
+                    ),
+                ),
+            ),
+        )
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(item), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "item", true) } returns item
+        repository.sync()
+
+        val audiobookDao = database.getAudioBookDao()
+        val absDao = database.getAudiobookshelfDao()
+        val detached = requireNotNull(audiobookDao.getAudioBookByRemoteItem(profile.id, "item"))
+        detached.book.origin = MediaOrigin.LOCAL
+        detached.book.availability = MediaAvailability.ON_DEVICE
+        audiobookDao.replaceBookMetadataAndFiles(
+            detached.book,
+            listOf(
+                detached.bookFiles.single().copy(
+                    index = 1,
+                    path = "content://downloads/Book.m4b",
+                ),
+            ),
+        )
+        absDao.deleteTracks(profile.id, "item")
+
+        repository.sync()
+
+        assertEquals(
+            "content://downloads/Book.m4b",
+            absDao.tracks(profile.id, "item").single().localDocumentUri,
+        )
+        assertEquals(
+            MediaOrigin.AUDIOBOOKSHELF,
+            audiobookDao.getAudioBookByRemoteItem(profile.id, "item")?.book?.origin,
+        )
     }
 
     private fun combinedItem() = AbsLibraryItemDto(

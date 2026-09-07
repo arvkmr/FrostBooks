@@ -182,6 +182,23 @@
     <string name="create_collection_hint">Collection name</string>
     <string name="add_to_collection_title">Add to Collection</string>
     <string name="no_collections_message">No collections exist yet. Create one first.</string>
+    <string name="abs_upload_destination_label">Audiobookshelf destination</string>
+    <string name="abs_upload_action">Upload</string>
+    <string name="abs_upload_collection_title">Upload %1$s</string>
+    <string name="abs_upload_collection_summary">%1$d local audiobooks · %2$d files. Each audiobook will be uploaded as a separate Audiobookshelf item.</string>
+    <string name="abs_upload_collection_queued">Uploading %1$d books from %2$s</string>
+    <string name="abs_upload_collection_complete">Uploaded %1$d of %2$d books from %3$s</string>
+    <string name="abs_upload_collection_failed">%1$d of %2$d books uploaded. %3$d failed: %4$s</string>
+    <string name="abs_upload_no_local_books_in_collection">This collection contains no local audiobooks to upload</string>
+    <string name="abs_upload_progress_dialog_title">Uploading %1$s</string>
+    <string name="abs_upload_preparing">Preparing upload…</string>
+    <string name="abs_upload_book_percent_initial" formatted="false">0%</string>
+    <string name="abs_upload_book_percent_progress">%1$d%%</string>
+    <string name="abs_upload_book_bytes_progress">%1$d%% · %2$s of %3$s</string>
+    <string name="abs_upload_batch_progress_initial">Waiting to start</string>
+    <string name="abs_upload_batch_progress">Book %1$d of %2$d · %3$d%% overall</string>
+    <string name="abs_upload_run_in_background">Run in background</string>
+    <string name="abs_upload_cancel">Cancel upload</string>
 
     <!-- Settings Fragment -->
     <string name="settings_title">Settings</string>

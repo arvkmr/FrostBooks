@@ -20,6 +20,7 @@ import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadBookRanker
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
+import com.krossreg.frostbooksplayer.ui.ShelfCoverSize
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import com.krossreg.frostbooksplayer.ui.showEbookOptionsDialog
 import android.net.Uri
@@ -93,9 +94,13 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         view.findViewById<View>(R.id.selection_count)?.visibility = View.GONE
         
         btnSort = view.findViewById(R.id.btn_sort)
-        view.findViewById<ImageButton>(R.id.btn_source_filter)?.apply {
-            visibility = if (isListenReadSelection) View.GONE else View.VISIBLE
+        val sourceFilterButton = view.findViewById<ImageButton>(R.id.btn_source_filter)
+        sourceFilterButton?.apply {
             setOnClickListener { showSourceFilter(this) }
+        }
+        viewModel.isAudiobookshelfConnected.observe(viewLifecycleOwner) { connected ->
+            sourceFilterButton?.visibility = if (connected && !isListenReadSelection) View.VISIBLE else View.GONE
+            if (!connected) viewModel.setSourceFilter(LibrarySourceFilter.All)
         }
         searchView = view.findViewById(R.id.search_view)
         btnSearch = view.findViewById(R.id.search)
@@ -122,6 +127,8 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         viewModel.setSortOrder(initialSort)
 
         viewModel.allEbooks.observe(viewLifecycleOwner) { ebooks ->
+            view.findViewById<View>(R.id.library_empty_message).visibility =
+                if (ebooks.isEmpty()) View.VISIBLE else View.GONE
             adapter.setEbooks(
                 if (isListenReadSelection) {
                     ListenReadBookRanker.rank(
@@ -139,6 +146,14 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
             pullToRescan?.setRescanEnabled(!scanning)
             if (!scanning) pullToRescan?.finishRescan()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val preferences = requireContext().getSharedPreferences(
+            getString(R.string.preferences_open_books), Context.MODE_PRIVATE,
+        )
+        adapter.setCoverSize(ShelfCoverSize.read(preferences))
     }
 
     private fun setupSearch() {

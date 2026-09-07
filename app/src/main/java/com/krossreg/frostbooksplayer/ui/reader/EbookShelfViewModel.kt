@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -42,6 +43,9 @@ class EbookShelfViewModel @Inject constructor(
         ),
     )
     val audiobookshelfLibraries = audiobookshelfDao.observeEnabledBookLibraries().asLiveData()
+    val isAudiobookshelfConnected = audiobookshelfDao.observeActiveProfile()
+        .map { profile -> profile != null }
+        .asLiveData()
 
     val isScanning: LiveData<Boolean> = ScanState.isScanning.asLiveData()
 

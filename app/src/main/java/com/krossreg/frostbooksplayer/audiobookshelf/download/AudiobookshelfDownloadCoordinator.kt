@@ -5,7 +5,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
@@ -157,8 +159,8 @@ class AudiobookshelfDownloadWorker(
     }
 
     private fun itemFolder(tree: DocumentFile, item: AbsItemEntity): DocumentFile {
-        val author = childDirectory(tree, safeName(item.authorName.ifBlank { "Unknown author" }))
-        return childDirectory(author, safeName("${item.title}-${item.itemId.take(8)}"))
+        val author = childDirectory(tree, safeAbsDownloadName(item.authorName.ifBlank { "Unknown author" }))
+        return childDirectory(author, safeAbsDownloadName("${item.title}-${item.itemId.take(8)}"))
     }
 
     private suspend fun downloadAudio(folder: DocumentFile, item: AbsItemEntity) {
@@ -174,7 +176,7 @@ class AudiobookshelfDownloadWorker(
                 partType = "AUDIO",
                 partKey = track.trackIndex.toString(),
                 ino = track.ino,
-                filename = safeName("${(track.trackIndex + 1).toString().padStart(3, '0')}-${track.filename.ifBlank { "Track.audio" }}"),
+                filename = safeAbsDownloadName("${(track.trackIndex + 1).toString().padStart(3, '0')}-${track.filename.ifBlank { "Track.audio" }}"),
                 expectedSize = track.size.takeIf { it > 0L },
                 path = "api/items/${item.itemId}/file/${track.ino}/download",
             )
@@ -195,7 +197,7 @@ class AudiobookshelfDownloadWorker(
             partType = "EPUB",
             partKey = "primary",
             ino = ino,
-            filename = safeName(item.ebookFilename?.takeIf { it.endsWith(".epub", true) } ?: "${item.title}.epub"),
+            filename = safeAbsDownloadName(item.ebookFilename?.takeIf { it.endsWith(".epub", true) } ?: "${item.title}.epub"),
             expectedSize = item.ebookSize,
             path = "api/items/${item.itemId}/file/$ino/download",
         )
@@ -345,10 +347,6 @@ class AudiobookshelfDownloadWorker(
         parent.findFile(name)?.takeIf(DocumentFile::isDirectory) ?: parent.createDirectory(name)
         ?: throw IOException("The selected storage provider could not create $name")
 
-    private fun safeName(value: String): String = value
-        .replace(Regex("[\\/:*?\"<>|\\p{Cc}]"), "_")
-        .trim().trim('.').take(120).ifBlank { "Untitled" }
-
     private fun mimeFor(filename: String): String = when {
         filename.endsWith(".epub", true) -> "application/epub+zip"
         filename.endsWith(".m4b", true) || filename.endsWith(".m4a", true) -> "audio/mp4"
@@ -366,16 +364,22 @@ class AudiobookshelfDownloadWorker(
             Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return ForegroundInfo(
-            NOTIFICATION_ID,
-            NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_download)
-                .setContentTitle("FrostBooks download")
-                .setContentText(text)
-                .setOngoing(true)
-                .setContentIntent(intent)
-                .build(),
-        )
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle("FrostBooks download")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(intent)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
     }
 
     companion object {
@@ -383,6 +387,11 @@ class AudiobookshelfDownloadWorker(
         private const val NOTIFICATION_ID = 4412
     }
 }
+
+/** Keep discovery and creation of Audiobookshelf download paths byte-for-byte identical. */
+internal fun safeAbsDownloadName(value: String): String = value
+    .replace(Regex("[\\/:*?\"<>|\\p{Cc}]"), "_")
+    .trim().trim('.').take(120).ifBlank { "Untitled" }
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)

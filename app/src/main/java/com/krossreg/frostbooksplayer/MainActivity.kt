@@ -174,8 +174,11 @@ class MainActivity : AppCompatActivity() {
             // mid-playback. Re-running resumeRestored() would pause it and reseek to the
             // stale saved position, which is the bug where playback stops when opening
             // from the widget or switching themes. If a book is already active, just
-            // sync the mini-player to the live state and bail.
+            // refresh its server checkpoint, sync the mini-player to the live state, and bail.
             if (audioBookPlayer.activeBook != null) {
+                if (audioBookPlayer.activeBook?.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                    runCatching { audiobookshelfPlayback.refreshActiveProgress() }
+                }
                 updateMiniPlayerUI(audioBookPlayer.getCurrentBook(), audioBookPlayer.state)
                 return@launch
             }
@@ -195,7 +198,7 @@ class MainActivity : AppCompatActivity() {
                     if (!audiobookshelfPlayback.restore(book)) {
                         audioBookPlayer.restoreActiveBook(book)
                     }
-                    updateMiniPlayerUI(book, State.PAUSED)
+                    updateMiniPlayerUI(audioBookPlayer.getCurrentBook() ?: book, State.PAUSED)
                     return@launch
                 }
                 audioBookPlayer.restoreActiveBook(book)
@@ -409,7 +412,6 @@ class MainActivity : AppCompatActivity() {
         val navigationView = findViewById<NavigationView>(R.id.navigation_drawer)
         navigationView.setNavigationItemSelectedListener { item ->
             val handled = when (item.itemId) {
-                R.id.drawer_add_library -> navigateToDrawerDestination(R.id.navigation_settings)
                 R.id.drawer_bookmarks -> navigateToDrawerDestination(R.id.navigation_bookmark)
                 R.id.drawer_history -> navigateToDrawerDestination(R.id.navigation_history)
                 R.id.drawer_feedback -> {
@@ -868,6 +870,10 @@ class MainActivity : AppCompatActivity() {
         val player = audioBookPlayer
         updateMiniPlayerUI(player.getCurrentBook(), player.state)
         lifecycleScope.launch {
+            if (player.activeBook?.origin == MediaOrigin.AUDIOBOOKSHELF) {
+                runCatching { audiobookshelfPlayback.refreshActiveProgress() }
+                updateMiniPlayerUI(player.getCurrentBook(), player.state)
+            }
             AudiobookshelfSyncScheduler.refreshIfStale(
                 applicationContext,
                 database.getAudiobookshelfDao(),

@@ -150,6 +150,61 @@ class AudiobookshelfApiContractTest {
         assertNull(api.libraries(config()).libraries)
     }
 
+    @Test
+    fun uploadStreamsFilesWithAudiobookshelfMultipartFields() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200))
+        val progress = mutableListOf<Pair<Long, Long>>()
+
+        api.upload(
+            config(accessToken = "token"),
+            AbsUploadRequest(
+                title = "The Book",
+                author = "The Author",
+                series = "The Series",
+                libraryId = "library-id",
+                folderId = "folder-id",
+                files = listOf(
+                    AbsUploadFile(
+                        filename = "chapter 01.mp3",
+                        contentType = "audio/mpeg",
+                        contentLength = 5,
+                        openStream = { "audio".byteInputStream() },
+                    ),
+                ),
+                onProgress = { uploaded, total -> progress += uploaded to total },
+            ),
+        )
+
+        val request = server.takeRequest()
+        val body = request.body.readUtf8()
+        assertEquals("/bookshelf/api/upload", request.path)
+        assertTrue(request.getHeader("Content-Type").orEmpty().startsWith("multipart/form-data; boundary="))
+        assertTrue(body.contains("name=\"title\""))
+        assertTrue(body.contains("The Book"))
+        assertTrue(body.contains("name=\"library\""))
+        assertTrue(body.contains("library-id"))
+        assertTrue(body.contains("name=\"folder\""))
+        assertTrue(body.contains("folder-id"))
+        assertTrue(body.contains("name=\"0\"; filename=\"chapter 01.mp3\""))
+        assertTrue(body.contains("audio"))
+        assertEquals(0L to 5L, progress.first())
+        assertEquals(5L to 5L, progress.last())
+    }
+
+    @Test
+    fun librariesExposeUploadFolderNames() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"libraries":[{"id":"library-id","name":"Books","mediaType":"book","folders":[{"id":"folder-id","fullPath":"/media/audiobooks"}]}]}""",
+            ),
+        )
+
+        val folder = api.libraries(config()).libraries!!.single().folders!!.single()
+
+        assertEquals("folder-id", folder.id)
+        assertEquals("audiobooks", folder.displayName)
+    }
+
     private fun config(
         accessToken: String? = null,
         customHeaders: Map<String, String> = emptyMap(),

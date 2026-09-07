@@ -18,6 +18,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 class AudiobookshelfSyncWorker(
     appContext: Context,
@@ -29,16 +30,19 @@ class AudiobookshelfSyncWorker(
             AudiobookshelfWorkerEntryPoint::class.java,
         )
         val profile = dependencies.dao().activeProfile() ?: return Result.success()
-        return runCatching {
+        return try {
             val summary = dependencies.catalog().sync()
             dependencies.progress().drainPending()
             dependencies.progress().recoverUnfinishedSessions(profile.id)
             dependencies.progress().reconcileServerBookmarks(profile.id)
-            summary
-        }.fold(
-            onSuccess = { if (it.complete) Result.success() else Result.retry() },
-            onFailure = { Result.retry() },
-        )
+            if (summary.complete) Result.success() else Result.retry()
+        } catch (cancelled: CancellationException) {
+            // WorkManager replacement/cancellation must stop the old reconciliation run. Treating
+            // cancellation as a retry allowed two sync IDs to mutate the catalog concurrently.
+            throw cancelled
+        } catch (_: Exception) {
+            Result.retry()
+        }
     }
 }
 
@@ -80,7 +84,10 @@ object AudiobookshelfSyncScheduler {
 
     suspend fun refreshIfStale(context: Context, dao: AudiobookshelfDao) {
         val profile = dao.activeProfile() ?: return
-        if (System.currentTimeMillis() - profile.lastSuccessfulSyncAt > STALE_MILLIS) syncNow(context)
+        val catalogIsEmpty = dao.activeCatalogItemCount() == 0
+        if (catalogIsEmpty || System.currentTimeMillis() - profile.lastSuccessfulSyncAt > STALE_MILLIS) {
+            syncNow(context)
+        }
     }
 
     fun cancel(context: Context) {

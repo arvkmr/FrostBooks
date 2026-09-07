@@ -3,12 +3,16 @@ package com.krossreg.frostbooksplayer.ui.fragments
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.Formatter
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.widget.PopupMenu
@@ -26,6 +30,7 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.LibraryBuilderSAF
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
+import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
 import com.krossreg.frostbooksplayer.ui.adapters.AudioRecyclerAdapter
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookShelfViewModel
@@ -34,22 +39,36 @@ import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.ui.SelectionActionsBottomSheet
 import com.krossreg.frostbooksplayer.ui.viewmodels.ViewMode
 import com.krossreg.frostbooksplayer.ui.showAudiobookOptionsDialog
+import com.krossreg.frostbooksplayer.ui.showCollectionOptionsDialog
 import com.krossreg.frostbooksplayer.ui.showDeleteWithFilesDialog
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Observer
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import kotlinx.coroutines.launch
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AbsDownloadSelection
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import android.widget.Toast
-import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalogRepository
 import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
+import com.krossreg.frostbooksplayer.ui.audiobookshelfGroupingOrNull
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AbsUploadDestination
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AbsBatchUploadBook
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AbsBatchUploadCandidate
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AbsBatchUploadHandle
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AudiobookshelfUploadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.AudiobookshelfUploadWorker
+import com.krossreg.frostbooksplayer.audiobookshelf.upload.resolveAbsBatchUploadBooks
 import com.krossreg.frostbooksplayer.core.db.EbookDao
 import com.krossreg.frostbooksplayer.ui.openOrDownloadAudiobookshelfEbook
+import com.krossreg.frostbooksplayer.ui.showAudiobookshelfAudioRemovalConfirmationDialog
+import com.krossreg.frostbooksplayer.ui.showAudiobookshelfHideConfirmationDialog
 
 @AndroidEntryPoint
 class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, AudioRecyclerAdapter.OnCollectionClickListener, AudioRecyclerAdapter.OnDeleteClickListener, AudioRecyclerAdapter.OnItemLongClickListener, SelectionActionsBottomSheet.SelectionActionsListener {
@@ -64,6 +83,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     @Inject lateinit var audiobookshelfProgress: AudiobookshelfProgressSynchronizer
     @Inject lateinit var audiobookshelfConnection: AudiobookshelfConnectionRepository
     @Inject lateinit var audiobookshelfCatalog: AudiobookshelfCatalogRepository
+    @Inject lateinit var audiobookshelfUploads: AudiobookshelfUploadCoordinator
     @Inject lateinit var ebookDao: EbookDao
     private lateinit var adapter: AudioRecyclerAdapter
 
@@ -96,6 +116,10 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         btnSort = view.findViewById(R.id.btn_sort)
         btnSelect = view.findViewById(R.id.btn_select)
         btnSourceFilter = view.findViewById(R.id.btn_source_filter)
+        viewModel.isAudiobookshelfConnected.observe(viewLifecycleOwner) { connected ->
+            btnSourceFilter?.visibility = if (connected) View.VISIBLE else View.GONE
+            if (!connected) viewModel.setSourceFilter(LibrarySourceFilter.All)
+        }
         fabSelectionActions = view.findViewById(R.id.fab_selection_actions)
         selectionCount = view.findViewById(R.id.selection_count)
         breadcrumbTrail = view.findViewById(R.id.breadcrumb_trail)
@@ -185,6 +209,8 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             viewModel.filteredItems.observe(viewLifecycleOwner) { items ->
                 if (items != null) {
                     currentItems = items
+                    view.findViewById<View>(R.id.library_empty_message).visibility =
+                        if (items.isEmpty()) View.VISIBLE else View.GONE
                     applyItemsToAdapter()
                 }
             }
@@ -293,6 +319,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         val prefs = requireContext()
             .getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         adapter.setCoverStyle(prefs.getString("cover_style", "grid") != "single")
+        adapter.setCoverSize(com.krossreg.frostbooksplayer.ui.ShelfCoverSize.read(prefs))
     }
 
     private fun setupSearch() {
@@ -379,6 +406,261 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             }
             popup.show()
         }
+    }
+
+    private fun prepareCollectionUpload(collection: CollectionEntity) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val selection = viewModel.uploadableLocalCollection(collection.id)
+            if (!isAdded) return@launch
+            if (selection == null) {
+                Toast.makeText(
+                    requireContext(),
+                    R.string.abs_upload_no_local_books_in_collection,
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            val destinations = loadUploadDestinations() ?: return@launch
+            val uploadBooks = resolveAbsBatchUploadBooks(
+                candidates = selection.books.map { book ->
+                    AbsBatchUploadCandidate(
+                        audioBookId = book.audioBookId,
+                        title = book.name,
+                        author = selection.authorByBookId[book.audioBookId] ?: book.author,
+                        sourcePaths = book.audioFileList.map { it.path },
+                        series = selection.seriesByBookId[book.audioBookId].orEmpty(),
+                    )
+                },
+                seriesName = selection.collection.name,
+            )
+            showUploadDetails(
+                label = selection.collection.name,
+                uploadBooks = uploadBooks,
+                totalFiles = selection.books.sumOf { book ->
+                    book.audioFileList.map { it.path }.distinct().size
+                },
+                destinations = destinations,
+            )
+        }
+    }
+
+    private fun prepareBookUpload(book: AudioBook) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val collectionSelection = book.collectionId?.let { collectionId ->
+                viewModel.uploadableLocalCollection(collectionId)
+            }
+            val destinations = loadUploadDestinations() ?: return@launch
+            val candidates = collectionSelection?.books?.map { sibling ->
+                AbsBatchUploadCandidate(
+                    audioBookId = sibling.audioBookId,
+                    title = sibling.name,
+                    author = collectionSelection.authorByBookId[sibling.audioBookId] ?: sibling.author,
+                    sourcePaths = sibling.audioFileList.map { it.path },
+                    series = collectionSelection.seriesByBookId[sibling.audioBookId].orEmpty(),
+                )
+            } ?: listOf(
+                AbsBatchUploadCandidate(
+                    audioBookId = book.audioBookId,
+                    title = book.name,
+                    author = book.author,
+                    sourcePaths = book.audioFileList.map { it.path },
+                ),
+            )
+            val uploadBook = resolveAbsBatchUploadBooks(
+                candidates = candidates,
+                seriesName = collectionSelection?.collection?.name.orEmpty(),
+            ).single { it.audioBookId == book.audioBookId }
+            showUploadDetails(
+                label = book.name,
+                uploadBooks = listOf(uploadBook),
+                totalFiles = book.audioFileList.map { it.path }.distinct().size,
+                destinations = destinations,
+            )
+        }
+    }
+
+    private suspend fun loadUploadDestinations(): List<AbsUploadDestination>? {
+        val destinations = runCatching { audiobookshelfUploads.destinations() }
+        if (!isAdded) return null
+        return destinations.fold(
+            onSuccess = { available ->
+                available.takeIf { it.isNotEmpty() } ?: run {
+                    Toast.makeText(
+                        requireContext(),
+                        "No Audiobookshelf book-library folders are available",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    null
+                }
+            },
+            onFailure = { error ->
+                Toast.makeText(
+                    requireContext(),
+                    error.message ?: "Could not load Audiobookshelf destinations",
+                    Toast.LENGTH_LONG,
+                ).show()
+                null
+            },
+        )
+    }
+
+    private fun showUploadDetails(
+        label: String,
+        uploadBooks: List<AbsBatchUploadBook>,
+        totalFiles: Int,
+        destinations: List<AbsUploadDestination>,
+    ) {
+        val content = layoutInflater.inflate(R.layout.dialog_audiobookshelf_batch_upload, null)
+        content.findViewById<TextView>(R.id.upload_batch_summary).text = getString(
+            R.string.abs_upload_collection_summary,
+            uploadBooks.size,
+            totalFiles,
+        )
+        val destinationSpinner = content.findViewById<Spinner>(R.id.upload_batch_destination)
+        destinationSpinner.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            destinations.map { "${it.libraryName} — ${it.folderName}" },
+        )
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.abs_upload_collection_title, label))
+            .setView(content)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.abs_upload_action, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val destination = destinations[destinationSpinner.selectedItemPosition]
+                dialog.dismiss()
+                withAudiobookshelfMeteredPermission(
+                    operation = "Uploading ${uploadBooks.size} audiobooks",
+                    preferenceKey = "metered_uploads",
+                ) {
+                    val batch = runCatching {
+                        audiobookshelfUploads.enqueueBatch(
+                            books = uploadBooks,
+                            destination = destination,
+                        )
+                    }
+                    batch.fold(
+                        onSuccess = { handle ->
+                            Toast.makeText(
+                                requireContext(),
+                                getString(
+                                    R.string.abs_upload_collection_queued,
+                                    uploadBooks.size,
+                                    label,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            observeBatchUpload(handle, label)
+                        },
+                        onFailure = { error ->
+                            Toast.makeText(
+                                requireContext(),
+                                error.message ?: "Could not queue collection upload",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        },
+                    )
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun observeBatchUpload(handle: AbsBatchUploadHandle, collectionName: String) {
+        val manager = WorkManager.getInstance(requireContext())
+        val work = manager
+            .getWorkInfosForUniqueWorkLiveData(handle.uniqueWorkName)
+        val content = layoutInflater.inflate(R.layout.dialog_audiobookshelf_upload_progress, null)
+        val currentTitle = content.findViewById<TextView>(R.id.upload_progress_title)
+        val currentDetail = content.findViewById<TextView>(R.id.upload_progress_detail)
+        val currentProgress = content.findViewById<ProgressBar>(R.id.upload_current_progress)
+        val batchDetail = content.findViewById<TextView>(R.id.upload_batch_progress_detail)
+        val batchProgress = content.findViewById<ProgressBar>(R.id.upload_batch_progress)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.abs_upload_progress_dialog_title, collectionName))
+            .setView(content)
+            .setNegativeButton(R.string.abs_upload_run_in_background, null)
+            .setNeutralButton(R.string.abs_upload_cancel) { _, _ ->
+                manager.cancelUniqueWork(handle.uniqueWorkName)
+            }
+            .create()
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        lateinit var observer: Observer<List<WorkInfo>?>
+        observer = Observer { infos ->
+            if (infos == null) return@Observer
+            val infosById = infos.associateBy { it.id }
+            val ordered = handle.workIds.mapNotNull(infosById::get)
+            if (ordered.size != handle.workIds.size) return@Observer
+            val activeIndex = ordered.indexOfFirst { it.state == WorkInfo.State.RUNNING }
+                .takeIf { it >= 0 }
+                ?: ordered.indexOfFirst { !it.state.isFinished }.takeIf { it >= 0 }
+            val completed = ordered.count { it.state.isFinished }
+            if (activeIndex != null) {
+                val active = ordered[activeIndex]
+                val progress = active.progress
+                val title = progress.getString(AudiobookshelfUploadWorker.PROGRESS_TITLE)
+                    ?: handle.bookTitles.getOrNull(activeIndex)
+                    ?: getString(R.string.abs_upload_preparing)
+                val percent = progress.getInt(AudiobookshelfUploadWorker.PROGRESS_PERCENT, 0).coerceIn(0, 100)
+                val uploadedBytes = progress.getLong(AudiobookshelfUploadWorker.PROGRESS_BYTES, 0L)
+                val totalBytes = progress.getLong(AudiobookshelfUploadWorker.PROGRESS_TOTAL_BYTES, 0L)
+                currentTitle.text = title
+                currentProgress.isIndeterminate = false
+                currentProgress.progress = percent
+                currentDetail.text = if (totalBytes > 0L) {
+                    getString(
+                        R.string.abs_upload_book_bytes_progress,
+                        percent,
+                        Formatter.formatShortFileSize(requireContext(), uploadedBytes),
+                        Formatter.formatShortFileSize(requireContext(), totalBytes),
+                    )
+                } else {
+                    getString(R.string.abs_upload_book_percent_progress, percent)
+                }
+                val overallPercent = ((completed * 100) + percent) / handle.workIds.size
+                batchProgress.progress = overallPercent
+                batchDetail.text = getString(
+                    R.string.abs_upload_batch_progress,
+                    activeIndex + 1,
+                    handle.workIds.size,
+                    overallPercent,
+                )
+            }
+            if (ordered.any { !it.state.isFinished }) return@Observer
+            work.removeObserver(observer)
+            if (dialog.isShowing) dialog.dismiss()
+            val failures = ordered.mapNotNull { info ->
+                info.outputData.getString("error")
+                    ?: if (info.state == WorkInfo.State.SUCCEEDED) null else "Upload was cancelled"
+            }
+            val uploaded = ordered.size - failures.size
+            Toast.makeText(
+                requireContext(),
+                if (failures.isEmpty()) {
+                    getString(
+                        R.string.abs_upload_collection_complete,
+                        uploaded,
+                        ordered.size,
+                        collectionName,
+                    )
+                } else {
+                    getString(
+                        R.string.abs_upload_collection_failed,
+                        uploaded,
+                        ordered.size,
+                        failures.size,
+                        failures.first(),
+                    )
+                },
+                Toast.LENGTH_LONG,
+            ).show()
+            viewModel.refreshData()
+        }
+        work.observe(viewLifecycleOwner, observer)
     }
 
     private fun saveSortPreference(value: String) {
@@ -512,8 +794,16 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
     }
 
     override fun onItemLongClick(item: HomeItem, anchor: View) {
-        if (item !is HomeItem.AudioBookItem) return
-        showBookContextMenu(item)
+        when (item) {
+            is HomeItem.AudioBookItem -> showBookContextMenu(item)
+            is HomeItem.CollectionItem -> {
+                if (item.collection.path.audiobookshelfGroupingOrNull() != null) return
+                showCollectionOptionsDialog(requireContext(), item.collection) {
+                    prepareCollectionUpload(item.collection)
+                }
+            }
+            is HomeItem.EbookItem -> Unit
+        }
     }
 
     private fun showBookContextMenu(item: HomeItem.AudioBookItem) {
@@ -537,9 +827,11 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                             val profileId = book.remoteProfileId ?: return@setItems
                             val itemId = book.remoteItemId ?: return@setItems
                             if (downloaded) {
-                                viewLifecycleOwner.lifecycleScope.launch {
-                                    audiobookshelfDownloads.remove(profileId, itemId, AbsDownloadSelection.AUDIO)
-                                    viewModel.refreshData()
+                                showAudiobookshelfAudioRemovalConfirmationDialog(requireContext(), book.name) {
+                                    viewLifecycleOwner.lifecycleScope.launch {
+                                        audiobookshelfDownloads.remove(profileId, itemId, AbsDownloadSelection.AUDIO)
+                                        viewModel.refreshData()
+                                    }
                                 }
                             } else {
                                 withAudiobookshelfMeteredPermission(
@@ -578,7 +870,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                             ).show()
                             if (restored) viewModel.refreshData()
                         }
-                        6 -> viewModel.deleteItem(item)
+                        6 -> showAudiobookshelfHideConfirmationDialog(requireContext(), book.name) {
+                            viewModel.deleteItem(item)
+                        }
                     }
                 }
                 .show()
@@ -590,7 +884,8 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             onToggleFavorite = { viewModel.toggleFavorite(item) },
             onToggleCompleted = { viewModel.toggleCompleted(item) },
             onClearProgress = { viewModel.clearProgress(item) },
-            onDelete = { onDeleteClick(item) }
+            onDelete = { onDeleteClick(item) },
+            onUpload = { prepareBookUpload(book) },
         )
     }
 
@@ -665,7 +960,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         if (item is HomeItem.AudioBookItem && item.book.origin == MediaOrigin.AUDIOBOOKSHELF) {
             adapter.setSwipedPosition(-1)
             if (item.book.availability == MediaAvailability.ON_DEVICE) showBookContextMenu(item)
-            else viewModel.deleteItem(item)
+            else showAudiobookshelfHideConfirmationDialog(requireContext(), item.book.name) {
+                viewModel.deleteItem(item)
+            }
             return
         }
         val typeLabel = if (item is HomeItem.AudioBookItem) "Book" else "Ebook"
@@ -690,4 +987,5 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             onDismissNoAction = { adapter.setSwipedPosition(-1) }
         )
     }
+
 }
