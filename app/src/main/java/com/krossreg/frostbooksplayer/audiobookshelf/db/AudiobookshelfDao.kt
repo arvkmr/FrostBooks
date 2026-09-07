@@ -244,6 +244,15 @@ interface AudiobookshelfDao {
     @Query("SELECT itemId FROM abs_items WHERE profileId = :profileId AND libraryId = :libraryId AND lastSeenSyncId != :syncId")
     suspend fun itemIdsNotSeen(profileId: String, libraryId: String, syncId: String): List<String>
 
+    @Query("UPDATE abs_items SET lastSeenSyncId = :syncId WHERE profileId = :profileId AND itemId = :itemId")
+    suspend fun markItemSeen(profileId: String, itemId: String, syncId: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM abs_audio_tracks WHERE profileId = :profileId AND itemId = :itemId)")
+    suspend fun hasTracks(profileId: String, itemId: String): Boolean
+
+    @Query("SELECT * FROM abs_grouping_items WHERE profileId = :profileId AND libraryId = :libraryId AND groupingType = :groupingType")
+    suspend fun groupingMembershipsOfType(profileId: String, libraryId: String, groupingType: String): List<AbsGroupingItemEntity>
+
     @Query("DELETE FROM abs_profiles WHERE id = :profileId")
     suspend fun deleteProfile(profileId: String)
 

@@ -59,6 +59,7 @@ class AudiobookshelfCatalogRepositoryTest {
         coverCache = mockk()
         coEvery { coverCache.cover(any(), any()) } returns null
         repository = DefaultAudiobookshelfCatalogRepository(
+            context.applicationContext,
             database,
             database.getAudiobookshelfDao(),
             api,

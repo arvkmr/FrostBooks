@@ -3,6 +3,15 @@ package com.krossreg.frostbooksplayer.audiobookshelf.api
 import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 
+// Every field that crosses the wire (or is persisted as JSON, e.g. the pending
+// OpenID request) carries an explicit @SerializedName. Release builds minify with
+// R8; without these annotations Gson would parse obfuscated keys into nothing and
+// send obfuscated keys the server rejects.
+//
+// Gson also bypasses constructors, so non-null fields can still hold null when a
+// server response omits a key. Wire-facing fields are therefore nullable or
+// defaulted with values that tolerate a null read.
+
 data class AbsServerConfig(
     val profileId: String,
     val baseUrl: String,
@@ -11,39 +20,41 @@ data class AbsServerConfig(
 )
 
 data class AbsStatusDto(
-    val isInit: Boolean? = null,
-    val language: String? = null,
-    val serverVersion: String = "",
-    val authMethods: List<String>? = null,
-    val authFormData: JsonObject? = null,
-)
+    @SerializedName("isInit") val isInit: Boolean? = null,
+    @SerializedName("language") val language: String? = null,
+    @SerializedName("serverVersion") val serverVersion: String? = null,
+    @SerializedName("authMethods") val authMethods: List<String>? = null,
+    @SerializedName("authFormData") val authFormData: JsonObject? = null,
+) {
+    fun serverVersionOrEmpty(): String = serverVersion.orEmpty()
+}
 
 data class AbsUserDto(
-    val id: String = "",
-    val username: String = "",
-    val token: String? = null,
-    val accessToken: String? = null,
-    val refreshToken: String? = null,
-    val bookmarks: List<AbsBookmarkDto>? = null,
+    @SerializedName("id") val id: String? = null,
+    @SerializedName("username") val username: String? = null,
+    @SerializedName("token") val token: String? = null,
+    @SerializedName("accessToken") val accessToken: String? = null,
+    @SerializedName("refreshToken") val refreshToken: String? = null,
+    @SerializedName("bookmarks") val bookmarks: List<AbsBookmarkDto>? = null,
 )
 
 data class AbsAuthResponseDto(
-    val user: AbsUserDto? = null,
-    val error: String? = null,
+    @SerializedName("user") val user: AbsUserDto? = null,
+    @SerializedName("error") val error: String? = null,
 )
 
 data class AbsLibraryDto(
-    val id: String,
-    val name: String,
-    val mediaType: String,
-    val displayOrder: Int = 0,
-    val folders: List<AbsLibraryFolderDto>? = null,
+    @SerializedName("id") val id: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("mediaType") val mediaType: String,
+    @SerializedName("displayOrder") val displayOrder: Int = 0,
+    @SerializedName("folders") val folders: List<AbsLibraryFolderDto>? = null,
 )
 
 data class AbsLibraryFolderDto(
-    val id: String,
-    val fullPath: String? = null,
-    val path: String? = null,
+    @SerializedName("id") val id: String,
+    @SerializedName("fullPath") val fullPath: String? = null,
+    @SerializedName("path") val path: String? = null,
 ) {
     val displayName: String
         get() = (fullPath ?: path).orEmpty()
@@ -53,162 +64,195 @@ data class AbsLibraryFolderDto(
             .ifBlank { "Library folder" }
 }
 
-data class AbsLibrariesResponseDto(val libraries: List<AbsLibraryDto>? = null)
+data class AbsLibrariesResponseDto(
+    @SerializedName("libraries") val libraries: List<AbsLibraryDto>? = null,
+)
 
 data class AbsLibraryItemsResponseDto(
-    val results: List<AbsLibraryItemDto>? = null,
-    val total: Int = 0,
-    val limit: Int = 0,
-    val page: Int = 0,
+    @SerializedName("results") val results: List<AbsLibraryItemDto>? = null,
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("limit") val limit: Int = 0,
+    @SerializedName("page") val page: Int = 0,
 )
 
 data class AbsLibraryItemDto(
-    val id: String,
-    val libraryId: String,
-    val mediaType: String = "book",
-    val media: AbsMediaDto? = null,
-    val progress: AbsProgressDto? = null,
-    val addedAt: Long = 0L,
-    val updatedAt: Long = 0L,
+    @SerializedName("id") val id: String,
+    @SerializedName("libraryId") val libraryId: String,
+    @SerializedName("mediaType") val mediaType: String? = null,
+    @SerializedName("media") val media: AbsMediaDto? = null,
+    @SerializedName("progress") val progress: AbsProgressDto? = null,
+    @SerializedName("addedAt") val addedAt: Long = 0L,
+    @SerializedName("updatedAt") val updatedAt: Long = 0L,
 )
 
 data class AbsMediaDto(
-    val metadata: AbsMetadataDto? = null,
-    val duration: Double = 0.0,
-    val tracks: List<AbsTrackDto>? = null,
-    val audioFiles: List<AbsAudioFileDto>? = null,
-    val chapters: List<AbsChapterDto>? = null,
-    val ebookFile: AbsFileDto? = null,
-    val numTracks: Int = 0,
-    val numAudioFiles: Int = 0,
+    @SerializedName("metadata") val metadata: AbsMetadataDto? = null,
+    @SerializedName("duration") val duration: Double = 0.0,
+    @SerializedName("tracks") val tracks: List<AbsTrackDto>? = null,
+    @SerializedName("audioFiles") val audioFiles: List<AbsAudioFileDto>? = null,
+    @SerializedName("chapters") val chapters: List<AbsChapterDto>? = null,
+    @SerializedName("ebookFile") val ebookFile: AbsFileDto? = null,
+    @SerializedName("numTracks") val numTracks: Int = 0,
+    @SerializedName("numAudioFiles") val numAudioFiles: Int = 0,
 )
 
 data class AbsMetadataDto(
-    val title: String = "",
-    val subtitle: String? = null,
-    val authorName: String? = null,
-    val narratorName: String? = null,
-    val authors: List<AbsNamedDto>? = null,
-    val narrators: List<String>? = null,
-    val description: String? = null,
-    val publishedYear: String? = null,
-    val genres: List<String>? = null,
-    val series: List<AbsSeriesSequenceDto>? = null,
-)
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("subtitle") val subtitle: String? = null,
+    @SerializedName("authorName") val authorName: String? = null,
+    @SerializedName("narratorName") val narratorName: String? = null,
+    @SerializedName("authors") val authors: List<AbsNamedDto>? = null,
+    @SerializedName("narrators") val narrators: List<String>? = null,
+    @SerializedName("description") val description: String? = null,
+    @SerializedName("publishedYear") val publishedYear: String? = null,
+    @SerializedName("genres") val genres: List<String>? = null,
+    @SerializedName("series") val series: List<AbsSeriesSequenceDto>? = null,
+) {
+    fun titleOrEmpty(): String = title.orEmpty()
+}
 
-data class AbsNamedDto(val id: String? = null, val name: String = "")
-data class AbsSeriesSequenceDto(val id: String? = null, val name: String = "", val sequence: String? = null)
+data class AbsNamedDto(
+    @SerializedName("id") val id: String? = null,
+    @SerializedName("name") val name: String? = null,
+) {
+    fun nameOrEmpty(): String = name.orEmpty()
+}
+
+data class AbsSeriesSequenceDto(
+    @SerializedName("id") val id: String? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("sequence") val sequence: String? = null,
+) {
+    fun nameOrEmpty(): String = name.orEmpty()
+}
 
 data class AbsTrackDto(
-    val index: Int = 0,
-    val startOffset: Double = 0.0,
-    val duration: Double = 0.0,
-    val title: String? = null,
-    val contentUrl: String? = null,
-    val mimeType: String? = null,
-    val metadata: AbsTrackMetadataDto? = null,
+    @SerializedName("index") val index: Int = 0,
+    @SerializedName("startOffset") val startOffset: Double = 0.0,
+    @SerializedName("duration") val duration: Double = 0.0,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("contentUrl") val contentUrl: String? = null,
+    @SerializedName("mimeType") val mimeType: String? = null,
+    @SerializedName("metadata") val metadata: AbsTrackMetadataDto? = null,
 )
 
-data class AbsTrackMetadataDto(val filename: String? = null, val ext: String? = null)
+data class AbsTrackMetadataDto(
+    @SerializedName("filename") val filename: String? = null,
+    @SerializedName("ext") val ext: String? = null,
+)
 
 data class AbsAudioFileDto(
-    val index: Int = 0,
-    val ino: String = "",
-    val metadata: AbsFileMetadataDto? = null,
-    val duration: Double = 0.0,
-    val size: Long = 0L,
-    val mimeType: String? = null,
-)
+    @SerializedName("index") val index: Int = 0,
+    @SerializedName("ino") val ino: String? = null,
+    @SerializedName("metadata") val metadata: AbsFileMetadataDto? = null,
+    @SerializedName("duration") val duration: Double = 0.0,
+    @SerializedName("size") val size: Long = 0L,
+    @SerializedName("mimeType") val mimeType: String? = null,
+) {
+    fun inoOrEmpty(): String = ino.orEmpty()
+}
 
 data class AbsFileDto(
-    val ino: String = "",
-    val metadata: AbsFileMetadataDto? = null,
-    val size: Long = 0L,
-    val mimeType: String? = null,
-)
+    @SerializedName("ino") val ino: String? = null,
+    @SerializedName("metadata") val metadata: AbsFileMetadataDto? = null,
+    @SerializedName("size") val size: Long = 0L,
+    @SerializedName("mimeType") val mimeType: String? = null,
+) {
+    fun inoOrEmpty(): String = ino.orEmpty()
+}
 
 data class AbsFileMetadataDto(
-    val filename: String? = null,
-    val ext: String? = null,
-    val path: String? = null,
+    @SerializedName("filename") val filename: String? = null,
+    @SerializedName("ext") val ext: String? = null,
+    @SerializedName("path") val path: String? = null,
 )
 
 data class AbsChapterDto(
-    val id: Int? = null,
-    val start: Double = 0.0,
-    val end: Double = 0.0,
-    val title: String = "",
-)
+    @SerializedName("id") val id: Int? = null,
+    @SerializedName("start") val start: Double = 0.0,
+    @SerializedName("end") val end: Double = 0.0,
+    @SerializedName("title") val title: String? = null,
+) {
+    fun titleOrEmpty(): String = title.orEmpty()
+}
 
 data class AbsProgressDto(
-    val currentTime: Double = 0.0,
-    val duration: Double = 0.0,
-    val ebookProgress: Double? = null,
-    val isFinished: Boolean = false,
-    val lastUpdate: Long = 0L,
+    @SerializedName("currentTime") val currentTime: Double = 0.0,
+    @SerializedName("duration") val duration: Double = 0.0,
+    @SerializedName("ebookProgress") val ebookProgress: Double? = null,
+    @SerializedName("isFinished") val isFinished: Boolean = false,
+    @SerializedName("lastUpdate") val lastUpdate: Long = 0L,
 )
 
 data class AbsBookmarkDto(
-    val libraryItemId: String = "",
-    val title: String = "",
-    val time: Double = 0.0,
-    val createdAt: Long = 0L,
-)
+    @SerializedName("libraryItemId") val libraryItemId: String? = null,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("time") val time: Double = 0.0,
+    @SerializedName("createdAt") val createdAt: Long = 0L,
+) {
+    fun libraryItemIdOrEmpty(): String = libraryItemId.orEmpty()
+    fun titleOrEmpty(): String = title.orEmpty()
+}
 
 data class AbsPlaybackSessionDto(
-    val id: String = "",
-    val sessionId: String = id,
-    val mediaPlayer: String = "",
-    val displayTitle: String = "",
-    val duration: Double = 0.0,
-    val currentTime: Double = 0.0,
-    val playMethod: Int = 0,
-    val audioTracks: List<AbsTrackDto>? = null,
-    val chapters: List<AbsChapterDto>? = null,
+    @SerializedName("id") val id: String = "",
+    @SerializedName("sessionId") val sessionId: String = "",
+    @SerializedName("mediaPlayer") val mediaPlayer: String? = null,
+    @SerializedName("displayTitle") val displayTitle: String? = null,
+    @SerializedName("duration") val duration: Double = 0.0,
+    @SerializedName("currentTime") val currentTime: Double = 0.0,
+    @SerializedName("playMethod") val playMethod: Int = 0,
+    @SerializedName("audioTracks") val audioTracks: List<AbsTrackDto>? = null,
+    @SerializedName("chapters") val chapters: List<AbsChapterDto>? = null,
 )
 
 data class AbsPlayRequestDto(
-    val mediaPlayer: String = "FrostBooks",
-    val forceDirectPlay: Boolean = false,
-    val forceTranscode: Boolean = false,
-    val supportedMimeTypes: List<String> = emptyList(),
-    val deviceInfo: AbsDeviceInfoDto,
+    @SerializedName("mediaPlayer") val mediaPlayer: String = "FrostBooks",
+    @SerializedName("forceDirectPlay") val forceDirectPlay: Boolean = false,
+    @SerializedName("forceTranscode") val forceTranscode: Boolean = false,
+    @SerializedName("supportedMimeTypes") val supportedMimeTypes: List<String> = emptyList(),
+    @SerializedName("deviceInfo") val deviceInfo: AbsDeviceInfoDto,
 )
 
 data class AbsDeviceInfoDto(
-    val clientName: String = "FrostBooks",
-    val clientVersion: String,
-    val deviceId: String,
-    val deviceName: String,
-    val manufacturer: String,
-    val model: String,
-    val sdkVersion: Int,
+    @SerializedName("clientName") val clientName: String = "FrostBooks",
+    @SerializedName("clientVersion") val clientVersion: String,
+    @SerializedName("deviceId") val deviceId: String,
+    @SerializedName("deviceName") val deviceName: String,
+    @SerializedName("manufacturer") val manufacturer: String,
+    @SerializedName("model") val model: String,
+    @SerializedName("sdkVersion") val sdkVersion: Int,
 )
 
 data class AbsSessionSyncDto(
-    val currentTime: Double,
-    val timeListened: Long,
-    val duration: Double,
+    @SerializedName("currentTime") val currentTime: Double,
+    @SerializedName("timeListened") val timeListened: Long,
+    @SerializedName("duration") val duration: Double,
 )
 
 data class AbsProgressUpdateDto(
-    val currentTime: Double? = null,
-    val duration: Double? = null,
-    val ebookProgress: Double? = null,
-    val isFinished: Boolean? = null,
+    @SerializedName("currentTime") val currentTime: Double? = null,
+    @SerializedName("duration") val duration: Double? = null,
+    @SerializedName("ebookProgress") val ebookProgress: Double? = null,
+    @SerializedName("isFinished") val isFinished: Boolean? = null,
 )
 
-data class AbsBookmarkMutationDto(val title: String, val time: Double)
+data class AbsBookmarkMutationDto(
+    @SerializedName("title") val title: String,
+    @SerializedName("time") val time: Double,
+)
 
-data class AbsGroupingPageDto(val results: List<AbsGroupingDto>? = null)
+data class AbsGroupingPageDto(
+    @SerializedName("results") val results: List<AbsGroupingDto>? = null,
+)
 
 data class AbsGroupingDto(
-    val id: String,
-    val libraryId: String = "",
-    val name: String,
-    val description: String? = null,
-    val updatedAt: Long = 0L,
-    val books: List<AbsLibraryItemDto>? = null,
+    @SerializedName("id") val id: String,
+    @SerializedName("libraryId") val libraryId: String = "",
+    @SerializedName("name") val name: String,
+    @SerializedName("description") val description: String? = null,
+    @SerializedName("updatedAt") val updatedAt: Long = 0L,
+    @SerializedName("books") val books: List<AbsLibraryItemDto>? = null,
 )
 
 class AudiobookshelfHttpException(

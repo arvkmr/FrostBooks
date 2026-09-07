@@ -97,13 +97,21 @@ class Walkthrough1Fragment : Fragment() {
 
     private fun updatePermissionStatus(isGranted: Boolean) {
         if (isGranted) {
-            grantBtn.text = getString(R.string.permissions_granted)
-            grantBtn.isEnabled = false
-            grantBtn.alpha = 0.6f
+            // Once everything is granted the button becomes the way forward instead of
+            // a dead "granted" label that strands the user on this page.
+            grantBtn.text = getString(R.string.permissions_continue)
+            grantBtn.isEnabled = true
+            grantBtn.alpha = 1f
+            grantBtn.setOnClickListener {
+                (activity as? WalkthroughActivity)?.navigateToNextStep()
+            }
         } else {
             grantBtn.text = getString(R.string.grant_permissions)
             grantBtn.isEnabled = true
-            grantBtn.alpha = 1.0f
+            grantBtn.alpha = 1f
+            grantBtn.setOnClickListener {
+                requestPermissions()
+            }
         }
     }
 }

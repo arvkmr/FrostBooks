@@ -195,7 +195,9 @@ class MainActivity : AppCompatActivity() {
             if (bookAndFiles != null) {
                 val book = bookAndFiles.toAudioBook()
                 if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
-                    if (!audiobookshelfPlayback.restore(book)) {
+                    // Coordinator failures arrive as `false`; runCatching guards the
+                    // coroutine (this launch outlives no UI) against residual throws.
+                    if (!runCatching { audiobookshelfPlayback.restore(book) }.getOrDefault(false)) {
                         audioBookPlayer.restoreActiveBook(book)
                     }
                     updateMiniPlayerUI(audioBookPlayer.getCurrentBook() ?: book, State.PAUSED)
@@ -613,7 +615,7 @@ class MainActivity : AppCompatActivity() {
                 miniPlayButtonAnimator.renderLoadingRequest()
                 if (active.origin == MediaOrigin.AUDIOBOOKSHELF) {
                     lifecycleScope.launch {
-                        if (!audiobookshelfPlayback.play(active)) {
+                        if (!runCatching { audiobookshelfPlayback.play(active) }.getOrDefault(false)) {
                             miniPlayButtonAnimator.render(player.state)
                             Toast.makeText(
                                 this@MainActivity,

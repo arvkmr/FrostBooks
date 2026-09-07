@@ -1075,7 +1075,10 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 if (tts.isInitialized() && tts.isEngineReadyFor(language)) {
                     tts.switchVoice(voice)
                 } else {
-                    tts.restart(language, voice)
+                    // restart() may synchronously copy bundled models out of APK assets
+                    // when internal storage is empty; on the main thread that froze the
+                    // reader for seconds during first-run preparation.
+                    withContext(Dispatchers.Default) { tts.restart(language, voice) }
                     var timeout = 0
                     while (!tts.isInitialized() && timeout < 1_200) {
                         delay(100)

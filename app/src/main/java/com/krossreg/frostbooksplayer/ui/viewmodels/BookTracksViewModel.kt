@@ -42,6 +42,11 @@ class BookTracksViewModel @Inject constructor(
     private val _playbackError = MutableLiveData<String?>()
     val playbackError: LiveData<String?> = _playbackError
 
+    /** Clears the one-shot playback error so rotations and returns do not re-show it. */
+    fun clearPlaybackError() {
+        _playbackError.value = null
+    }
+
     fun playBook(
         book: AudioBook,
         chapterIndex: Int? = null,

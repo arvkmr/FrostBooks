@@ -95,9 +95,10 @@
     <string name="next"> Next</string>
 
     <string name="walk1_title">Permissions &amp; setup</string>
-    <string name="walk1_text">To get started, we need permission to access your audiobooks and send you notifications.</string>
+    <string name="walk1_text">To get started, allow notifications for playback controls. Your audiobooks stay private: FrostBooks accesses them through the Android file picker, so no storage permission is needed.</string>
     <string name="grant_permissions">Grant Permissions</string>
     <string name="permissions_granted">Permissions Granted!</string>
+    <string name="permissions_continue">Continue</string>
 
     <!-- Walthrough 2 -->
     <string name="walk2_title">Select your library</string>

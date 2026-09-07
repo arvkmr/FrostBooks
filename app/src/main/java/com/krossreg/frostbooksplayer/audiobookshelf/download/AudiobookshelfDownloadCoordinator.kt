@@ -122,13 +122,18 @@ class AudiobookshelfDownloadWorker(
         val selection = runCatching {
             AbsDownloadSelection.valueOf(inputData.getString(DefaultAudiobookshelfDownloadCoordinator.SELECTION).orEmpty())
         }.getOrDefault(AbsDownloadSelection.BOTH)
-        setForeground(foregroundInfo("Preparing download"))
+        runCatching { setForeground(foregroundInfo("Preparing download")) }
         return try {
             dependencies.catalog().refreshExpandedItem(profileId, itemId)
             val item = dao.item(profileId, itemId) ?: throw IOException("Audiobookshelf item is unavailable")
             val tree = downloadTree() ?: run {
+                // No configured folder is a setup problem, not a transient failure:
+                // retrying just burns escalating backoff slots silently. Fail now with
+                // an actionable message; the UI prompts for a folder before enqueuing.
                 markUnavailable(profileId, itemId, selection)
-                throw IOException("Choose an Audiobookshelf download folder in Settings")
+                return Result.failure(
+                    workDataOf("error" to "Choose an Audiobookshelf download folder in Settings before downloading"),
+                )
             }
             val itemFolder = itemFolder(tree, item)
             if (selection != AbsDownloadSelection.EPUB && item.hasAudio) downloadAudio(itemFolder, item)
@@ -169,7 +174,10 @@ class AudiobookshelfDownloadWorker(
         database.getAudioBookDao().updateRemoteAvailability(item.profileId, item.itemId, MediaAvailability.REMOTE_ONLY, RemoteDownloadState.DOWNLOADING)
         val completed = mutableListOf<AbsAudioTrackEntity>()
         tracks.forEachIndexed { index, track ->
-            setForeground(foregroundInfo("Downloading ${item.title} · ${index + 1}/${tracks.size}"))
+            // Foreground promotion is best-effort: on Android 12+ a background start
+            // throws ForegroundServiceStartNotAllowedException, and losing the whole
+            // download over a notification would be worse than downloading without one.
+            runCatching { setForeground(foregroundInfo("Downloading ${item.title} · ${index + 1}/${tracks.size}")) }
             val result = downloadPart(
                 folder = folder,
                 item = item,

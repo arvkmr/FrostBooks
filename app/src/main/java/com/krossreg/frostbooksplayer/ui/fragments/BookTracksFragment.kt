@@ -36,12 +36,14 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AbsDownloadSelection
 import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
 import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
 import javax.inject.Inject
@@ -54,6 +56,24 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
     @Inject lateinit var audiobookshelfProgress: AudiobookshelfProgressSynchronizer
     private var adapter: ChapterRecyclerAdapter? = null
     private val viewModel: BookTracksViewModel by viewModels()
+
+    // A download enqueued without a target folder used to fail silently in a worker
+    // retry loop; this picker lets the user fix the missing setup at the moment they
+    // asked for the download, then enqueues immediately after the grant.
+    private val absDownloadFolderPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        uri ?: return@registerForActivityResult
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        requireContext().contentResolver.takePersistableUriPermission(uri, flags)
+        requireContext().getSharedPreferences(DefaultAudiobookshelfDownloadCoordinator.PREFERENCES, Context.MODE_PRIVATE)
+            .edit()
+            .putString(DefaultAudiobookshelfDownloadCoordinator.DOWNLOAD_TREE_PREFERENCE, uri.toString())
+            .apply()
+        pendingDownloadAfterFolderPick?.invoke()
+        pendingDownloadAfterFolderPick = null
+    }
+    private var pendingDownloadAfterFolderPick: (() -> Unit)? = null
 
     private var bookId: Long = -1L
     private var authorName: String? = null
@@ -235,12 +255,37 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         updateFloatingPlayButtonVisibility(view)
 
         viewModel.playbackError.observe(viewLifecycleOwner) { error ->
-            if (!error.isNullOrBlank()) Toast.makeText(requireContext(), error, Toast.LENGTH_LONG).show()
+            if (!error.isNullOrBlank()) {
+                Toast.makeText(requireContext(), error, Toast.LENGTH_LONG).show()
+                viewModel.clearPlaybackError()
+            }
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewModel.audiobookshelfPlayback.notices.collect { notice ->
                 Toast.makeText(requireContext(), notice, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private fun downloadFolderConfigured(): Boolean {
+        val stored = requireContext().getSharedPreferences(
+            DefaultAudiobookshelfDownloadCoordinator.PREFERENCES,
+            Context.MODE_PRIVATE,
+        ).getString(DefaultAudiobookshelfDownloadCoordinator.DOWNLOAD_TREE_PREFERENCE, null)
+        if (stored.isNullOrBlank()) return false
+        val uri = Uri.parse(stored)
+        return requireContext().contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        }
+    }
+
+    private fun enqueueDownload(book: AudioBook, profileId: String, itemId: String) {
+        withAudiobookshelfMeteredPermission(
+            operation = "Downloading ${book.name}",
+            preferenceKey = "metered_downloads",
+        ) {
+            audiobookshelfDownloads.enqueue(profileId, itemId, AbsDownloadSelection.AUDIO)
+            Toast.makeText(requireContext(), "Downloading ${book.name}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -292,12 +337,19 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                                         viewModel.loadBookTracks(book.audioBookId)
                                     }
                                 }
-                            } else withAudiobookshelfMeteredPermission(
-                                operation = "Downloading ${book.name}",
-                                preferenceKey = "metered_downloads",
-                            ) {
-                                audiobookshelfDownloads.enqueue(profileId, itemId, AbsDownloadSelection.AUDIO)
-                                Toast.makeText(requireContext(), "Downloading ${book.name}", Toast.LENGTH_SHORT).show()
+                            } else if (downloadFolderConfigured()) {
+                                enqueueDownload(book, profileId, itemId)
+                            } else {
+                                pendingDownloadAfterFolderPick = { enqueueDownload(book, profileId, itemId) }
+                                MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle("Choose a download folder")
+                                    .setMessage(
+                                        "An Audiobookshelf download folder is needed before books can be saved for offline playback. " +
+                                            "Pick one now — downloads will start immediately after.",
+                                    )
+                                    .setNegativeButton(android.R.string.cancel) { _, _ -> pendingDownloadAfterFolderPick = null }
+                                    .setPositiveButton("Choose folder") { _, _ -> absDownloadFolderPicker.launch(null) }
+                                    .show()
                             }
                         }
                         1 -> viewModel.toggleFavorite(book)

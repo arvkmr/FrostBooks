@@ -231,7 +231,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     if (bookAndFiles != null) {
                         val book = bookAndFiles.toAudioBook()
                         if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
-                            if (!audiobookshelfPlayback.restore(book)) {
+                            // Defense in depth: the coordinator reports streaming failures
+                            // via `false`, but any residual exception (DB, parsing) must not
+                            // kill the coroutine that outlives this screen.
+                            val restored = runCatching { audiobookshelfPlayback.restore(book) }
+                                .getOrDefault(false)
+                            if (!restored) {
                                 player.restoreActiveBook(book)
                             }
                         } else {
@@ -259,7 +264,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 val active = player.activeBook ?: return@setOnClickListener
                 if (active.origin == MediaOrigin.AUDIOBOOKSHELF) {
                     lifecycleScope.launch {
-                        if (!audiobookshelfPlayback.play(active)) {
+                        if (!runCatching { audiobookshelfPlayback.play(active) }.getOrDefault(false)) {
                             playButtonAnimator.render(player.state)
                             Toast.makeText(
                                 requireContext(),
@@ -1371,14 +1376,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             progressBar.max = totalDuration.toInt()
             progressBar.progress = displayedTotalElapsed.toInt()
             trackStart.text = formatTime(displayedTotalElapsed)
-            trackEnd.text = "-" + formatTime(totalDuration - displayedTotalElapsed)
+            trackEnd.text = "-" + formatTime((totalDuration - displayedTotalElapsed).coerceAtLeast(0f))
 
             // Chapter Progress (real values)
             chapterTitle.text = file.name
             chapterProgressBar.max = duration.toInt()
-            chapterProgressBar.progress = elapsedTime.toInt()
-            chapterStart.text = formatTime(elapsedTime)
-            chapterEnd.text = "-" + formatTime(duration - elapsedTime)
+            chapterProgressBar.progress = elapsedTime.toInt().coerceAtMost(duration.toInt().coerceAtLeast(0))
+            chapterStart.text = formatTime(elapsedTime.coerceAtLeast(0f))
+            chapterEnd.text = "-" + formatTime((duration - elapsedTime).coerceAtLeast(0f))
         }
     }
 
@@ -1433,7 +1438,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private fun formatTime(seconds: Float): String {
-        val totalSeconds = seconds.toInt()
+        // Restored remote books can briefly report positions past the known duration;
+        // negative values rendered as garbage glyphs in the remaining-time labels.
+        val totalSeconds = seconds.coerceAtLeast(0f).toInt()
         val hours = totalSeconds / 3600
         val minutes = (totalSeconds % 3600) / 60
         val secs = totalSeconds % 60

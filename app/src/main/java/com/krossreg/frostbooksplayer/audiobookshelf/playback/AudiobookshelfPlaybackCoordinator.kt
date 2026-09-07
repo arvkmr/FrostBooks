@@ -56,11 +56,19 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     private val gson: Gson,
     private val activeSessionRegistry: AudiobookshelfActiveSessionRegistry,
 ) : AudiobookshelfPlaybackCoordinator, PlayListener, StateListener {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // SupervisorJob + handler: a failure in one listener-launched job (e.g. the
+    // external-output reload path) must degrade to a log line, never an unhandled
+    // coroutine exception on a scope the UI cannot supervise.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            android.util.Log.e("AudiobookshelfPlayback", "Uncaught coordinator failure", error)
+        },
+    )
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
     override val notices = _notices.asSharedFlow()
     private var active: ActiveSession? = null
     private var periodicSync: Job? = null
+    private var pauseSync: Job? = null
     private val syncMutex = Mutex()
     private val loadMutex = Mutex()
     private var lastProgressRefreshKey: Pair<String, String>? = null
@@ -146,19 +154,26 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         // downloaded-copy fast path so local media resumes at a position recorded by another
         // device instead of immediately restoring the stale on-device checkpoint.
         val refreshedProgress = refreshServerProgress(profileId, itemId)
-        val downloadedTracks = recoverDownloadedTrackUris(
-            profileId,
-            itemId,
-            dao.tracks(profileId, itemId),
-        )
-        val downloadedChapters = dao.chapters(profileId, itemId)
+        // SAF probing performs binder IPC per track. Callers reach this from the main
+        // thread (mini-player, player screen, restore paths), so keep every round-trip
+        // off it — a 30-track book would otherwise stall the UI 30+ times.
+        val (downloadedTracks, downloadedChapters) = withContext(Dispatchers.IO) {
+            val tracks = recoverDownloadedTrackUris(
+                profileId,
+                itemId,
+                dao.tracks(profileId, itemId),
+            )
+            tracks to dao.chapters(profileId, itemId)
+        }
         val hasCompleteLocalMapping = downloadedTracks.isNotEmpty() &&
             downloadedTracks.all { !it.localDocumentUri.isNullOrBlank() }
-        val localFilesReadable = hasCompleteLocalMapping && downloadedTracks.all { track ->
-            runCatching {
-                context.contentResolver.openFileDescriptor(android.net.Uri.parse(track.localDocumentUri), "r")
-                    ?.use { true } ?: false
-            }.getOrDefault(false)
+        val localFilesReadable = hasCompleteLocalMapping && withContext(Dispatchers.IO) {
+            downloadedTracks.all { track ->
+                runCatching {
+                    context.contentResolver.openFileDescriptor(android.net.Uri.parse(track.localDocumentUri), "r")
+                        ?.use { true } ?: false
+                }.getOrDefault(false)
+            }
         }
         if (hasCompleteLocalMapping && !localFilesReadable) {
             audiobookDao.updateRemoteAvailability(
@@ -220,53 +235,83 @@ class DefaultAudiobookshelfPlaybackCoordinator(
                 return false
             }
         }
-        catalog.refreshExpandedItem(profileId, itemId)
-        val selectedProgress = refreshedProgress.progress ?: dao.progress(profileId, itemId)
-        val forceDirect = player.isExternalOutputActive()
-        val request = AbsPlayRequestDto(
-            forceDirectPlay = forceDirect,
-            supportedMimeTypes = SUPPORTED_AUDIO_MIME_TYPES,
-            deviceInfo = deviceInfo(),
-        )
-        val config = connection.authorizedConfig()
-        val session = connection.authorized { api.startPlayback(it, itemId, request) }
-        val sessionId = session.id.ifBlank { session.sessionId }
-        require(sessionId.isNotBlank()) { "Audiobookshelf returned an invalid playback session" }
-        val manifest = buildManifest(config, sessionId, profileId, itemId, session)
-        if (forceDirect && (session.playMethod != PLAY_METHOD_DIRECT || manifest.assets.any { it.requestHeaders.isNotEmpty() })) {
-            runCatching { connection.authorized { api.closeSession(it, sessionId) } }
-            _notices.tryEmit("This server requires transcoding or private proxy headers. Use device playback or a downloaded copy.")
-            return false
-        }
-        val global = selectedProgress?.currentTimeSeconds ?: session.currentTime
-        val resolvedBook = logicalBook(book, manifest, global, chapterIndex)
-        val activeSession = ActiveSession(
-            profileId = profileId,
-            itemId = itemId,
-            sessionId = sessionId,
-            duration = manifest.durationSeconds,
-            globalSeconds = global,
-            manifest = manifest,
-        )
-        activeSessionRegistry.activate(sessionId)
-        try {
+        // The streaming tail is the only phase that performs uncached network calls.
+        // play()/restore() promise failures via `false`, never via exceptions: several
+        // callers run them on Main.immediate coroutines (mini-player, player screen)
+        // and an uncaught SocketTimeoutException there kills the process — doubly so
+        // when the user has already navigated away and the coroutine is cancelling.
+        var activatedSessionId: String? = null
+        val started = runCatching {
+            catalog.refreshExpandedItem(profileId, itemId)
+            val selectedProgress = refreshedProgress.progress ?: dao.progress(profileId, itemId)
+            val forceDirect = player.isExternalOutputActive()
+            val request = AbsPlayRequestDto(
+                forceDirectPlay = forceDirect,
+                supportedMimeTypes = SUPPORTED_AUDIO_MIME_TYPES,
+                deviceInfo = deviceInfo(),
+            )
+            val config = connection.authorizedConfig()
+            val session = connection.authorized { api.startPlayback(it, itemId, request) }
+            val sessionId = session.id.ifBlank { session.sessionId }
+            require(sessionId.isNotBlank()) { "Audiobookshelf returned an invalid playback session" }
+            val manifest = buildManifest(config, sessionId, profileId, itemId, session)
+            if (forceDirect && (session.playMethod != PLAY_METHOD_DIRECT || manifest.assets.any { it.requestHeaders.isNotEmpty() })) {
+                runCatching { connection.authorized { api.closeSession(it, sessionId) } }
+                throw StreamUnavailableException("This server requires transcoding or private proxy headers. Use device playback or a downloaded copy.")
+            }
+            val global = selectedProgress?.currentTimeSeconds ?: session.currentTime
+            val resolvedBook = logicalBook(book, manifest, global, chapterIndex)
+            val activeSession = ActiveSession(
+                profileId = profileId,
+                itemId = itemId,
+                sessionId = sessionId,
+                duration = manifest.durationSeconds,
+                globalSeconds = global,
+                manifest = manifest,
+            )
+            activeSessionRegistry.activate(sessionId)
+            activatedSessionId = sessionId
             dao.upsertSession(activeSession.entity(session.playMethod.toString()))
-        } catch (error: Exception) {
-            activeSessionRegistry.deactivate(sessionId)
-            throw error
+            active?.takeUnless { it.downloaded }?.let { activeSessionRegistry.deactivate(it.sessionId) }
+            active = activeSession
+            withContext(Dispatchers.Main) {
+                if (autoPlay) player.play(resolvedBook, manifest)
+                else player.restoreRemoteBook(resolvedBook, manifest)
+            }
         }
-        active?.takeUnless { it.downloaded }?.let { activeSessionRegistry.deactivate(it.sessionId) }
-        active = activeSession
-        val started = withContext(Dispatchers.Main) {
-            if (autoPlay) player.play(resolvedBook, manifest)
-            else player.restoreRemoteBook(resolvedBook, manifest)
+        when (val error = started.exceptionOrNull()) {
+            null -> {
+                if (!started.getOrThrow()) {
+                    syncNow(close = true)
+                    return false
+                }
+                return true
+            }
+            is kotlinx.coroutines.CancellationException -> throw error
+            else -> {
+                activatedSessionId?.let { activeSessionRegistry.deactivate(it) }
+                if (error is StreamUnavailableException || error is IllegalArgumentException) {
+                    _notices.tryEmit(error.message ?: "Audiobookshelf playback is unavailable.")
+                } else {
+                    _notices.tryEmit(streamErrorMessage(error))
+                }
+                return false
+            }
         }
-        if (!started) {
-            syncNow(close = true)
-            return false
-        }
-        return true
     }
+
+    /** Maps transport failures to wording that distinguishes them from auth problems. */
+    private fun streamErrorMessage(error: Throwable): String {
+        val causes = generateSequence(error) { it.cause }
+        return when {
+            causes.any { it is java.net.UnknownHostException } -> "Could not resolve the Audiobookshelf server address."
+            causes.any { it is java.net.ConnectException } -> "The Audiobookshelf server refused the connection."
+            causes.any { it is java.net.SocketTimeoutException } -> "Could not reach the Audiobookshelf server (connection timed out)."
+            else -> "Audiobookshelf playback failed: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    private class StreamUnavailableException(message: String) : java.io.IOException(message)
 
     /**
      * Repairs a downloaded book whose Room association was lost while its SAF files remained.
@@ -343,7 +388,11 @@ class DefaultAudiobookshelfPlaybackCoordinator(
 
         val selected = chooseProgress(stored, server)
         selected?.let { dao.upsertProgress(it.copy(profileId = profileId, itemId = itemId)) }
-        val serverAccepted = server != null && (stored == null || server.lastUpdate >= stored.localDirtyAt)
+        // Arbitration is deliberately single-clock: localDirtyAt (device) is only ever
+        // compared against serverLastUpdate as locally captured, never against the
+        // server's own lastUpdate. Comparing across clock domains let skew silently
+        // flip the winner between devices.
+        val serverAccepted = server != null && (stored == null || stored.localDirtyAt == 0L)
         if (serverAccepted && selected != null) {
             persistCoreProgress(profileId, itemId, selected)
         }
@@ -379,7 +428,11 @@ class DefaultAudiobookshelfPlaybackCoordinator(
 
     private fun chooseProgress(local: AbsProgressEntity?, server: AbsProgressDto?): AbsProgressEntity? {
         if (server == null) return local
-        if (local == null || server.lastUpdate >= local.localDirtyAt) {
+        // Server state is accepted only when no unsynced local edits are pending
+        // (localDirtyAt == 0). Both fields are device-clock readings, so clock skew
+        // between server and device cannot flip the winner. Local edits upload within
+        // one periodic sync, after which the server becomes authoritative again.
+        if (local == null || local.localDirtyAt == 0L) {
             if (local != null && server.currentTime + 30.0 < local.currentTimeSeconds) {
                 _notices.tryEmit("Audiobookshelf has a newer position that rewinds this book. Your previous position is available as an undo checkpoint.")
             }
@@ -390,9 +443,9 @@ class DefaultAudiobookshelfPlaybackCoordinator(
                 durationSeconds = server.duration,
                 ebookProgress = server.ebookProgress,
                 finished = server.isFinished,
-                serverLastUpdate = server.lastUpdate,
+                serverLastUpdate = System.currentTimeMillis(),
                 undoCurrentTimeSeconds = local?.currentTimeSeconds?.takeIf { server.currentTime + 30.0 < it },
-                undoCapturedAt = System.currentTimeMillis().takeIf { local != null && server.currentTime + 30.0 < local.currentTimeSeconds },
+                undoCapturedAt = System.currentTimeMillis().takeIf { local != null && server.currentTime + 30.0 < it },
             )
         }
         return local
@@ -441,7 +494,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val chapters = remoteChapters.mapIndexed { index, chapter ->
             PlaybackChapter(
                 index = index,
-                title = chapter.title.ifBlank { "Chapter ${index + 1}" },
+                title = chapter.titleOrEmpty().ifBlank { "Chapter ${index + 1}" },
                 startSeconds = chapter.start,
                 endSeconds = chapter.end.takeIf { it > chapter.start } ?: duration,
                 logicalLocator = "abs://$profileId/$itemId/chapter/$index",
@@ -487,34 +540,46 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     ) {
         val session = active ?: return
         if (book.remoteItemId != session.itemId) return
+        val now = System.currentTimeMillis()
         val seekDetected = session.updateProgress(
             totalElapsedTime.toDouble().coerceIn(0.0, session.duration),
-            System.currentTimeMillis(),
+            now,
             player.isPlaying(),
         )
         val chapter = session.manifest.chapterFor(session.globalSeconds)
-        scope.launch {
-            audioFileDao.updateProgress(book.audioBookId, chapter.logicalLocator, 0L, (session.globalSeconds - chapter.startSeconds).toFloat())
-            val existing = dao.progress(session.profileId, session.itemId)
-            dao.upsertProgress(
-                existing?.copy(
-                    currentTimeSeconds = session.globalSeconds,
-                    durationSeconds = session.duration,
-                    finished = session.globalSeconds >= session.duration - 1.0,
-                    localDirtyAt = System.currentTimeMillis(),
-                ) ?: AbsProgressEntity(
+        val finished = session.globalSeconds >= session.duration - 1.0
+        // Ticks arrive roughly every 500 ms; persisting each one meant 4-6 Room
+        // transactions per second plus invalidation churn on every audiobooks
+        // observer. The in-memory ActiveSession is the tick-level source of truth;
+        // Room only needs a checkpoint often enough to survive process death.
+        val dueForPersistence = seekDetected ||
+            finished ||
+            now - session.lastPersistedAt >= PROGRESS_PERSIST_INTERVAL_MS
+        if (dueForPersistence) {
+            session.lastPersistedAt = now
+            scope.launch {
+                audioFileDao.updateProgress(book.audioBookId, chapter.logicalLocator, 0L, (session.globalSeconds - chapter.startSeconds).toFloat())
+                val existing = dao.progress(session.profileId, session.itemId)
+                dao.upsertProgress(
+                    existing?.copy(
+                        currentTimeSeconds = session.globalSeconds,
+                        durationSeconds = session.duration,
+                        finished = finished,
+                        localDirtyAt = now,
+                    ) ?: AbsProgressEntity(
                         profileId = session.profileId,
                         itemId = session.itemId,
                         currentTimeSeconds = session.globalSeconds,
                         durationSeconds = session.duration,
-                        finished = session.globalSeconds >= session.duration - 1.0,
-                        localDirtyAt = System.currentTimeMillis(),
+                        finished = finished,
+                        localDirtyAt = now,
                     ),
-            )
-            if (!session.downloaded) dao.upsertSession(session.entity("REMOTE"))
+                )
+                if (!session.downloaded) dao.upsertSession(session.entity("REMOTE"))
+            }
         }
         if (seekDetected) scope.launch { syncNow(close = false) }
-        if (session.globalSeconds >= session.duration - 1.0) scope.launch { syncNow(close = true) }
+        if (finished) scope.launch { syncNow(close = true) }
     }
 
     override fun onBookStarted(file: AudioFile, book: AudioBook) {
@@ -528,10 +593,18 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         if (state == State.PLAYING) {
             active?.markPlaying()
             startPeriodicSync()
-        }
-        else {
+        } else if (state == State.PAUSED || state == State.COMPLETED) {
+            // Only deliberate stops sync to the server. STALLED and READY_TO_PLAY are
+            // transient flaps (buffering, chapter boundaries); answering them with
+            // network calls amplifies exactly the connectivity trouble that caused them.
             periodicSync?.cancel()
-            scope.launch { syncNow(close = false) }
+            pauseSync?.cancel()
+            pauseSync = scope.launch {
+                delay(SYNC_ON_PAUSE_DEBOUNCE_MS)
+                if (active != null && !player.isPlaying()) syncNow(close = false)
+            }
+        } else {
+            periodicSync?.cancel()
         }
     }
 
@@ -617,7 +690,11 @@ class DefaultAudiobookshelfPlaybackCoordinator(
 
     private fun deviceInfo(): AbsDeviceInfoDto = AbsDeviceInfoDto(
         clientVersion = BuildConfig.VERSION_NAME,
-        deviceId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID),
+        // ANDROID_ID is documented non-null, but a provider that misbehaves (or a test
+        // environment) must not take playback down with it.
+        deviceId = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty(),
         deviceName = Build.DEVICE,
         manufacturer = Build.MANUFACTURER,
         model = Build.MODEL,
@@ -643,6 +720,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         var lastListenMark: Long? = null,
         var listeningRemainderMillis: Long = 0L,
         var lastProgressAt: Long = System.currentTimeMillis(),
+        var lastPersistedAt: Long = 0L,
         var closeAfterSync: Boolean = false,
         val downloaded: Boolean = false,
     ) {
@@ -695,6 +773,8 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         private const val PLAY_METHOD_DIRECT = 0
         private const val PLAY_METHOD_TRANSCODE = 2
         private const val FOREGROUND_REFRESH_DEBOUNCE_MS = 1_000L
+        private const val PROGRESS_PERSIST_INTERVAL_MS = 10_000L
+        private const val SYNC_ON_PAUSE_DEBOUNCE_MS = 2_000L
         private val SUPPORTED_AUDIO_MIME_TYPES = listOf(
             MimeTypes.AUDIO_MPEG,
             MimeTypes.AUDIO_MP4,

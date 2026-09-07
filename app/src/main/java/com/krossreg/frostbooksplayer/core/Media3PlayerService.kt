@@ -56,7 +56,6 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
-import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
 
 @OptIn(UnstableApi::class)
 class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
@@ -565,9 +564,10 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
-        // Do not cancel and replace an in-flight catalog reconciliation just because the playback
-        // service is stopping. KEEP coalesces this request with any app-start/settings sync.
-        AudiobookshelfSyncScheduler.syncNow(applicationContext)
+        // No catalog sync here: the playback coordinator already flushes progress on
+        // pause/completion, and firing a full crawl from onDestroy meant every service
+        // teardown paid for a library-wide reconciliation. Stale-triggered syncs from
+        // MainActivity.onStart cover the rest.
         mediaCastServer?.stop()
         try {
             val abp = PlayerInstance.getInstance()

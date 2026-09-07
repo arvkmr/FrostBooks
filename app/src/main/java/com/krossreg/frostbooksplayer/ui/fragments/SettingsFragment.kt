@@ -84,6 +84,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import kotlin.math.abs
 import javax.inject.Inject
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsConnectionRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfAuthActivity
@@ -502,6 +503,12 @@ class SettingsFragment : Fragment() {
         val password = form.findViewWithTag<EditText>("password")
         val headers = form.findViewWithTag<EditText>("headers")
         val cleartext = form.findViewWithTag<CheckBox>("cleartext")
+        val connectPreferences = requireContext().getSharedPreferences("abs_connect", Context.MODE_PRIVATE)
+        // Transient overlays (e.g. the system save-password sheet) can dismiss the
+        // dialog and discard everything typed; prefilling the last attempt keeps a
+        // failed connect one tap away from a retry.
+        server.setText(connectPreferences.getString("last_server", ""))
+        username.setText(connectPreferences.getString("last_username", ""))
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Connect Audiobookshelf")
             .setView(form)
@@ -509,12 +516,19 @@ class SettingsFragment : Fragment() {
             .setPositiveButton("Connect", null)
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val connectButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            connectButton.setOnClickListener {
                 if (server.text.toString().startsWith("http://") && !cleartext.isChecked) {
                     server.error = "Enable the HTTP warning for a trusted local server, or use HTTPS"
                     return@setOnClickListener
                 }
                 it.isEnabled = false
+                val originalText = (it as? Button)?.text
+                (it as? Button)?.text = "Connecting…"
+                connectPreferences.edit()
+                    .putString("last_server", server.text.toString())
+                    .putString("last_username", username.text.toString())
+                    .apply()
                 lifecycleScope.launch {
                     val result = runCatching {
                         audiobookshelfConnection.connectWithPassword(
@@ -534,8 +548,11 @@ class SettingsFragment : Fragment() {
                         view?.let(::updateAudiobookshelfUi)
                     }.onFailure { error ->
                         it.isEnabled = true
+                        (it as? Button)?.text = originalText
                         Log.e("Audiobookshelf", "Connection failed", error)
-                        server.error = audiobookshelfConnectionError(error)
+                        val message = audiobookshelfConnectionError(error)
+                        server.error = message
+                        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -598,19 +615,22 @@ class SettingsFragment : Fragment() {
         addView(CheckBox(context).apply {
             tag = "cleartext"
             text = "Allow insecure HTTP for a trusted local server"
-            isChecked = true
+            // HTTPS by default; users must consciously opt in to sending tokens over HTTP.
+            isChecked = false
         })
     }
 
     private fun audiobookshelfConnectionError(error: Throwable): String {
         val causes = generateSequence(error) { it.cause }.toList()
         return when {
+            causes.any { it is com.krossreg.frostbooksplayer.audiobookshelf.api.AudiobookshelfHttpException && it.statusCode == 400 } ->
+                "The server rejected this request"
             causes.any { it is UnknownHostException } -> "Cannot resolve this server address"
             causes.any { it is ConnectException } -> "The server refused the connection"
             causes.any { it is SocketTimeoutException } -> "The connection timed out"
             causes.any { it is SSLException } -> "TLS failed. Enable HTTP for a trusted local/Tailscale server"
-            else -> causes.lastOrNull()?.message?.takeIf(String::isNotBlank)
-                ?: error.message?.takeIf(String::isNotBlank)
+            else -> error.message?.takeIf(String::isNotBlank)
+                ?: causes.lastOrNull()?.message?.takeIf(String::isNotBlank)
                 ?: "Connection failed"
         }
     }
@@ -669,11 +689,7 @@ class SettingsFragment : Fragment() {
         val bookCountText: TextView = view.findViewById(R.id.book_count)
 
         viewModel.folderPath.observe(viewLifecycleOwner) { path ->
-            folderPathText.text = if (path.startsWith("content://")) {
-                Uri.parse(path).lastPathSegment ?: "Audiobooks"
-            } else {
-                path
-            }
+            folderPathText.text = displayFolderPath(path, "Audiobooks")
         }
 
         viewModel.bookCount.observe(viewLifecycleOwner) { count ->
@@ -682,11 +698,7 @@ class SettingsFragment : Fragment() {
 
         val ebookFolderPathText: TextView = view.findViewById(R.id.ebooks_folder_path)
         viewModel.ebooksFolderPath.observe(viewLifecycleOwner) { path ->
-            ebookFolderPathText.text = if (path.startsWith("content://")) {
-                Uri.parse(path).lastPathSegment ?: "Ebooks"
-            } else {
-                path
-            }
+            ebookFolderPathText.text = displayFolderPath(path, "Ebooks")
         }
 
         val ttsTempVal: TextView = view.findViewById(R.id.tts_temp_val)
@@ -715,6 +727,18 @@ class SettingsFragment : Fragment() {
             val language = PocketTtsLanguage.Companion.fromCode(code)
             currentLanguageText.text = language.name.lowercase().replaceFirstChar { it.uppercase() }
         }
+    }
+
+    /** Renders a SAF tree URI as "/Download/FrostTest" instead of "primary:Download/FrostTest". */
+    private fun displayFolderPath(path: String, fallback: String): String {
+        if (!path.startsWith("content://")) return path
+        val segment = Uri.parse(path).lastPathSegment ?: return fallback
+        val friendly = if (segment.contains(':')) {
+            "/" + segment.substringAfter(':')
+        } else {
+            segment
+        }
+        return friendly.ifBlank { fallback }
     }
 
     private fun voiceDisplayText(name: String): String {
@@ -1119,6 +1143,27 @@ class SettingsFragment : Fragment() {
             textSpeed.text = "%.1fx".format(value)
             sharedPrefs.edit { putFloat("default_speed", value) }
         }
+        // Sliders need a drag, which e-ink touch layers often swallow; tapping the row
+        // or the value opens a picker instead so the setting is always adjustable.
+        val showSpeedPicker = {
+            val speeds = (2..12).map { it * 0.25f }
+            val labels = speeds.map { "%.2fx".format(it) }.toTypedArray()
+            val current = speeds.indexOfFirst { abs(it - sharedPrefs.getFloat("default_speed", 1.0f)) < 0.01f }
+                .takeIf { it >= 0 } ?: 0
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(getString(R.string.label_default_speed))
+                .setSingleChoiceItems(labels, current) { dialog, which ->
+                    val selected = speeds[which]
+                    textSpeed.text = "%.1fx".format(selected)
+                    sliderSpeed.value = selected.coerceIn(sliderSpeed.valueFrom, sliderSpeed.valueTo)
+                    sharedPrefs.edit { putFloat("default_speed", selected) }
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        view.findViewById<View>(R.id.default_speed_row)?.setOnClickListener { showSpeedPicker() }
+        textSpeed.setOnClickListener { showSpeedPicker() }
 
         val skipSilenceMinimumDuration = audioBookPlayer.getSkipSilenceMinimumDurationSeconds()
         sliderSkipSilenceMinimumDuration.value = skipSilenceMinimumDuration.toFloat()

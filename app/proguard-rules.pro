@@ -16,6 +16,14 @@
 # are compiled into pocket_tts_engine's C++ bridge.
 -keepattributes SourceFile,LineNumberTable
 
+# Audiobookshelf wire DTOs are (de)serialized with Gson. Every field carries an
+# explicit @SerializedName, so renaming is safe; these rules keep Gson reflective
+# access working even if a future field loses its annotation. AbsOpenIdRequest
+# is persisted as JSON in SharedPreferences while a browser sign-in is pending.
+-keepclassmembers class com.krossreg.frostbooksplayer.audiobookshelf.api.** { <fields>; }
+-keepclassmembers class com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsOpenIdRequest { <fields>; }
+-keep class com.krossreg.frostbooksplayer.audiobookshelf.api.AudiobookshelfHttpException { *; }
+
 -keep class com.example.pocket_tts_engine.PocketTtsManager {
     native <methods>;
 }

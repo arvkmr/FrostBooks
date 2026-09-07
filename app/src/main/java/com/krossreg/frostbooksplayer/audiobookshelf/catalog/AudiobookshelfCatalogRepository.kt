@@ -1,6 +1,9 @@
 package com.krossreg.frostbooksplayer.audiobookshelf.catalog
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
+import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.audiobookshelf.api.*
@@ -12,6 +15,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,6 +36,7 @@ interface AudiobookshelfCatalogRepository {
 }
 
 class DefaultAudiobookshelfCatalogRepository(
+    private val context: Context,
     private val database: AudioDatabase,
     private val dao: AudiobookshelfDao,
     private val api: AudiobookshelfApi,
@@ -82,6 +87,19 @@ class DefaultAudiobookshelfCatalogRepository(
                 Log.i(TAG, "[${library.name}] Fetching series and collections before catalog items")
                 val groupingState = fetchAndPublishGroupings(profile.id, library.libraryId)
                 val seriesMemberships = mutableListOf<SeriesMembership>()
+                // Unchanged items keep their stored series membership: the series endpoint
+                // omits books on some server versions, so the fast path must not hollow
+                // out groups that only expanded metadata ever populated.
+                val storedSeriesMemberships = dao.groupingMembershipsOfType(profile.id, library.libraryId, "SERIES")
+                    .map { membership ->
+                        SeriesMembership(
+                            itemId = membership.itemId,
+                            libraryId = membership.libraryId,
+                            seriesId = membership.groupingId,
+                            seriesName = "",
+                        )
+                    }
+                    .groupBy(SeriesMembership::itemId)
                 var page = 0
                 var seen = 0
                 do {
@@ -92,6 +110,25 @@ class DefaultAudiobookshelfCatalogRepository(
                         // Shelf/list responses are deliberately minified by Audiobookshelf and do
                         // not contain tracks, chapters, or ebook-file details. Persisting them as
                         // complete items produced a single invented "Full book" chapter.
+                        val existing = dao.item(profile.id, item.id)
+                        val detailIntact = existing != null &&
+                            existing.updatedAt == item.updatedAt &&
+                            (!existing.hasAudio || dao.hasTracks(profile.id, item.id))
+                        if (detailIntact && existing != null) {
+                            // The minified page already carries updatedAt and progress, so an
+                            // item the server has not touched since the last successful sync
+                            // skips its expanded-item round-trip entirely. A full crawl of a
+                            // 2,000-item library drops from ~4,000 serial HTTP calls to ~20.
+                            dao.markItemSeen(profile.id, item.id, syncId)
+                            item.progress?.let { progress ->
+                                upsertServerProgress(profile.id, item.id, progress, item.media?.duration ?: 0.0)
+                            }
+                            if (existing.audioBookId != null) {
+                                refreshMissingCover(profile.id, item.id)
+                            }
+                            seriesMemberships += storedSeriesMemberships[item.id].orEmpty()
+                            continue
+                        }
                         val expanded = connection.authorized {
                             api.expandedItem(it, item.id, includeProgress = true)
                         }
@@ -100,7 +137,7 @@ class DefaultAudiobookshelfCatalogRepository(
                                 itemId = expanded.id,
                                 libraryId = library.libraryId,
                                 seriesId = series.id?.takeIf(String::isNotBlank),
-                                seriesName = series.name.trim(),
+                                seriesName = series.nameOrEmpty().trim(),
                             )
                         }
                         seriesMemberships += itemSeriesMemberships
@@ -220,7 +257,7 @@ class DefaultAudiobookshelfCatalogRepository(
                 ebook.metadata?.filename?.endsWith(".epub", true) == true
             )
         val author = metadata?.authorName?.takeIf(String::isNotBlank)
-            ?: metadata?.authors?.joinToString(", ") { it.name }.orEmpty()
+            ?: metadata?.authors?.joinToString(", ") { it.nameOrEmpty() }.orEmpty()
         val narrator = metadata?.narratorName?.takeIf(String::isNotBlank)
             ?: metadata?.narrators?.joinToString(", ").orEmpty()
         val title = metadata?.title?.takeIf(String::isNotBlank) ?: "Untitled"
@@ -322,7 +359,7 @@ class DefaultAudiobookshelfCatalogRepository(
                 updatedAt = remote.updatedAt,
                 hasAudio = hasAudio,
                 hasEbook = hasEbook,
-                ebookFileIno = ebook?.ino,
+                ebookFileIno = ebook?.inoOrEmpty()?.takeIf(String::isNotBlank),
                 ebookFilename = ebook?.metadata?.filename,
                 ebookMimeType = ebook?.mimeType,
                 ebookSize = ebook?.size,
@@ -333,26 +370,49 @@ class DefaultAudiobookshelfCatalogRepository(
             ),
         )
         dao.upsertItemLink(AbsItemLinkEntity(profileId, remote.id, audioBookId, ebookRowId))
-        progress?.let {
-            val existingProgress = dao.progress(profileId, remote.id)
-            if (existingProgress == null || it.lastUpdate >= existingProgress.localDirtyAt) {
-                dao.upsertProgress(
-                    AbsProgressEntity(
-                        profileId = profileId,
-                        itemId = remote.id,
-                        currentTimeSeconds = it.currentTime,
-                        durationSeconds = it.duration.takeIf { value -> value > 0.0 } ?: media?.duration ?: 0.0,
-                        ebookProgress = it.ebookProgress,
-                        finished = it.isFinished,
-                        serverLastUpdate = it.lastUpdate,
-                        localDirtyAt = 0L,
-                        undoCurrentTimeSeconds = if (existingProgress != null && it.currentTime + 30 < existingProgress.currentTimeSeconds) existingProgress.currentTimeSeconds else null,
-                        undoCapturedAt = if (existingProgress != null && it.currentTime + 30 < existingProgress.currentTimeSeconds) System.currentTimeMillis() else null,
-                    ),
-                )
-            }
-        }
+        progress?.let { upsertServerProgress(profileId, remote.id, it, media?.duration ?: 0.0) }
         return recoveredLocalAudio
+    }
+
+    /**
+     * Applies a server progress payload using the same single-clock arbitration as
+     * playback: the server value wins only while no unsynced local edits are pending,
+     * and serverLastUpdate records the local capture time rather than the server's
+     * wall clock.
+     */
+    private suspend fun upsertServerProgress(
+        profileId: String,
+        itemId: String,
+        progress: AbsProgressDto,
+        mediaDuration: Double,
+    ) {
+        val existing = dao.progress(profileId, itemId)
+        if (existing != null && existing.localDirtyAt > 0L) return
+        val observedAt = System.currentTimeMillis()
+        val rewinds = existing != null && progress.currentTime + 30 < existing.currentTimeSeconds
+        dao.upsertProgress(
+            AbsProgressEntity(
+                profileId = profileId,
+                itemId = itemId,
+                currentTimeSeconds = progress.currentTime,
+                durationSeconds = progress.duration.takeIf { it > 0.0 } ?: mediaDuration,
+                ebookProgress = progress.ebookProgress,
+                finished = progress.isFinished,
+                serverLastUpdate = observedAt,
+                localDirtyAt = 0L,
+                undoCurrentTimeSeconds = if (rewinds) existing?.currentTimeSeconds else null,
+                undoCapturedAt = if (rewinds) observedAt else null,
+            ),
+        )
+    }
+
+    /** Fills artwork for fast-path items that were skipped before their cover was cached. */
+    private suspend fun refreshMissingCover(profileId: String, itemId: String) {
+        val book = database.getAudioBookDao().getAudioBookByRemoteItem(profileId, itemId) ?: return
+        if (book.book.imageURL.isNotBlank()) return
+        coverCache.cover(profileId, itemId)?.let { coverPath ->
+            persistCatalogCover(profileId, itemId, coverPath)
+        }
     }
 
     private suspend fun replaceTracksAndChapters(
@@ -392,7 +452,7 @@ class DefaultAudiobookshelfCatalogRepository(
                 itemId = remote.id,
                 chapterIndex = index,
                 audioBookId = audioBookId,
-                title = chapter.title.ifBlank { "Chapter ${index + 1}" },
+                title = chapter.titleOrEmpty().ifBlank { "Chapter ${index + 1}" },
                 startSeconds = chapter.start,
                 endSeconds = chapter.end,
                 logicalLocator = "abs://$profileId/${remote.id}/chapter/$index",
@@ -579,8 +639,7 @@ class DefaultAudiobookshelfCatalogRepository(
         })
     }
 
-    private suspend fun reconcileDeletion(profileId: String, libraryId: String, syncId: String) {
-        val stale = dao.itemIdsNotSeen(profileId, libraryId, syncId)
+    private suspend fun reconcileDeletion(profileId: String, libraryId: String, syncId: String) {        val stale = dao.itemIdsNotSeen(profileId, libraryId, syncId)
         database.withTransaction {
             stale.forEach { itemId ->
                 database.getAudioBookDao().getAudioBookByRemoteItem(profileId, itemId)?.let { remote ->
@@ -607,6 +666,10 @@ class DefaultAudiobookshelfCatalogRepository(
                         if (localFiles.size == tracks.size && localFiles.isNotEmpty()) {
                             database.getAudioBookDao().replaceBookMetadataAndFiles(remote.book, localFiles)
                         } else {
+                            // A partially-downloaded book cannot survive as a local book. Its
+                            // SAF documents and download-part rows must go too, or a later sync
+                            // of the same item resurrects the stale download as "complete".
+                            deleteOrphanedDownloadDocuments(profileId, itemId)
                             database.getAudioBookDao().deleteBookAndFiles(remote.book)
                         }
                     } else database.getAudioBookDao().deleteBookAndFiles(remote.book)
@@ -628,6 +691,20 @@ class DefaultAudiobookshelfCatalogRepository(
         }
     }
 
+    /** Removes SAF documents and part rows for a download that is being discarded. */
+    private suspend fun deleteOrphanedDownloadDocuments(profileId: String, itemId: String) {
+        val parts = dao.downloadParts(profileId, itemId)
+        if (parts.isEmpty()) return
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            parts.flatMap { listOfNotNull(it.partDocumentUri, it.completedDocumentUri) }
+                .distinct()
+                .forEach { uri ->
+                    runCatching { DocumentFile.fromSingleUri(context, Uri.parse(uri))?.delete() }
+                }
+        }
+        dao.deleteDownloadParts(profileId, itemId)
+    }
+
     private fun logicalChapterFiles(
         profileId: String,
         itemId: String,
@@ -642,7 +719,7 @@ class DefaultAudiobookshelfCatalogRepository(
                 audioBookId = audioBookId,
                 index = index,
                 path = "abs://$profileId/$itemId/chapter/$index",
-                name = chapter.title.ifBlank { "Chapter ${index + 1}" },
+                name = chapter.titleOrEmpty().ifBlank { "Chapter ${index + 1}" },
                 durationInSecs = duration.toFloat(),
                 elapsedSeconds = (currentTime - chapter.start).coerceIn(0.0, duration).toFloat(),
                 startTimeMs = 0L,

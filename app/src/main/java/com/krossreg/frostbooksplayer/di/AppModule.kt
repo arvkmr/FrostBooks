@@ -150,6 +150,7 @@ object AppModule {
     @Provides
     @Singleton
     fun provideAudiobookshelfCatalogRepository(
+        @ApplicationContext context: Context,
         db: AudioDatabase,
         dao: AudiobookshelfDao,
         api: AudiobookshelfApi,
@@ -157,6 +158,7 @@ object AppModule {
         coverCache: AudiobookshelfCoverCache,
         gson: Gson,
     ): AudiobookshelfCatalogRepository = DefaultAudiobookshelfCatalogRepository(
+        context,
         db,
         dao,
         api,

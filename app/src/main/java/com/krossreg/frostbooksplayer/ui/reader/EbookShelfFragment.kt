@@ -253,7 +253,9 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     private fun triggerEbookSync(): Boolean {
         val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
         val path = sharedPref.getString("ebooks_directory", "")
-        AudiobookshelfSyncScheduler.syncNow(requireContext().applicationContext, replace = true)
+        // KEEP: replacing would cancel an in-flight reconciliation mid-crawl and restart
+        // it from scratch every time the shelf is pulled.
+        AudiobookshelfSyncScheduler.syncNow(requireContext().applicationContext)
         if (!path.isNullOrEmpty()) {
             viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                 EbookScanner(Uri.parse(path), requireContext().applicationContext, ebookDao).scan()

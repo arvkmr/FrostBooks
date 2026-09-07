@@ -32,12 +32,16 @@ import io.mockk.verify
 import java.util.LinkedList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -173,6 +177,49 @@ class AudiobookshelfPlaybackCoordinatorTest {
         coVerify(exactly = 1) { api.progress(any(), "item") }
         verify(exactly = 1) { player.applyExternalProgress(125f) }
         verify(exactly = 0) { player.play() }
+    }
+
+    @Test
+    fun streamTimeoutIsReportedAsFalseAndNoticeInsteadOfAThrownException() = runTest(mainDispatcher) {
+        // Regression for a process kill: callers run play()/restore() on Main.immediate
+        // coroutines; an uncaught SocketTimeoutException escaping the streaming tail
+        // crashed the app when the coroutine was already cancelling.
+        // Real application context so Settings.Secure (deviceInfo's ANDROID_ID lookup)
+        // resolves through Robolectric's shadows instead of a relaxed mock that throws.
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("abs_preferences", Context.MODE_PRIVATE)
+            .edit().putString("metered_streaming", "ALWAYS").commit()
+        val player = mockk<AudioBookPlayer>(relaxed = true)
+        val catalog = mockk<AudiobookshelfCatalogRepository>(relaxed = true)
+        val api = mockk<AudiobookshelfApi>(relaxed = true)
+        val dao = mockk<AudiobookshelfDao>(relaxed = true)
+        coEvery { dao.tracks("profile", "item") } returns emptyList()
+        coEvery { api.startPlayback(any(), any(), any()) } throws java.net.SocketTimeoutException("connect timed out")
+
+        val coordinator = DefaultAudiobookshelfPlaybackCoordinator(
+            context,
+            player,
+            catalog,
+            FakeConnection(),
+            api,
+            dao,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            Gson(),
+            AudiobookshelfActiveSessionRegistry(),
+        )
+        val notices = mutableListOf<String>()
+        val noticesJob = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.notices.collect { notices += it } }
+
+        val started = runCatching { coordinator.play(book()) }
+
+        assertTrue(started.isSuccess)
+        assertFalse(started.getOrThrow())
+        verify(exactly = 0) { player.play(any(), any()) }
+        runCurrent()
+        coVerify { api.startPlayback(any(), any(), any()) }
+        assertTrue(notices.any { it.contains("reach", ignoreCase = true) })
+        noticesJob.cancel()
     }
 
     private fun book() = AudioBook(

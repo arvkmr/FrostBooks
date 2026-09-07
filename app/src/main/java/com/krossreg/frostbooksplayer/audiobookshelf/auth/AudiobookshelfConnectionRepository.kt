@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.room.withTransaction
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.krossreg.frostbooksplayer.audiobookshelf.api.*
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsLibraryEntity
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsProfileEntity
@@ -29,14 +30,14 @@ data class AbsConnectionRequest(
 )
 
 data class AbsOpenIdRequest(
-    val profileId: String,
-    val baseUrl: String,
-    val allowCleartext: Boolean,
-    val verifier: String,
-    val state: String,
-    val authorizationUrl: String,
-    val serverVersion: String,
-    val customHeaders: Map<String, String>,
+    @SerializedName("profileId") val profileId: String,
+    @SerializedName("baseUrl") val baseUrl: String,
+    @SerializedName("allowCleartext") val allowCleartext: Boolean,
+    @SerializedName("verifier") val verifier: String,
+    @SerializedName("state") val state: String,
+    @SerializedName("authorizationUrl") val authorizationUrl: String,
+    @SerializedName("serverVersion") val serverVersion: String,
+    @SerializedName("customHeaders") val customHeaders: Map<String, String>,
 )
 
 interface AudiobookshelfConnectionRepository {
@@ -65,24 +66,39 @@ class DefaultAudiobookshelfConnectionRepository(
         val anonymous = AbsServerConfig(profileId, baseUrl, customHeaders = request.customHeaders)
         val status = api.status(anonymous)
         requireSupported(status)
-        val response = api.login(anonymous, request.username, request.password)
+        val response = try {
+            api.login(anonymous, request.username, request.password)
+        } catch (error: AudiobookshelfHttpException) {
+            // The login endpoint answers bad credentials with 400/401; surface that as a
+            // readable message instead of a generic HTTP status.
+            if (error.statusCode == 400 || error.statusCode == 401) {
+                throw IllegalArgumentException("Invalid username or password", error)
+            }
+            throw error
+        }
         val user = response.user ?: throw IllegalArgumentException(response.error ?: "Audiobookshelf login failed")
         val accessToken = user.accessToken ?: user.token ?: throw IllegalArgumentException("Audiobookshelf did not return an access token")
         val authenticated = anonymous.copy(accessToken = accessToken)
         val authorized = runCatching { api.authorize(authenticated) }.getOrElse {
-            credentials.clear(profileId)
+            // The previously working credentials for this profile are still the only
+            // valid ones (the new token was never stored); clearing them here would
+            // lock a re-connecting user out of a working connection.
             throw IllegalArgumentException("Audiobookshelf authorization failed", it)
         }
         require(authorized.user != null && authorized.error.isNullOrBlank()) {
             authorized.error ?: "Audiobookshelf authorization failed"
         }
+        // abs_profiles has a UNIQUE index on `active`, so a second server cannot be
+        // connected while another one is. Disconnect the previous profile first —
+        // doing it only at upsert time surfaced a raw SQLite error to the user.
+        replaceActiveProfile(profileId)
         credentials.saveCredentials(profileId, accessToken, user.refreshToken)
         credentials.saveCustomHeaders(profileId, request.customHeaders)
         val profile = AbsProfileEntity(
             id = profileId,
             baseUrl = baseUrl,
             displayName = request.username.ifBlank { URI(baseUrl).host },
-            serverVersion = status.serverVersion,
+            serverVersion = status.serverVersionOrEmpty(),
             authMode = "PASSWORD",
             allowCleartext = request.allowCleartext,
             customHeaderNamesJson = gson.toJson(request.customHeaders.keys.sorted()),
@@ -117,7 +133,7 @@ class DefaultAudiobookshelfConnectionRepository(
             verifier = verifier,
             state = state,
             authorizationUrl = redirect,
-            serverVersion = status.serverVersion,
+            serverVersion = status.serverVersionOrEmpty(),
             customHeaders = customHeaders,
         ).also { credentials.savePendingOpenId(gson.toJson(it)) }
     }
@@ -135,19 +151,22 @@ class DefaultAudiobookshelfConnectionRepository(
         val user = response.user ?: throw IllegalArgumentException(response.error ?: "OpenID token exchange failed")
         val accessToken = user.accessToken ?: user.token ?: throw IllegalArgumentException("Audiobookshelf did not return an access token")
         val authorized = runCatching { api.authorize(config.copy(accessToken = accessToken)) }.getOrElse {
-            credentials.clear(request.profileId)
+            // Keep the profile's existing working credentials: the freshly exchanged
+            // token was never stored, and clearing here would orphan a connection
+            // that was valid before the re-auth attempt.
             credentials.clearPendingOpenId()
             throw IllegalArgumentException("Audiobookshelf authorization failed", it)
         }
         require(authorized.user != null && authorized.error.isNullOrBlank()) {
             authorized.error ?: "Audiobookshelf authorization failed"
         }
+        replaceActiveProfile(request.profileId)
         credentials.saveCredentials(request.profileId, accessToken, user.refreshToken)
         credentials.saveCustomHeaders(request.profileId, request.customHeaders)
         val profile = AbsProfileEntity(
             id = request.profileId,
             baseUrl = request.baseUrl,
-            displayName = user.username.ifBlank { URI(request.baseUrl).host },
+            displayName = user.username.orEmpty().ifBlank { URI(request.baseUrl).host },
             serverVersion = request.serverVersion,
             authMode = "OPENID",
             customHeaderNamesJson = gson.toJson(request.customHeaders.keys.sorted()),
@@ -155,6 +174,15 @@ class DefaultAudiobookshelfConnectionRepository(
         dao.upsertProfile(profile)
         credentials.clearPendingOpenId()
         return profile
+    }
+
+    /**
+     * Frees the single `active` slot before a different profile is connected. Re-auth to
+     * the same server (same profileId) keeps its downloaded books and mirrored data.
+     */
+    private suspend fun replaceActiveProfile(profileId: String) {
+        val current = dao.activeProfile() ?: return
+        if (current.id != profileId) disconnect()
     }
 
     override suspend fun completePendingOpenId(callback: Uri): AbsProfileEntity {
@@ -233,18 +261,11 @@ class DefaultAudiobookshelfConnectionRepository(
                     database.getAudioBookDao().deleteBookAndFiles(remote.book)
                 }
             }
-            database.getEbookDao().getRemoteEbooks(profile.id).forEach { remote ->
-                if (remote.availability == MediaAvailability.ON_DEVICE) {
-                    database.getEbookDao().updateEbook(
-                        remote.copy(
-                            origin = MediaOrigin.LOCAL,
-                            downloadState = RemoteDownloadState.NONE,
-                        ),
-                    )
-                } else {
-                    database.getEbookDao().deleteEbook(remote)
-                }
-            }
+            // Ebooks: downloaded copies detach into local ebooks, cloud-only rows go away.
+            // (deleteRemoteOnlyEbooks must run after the detach or it would also remove
+            // the rows that were just converted.)
+            database.getEbookDao().detachDownloadedRemoteEbooks()
+            database.getEbookDao().deleteRemoteOnlyEbooks()
             dao.deleteLinksWithoutCompletedDownloads(profile.id)
             dao.deleteTracksWithoutCompletedDownloads(profile.id)
             dao.deleteChaptersWithoutCompletedDownloads(profile.id)
@@ -292,8 +313,8 @@ class DefaultAudiobookshelfConnectionRepository(
             "The server did not identify itself as Audiobookshelf"
         }
         require(status.isInit) { "The Audiobookshelf server is not initialized" }
-        require(compareVersions(status.serverVersion, MINIMUM_VERSION) >= 0) {
-            "Audiobookshelf $MINIMUM_VERSION or newer is required (server is ${status.serverVersion.ifBlank { "unknown" }})"
+        require(compareVersions(status.serverVersionOrEmpty(), MINIMUM_VERSION) >= 0) {
+            "Audiobookshelf $MINIMUM_VERSION or newer is required (server is ${status.serverVersionOrEmpty().ifBlank { "unknown" }})"
         }
     }
 

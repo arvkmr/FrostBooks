@@ -8,6 +8,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import com.krossreg.frostbooksplayer.core.voice.TtsLanguageAvailability
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -84,7 +85,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateBookCount() {
         viewModelScope.launch {
+            // The count sits under the local-folder row in Settings; Audiobookshelf
+            // books live in their own section and would inflate this number.
             val books = repository.getAllAudioBooksSync()
+                .filter { it.book.origin == MediaOrigin.LOCAL }
             _bookCount.postValue(books.size)
         }
     }

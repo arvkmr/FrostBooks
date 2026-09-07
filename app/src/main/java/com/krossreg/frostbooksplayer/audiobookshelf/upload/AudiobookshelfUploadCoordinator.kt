@@ -245,7 +245,7 @@ class AudiobookshelfUploadWorker(
         }
 
         setProgress(workDataOf(PROGRESS_TITLE to title, PROGRESS_PERCENT to 0))
-        setForeground(foregroundInfo(title, "Preparing files", batchIndex, batchSize))
+        runCatching { setForeground(foregroundInfo(title, "Preparing files", batchIndex, batchSize)) }
         return try {
             val audioBookId = inputData.getLong(
                 DefaultAudiobookshelfUploadCoordinator.AUDIOBOOK_ID,
@@ -312,7 +312,7 @@ class AudiobookshelfUploadWorker(
 
     private suspend fun refreshCatalogIfRequested() {
         if (!inputData.getBoolean(DefaultAudiobookshelfUploadCoordinator.SYNC_AFTER_UPLOAD, true)) return
-        setForeground(foregroundInfo("Audiobookshelf library", "Refreshing library", 0, 1))
+        runCatching { setForeground(foregroundInfo("Audiobookshelf library", "Refreshing library", 0, 1)) }
         runCatching { dependencies.catalog().sync() }
     }
 
@@ -593,9 +593,11 @@ class AudiobookshelfUploadWorker(
             .setContentIntent(intent)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(id.hashCode(), notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            // Fixed id deliberately distinct from the download coordinator's 4412 so a
+            // hash collision can never make uploads and downloads fight over one slot.
+            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(id.hashCode(), notification)
+            ForegroundInfo(NOTIFICATION_ID, notification)
         }
     }
 
@@ -628,6 +630,7 @@ class AudiobookshelfUploadWorker(
         const val PROGRESS_TOTAL_BYTES = "upload_total_bytes"
         private const val MAX_ARTWORK_BYTES = 20 * 1024 * 1024
         private const val CHANNEL_ID = "audiobookshelf-uploads"
+        private const val NOTIFICATION_ID = 4413
         private val AUDIO_EXTENSIONS = setOf(
             "m4b", "mp3", "m4a", "flac", "opus", "ogg", "oga", "mp4", "aac", "wma",
             "aiff", "aif", "wav", "webm", "webma", "mka", "awb", "caf", "mpeg", "mpg",

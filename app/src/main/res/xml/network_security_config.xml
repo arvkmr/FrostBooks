@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext policy for FrostBooks.
+
+  HTTPS is required for Audiobookshelf by default; the connection dialog only
+  allows http:// after the user explicitly opts in ("Allow insecure HTTP"),
+  typically for a LAN or Tailscale server. The platform therefore has to permit
+  cleartext sockets, but the decision is centralized here and app-layer checks
+  (AudiobookshelfConnectionRepository.normalizeAndValidateUrl) refuse cleartext
+  for any URL that was not opted in.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

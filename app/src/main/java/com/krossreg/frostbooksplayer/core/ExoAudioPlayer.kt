@@ -265,6 +265,10 @@ class ExoAudioPlayer
             } else if (state == Player.STATE_BUFFERING) {
                 updateToState(State.STALLED)
             } else if (state == Player.STATE_ENDED) {
+                // Without this transition the UI keeps rendering the paused/playing
+                // glyph after the book finishes (the isPlaying-changed callback below
+                // deliberately ignores ENDED), leaving a stale button and position.
+                updateToState(State.COMPLETED)
                 val finishedPlay = mPlayer.play
                 if (finishedPlay != null && !mPlayer.bFinishHasBeenReported) {
                     mPlayer.bFinishHasBeenReported = true

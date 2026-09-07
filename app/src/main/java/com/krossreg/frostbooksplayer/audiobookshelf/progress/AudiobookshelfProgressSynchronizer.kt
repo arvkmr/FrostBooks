@@ -28,7 +28,7 @@ class AudiobookshelfProgressSynchronizer(
         val remote = connection.authorized { api.authorize(it) }.user?.bookmarks ?: return
         val seen = mutableSetOf<String>()
         for (serverBookmark in remote) {
-            val itemId = serverBookmark.libraryItemId.takeIf(String::isNotBlank) ?: continue
+            val itemId = serverBookmark.libraryItemIdOrEmpty().takeIf(String::isNotBlank) ?: continue
             val item = dao.item(profileId, itemId) ?: continue
             val audioBookId = item.audioBookId ?: continue
             val chapters = dao.chapters(profileId, itemId)
@@ -48,18 +48,18 @@ class AudiobookshelfProgressSynchronizer(
                         audioBookId = audioBookId,
                         audioFileId = chapter.logicalLocator,
                         timestamp = chapterRelative.toFloat(),
-                        note = serverBookmark.title,
+                        note = serverBookmark.titleOrEmpty(),
                         chapterIndex = chapter.chapterIndex,
                         createdAt = serverBookmark.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
                     ),
                 )
             } else {
-                if (local.note != serverBookmark.title || abs(local.timestamp - chapterRelative) > 0.01) {
+                if (local.note != serverBookmark.titleOrEmpty() || abs(local.timestamp - chapterRelative) > 0.01) {
                     bookmarkDao.update(
                         local.copy(
                             audioFileId = chapter.logicalLocator,
                             timestamp = chapterRelative.toFloat(),
-                            note = serverBookmark.title,
+                            note = serverBookmark.titleOrEmpty(),
                             chapterIndex = chapter.chapterIndex,
                         ),
                     )
@@ -75,7 +75,7 @@ class AudiobookshelfProgressSynchronizer(
                     bookmarkKey = key,
                     remoteTimeSeconds = serverBookmark.time,
                     timeSeconds = serverBookmark.time,
-                    title = serverBookmark.title,
+                    title = serverBookmark.titleOrEmpty(),
                     localBookmarkId = localId,
                     serverLastUpdate = System.currentTimeMillis(),
                 ),

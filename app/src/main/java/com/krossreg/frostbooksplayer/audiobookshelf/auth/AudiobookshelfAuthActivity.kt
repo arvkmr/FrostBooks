@@ -21,7 +21,12 @@ class AudiobookshelfAuthActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handle(intent)
+        // A configuration change re-creates the activity with the original intent.
+        // Re-running begin() would overwrite the pending PKCE verifier (guaranteed
+        // state mismatch) and re-fire the browser; re-running complete() would toast
+        // a spurious "no sign-in pending". The flow is driven exactly once, from
+        // either a fresh create or onNewIntent.
+        if (savedInstanceState == null) handle(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
