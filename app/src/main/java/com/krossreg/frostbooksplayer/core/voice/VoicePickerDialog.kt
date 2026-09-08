@@ -16,7 +16,7 @@ import java.io.File
  * and [com.krossreg.frostbooksplayer.ui.reader.ReaderSettingsBottomSheet].
  *
  * Shows voices for [languageCode] grouped by gender, with region sub-labels.
- * Speed-specific embeddings are prepared by the playback path only when needed.
+ * Voice embeddings are prepared by the playback path only when needed.
  */
 object VoicePickerDialog {
 

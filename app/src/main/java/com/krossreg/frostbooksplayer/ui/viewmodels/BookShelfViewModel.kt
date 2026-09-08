@@ -386,14 +386,6 @@ class BookShelfViewModel @Inject constructor(
         }
     }
 
-    /** Toggle the favorite (isLiked) flag for the given audiobook. */
-    fun toggleFavorite(item: HomeItem.AudioBookItem) {
-        viewModelScope.launch {
-            repository.updateAudioBookLikedStatus(item.book.audioBookId, !item.book.isLiked)
-            refreshData()
-        }
-    }
-
     /** Toggle the completed (isFinished) flag for the given audiobook. */
     fun toggleCompleted(item: HomeItem.AudioBookItem) {
         viewModelScope.launch {
@@ -811,7 +803,6 @@ fun AudioBookAndFiles.toAudioBook(): AudioBook {
     audioBook.source = book.source
     audioBook.genre = book.genre
     audioBook.currentIndex = book.currentIndex
-    audioBook.isLiked = book.isLiked
     audioBook.addedOn = book.addedOn
     audioBook.isFinished = book.isFinished
     audioBook.albumArt = book.image

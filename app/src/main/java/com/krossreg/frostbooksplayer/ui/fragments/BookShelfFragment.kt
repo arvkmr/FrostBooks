@@ -634,7 +634,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             work.removeObserver(observer)
             if (dialog.isShowing) dialog.dismiss()
             val failures = ordered.mapNotNull { info ->
-                info.outputData.getString("error")
+                info.outputData.getString("error")?.let { error ->
+                    // Batch failures succeed the WorkSpec, so the failing book is
+                    // identified by its output title.
+                    info.outputData.getString(AudiobookshelfUploadWorker.OUT_TITLE)
+                        ?.let { title -> "$title: $error" }
+                        ?: error
+                }
                     ?: if (info.state == WorkInfo.State.SUCCEEDED) null else "Upload was cancelled"
             }
             val uploaded = ordered.size - failures.size
@@ -813,7 +819,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             val labels = arrayOf(
                 if (downloaded) "Remove download" else "Download audio",
                 if (downloaded) "Download EPUB too" else "Download audio and EPUB",
-                if (book.isLiked) "Remove favorite" else "Favorite locally",
                 if (book.isFinished) "Mark unfinished" else "Mark finished",
                 "Clear progress",
                 "Restore previous synced position",
@@ -858,10 +863,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                                 Toast.makeText(requireContext(), "Download queued", Toast.LENGTH_SHORT).show()
                             }
                         }
-                        2 -> viewModel.toggleFavorite(item)
-                        3 -> viewModel.toggleCompleted(item)
-                        4 -> viewModel.clearProgress(item)
-                        5 -> viewLifecycleOwner.lifecycleScope.launch {
+                        2 -> viewModel.toggleCompleted(item)
+                        3 -> viewModel.clearProgress(item)
+                        4 -> viewLifecycleOwner.lifecycleScope.launch {
                             val restored = audiobookshelfProgress.restoreRewindCheckpoint(book.audioBookId)
                             Toast.makeText(
                                 requireContext(),
@@ -870,7 +874,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                             ).show()
                             if (restored) viewModel.refreshData()
                         }
-                        6 -> showAudiobookshelfHideConfirmationDialog(requireContext(), book.name) {
+                        5 -> showAudiobookshelfHideConfirmationDialog(requireContext(), book.name) {
                             viewModel.deleteItem(item)
                         }
                     }
@@ -881,7 +885,6 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         showAudiobookOptionsDialog(
             context = requireContext(),
             book = book,
-            onToggleFavorite = { viewModel.toggleFavorite(item) },
             onToggleCompleted = { viewModel.toggleCompleted(item) },
             onClearProgress = { viewModel.clearProgress(item) },
             onDelete = { onDeleteClick(item) },

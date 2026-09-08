@@ -35,7 +35,7 @@ import com.krossreg.frostbooksplayer.audiobookshelf.db.*
         AbsPlaybackSessionEntity::class,
         AbsDownloadPartEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract  class AudioDatabase  :RoomDatabase(){
@@ -75,7 +75,7 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     AudioDatabase::class.java,
                     "audio_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     // Keep users' local library when adding the StoryGraph queue.
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
@@ -264,6 +264,80 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     updatedAt INTEGER NOT NULL, PRIMARY KEY(profileId, itemId, partType, partKey))""")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_abs_download_parts_workId ON abs_download_parts(workId)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_abs_download_parts_profileId_itemId ON abs_download_parts(profileId, itemId)")
+            }
+        }
+
+        /**
+         * Drops the isLiked (favorites) column from the audiobooks and ebooks
+         * tables. SQLite before 3.35 cannot DROP COLUMN, so each table is
+         * rebuilt: create without the column, copy, drop, rename, re-index.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `audiobooks_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL,
+                        `author` TEXT NOT NULL, `narrator` TEXT NOT NULL, `year` TEXT NOT NULL,
+                        `source` TEXT NOT NULL, `genre` TEXT NOT NULL, `currentIndex` INTEGER NOT NULL,
+                        `image` BLOB NOT NULL, `imageURL` TEXT NOT NULL, `audioBookId` INTEGER NOT NULL,
+                        `collectionId` INTEGER, `addedOn` INTEGER NOT NULL, `isFinished` INTEGER NOT NULL,
+                        `isExcluded` INTEGER NOT NULL, `lastActivity` INTEGER NOT NULL,
+                        `origin` TEXT NOT NULL DEFAULT 'LOCAL', `remoteProfileId` TEXT,
+                        `remoteItemId` TEXT, `remoteLibraryId` TEXT,
+                        `availability` TEXT NOT NULL DEFAULT 'ON_DEVICE',
+                        `downloadState` TEXT NOT NULL DEFAULT 'NONE')"""
+                )
+                db.execSQL(
+                    """INSERT INTO `audiobooks_new` (`id`, `name`, `author`, `narrator`, `year`,
+                        `source`, `genre`, `currentIndex`, `image`, `imageURL`, `audioBookId`,
+                        `collectionId`, `addedOn`, `isFinished`, `isExcluded`, `lastActivity`,
+                        `origin`, `remoteProfileId`, `remoteItemId`, `remoteLibraryId`,
+                        `availability`, `downloadState`)
+                        SELECT `id`, `name`, `author`, `narrator`, `year`, `source`, `genre`,
+                        `currentIndex`, `image`, `imageURL`, `audioBookId`, `collectionId`,
+                        `addedOn`, `isFinished`, `isExcluded`, `lastActivity`, `origin`,
+                        `remoteProfileId`, `remoteItemId`, `remoteLibraryId`, `availability`,
+                        `downloadState` FROM `audiobooks`"""
+                )
+                db.execSQL("DROP TABLE `audiobooks`")
+                db.execSQL("ALTER TABLE `audiobooks_new` RENAME TO `audiobooks`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audiobooks_audioBookId` ON `audiobooks` (`audioBookId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audiobooks_collectionId` ON `audiobooks` (`collectionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audiobooks_remoteProfileId_remoteItemId` ON `audiobooks` (`remoteProfileId`, `remoteItemId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audiobooks_remoteLibraryId` ON `audiobooks` (`remoteLibraryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audiobooks_origin` ON `audiobooks` (`origin`)")
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `ebooks_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL,
+                        `author` TEXT NOT NULL, `path` TEXT NOT NULL, `coverPath` TEXT NOT NULL,
+                        `collectionId` INTEGER, `addedOn` INTEGER NOT NULL,
+                        `progressPercent` REAL NOT NULL, `lastReadPosition` INTEGER NOT NULL,
+                        `lastReadChapter` INTEGER NOT NULL, `isFinished` INTEGER NOT NULL,
+                        `isExcluded` INTEGER NOT NULL, `ebookId` INTEGER NOT NULL,
+                        `lastActivity` INTEGER NOT NULL, `origin` TEXT NOT NULL DEFAULT 'LOCAL',
+                        `remoteProfileId` TEXT, `remoteItemId` TEXT, `remoteLibraryId` TEXT,
+                        `availability` TEXT NOT NULL DEFAULT 'ON_DEVICE',
+                        `downloadState` TEXT NOT NULL DEFAULT 'NONE')"""
+                )
+                db.execSQL(
+                    """INSERT INTO `ebooks_new` (`id`, `name`, `author`, `path`, `coverPath`,
+                        `collectionId`, `addedOn`, `progressPercent`, `lastReadPosition`,
+                        `lastReadChapter`, `isFinished`, `isExcluded`, `ebookId`, `lastActivity`,
+                        `origin`, `remoteProfileId`, `remoteItemId`, `remoteLibraryId`,
+                        `availability`, `downloadState`)
+                        SELECT `id`, `name`, `author`, `path`, `coverPath`, `collectionId`,
+                        `addedOn`, `progressPercent`, `lastReadPosition`, `lastReadChapter`,
+                        `isFinished`, `isExcluded`, `ebookId`, `lastActivity`, `origin`,
+                        `remoteProfileId`, `remoteItemId`, `remoteLibraryId`, `availability`,
+                        `downloadState` FROM `ebooks`"""
+                )
+                db.execSQL("DROP TABLE `ebooks`")
+                db.execSQL("ALTER TABLE `ebooks_new` RENAME TO `ebooks`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebooks_collectionId` ON `ebooks` (`collectionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebooks_remoteProfileId_remoteItemId` ON `ebooks` (`remoteProfileId`, `remoteItemId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebooks_remoteLibraryId` ON `ebooks` (`remoteLibraryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebooks_origin` ON `ebooks` (`origin`)")
             }
         }
 

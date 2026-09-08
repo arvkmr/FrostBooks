@@ -24,18 +24,12 @@ private data class BookOption(
 fun showAudiobookOptionsDialog(
     context: Context,
     book: AudioBook,
-    onToggleFavorite: () -> Unit,
     onToggleCompleted: () -> Unit,
     onClearProgress: () -> Unit,
     onDelete: () -> Unit,
     onUpload: (() -> Unit)? = null,
 ) {
     val options = mutableListOf(
-        BookOption(
-            label = if (book.isLiked) "Remove from favorites" else "Mark as favorite",
-            icon = R.drawable.ic_like,
-            action = onToggleFavorite
-        ),
         BookOption(
             label = if (book.isFinished) "Mark as not completed" else "Mark completed",
             icon = R.drawable.ic_check,
@@ -91,17 +85,11 @@ fun showCollectionOptionsDialog(
 fun showEbookOptionsDialog(
     context: Context,
     ebook: EbookEntity,
-    onToggleFavorite: () -> Unit,
     onToggleCompleted: () -> Unit,
     onClearProgress: () -> Unit,
     onDelete: () -> Unit
 ) {
     val options = mutableListOf(
-        BookOption(
-            label = if (ebook.isLiked) "Remove from favorites" else "Mark as favorite",
-            icon = R.drawable.ic_like,
-            action = onToggleFavorite
-        ),
         BookOption(
             label = if (ebook.isFinished) "Mark as not completed" else "Mark completed",
             icon = R.drawable.ic_check,

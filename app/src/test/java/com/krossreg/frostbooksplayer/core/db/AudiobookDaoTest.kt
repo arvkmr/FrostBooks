@@ -216,7 +216,6 @@ class AudiobookDaoTest {
         image = ByteArray(0),
         imageURL = "",
         audioBookId = audioBookId,
-        isLiked = false,
         addedOn = 1L,
         isFinished = false,
     )

@@ -19,27 +19,24 @@ import java.io.File
 class VoiceManager(private val context: Context) {
 
     private val voicesDir = File(context.filesDir, "pocket_tts/voices")
-    private val speedVariantSuffixes = listOf("_normal", "_brisk", "_fast", "_very_fast")
 
-    /** Returns true if at least one safetensors variant exists for this voice. */
+    // Legacy installs generated one embedding per speed; they are still found
+    // (and cleaned up) so those voices keep working after the upgrade.
+    private val legacySpeedSuffixes = listOf("_normal", "_brisk", "_fast", "_very_fast")
+
+    /** Returns true if a safetensors embedding exists for this voice. */
     fun isSafetensorsGenerated(voice: Voice): Boolean {
         return getExistingSafetensors(voice).isNotEmpty()
     }
 
-    /** Lists safetensors files that exist for [voice] (any speed variant). */
+    /** Lists safetensors files that exist for [voice] (canonical or legacy). */
     fun getExistingSafetensors(voice: Voice): List<File> {
-        val speeds = speedVariantSuffixes + ""
-        return speeds.mapNotNull { suffix ->
+        val suffixes = legacySpeedSuffixes + ""
+        return suffixes.mapNotNull { suffix ->
             val f = File(voicesDir, "${voice.name}$suffix.safetensors")
             if (f.exists() && f.length() > 0) f else null
         }
     }
-
-    /** True only when every reader speed has a non-empty generated embedding. */
-    fun areAllSpeedVariantsGenerated(voice: Voice): Boolean =
-        speedVariantSuffixes.all { suffix ->
-            File(voicesDir, "${voice.name}$suffix.safetensors").let { it.exists() && it.length() > 0 }
-        }
 
     /** Returns the WAV file for [voice] if it has been downloaded. */
     fun getWavFile(voice: Voice): File? {
@@ -62,7 +59,7 @@ class VoiceManager(private val context: Context) {
     }
 
     /**
-     * Generates all four speed variants from a downloaded catalog voice source.
+     * Generates the voice's embedding from a downloaded catalog voice source.
      * [allowCoreModelDownload] must only be true after explicit UI confirmation.
      */
     suspend fun generateSafetensors(
@@ -87,15 +84,13 @@ class VoiceManager(private val context: Context) {
     }
 
     /**
-     * Resolves the requested speed file, generating a catalog or custom voice's
-     * speed variants the first time one is needed. Concurrent callers share one
-     * generation pass so reader startup and settings preview cannot race.
-     * Voice source downloads do not require confirmation; the flag authorizes
-     * only a missing core model bundle.
+     * Resolves the voice's embedding file, generating it the first time it is
+     * needed. Concurrent callers share one generation pass so reader startup
+     * and settings preview cannot race. Voice source downloads do not require
+     * confirmation; the flag authorizes only a missing core model bundle.
      */
-    suspend fun resolveSpeedVariant(
+    suspend fun resolveVoiceFile(
         voiceName: String,
-        speed: String,
         language: PocketTtsLanguage,
         listener: CloneListener = NO_OP_CLONE_LISTENER,
         allowCoreModelDownload: Boolean = false,
@@ -108,7 +103,10 @@ class VoiceManager(private val context: Context) {
                 return@withLock null
             }
 
-            requestedVariant(voiceName, speed)?.let { return@withLock it }
+            requestedVoiceFile(voiceName)?.let {
+                deleteLegacySpeedVariants(VoiceSpeedVariants.baseName(voiceName))
+                return@withLock it
+            }
 
             val baseName = VoiceSpeedVariants.baseName(voiceName)
             val catalogVoice = VoiceCatalog[baseName]
@@ -127,10 +125,10 @@ class VoiceManager(private val context: Context) {
 
             if (wavSource == null) {
                 Log.e(TAG, "No usable source audio for $baseName")
-                return@withLock bestExistingVariant(voiceName, speed)
+                return@withLock bestExistingVoiceFile(voiceName)
             }
 
-            Log.i(TAG, "Generating missing speed variants for $baseName")
+            Log.i(TAG, "Generating voice embedding for $baseName")
             listener.onProgress(
                 context.getString(R.string.tts_processing_voice, Voice.nameToDisplay(baseName))
             )
@@ -141,23 +139,32 @@ class VoiceManager(private val context: Context) {
                 listener,
                 allowCoreModelDownload,
             )
-            bestExistingVariant(voiceName, speed)
+            val resolved = bestExistingVoiceFile(voiceName)
+            if (resolved != null) deleteLegacySpeedVariants(baseName)
+            resolved
         }
     }
 
-    fun isSpeedVariantAvailable(voiceName: String, speed: String): Boolean =
-        File(voicesDir, VoiceSpeedVariants.fileName(voiceName, speed))
+    fun isVoiceFileAvailable(voiceName: String): Boolean =
+        File(voicesDir, VoiceSpeedVariants.fileName(voiceName))
             .let { it.isFile && it.length() > 0 }
 
-    private fun requestedVariant(voiceName: String, speed: String): String? {
-        val fileName = VoiceSpeedVariants.fileName(voiceName, speed)
+    /** Removes speed-baked embeddings left behind by pre-runtime-speed installs. */
+    private fun deleteLegacySpeedVariants(baseName: String) {
+        listOf("_brisk", "_fast", "_very_fast").forEach { suffix ->
+            File(voicesDir, "$baseName$suffix.safetensors").takeIf { it.isFile }?.delete()
+        }
+    }
+
+    private fun requestedVoiceFile(voiceName: String): String? {
+        val fileName = VoiceSpeedVariants.fileName(voiceName)
         return fileName.takeIf {
             File(voicesDir, fileName).let { file -> file.isFile && file.length() > 0 }
         }
     }
 
-    private fun bestExistingVariant(voiceName: String, speed: String): String? =
-        VoiceSpeedVariants.fallbackFileNames(voiceName, speed).firstOrNull { fileName ->
+    private fun bestExistingVoiceFile(voiceName: String): String? =
+        VoiceSpeedVariants.fallbackFileNames(voiceName).firstOrNull { fileName ->
             File(voicesDir, fileName).let { it.isFile && it.length() > 0 }
         }
 

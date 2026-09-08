@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTimestamp
 import android.media.AudioTrack
+import android.media.PlaybackParams
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineName
@@ -164,7 +165,10 @@ class PocketTtsManager private constructor(context: Context) {
         return try {
             if (track.getTimestamp(audioTimestamp)) {
                 val elapsedNs = (System.nanoTime() - audioTimestamp.nanoTime).coerceAtLeast(0L)
-                audioTimestamp.framePosition + elapsedNs * SAMPLE_RATE / 1_000_000_000L
+                // With a playback speed set, the head advances proportionally
+                // faster; scale the interpolation to stay in source-frame units.
+                audioTimestamp.framePosition +
+                    (elapsedNs * SAMPLE_RATE / 1_000_000_000L) * playbackSpeed.toLong()
             } else {
                 track.playbackHeadPosition.toLong()
             }
@@ -205,6 +209,7 @@ class PocketTtsManager private constructor(context: Context) {
     @Volatile private var keepChannelOpen = false
     @Volatile private var currentTemperature: Float = 0.7f
     @Volatile private var currentLsdSteps: Int = 1
+    @Volatile private var playbackSpeed: Float = 1f
 
     private val synthesisMutex = Mutex()
     private val enqueueMutex = Mutex()
@@ -363,6 +368,33 @@ class PocketTtsManager private constructor(context: Context) {
     }
 
     /**
+     * Sets a runtime playback speed multiplier (e.g. 0.5f–2f). Applied via
+     * AudioTrack time-stretch so pitch is preserved, and remembered so tracks
+     * rebuilt for later narrations keep the speed. Sentence tracking is
+     * unaffected: the playback head advances proportionally to the speed while
+     * remaining in source-frame units.
+     */
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.takeIf { it.isFinite() && it > 0f } ?: 1f
+        if (clamped == playbackSpeed) return
+        playbackSpeed = clamped
+        applyPlaybackSpeed(audioTrack)
+    }
+
+    fun getPlaybackSpeed(): Float = playbackSpeed
+
+    private fun applyPlaybackSpeed(track: AudioTrack?) {
+        if (track == null) return
+        try {
+            track.playbackParams = PlaybackParams().allowDefaults().setSpeed(playbackSpeed)
+        } catch (e: Exception) {
+            // Some HALs reject time-stretch; narration continues at 1x instead.
+            Log.w(TAG, "Playback speed $playbackSpeed not applied: ${e.message}")
+        }
+    }
+
+
+    /**
      * Hot-swap the current voice while active. Subsequent synthesis will use the new voice.
      * Narrations in-flight in the AudioTrack buffer will continue with the old voice until
      * those chunks finish playing.
@@ -436,6 +468,9 @@ class PocketTtsManager private constructor(context: Context) {
             .build()
 
         audioTrack?.play()
+
+        // A fresh track is built per narration; re-apply the user's speed.
+        applyPlaybackSpeed(audioTrack)
     }
 
     /**

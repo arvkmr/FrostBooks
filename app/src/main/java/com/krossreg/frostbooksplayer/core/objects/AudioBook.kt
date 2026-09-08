@@ -14,7 +14,6 @@ data class AudioBook(
     var albumArtURL: String = "",
     var currentIndex: Int = 0,
     var audioFileList: LinkedList<AudioFile> = LinkedList<AudioFile>(),
-    var isLiked: Boolean = false,
     var addedOn: Long = 0,
     var size: Long = 0,
     var isFinished: Boolean = false,
@@ -40,7 +39,6 @@ data class AudioBook(
         if (genre != other.genre) return false
         if (albumArtURL != other.albumArtURL) return false
         if (currentIndex != other.currentIndex) return false
-        if (isLiked != other.isLiked) return false
         if (addedOn != other.addedOn) return false
         if (size != other.size) return false
         if (isFinished != other.isFinished) return false
@@ -71,7 +69,6 @@ data class AudioBook(
         result = 31 * result + albumArtURL.hashCode()
         result = 31 * result + currentIndex
         result = 31 * result + audioFileList.hashCode()
-        result = 31 * result + isLiked.hashCode()
         result = 31 * result + addedOn.hashCode()
         result = 31 * result + size.hashCode()
         result = 31 * result + isFinished.hashCode()

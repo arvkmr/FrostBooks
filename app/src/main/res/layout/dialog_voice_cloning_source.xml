@@ -20,7 +20,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/clone_voice_from_wav_option"
-            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:fontFamily="@font/hkgrotesk_semibold"
+            android:textSize="19sp"
             android:textColor="?attr/colorOnSurface" />
 
         <TextView
@@ -28,7 +29,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/desc_clone_voice"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textSize="16sp"
             android:textColor="?attr/colorSecondary" />
     </LinearLayout>
 
@@ -47,7 +48,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/clone_voice_from_audiobook_option"
-            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:fontFamily="@font/hkgrotesk_semibold"
+            android:textSize="19sp"
             android:textColor="?attr/colorOnSurface" />
 
         <TextView
@@ -55,7 +57,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/clone_voice_from_audiobook_desc"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textSize="16sp"
             android:textColor="?attr/colorSecondary" />
     </LinearLayout>
 </LinearLayout>

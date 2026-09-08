@@ -115,13 +115,6 @@ class EbookShelfViewModel @Inject constructor(
         }
     }
 
-    /** Toggle the favorite (isLiked) flag for the given ebook. */
-    fun toggleFavorite(ebook: EbookEntity) {
-        viewModelScope.launch {
-            ebookDao.updateLikedStatus(ebook.id, !ebook.isLiked)
-        }
-    }
-
     /** Toggle the completed (isFinished) flag for the given ebook. */
     fun toggleCompleted(ebook: EbookEntity) {
         viewModelScope.launch {

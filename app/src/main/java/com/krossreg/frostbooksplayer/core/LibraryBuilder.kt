@@ -313,7 +313,6 @@ class LibraryBuilder(private val context: Context, relativePath: String, private
                 imageURL = bookImageUrl,
                 audioBookId = audioBookId,
                 collectionId = collectionId,
-                isLiked = false,
                 addedOn = System.currentTimeMillis(),
                 isFinished = false
             ))

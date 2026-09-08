@@ -317,7 +317,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
             val downloaded = book.availability == MediaAvailability.ON_DEVICE
             val labels = arrayOf(
                 if (downloaded) "Remove download" else "Download audio",
-                if (book.isLiked) "Remove favorite" else "Favorite locally",
                 if (book.isFinished) "Mark unfinished" else "Mark finished",
                 "Clear progress",
                 "Restore previous synced position",
@@ -352,10 +351,9 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                                     .show()
                             }
                         }
-                        1 -> viewModel.toggleFavorite(book)
-                        2 -> viewModel.toggleCompleted(book)
-                        3 -> viewModel.clearProgress(book)
-                        4 -> viewLifecycleOwner.lifecycleScope.launch {
+                        1 -> viewModel.toggleCompleted(book)
+                        2 -> viewModel.clearProgress(book)
+                        3 -> viewLifecycleOwner.lifecycleScope.launch {
                             val restored = audiobookshelfProgress.restoreRewindCheckpoint(book.audioBookId)
                             Toast.makeText(
                                 requireContext(),
@@ -364,7 +362,7 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                             ).show()
                             if (restored) viewModel.loadBookTracks(book.audioBookId)
                         }
-                        5 -> showAudiobookshelfHideConfirmationDialog(requireContext(), book.name) {
+                        4 -> showAudiobookshelfHideConfirmationDialog(requireContext(), book.name) {
                             viewModel.deleteBook(book, ::navigateBackAfterDelete)
                         }
                     }
@@ -375,7 +373,6 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         showAudiobookOptionsDialog(
             context = requireContext(),
             book = book,
-            onToggleFavorite = { viewModel.toggleFavorite(book) },
             onToggleCompleted = { viewModel.toggleCompleted(book) },
             onClearProgress = { viewModel.clearProgress(book) },
             onDelete = { showDeleteDialog(book) }

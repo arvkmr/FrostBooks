@@ -529,7 +529,6 @@ class HomeViewModel @Inject constructor(
         book.source = entity.book.source
         book.currentIndex = entity.book.currentIndex
         book.collectionId = entity.book.collectionId
-        book.isLiked = entity.book.isLiked
         book.addedOn = entity.book.addedOn
         book.isFinished = entity.book.isFinished
         book.lastActivity = entity.book.lastActivity

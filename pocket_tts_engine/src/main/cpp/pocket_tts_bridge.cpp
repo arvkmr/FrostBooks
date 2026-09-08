@@ -1085,47 +1085,18 @@ public:
 
         applyAudioGate(base_samples, bundle_.sample_rate);
 
-        struct SpeedConfig {
-            std::string suffix;
-            float speed;
-            std::string label;
-        };
-        std::vector<SpeedConfig> configs = {
-            {"_normal", 1.0f, "1st"},
-            {"_brisk", 1.15f, "2nd"},
-            {"_fast", 1.4f, "3rd"},
-            {"_very_fast", 1.8f, "4th"}
-        };
+        // Playback speed is applied at runtime via AudioTrack time-stretch;
+        // each voice is cloned once, at its natural speed.
+        notify("Cloning voice file...");
+        if (!loadVoiceFromSamplesLocked(base_samples)) {
+            LOGE("Failed to clone voice file");
+            return false;
+        }
 
-        for (const auto& config : configs) {
-            notify("Processing " + config.label + " file...");
-
-            std::vector<float> processed_samples;
-            if (config.speed == 1.0f) {
-                processed_samples = base_samples;
-            } else {
-                // Use libsonic for speed change
-                sonicStream stream = sonicCreateStream(bundle_.sample_rate, 1);
-                sonicSetSpeed(stream, config.speed);
-                sonicWriteFloatToStream(stream, base_samples.data(), base_samples.size());
-                sonicFlushStream(stream);
-                int numSamples = sonicSamplesAvailable(stream);
-                processed_samples.resize(numSamples);
-                sonicReadFloatFromStream(stream, processed_samples.data(), numSamples);
-                sonicDestroyStream(stream);
-            }
-
-            notify("Cloning"  + config.label + " file...\"");
-            if (!loadVoiceFromSamplesLocked(processed_samples)) {
-                LOGE("Failed to clone %s version", config.label.c_str());
-                return false;
-            }
-
-            std::string outPath = voicesDir + "/" + voiceBaseName + config.suffix + ".safetensors";
-            if (!saveVoiceAsSafetensors(outPath)) {
-                LOGE("Failed to save %s", outPath.c_str());
-                return false;
-            }
+        std::string outPath = voicesDir + "/" + voiceBaseName + "_normal.safetensors";
+        if (!saveVoiceAsSafetensors(outPath)) {
+            LOGE("Failed to save %s", outPath.c_str());
+            return false;
         }
 
         return true;

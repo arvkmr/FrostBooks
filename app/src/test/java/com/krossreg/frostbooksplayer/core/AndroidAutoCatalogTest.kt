@@ -95,7 +95,6 @@ class AndroidAutoCatalogTest {
             image = byteArrayOf(),
             imageURL = "",
             audioBookId = id,
-            isLiked = false,
             addedOn = addedOn,
             isFinished = false,
         ),

@@ -24,6 +24,7 @@ import com.krossreg.frostbooksplayer.core.voice.Voice
 import com.krossreg.frostbooksplayer.core.voice.VoiceCatalog
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.core.voice.VoicePickerDialog
+import com.krossreg.frostbooksplayer.core.voice.VoiceSpeedVariants
 import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
 import com.krossreg.frostbooksplayer.ui.TtsPreparationDialog
 import kotlinx.coroutines.Dispatchers
@@ -119,30 +120,19 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
             }
         }
 
-        // Voice Speed
-        val toggleSpeed = view.findViewById<MaterialButtonToggleGroup>(R.id.toggle_reader_speed)
-        when (ttsPrefs.getString("tts_speed", "normal")) {
-            "normal" -> toggleSpeed.check(R.id.btn_reader_speed_normal)
-            "brisk" -> toggleSpeed.check(R.id.btn_reader_speed_brisk)
-            "fast" -> toggleSpeed.check(R.id.btn_reader_speed_fast)
-            "turbo" -> toggleSpeed.check(R.id.btn_reader_speed_turbo)
-        }
-        toggleSpeed.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (isChecked) {
-                val speed = when (checkedId) {
-                    R.id.btn_reader_speed_normal -> "normal"
-                    R.id.btn_reader_speed_brisk -> "brisk"
-                    R.id.btn_reader_speed_fast -> "fast"
-                    R.id.btn_reader_speed_turbo -> "turbo"
-                    else -> "normal"
-                }
-                ttsPrefs.edit { putString("tts_speed", speed) }
-                
-                // If a voice is already selected, restart it with the new speed
-                val currentVoice = ttsPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
-                    ?: VoiceCatalog.DEFAULT_VOICE_NAME
-                updateTtsVoice(currentVoice, ttsPrefs, view.findViewById(R.id.progress_reader_voice_load))
-            }
+        // Voice Speed — runtime playback multiplier applied by the engine;
+        // independent of the selected voice file.
+        val speedVal = view.findViewById<TextView>(R.id.reader_tts_speed_val)
+        val sliderSpeed = view.findViewById<Slider>(R.id.reader_slider_tts_speed)
+        val savedSpeed = VoiceSpeedVariants.parseSpeed(ttsPrefs.getString("tts_speed", null))
+        sliderSpeed.value = savedSpeed.coerceIn(sliderSpeed.valueFrom, sliderSpeed.valueTo)
+        speedVal.text = speedLabel(sliderSpeed.value)
+        sliderSpeed.addOnChangeListener { _, value, _ ->
+            speedVal.text = speedLabel(value)
+            ttsPrefs.edit { putString("tts_speed", VoiceSpeedVariants.formatSpeed(value)) }
+            // Apply immediately to ongoing narration; the engine time-stretches
+            // the live AudioTrack, and the rate is re-applied on the next start.
+            PlayerInstance.peekTtsPlayer()?.setNarrationRate(value)
         }
 
         // TTS Voice
@@ -194,10 +184,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun updateTtsVoice(baseVoiceName: String, ttsPrefs: SharedPreferences, progress: View?) {
-        val speed = ttsPrefs.getString("tts_speed", "normal") ?: "normal"
-        val cleanBaseName = baseVoiceName.removeSuffix(".safetensors")
-            .removeSuffix("_very_fast").removeSuffix("_brisk")
-            .removeSuffix("_fast").removeSuffix("_normal")
+        val cleanBaseName = VoiceSpeedVariants.baseName(baseVoiceName)
 
         ttsPrefs.edit { putString("tts_voice", cleanBaseName) }
 
@@ -210,7 +197,6 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                 if (!isAdded) return@requestIfNeeded
                 prepareTtsVoice(
                     cleanBaseName,
-                    speed,
                     language,
                     progress,
                     allowCoreModelDownload,
@@ -221,7 +207,6 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
     private fun prepareTtsVoice(
         cleanBaseName: String,
-        speed: String,
         language: PocketTtsLanguage,
         progress: View?,
         allowCoreModelDownload: Boolean,
@@ -235,11 +220,10 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                 val tts = PocketTtsManager.getInstance(requireContext())
                 val wasNarrating = tts.isNarrating()
 
-                if (voiceManager.isSpeedVariantAvailable(cleanBaseName, speed)) {
-                    // ── Fast path: variant already exists, seamless switch ──
-                    val fullVoiceName = voiceManager.resolveSpeedVariant(
+                if (voiceManager.isVoiceFileAvailable(cleanBaseName)) {
+                    // ── Fast path: embedding already exists, seamless switch ──
+                    val fullVoiceName = voiceManager.resolveVoiceFile(
                         cleanBaseName,
-                        speed,
                         language,
                         preparationDialog.listener,
                         allowCoreModelDownload,
@@ -266,7 +250,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                             Toast.makeText(requireContext(), "Voice loaded: $displayName\nNext sentence will be in the new voice", Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    // ── Slow path: generate speed variants from WAV first ──
+                    // ── Slow path: generate the embedding from the WAV first ──
                     if (wasNarrating) {
                         tts.stop()
                         PlayerInstance.peekTtsPlayer()?.stop()
@@ -274,9 +258,8 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                         while (tts.isNarrating() && wait < 50) { delay(100); wait++ }
                     }
 
-                    val fullVoiceName = voiceManager.resolveSpeedVariant(
+                    val fullVoiceName = voiceManager.resolveVoiceFile(
                         cleanBaseName,
-                        speed,
                         language,
                         preparationDialog.listener,
                         allowCoreModelDownload,
@@ -335,5 +318,9 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
 
     private companion object {
         const val READER_SETTINGS_TAB = 0
+
+        /** "1x", "1.5x", "1.05x" — drops the decimal on whole multipliers. */
+        fun speedLabel(value: Float): String =
+            if (value == value.toInt().toFloat()) "${value.toInt()}x" else "${value}x"
     }
 }

@@ -1365,7 +1365,6 @@ class LibraryBuilderSAF(
                 imageURL = extracted.imageUrl,
                 audioBookId = audioBookId,
                 collectionId = parentCollectionId,
-                isLiked = false,
                 addedOn = System.currentTimeMillis(),
                 isFinished = false,
             ),

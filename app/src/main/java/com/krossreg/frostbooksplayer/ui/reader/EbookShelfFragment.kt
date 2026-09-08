@@ -380,7 +380,6 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
                 .setItems(
                     arrayOf(
                         if (downloaded) "Remove download" else "Download EPUB",
-                        if (ebook.isLiked) "Remove favorite" else "Favorite locally",
                         if (ebook.isFinished) "Mark unfinished" else "Mark finished",
                         "Clear progress",
                         "Hide locally",
@@ -404,10 +403,9 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
                                 }
                             }
                         }
-                        1 -> viewModel.toggleFavorite(ebook)
-                        2 -> viewModel.toggleCompleted(ebook)
-                        3 -> viewModel.clearProgress(ebook)
-                        4 -> viewModel.deleteEbook(ebook)
+                        1 -> viewModel.toggleCompleted(ebook)
+                        2 -> viewModel.clearProgress(ebook)
+                        3 -> viewModel.deleteEbook(ebook)
                     }
                 }
                 .show()
@@ -416,7 +414,6 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         showEbookOptionsDialog(
             context = requireContext(),
             ebook = ebook,
-            onToggleFavorite = { viewModel.toggleFavorite(ebook) },
             onToggleCompleted = { viewModel.toggleCompleted(ebook) },
             onClearProgress = { viewModel.clearProgress(ebook) },
             onDelete = { onDeleteClick(ebook) }

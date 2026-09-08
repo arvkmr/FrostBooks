@@ -128,4 +128,62 @@ class AudiobookshelfBatchMetadataTest {
         assertEquals("Standalone Book", request.title)
         assertEquals("", request.series)
     }
+
+    /**
+     * Regression (2026-09-07): a trilogy uploaded as one collection merged into a
+     * single server item because every worker received the first book's title.
+     * The resolver must produce one distinct numbered title per book so each
+     * upload lands in its own server folder, and the OPF sidecar must repeat
+     * that numbering so Audiobookshelf groups the items into one series.
+     */
+    @Test
+    fun trilogyUploadProducesDistinctNumberedTitlesAndOpfSeriesIndexes() {
+        val books = listOf(
+            Triple(6157833620053179551L, "Children of Memory", "Children of Memory.m4b"),
+            Triple(3694772775033386080L, "Children of Time", "Children of Time.m4b"),
+            Triple(4363939473422103306L, "Children of Ruin", "Children of Ruin.m4b"),
+        )
+        val requests = resolveAbsBatchUploadBooks(
+            candidates = books.map { (id, title, file) ->
+                AbsBatchUploadCandidate(
+                    audioBookId = id,
+                    title = title,
+                    author = "Adrian Tchaikovsky",
+                    sourcePaths = listOf("/Audiobooks/Children of Time Series/$title/$file"),
+                    series = "Children of Time Series",
+                )
+            },
+            seriesName = "Children of Time Series",
+        )
+
+        assertEquals(
+            listOf(
+                "Book 01 - Children of Memory",
+                "Book 02 - Children of Ruin",
+                "Book 03 - Children of Time",
+            ),
+            requests.map { it.title },
+        )
+        assertEquals(3, requests.map { it.title }.distinct().size)
+        assertEquals(
+            setOf(6157833620053179551L, 3694772775033386080L, 4363939473422103306L),
+            requests.map { it.audioBookId }.toSet(),
+        )
+
+        requests.forEachIndexed { index, request ->
+            val opf = buildAbsMetadataOpf(
+                AbsLocalUploadMetadata(
+                    audioBookId = request.audioBookId,
+                    title = request.title,
+                    author = request.author,
+                    narrator = "",
+                    publishedYear = "",
+                    genres = "",
+                    series = request.series,
+                ),
+            ).toString(Charsets.UTF_8)
+            assertTrue(opf.contains("name=\"calibre:series\" content=\"Children of Time Series\""))
+            assertTrue(opf.contains("name=\"calibre:series_index\" content=\"${index + 1}\""))
+        }
+    }
 }

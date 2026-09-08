@@ -26,6 +26,7 @@ import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.toAudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.krossreg.frostbooksplayer.core.voice.VoiceManager
 import com.krossreg.frostbooksplayer.ui.TtsCoreDownloadConfirmation
@@ -101,15 +102,18 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
     private fun loadBooks() {
         CoroutineScope(Dispatchers.IO).launch {
             val database = AudioDatabase.getDatabase(applicationContext)
+            // Voice cloning reads raw audio from the device, so only books that are
+            // physically present (local + downloaded Audiobookshelf) are usable.
             val bookList = database.getAudioBookDao().getLibraryBooksSync()
                 .map { it.toAudioBookAndFiles() }
+                .filter { it.book.availability == MediaAvailability.ON_DEVICE }
             withContext(Dispatchers.Main) {
                 books = bookList
                 filteredBooks = books
                 if (books.isEmpty()) {
                     AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
                         .setTitle("No Audiobooks")
-                        .setMessage("No audiobooks found. Please sync your library first.")
+                        .setMessage("No audiobooks are stored on this device. Download an audiobook first to clone a voice from it.")
                         .setPositiveButton("OK") { _, _ -> finish() }
                         .show()
                 } else {
@@ -395,9 +399,8 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                                     Context.MODE_PRIVATE,
                                 )
                                 val generatedVoice = try {
-                                    VoiceManager(applicationContext).resolveSpeedVariant(
+                                    VoiceManager(applicationContext).resolveVoiceFile(
                                         safeVoiceName,
-                                        "normal",
                                         language,
                                         preparationDialog.listener,
                                         allowCoreModelDownload,
@@ -415,7 +418,6 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                                     if (generatedVoice != null) {
                                         sharedPrefs.edit {
                                             putString("tts_voice", safeVoiceName)
-                                            putString("tts_speed", "normal")
                                         }
                                         Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice cloning successful!", Toast.LENGTH_LONG).show()
                                         finish()
@@ -507,7 +509,6 @@ private class BookAdapter(
                 albumArt = entity.image
                 source = entity.source
                 currentIndex = entity.currentIndex
-                isLiked = entity.isLiked
                 addedOn = entity.addedOn
                 size = 0
                 isFinished = entity.isFinished

@@ -108,13 +108,6 @@ class BookTracksViewModel @Inject constructor(
         }
     }
 
-    fun toggleFavorite(book: AudioBook) {
-        viewModelScope.launch {
-            repository.updateAudioBookLikedStatus(book.audioBookId, !book.isLiked)
-            reloadBook(book.audioBookId)
-        }
-    }
-
     fun toggleCompleted(book: AudioBook) {
         viewModelScope.launch {
             repository.updateBookFinishedStatus(book.audioBookId, !book.isFinished)
@@ -169,7 +162,6 @@ class BookTracksViewModel @Inject constructor(
             this.albumArt = entity.book.image
             this.albumArtURL = entity.book.imageURL
             this.currentIndex = entity.book.currentIndex
-            this.isLiked = entity.book.isLiked
             this.addedOn = entity.book.addedOn
             this.isFinished = entity.book.isFinished
             this.collectionId = entity.book.collectionId

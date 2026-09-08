@@ -298,6 +298,9 @@ class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainL
 
     fun setNarrationRate(rate: Float) {
         narrationRate = rate.takeIf { it.isFinite() && it > 0f } ?: 1f
+        // Local narration speed is applied by the engine as an AudioTrack
+        // time-stretch; cast output goes through setSpeed() instead.
+        if (!isCasting) ttsManager.setPlaybackSpeed(narrationRate)
         val playing = if (isCasting) castPlayer?.isPlaying == true else ttsManager.isPlaying()
         if (playing) updateActivityTracking(true)
     }

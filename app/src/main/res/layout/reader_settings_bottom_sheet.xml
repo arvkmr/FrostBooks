@@ -128,57 +128,37 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="TTS Speed"
-            android:textAppearance="@style/TextStyleLight"
-            android:textColor="@color/colorNeutral60" />
+            android:orientation="horizontal">
 
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/toggle_reader_speed"
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:text="TTS Speed"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+
+            <TextView
+                android:id="@+id/reader_tts_speed_val"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="1x"
+                android:textAppearance="@style/TextStyleH3"
+                android:textColor="@color/colorNeutral100" />
+        </LinearLayout>
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/reader_slider_tts_speed"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            app:singleSelection="true"
-            app:selectionRequired="true">
-
-            <Button
-                android:id="@+id/btn_reader_speed_normal"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="1x"
-                android:textAllCaps="false" />
-
-            <Button
-                android:id="@+id/btn_reader_speed_brisk"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="1.15x"
-                android:textAllCaps="false" />
-
-            <Button
-                android:id="@+id/btn_reader_speed_fast"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="1.4x"
-                android:textAllCaps="false" />
-
-            <Button
-                android:id="@+id/btn_reader_speed_turbo"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="1.8x"
-                android:textAllCaps="false" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
+            android:stepSize="0.05"
+            android:valueFrom="0.5"
+            android:valueTo="2.0" />
 
         <LinearLayout
             android:layout_width="match_parent"

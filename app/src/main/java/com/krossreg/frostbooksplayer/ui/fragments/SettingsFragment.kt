@@ -239,9 +239,8 @@ class SettingsFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 val baseName = destFile.nameWithoutExtension
-                val preparedVoice = voiceManager.resolveSpeedVariant(
+                val preparedVoice = voiceManager.resolveVoiceFile(
                     baseName,
-                    "normal",
                     language,
                     preparationDialog.listener,
                     allowCoreModelDownload,
@@ -837,11 +836,8 @@ class SettingsFragment : Fragment() {
                 val ttsManager = PocketTtsManager.Companion.getInstance(requireContext())
                 val temp = viewModel.ttsTemperature.value ?: 0.7f
 
-                val sharedPrefs = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
-                val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
-                val fullVoiceName = voiceManager.resolveSpeedVariant(
+                val fullVoiceName = voiceManager.resolveVoiceFile(
                     voice.name,
-                    speed,
                     language,
                     preparationDialog.listener,
                     allowCoreModelDownload,

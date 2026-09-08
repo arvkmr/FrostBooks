@@ -1025,7 +1025,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val baseVoice = sharedPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
             ?: VoiceCatalog.DEFAULT_VOICE_NAME
-        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
         val language = PocketTtsLanguage.fromCode(languageCode)
 
         TtsCoreDownloadConfirmation.requestIfNeeded(
@@ -1037,7 +1036,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     context,
                     sharedPrefs,
                     baseVoice,
-                    speed,
                     language,
                     allowCoreModelDownload,
                 )
@@ -1049,7 +1047,6 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         context: Context,
         sharedPrefs: android.content.SharedPreferences,
         baseVoice: String,
-        speed: String,
         language: PocketTtsLanguage,
         allowCoreModelDownload: Boolean,
     ) {
@@ -1058,9 +1055,8 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             val preparing = TtsPreparationDialog(context)
             preparing.show()
             try {
-                val voice = VoiceManager(context.applicationContext).resolveSpeedVariant(
+                val voice = VoiceManager(context.applicationContext).resolveVoiceFile(
                     baseVoice,
-                    speed,
                     language,
                     preparing.listener,
                     allowCoreModelDownload,
@@ -1091,10 +1087,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                     return@launch
                 }
 
-                beginTtsNarration(
-                    sharedPrefs,
-                    VoiceSpeedVariants.multiplierForFileName(voice)
-                )
+                beginTtsNarration(sharedPrefs)
             } finally {
                 preparing.dismiss()
             }
@@ -1103,14 +1096,15 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
 
     @OptIn(UnstableApi::class)
     private fun beginTtsNarration(
-        sharedPrefs: android.content.SharedPreferences,
-        effectiveRate: Float
+        sharedPrefs: android.content.SharedPreferences
     ) {
         stopSilentReading()
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val paragraphs = viewModel.paragraphs.value ?: return
         if (paragraphs.isEmpty()) return
+
+        val effectiveRate = VoiceSpeedVariants.parseSpeed(sharedPrefs.getString("tts_speed", null))
 
         val startIndex = getTtsStartIndex()
         val sentencesToNarrate = paragraphs.subList(startIndex, paragraphs.size)
@@ -1776,15 +1770,13 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         )
         val baseVoice = sharedPrefs.getString("tts_voice", VoiceCatalog.DEFAULT_VOICE_NAME)
             ?: VoiceCatalog.DEFAULT_VOICE_NAME
-        val speed = sharedPrefs.getString("tts_speed", "normal") ?: "normal"
         val languageCode = sharedPrefs.getString("tts_language", "en-US") ?: "en-US"
         val temp = sharedPrefs.getFloat("tts_temperature", 0.7f)
         val lsdSteps = sharedPrefs.getInt("tts_lsd_steps", 1)
 
         lifecycleScope.launch {
-            val voice = VoiceManager(requireContext().applicationContext).resolveSpeedVariant(
+            val voice = VoiceManager(requireContext().applicationContext).resolveVoiceFile(
                 baseVoice,
-                speed,
                 PocketTtsLanguage.fromCode(languageCode)
             ) ?: return@launch
 
@@ -1803,7 +1795,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 tts.switchVoice(voice)
             }
             PlayerInstance.getTtsPlayer().setNarrationRate(
-                VoiceSpeedVariants.multiplierForFileName(voice)
+                VoiceSpeedVariants.parseSpeed(sharedPrefs.getString("tts_speed", null))
             )
 
             // 5. Re-enqueue all future sentences that aren't already in hardware.

@@ -16,6 +16,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.InputMerger
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -89,6 +90,16 @@ interface AudiobookshelfUploadCoordinator {
     fun cancelAll(profileId: String)
 }
 
+/**
+ * Each upload worker is fully described by its own inputData. For chained batch
+ * uploads the default OverwritingInputMerger would merge the previous worker's
+ * OUTPUT over this worker's INPUT, so any shared key silently relabels the next
+ * book; this merger keeps exactly the WorkSpec's own input.
+ */
+class IsolatedInputMerger : InputMerger() {
+    override fun merge(inputs: List<Data>): Data = inputs.firstOrNull() ?: Data.EMPTY
+}
+
 class DefaultAudiobookshelfUploadCoordinator(
     private val context: Context,
     private val connection: AudiobookshelfConnectionRepository,
@@ -135,6 +146,7 @@ class DefaultAudiobookshelfUploadCoordinator(
             .build()
         val request = OneTimeWorkRequestBuilder<AudiobookshelfUploadWorker>()
             .setInputData(input)
+            .setInputMerger(IsolatedInputMerger::class.java)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .addTag("abs-upload-profile-${destination.profileId}")
             .build()
@@ -164,6 +176,7 @@ class DefaultAudiobookshelfUploadCoordinator(
                         .putBoolean(SYNC_AFTER_UPLOAD, index == books.lastIndex)
                         .build(),
                 )
+                .setInputMerger(IsolatedInputMerger::class.java)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .addTag("abs-upload-profile-${destination.profileId}")
                 .addTag("abs-upload-batch-$batchId")
@@ -292,7 +305,11 @@ class AudiobookshelfUploadWorker(
                 )
             }
             refreshCatalogIfRequested()
-            Result.success(workDataOf("title" to title, "file_count" to files.size))
+            // Output keys must never collide with the input keys (TITLE, AUTHOR, ...).
+            // Chained workers merge the previous worker's OUTPUT over their own INPUT
+            // with OverwritingInputMerger, so a colliding key like "title" would
+            // relabel every later book in the batch as the first book.
+            Result.success(workDataOf(OUT_TITLE to title, "file_count" to files.size))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -300,7 +317,7 @@ class AudiobookshelfUploadWorker(
                 refreshCatalogIfRequested()
                 Result.success(
                     workDataOf(
-                        "title" to title,
+                        OUT_TITLE to title,
                         "error" to (error.message ?: "Audiobookshelf upload failed").take(500),
                     ),
                 )
@@ -331,7 +348,11 @@ class AudiobookshelfUploadWorker(
             val document = DocumentFile.fromSingleUri(applicationContext, Uri.parse(file.path))
                 ?.takeIf { it.isFile && it.canRead() }
                 ?: return@mapNotNull null
-            documentUploadFile(document, file.size.takeIf { it > 0L })
+            // Never use AudioBookFileEntity.size here: the scanner stores it in whole
+            // megabytes, while the multipart part length must be exact bytes — a
+            // mismatched fixed length aborts the request mid-stream. Resolve the
+            // document's real length instead (provider SIZE, then stat fallback).
+            documentUploadFile(document)
         }
         if (physicalFiles.isEmpty()) throw IOException("The selected book contains no readable files")
         if (physicalFiles.none { it.filename.extension() in AUDIO_EXTENSIONS }) {
@@ -628,6 +649,9 @@ class AudiobookshelfUploadWorker(
         const val PROGRESS_PERCENT = "upload_percent"
         const val PROGRESS_BYTES = "upload_bytes"
         const val PROGRESS_TOTAL_BYTES = "upload_total_bytes"
+
+        /** Output copy of the uploaded book's title (distinct from the TITLE input key). */
+        const val OUT_TITLE = "uploaded_title"
         private const val MAX_ARTWORK_BYTES = 20 * 1024 * 1024
         private const val CHANNEL_ID = "audiobookshelf-uploads"
         private const val NOTIFICATION_ID = 4413

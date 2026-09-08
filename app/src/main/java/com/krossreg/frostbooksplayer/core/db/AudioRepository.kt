@@ -195,10 +195,6 @@ class AudioRepository(
         audiobookshelfProgress?.audiobookFinished(audioBookId, isFinished)
     }
 
-    suspend fun updateAudioBookLikedStatus(audioBookId: Long, isLiked: Boolean) {
-        audioBookDao.updateLikedStatus(audioBookId, isLiked)
-    }
-
     /** Wipe all per-chapter elapsed time, reset the resume index, and clear finished status. */
     suspend fun clearAudiobookProgress(audioBookId: Long) {
         audioFileDao.resetAllChapters(audioBookId)

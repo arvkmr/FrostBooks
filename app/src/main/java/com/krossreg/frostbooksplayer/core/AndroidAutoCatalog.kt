@@ -296,7 +296,6 @@ internal class AndroidAutoCatalog(
                 size = file.size,
             )
         }),
-        isLiked = book.isLiked,
         addedOn = book.addedOn,
         size = bookFiles.sumOf { it.size },
         isFinished = book.isFinished,

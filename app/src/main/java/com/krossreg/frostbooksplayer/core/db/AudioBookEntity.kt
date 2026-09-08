@@ -27,7 +27,6 @@ class AudioBookEntity(
     var imageURL : String,
     var audioBookId:Long,
     var collectionId: Long? = null,
-    var isLiked:Boolean,
     var addedOn:Long,
     var isFinished:Boolean,
     var isExcluded: Boolean = false,
@@ -84,7 +83,6 @@ data class AudioBookLibraryEntity(
     val imageURL: String,
     val audioBookId: Long,
     val collectionId: Long?,
-    val isLiked: Boolean,
     val addedOn: Long,
     val isFinished: Boolean,
     val isExcluded: Boolean,
@@ -120,7 +118,6 @@ fun AudioBookLibraryAndFiles.toAudioBookAndFiles(): AudioBookAndFiles = AudioBoo
         imageURL = book.imageURL,
         audioBookId = book.audioBookId,
         collectionId = book.collectionId,
-        isLiked = book.isLiked,
         addedOn = book.addedOn,
         isFinished = book.isFinished,
         isExcluded = book.isExcluded,
@@ -148,7 +145,6 @@ fun AudioBookAndFiles.toLibraryBook(): AudioBookLibraryAndFiles = AudioBookLibra
         imageURL = book.imageURL,
         audioBookId = book.audioBookId,
         collectionId = book.collectionId,
-        isLiked = book.isLiked,
         addedOn = book.addedOn,
         isFinished = book.isFinished,
         isExcluded = book.isExcluded,
@@ -166,7 +162,7 @@ fun AudioBookAndFiles.toLibraryBook(): AudioBookLibraryAndFiles = AudioBookLibra
 /** Explicit projection kept next to the model so new library queries cannot regress to SELECT *. */
 internal const val AUDIOBOOK_LIBRARY_COLUMNS = """
     id, name, author, narrator, year, source, genre, currentIndex, imageURL, audioBookId,
-    collectionId, isLiked, addedOn, isFinished, isExcluded, lastActivity, origin,
+    collectionId, addedOn, isFinished, isExcluded, lastActivity, origin,
     remoteProfileId, remoteItemId, remoteLibraryId, availability, downloadState
 """
 
