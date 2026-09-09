@@ -3,11 +3,11 @@ package com.krossreg.frostbooksplayer.audiobookshelf.playback
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
-import android.provider.Settings
 import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MimeTypes
 import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.BuildConfig
+import com.krossreg.frostbooksplayer.audiobookshelf.AudiobookshelfInstallId
 import com.krossreg.frostbooksplayer.audiobookshelf.api.*
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalogRepository
@@ -690,11 +690,11 @@ class DefaultAudiobookshelfPlaybackCoordinator(
 
     private fun deviceInfo(): AbsDeviceInfoDto = AbsDeviceInfoDto(
         clientVersion = BuildConfig.VERSION_NAME,
-        // ANDROID_ID is documented non-null, but a provider that misbehaves (or a test
-        // environment) must not take playback down with it.
-        deviceId = runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-        }.getOrNull().orEmpty(),
+        // A random per-install id rather than ANDROID_ID: the server only needs a stable handle
+        // to group sessions by device, and a platform identifier leaving the device is a Play
+        // Data safety declaration this app has no reason to take on. See AudiobookshelfInstallId.
+        // Still defensive -- storage trouble must not take playback down with it.
+        deviceId = runCatching { AudiobookshelfInstallId.get(context) }.getOrNull().orEmpty(),
         deviceName = Build.DEVICE,
         manufacturer = Build.MANUFACTURER,
         model = Build.MODEL,

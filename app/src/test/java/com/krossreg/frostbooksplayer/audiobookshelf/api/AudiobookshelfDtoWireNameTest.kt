@@ -74,7 +74,8 @@ class AudiobookshelfDtoWireNameTest {
         val item = gson.fromJson(
             """
             {"id":"item","libraryId":"lib","mediaType":"book","addedAt":1,"updatedAt":2,
-             "media":{"metadata":{"title":"T","authorName":"A","series":[{"id":"s","name":"Saga"}]},
+             "media":{"metadata":{"title":"T","authorName":"A","series":[{"id":"s","name":"Saga"}],
+                                  "isbn":"9781774248188","asin":"B0BJ353T7J"},
                       "duration":60.0,
                       "ebookFile":{"ino":"ino-1","metadata":{"filename":"b.epub","ext":"epub"},
                                    "size":10,"mimeType":"application/epub+zip"}},
@@ -85,6 +86,8 @@ class AudiobookshelfDtoWireNameTest {
         assertEquals(2L, item.updatedAt)
         assertEquals("T", item.media?.metadata?.title)
         assertEquals("Saga", item.media?.metadata?.series?.single()?.nameOrEmpty())
+        assertEquals("9781774248188", item.media?.metadata?.isbn)
+        assertEquals("B0BJ353T7J", item.media?.metadata?.asin)
         assertEquals("ino-1", item.media?.ebookFile?.inoOrEmpty())
         assertEquals(5.0, item.progress?.currentTime ?: -1.0, 0.0)
         assertEquals(3L, item.progress?.lastUpdate)

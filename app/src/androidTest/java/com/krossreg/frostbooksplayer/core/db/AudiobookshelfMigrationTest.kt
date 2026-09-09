@@ -55,6 +55,29 @@ class AudiobookshelfMigrationTest {
         migrated.close()
     }
 
+    @Test
+    fun migrate5To6AddsItemIdentifierColumns() {
+        helper.createDatabase(TEST_DB, 5).apply {
+            execSQL(
+                """INSERT INTO abs_items
+                    (profileId,itemId,libraryId,title,subtitle,authorName,narratorName,description,
+                     publishedYear,genresJson,durationSeconds,addedAt,updatedAt,hasAudio,hasEbook,
+                     ebookFileIno,ebookFilename,ebookMimeType,ebookSize,audioBookId,ebookRowId,
+                     hiddenLocally,lastSeenSyncId)
+                    VALUES ('p','item','lib','Title','','Author','','','2026','[]',60.0,1,2,1,0,
+                            NULL,NULL,NULL,NULL,42,NULL,0,'sync')""",
+            )
+            close()
+        }
+
+        val migrated = helper.runMigrationsAndValidate(TEST_DB, 6, true, AudioDatabase.MIGRATION_5_6)
+
+        assertCount(migrated, "SELECT COUNT(*) FROM abs_items WHERE audioBookId=42 AND isbn IS NULL AND asin IS NULL", 1)
+        migrated.execSQL("UPDATE abs_items SET isbn='9781774248188', asin='B0BJ353T7J' WHERE itemId='item'")
+        assertCount(migrated, "SELECT COUNT(*) FROM abs_items WHERE isbn='9781774248188' AND asin='B0BJ353T7J'", 1)
+        migrated.close()
+    }
+
     private fun assertCount(db: SupportSQLiteDatabase, query: String, expected: Int) {
         db.query(query).use { cursor ->
             cursor.moveToFirst()

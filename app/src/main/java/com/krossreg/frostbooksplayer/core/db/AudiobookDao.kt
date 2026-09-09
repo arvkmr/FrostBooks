@@ -169,6 +169,10 @@ interface AudiobookDao {
       @Transaction
       suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles?
 
+      /** Every known source URI, for bulk membership tests during a library scan. */
+      @Query("select source from audiobooks")
+      suspend fun getAllSourcesSync(): List<String>
+
       @Query("SELECT * FROM audiobooks WHERE remoteProfileId = :profileId AND remoteItemId = :itemId LIMIT 1")
       @Transaction
       suspend fun getAudioBookByRemoteItem(profileId: String, itemId: String): AudioBookAndFiles?

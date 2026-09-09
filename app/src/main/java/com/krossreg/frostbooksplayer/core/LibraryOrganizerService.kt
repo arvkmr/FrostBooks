@@ -22,9 +22,11 @@ import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class LibraryOrganizerService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -37,12 +39,27 @@ class LibraryOrganizerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (isRunning) {
-            pendingRun = true
-            return START_NOT_STICKY
+        // Queue the request first so a start that arrives while the worker is running is picked
+        // up by the loop below rather than dropped.
+        when (intent?.action) {
+            ACTION_SCAN -> intent.getStringExtra(EXTRA_ROOT_URI)?.let { root ->
+                val request = ScanRequest(root, intent.getBooleanExtra(EXTRA_REINDEX_SINGLE_FILE, false))
+                // Re-triggering the same root (a rescan tap, a returning screen) should not
+                // queue a second full crawl behind the one already running.
+                if (pendingScans.none { it == request }) pendingScans.add(request)
+            }
+            else -> pendingOrganize = true
         }
 
-        isRunning = true
+        // Claim the worker under the lock the finally block releases it under, so a start that
+        // arrives as the current run is winding down either lands in a queue the loop still
+        // drains, or starts a fresh worker -- never falls between the two.
+        val shouldStart = synchronized(workLock) {
+            latestStartId = startId
+            if (isRunning) false else { isRunning = true; true }
+        }
+        if (!shouldStart) return START_NOT_STICKY
+
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -51,8 +68,7 @@ class LibraryOrganizerService : Service() {
         }
         scope.launch {
             try {
-                do {
-                    pendingRun = false
+                while (true) {
                     val db = AudioDatabase.getDatabase(applicationContext)
                     val repository = AudioRepository(
                         db.getAudioBookDao(),
@@ -61,14 +77,48 @@ class LibraryOrganizerService : Service() {
                         db.getCollectionDao(),
                         db.getEbookDao()
                     )
-                    LibraryFileOrganizer(applicationContext, repository).organize()
-                } while (pendingRun)
+                    if (pendingOrganize) {
+                        pendingOrganize = false
+                        LibraryFileOrganizer(applicationContext, repository).organize()
+                    }
+                    var request = pendingScans.poll()
+                    while (request != null) {
+                        try {
+                            LibraryBuilderSAF(
+                                Uri.parse(request.rootUri),
+                                applicationContext,
+                                repository,
+                                request.reindexSingleFileBooks,
+                            ).scan()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // One unreadable tree must not abandon the rest of the queue.
+                            Log.e(TAG, "Library scan failed for ${request.rootUri}", e)
+                        }
+                        request = pendingScans.poll()
+                    }
+                    val moreWork = synchronized(workLock) {
+                        if (pendingOrganize || pendingScans.isNotEmpty()) {
+                            true
+                        } else {
+                            isRunning = false
+                            false
+                        }
+                    }
+                    if (!moreWork) break
+                }
+            } catch (e: CancellationException) {
+                synchronized(workLock) { isRunning = false }
+                Log.d(TAG, "Library work cancelled")
             } catch (e: Exception) {
+                synchronized(workLock) { isRunning = false }
                 Log.e(TAG, "Library organization failed", e)
             } finally {
-                isRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                // The most recent start id, so a request that raced in is not stopped out from
+                // under the queue it was just added to.
+                stopSelf(synchronized(workLock) { latestStartId })
             }
         }
         return START_NOT_STICKY
@@ -104,9 +154,17 @@ class LibraryOrganizerService : Service() {
         private const val CHANNEL_ID = "library_organizer"
         private const val NOTIFICATION_ID = 2104
         private const val ACTION_ORGANIZE = "com.krossreg.frostbooksplayer.action.ORGANIZE_LIBRARY"
+        private const val ACTION_SCAN = "com.krossreg.frostbooksplayer.action.SCAN_LIBRARY"
+        private const val EXTRA_ROOT_URI = "root_uri"
+        private const val EXTRA_REINDEX_SINGLE_FILE = "reindex_single_file_books"
 
-        @Volatile private var isRunning = false
-        @Volatile private var pendingRun = false
+        private data class ScanRequest(val rootUri: String, val reindexSingleFileBooks: Boolean)
+
+        private val workLock = Any()
+        private var isRunning = false
+        private var latestStartId = 0
+        @Volatile private var pendingOrganize = false
+        private val pendingScans = ConcurrentLinkedQueue<ScanRequest>()
 
         fun start(context: Context) {
             val intent = Intent(context, LibraryOrganizerService::class.java).setAction(ACTION_ORGANIZE)
@@ -114,6 +172,27 @@ class LibraryOrganizerService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start organizer service", e)
+            }
+        }
+
+        /**
+         * Runs a library scan here instead of in a detached coroutine, so it survives the screen
+         * that started it and stops when the service is stopped.
+         *
+         * @return false when Android refused the foreground-service start, leaving the caller to
+         *   decide whether to fall back.
+         */
+        fun scan(context: Context, rootUri: Uri, reindexSingleFileBooks: Boolean): Boolean {
+            val intent = Intent(context.applicationContext, LibraryOrganizerService::class.java)
+                .setAction(ACTION_SCAN)
+                .putExtra(EXTRA_ROOT_URI, rootUri.toString())
+                .putExtra(EXTRA_REINDEX_SINGLE_FILE, reindexSingleFileBooks)
+            return try {
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to start scan service", e)
+                false
             }
         }
 

@@ -60,6 +60,24 @@ interface AudiobookshelfDao {
     @Query("SELECT * FROM abs_items WHERE profileId = :profileId AND itemId = :itemId LIMIT 1")
     suspend fun item(profileId: String, itemId: String): AbsItemEntity?
 
+    /** The active profile's catalog entry linked to a local audiobook row, if any. */
+    @Query("""
+        SELECT i.* FROM abs_items i
+        INNER JOIN abs_profiles p ON p.id = i.profileId
+        WHERE p.active = 1 AND i.audioBookId = :audioBookId
+        LIMIT 1
+    """)
+    suspend fun activeItemForAudiobook(audioBookId: Long): AbsItemEntity?
+
+    /** The active profile's catalog entry linked to a local ebook row, if any. */
+    @Query("""
+        SELECT i.* FROM abs_items i
+        INNER JOIN abs_profiles p ON p.id = i.profileId
+        WHERE p.active = 1 AND i.ebookRowId = :ebookRowId
+        LIMIT 1
+    """)
+    suspend fun activeItemForEbook(ebookRowId: Long): AbsItemEntity?
+
     @Query("SELECT COUNT(*) FROM abs_items i INNER JOIN abs_profiles p ON p.id = i.profileId WHERE p.active = 1")
     suspend fun activeCatalogItemCount(): Int
 
@@ -135,6 +153,20 @@ interface AudiobookshelfDao {
         groupingType: String,
         groupingId: String,
     ): List<EbookEntity>
+
+    /**
+     * The ebook row the Audiobookshelf catalog associated with this audiobook's item, when
+     * the server item ships both the audio and an EPUB. Used to auto-link Listen & Read
+     * instead of asking the user to pick an ebook manually.
+     */
+    @Query("""
+        SELECT e.* FROM ebooks e
+        INNER JOIN abs_item_links l ON l.ebookRowId = e.id
+        WHERE l.audioBookId = :audioBookId
+          AND e.isExcluded = 0
+        LIMIT 1
+    """)
+    suspend fun ebookForAudiobook(audioBookId: Long): EbookEntity?
 
     @Upsert
     suspend fun upsertItem(item: AbsItemEntity)

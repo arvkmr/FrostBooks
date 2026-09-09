@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer.audiobookshelf.upload
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -132,12 +133,14 @@ class AudiobookshelfBatchMetadataTest {
     /**
      * Regression (2026-09-07): a trilogy uploaded as one collection merged into a
      * single server item because every worker received the first book's title.
-     * The resolver must produce one distinct numbered title per book so each
-     * upload lands in its own server folder, and the OPF sidecar must repeat
-     * that numbering so Audiobookshelf groups the items into one series.
+     * The resolver must produce one distinct title per book so each upload lands
+     * in its own server folder. Regression (2026-09-08): the resolver numbered
+     * unnumbered books alphabetically, putting actual book 1 ("Children of
+     * Time") into a "Book 03" folder. Sequence numbers now come only from the
+     * source; Audiobookshelf's match fills the real series order.
      */
     @Test
-    fun trilogyUploadProducesDistinctNumberedTitlesAndOpfSeriesIndexes() {
+    fun trilogyUploadKeepsDistinctPlainTitlesWithoutFabricatedNumbers() {
         val books = listOf(
             Triple(6157833620053179551L, "Children of Memory", "Children of Memory.m4b"),
             Triple(3694772775033386080L, "Children of Time", "Children of Time.m4b"),
@@ -157,11 +160,7 @@ class AudiobookshelfBatchMetadataTest {
         )
 
         assertEquals(
-            listOf(
-                "Book 01 - Children of Memory",
-                "Book 02 - Children of Ruin",
-                "Book 03 - Children of Time",
-            ),
+            listOf("Children of Memory", "Children of Ruin", "Children of Time"),
             requests.map { it.title },
         )
         assertEquals(3, requests.map { it.title }.distinct().size)
@@ -170,7 +169,7 @@ class AudiobookshelfBatchMetadataTest {
             requests.map { it.audioBookId }.toSet(),
         )
 
-        requests.forEachIndexed { index, request ->
+        requests.forEach { request ->
             val opf = buildAbsMetadataOpf(
                 AbsLocalUploadMetadata(
                     audioBookId = request.audioBookId,
@@ -183,7 +182,32 @@ class AudiobookshelfBatchMetadataTest {
                 ),
             ).toString(Charsets.UTF_8)
             assertTrue(opf.contains("name=\"calibre:series\" content=\"Children of Time Series\""))
-            assertTrue(opf.contains("name=\"calibre:series_index\" content=\"${index + 1}\""))
+            assertFalse(opf.contains("calibre:series_index"))
         }
+    }
+
+    @Test
+    fun identicalTitleAndFilenameGetDistinctSuffixesInsteadOfMerging() {
+        val requests = resolveAbsBatchUploadBooks(
+            candidates = listOf(
+                AbsBatchUploadCandidate(
+                    audioBookId = 1,
+                    title = "Shared Title",
+                    author = "An Author",
+                    sourcePaths = listOf("/Audiobooks/Box Set/Shared Title/Shared Title.m4b"),
+                    series = "Box Set",
+                ),
+                AbsBatchUploadCandidate(
+                    audioBookId = 2,
+                    title = "Shared Title",
+                    author = "An Author",
+                    sourcePaths = listOf("/Audiobooks/Box Set/Shared Title 2/Shared Title.m4b"),
+                    series = "Box Set",
+                ),
+            ),
+            seriesName = "Box Set",
+        )
+
+        assertEquals(listOf("Shared Title", "Shared Title (2)"), requests.map { it.title })
     }
 }

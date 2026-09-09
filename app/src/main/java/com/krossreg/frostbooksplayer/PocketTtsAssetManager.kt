@@ -11,19 +11,34 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+
+/** Raised when the device does not have room for an asset download. */
+class InsufficientStorageException(val requiredBytes: Long, val availableBytes: Long) :
+    Exception("Needs ${requiredBytes / (1024 * 1024)} MB, ${availableBytes / (1024 * 1024)} MB free")
+
+/** Raised when downloaded bytes do not match the hash pinned in [PocketTtsAssetManifest]. */
+class AssetIntegrityException(fileName: String) :
+    Exception("$fileName does not match its expected contents")
 
 /**
  * Downloads PocketTTS model files and the selected voice source from HuggingFace.
  * Both downloads are initiated by an explicit narration, preview, or cloning request.
+ *
+ * Every downloaded file is checked against the SHA-256 pinned in [PocketTtsAssetManifest]
+ * before it is accepted: the ONNX graphs go straight into native ONNX Runtime, so bytes that
+ * are not the ones this release was built against must never reach it. The manifest also pins
+ * the repository revision, so a published build always sees the same assets.
  */
 class PocketTtsAssetManager(private val context: Context) {
 
     companion object {
         private const val TAG = "PocketTtsAssetManager"
-        private const val BASE_URL = "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx"
+        private val BASE_URL =
+            "https://huggingface.co/akrv/pocket-tts-onnx/resolve/${PocketTtsAssetManifest.REVISION}/onnx"
 
-        /** Rounded size of one language's core model bundle (currently about 146 MB). */
-        const val APPROXIMATE_MODEL_DOWNLOAD_SIZE_MB = 150
+        /** Head-room kept free so a download cannot fill the last of the user's storage. */
+        private const val STORAGE_HEADROOM_BYTES = 64L * 1024 * 1024
 
         private val MODEL_FILES = listOf(
             "bos_before_voice.npy",
@@ -36,6 +51,14 @@ class PocketTtsAssetManager(private val context: Context) {
             "tokenizer.model"
         )
     }
+
+    /** Exact bytes a full model download for [language] writes, from the pinned manifest. */
+    fun modelDownloadBytes(language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH): Long =
+        PocketTtsAssetManifest.modelDownloadBytes(language.modelPath)
+
+    /** The same figure in whole MB, for user-facing copy. */
+    fun modelDownloadSizeMb(language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH): Int =
+        (modelDownloadBytes(language) / (1024 * 1024)).toInt()
 
     interface ProgressListener {
         fun onProgress(fileName: String, progress: Int, totalFiles: Int, currentFileIndex: Int)
@@ -58,18 +81,30 @@ class PocketTtsAssetManager(private val context: Context) {
         val languageModelUrl = "$BASE_URL/${language.modelPath}"
         val totalFiles = MODEL_FILES.size
 
+        // Only the files still missing have to fit: a resumed download should not be refused
+        // for space its own completed files already occupy.
+        val outstandingBytes = MODEL_FILES
+            .filterNot { isComplete(File(modelsDir, it), PocketTtsAssetManifest.model(language.modelPath, it)) }
+            .sumOf { PocketTtsAssetManifest.model(language.modelPath, it)?.sizeBytes ?: 0L }
+        checkStorage(outstandingBytes)?.let { shortfall ->
+            Log.e(TAG, "Not enough storage for the ${language.modelPath} models", shortfall)
+            listener?.onError(MODEL_FILES.first(), shortfall)
+            return@withContext
+        }
+
         MODEL_FILES.forEachIndexed { index, fileName ->
             val destFile = File(modelsDir, fileName)
+            val expected = PocketTtsAssetManifest.model(language.modelPath, fileName)
 
-            if (destFile.exists() && destFile.length() > 0) {
-                Log.d(TAG, "Skipping $fileName (already exists)")
+            if (isComplete(destFile, expected)) {
+                Log.d(TAG, "Skipping $fileName (already downloaded)")
                 listener?.onProgress(fileName, 100, totalFiles, index + 1)
                 return@forEachIndexed
             }
 
             try {
                 Log.d(TAG, "Downloading $fileName from $languageModelUrl")
-                downloadFile("$languageModelUrl/$fileName", destFile) { progress ->
+                downloadFile("$languageModelUrl/$fileName", destFile, expected) { progress ->
                     listener?.onProgress(fileName, progress, totalFiles, index + 1)
                 }
             } catch (e: Exception) {
@@ -79,6 +114,27 @@ class PocketTtsAssetManager(private val context: Context) {
             }
         }
         listener?.onAllCompleted()
+    }
+
+    /**
+     * A file counts as present only at its pinned size. The previous `length() > 0` check
+     * accepted a file truncated by a crash or a full disk and then skipped re-downloading it.
+     */
+    private fun isComplete(file: File, expected: PocketTtsAssetManifest.RemoteAsset?): Boolean {
+        if (!file.isFile) return false
+        val size = file.length()
+        return if (expected != null) size == expected.sizeBytes else size > 0
+    }
+
+    /** Returns the failure to report when [requiredBytes] will not fit, or null when it will. */
+    private fun checkStorage(requiredBytes: Long): InsufficientStorageException? {
+        if (requiredBytes <= 0L) return null
+        val available = context.filesDir.usableSpace
+        return if (available < requiredBytes + STORAGE_HEADROOM_BYTES) {
+            InsufficientStorageException(requiredBytes, available)
+        } else {
+            null
+        }
     }
 
     /** Downloads one catalog voice when it is first selected for narration. */
@@ -100,11 +156,18 @@ class PocketTtsAssetManager(private val context: Context) {
         }
 
         val destFile = File(langDir, voice.wavFileName)
-        if (destFile.isFile && destFile.length() > 0) return@withContext destFile
+        val expected = PocketTtsAssetManifest.voiceSource(voice.wavUrl.substringAfterLast('/'))
+        if (isComplete(destFile, expected)) return@withContext destFile
+
+        checkStorage(expected?.sizeBytes ?: 0L)?.let { shortfall ->
+            Log.e(TAG, "Not enough storage for ${voice.wavFileName}", shortfall)
+            listener?.onError(voice.wavFileName, shortfall)
+            return@withContext null
+        }
 
         try {
             Log.i(TAG, "Downloading voice source ${voice.wavFileName} on demand")
-            downloadFile(voice.wavUrl, destFile) { progress ->
+            downloadFile(voice.wavUrl, destFile, expected) { progress ->
                 listener?.onProgress(voice.wavFileName, progress, 1, 1)
             }
             destFile.takeIf { it.isFile && it.length() > 0 }?.also {
@@ -123,7 +186,7 @@ class PocketTtsAssetManager(private val context: Context) {
     fun areModelsDownloaded(language: PocketTtsLanguage = PocketTtsLanguage.ENGLISH): Boolean {
         val modelsDir = File(context.filesDir, "pocket_tts/models/${language.modelPath}")
         return MODEL_FILES.all { fileName ->
-            File(modelsDir, fileName).let { it.isFile && it.length() > 0 }
+            isComplete(File(modelsDir, fileName), PocketTtsAssetManifest.model(language.modelPath, fileName))
         }
     }
 
@@ -147,7 +210,18 @@ class PocketTtsAssetManager(private val context: Context) {
         return File(context.filesDir, "pocket_tts/voices").absolutePath
     }
 
-    private fun downloadFile(urlStr: String, destFile: File, progressCallback: (Int) -> Unit) {
+    /**
+     * Streams [urlStr] into a `.part` file, verifies it against [expected], and only then
+     * renames it into place, so a partial or substituted download can never be mistaken for a
+     * finished one. The hash is computed as the bytes stream past rather than by re-reading the
+     * file, which keeps a 300 MB model from being read twice.
+     */
+    private fun downloadFile(
+        urlStr: String,
+        destFile: File,
+        expected: PocketTtsAssetManifest.RemoteAsset?,
+        progressCallback: (Int) -> Unit,
+    ) {
         val partialFile = File(destFile.parentFile, "${destFile.name}.part")
         partialFile.delete()
         val url = URL(urlStr)
@@ -161,7 +235,9 @@ class PocketTtsAssetManager(private val context: Context) {
                 throw Exception("Server returned code $responseCode for $urlStr")
             }
 
-            val contentLength = connection.contentLength.toLong()
+            // The manifest is authoritative: a proxy or error page can report any length.
+            val contentLength = expected?.sizeBytes ?: connection.contentLength.toLong()
+            val digest = MessageDigest.getInstance("SHA-256")
 
             connection.inputStream.use { input ->
                 FileOutputStream(partialFile).use { output ->
@@ -170,9 +246,10 @@ class PocketTtsAssetManager(private val context: Context) {
                     var totalBytesRead = 0L
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
+                        digest.update(buffer, 0, bytesRead)
                         totalBytesRead += bytesRead
                         if (contentLength > 0) {
-                            val progress = (totalBytesRead * 100 / contentLength).toInt()
+                            val progress = (totalBytesRead * 100 / contentLength).toInt().coerceAtMost(100)
                             progressCallback(progress)
                         }
                     }
@@ -180,6 +257,18 @@ class PocketTtsAssetManager(private val context: Context) {
             }
             if (partialFile.length() <= 0L) {
                 throw Exception("Downloaded file was empty")
+            }
+            if (expected != null) {
+                val actual = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+                if (partialFile.length() != expected.sizeBytes || actual != expected.sha256) {
+                    Log.e(
+                        TAG,
+                        "Integrity check failed for ${destFile.name}: " +
+                            "expected ${expected.sizeBytes} bytes / ${expected.sha256}, " +
+                            "got ${partialFile.length()} bytes / $actual",
+                    )
+                    throw AssetIntegrityException(destFile.name)
+                }
             }
             if (destFile.exists() && !destFile.delete()) {
                 throw Exception("Could not replace ${destFile.name}")

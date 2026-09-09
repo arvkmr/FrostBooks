@@ -6,6 +6,16 @@
 - **Audiobookshelf test server:** http://raspberrypi.tail4670f9.ts.net:13378/audiobookshelf (Tailscale; fallback LAN http://192.168.1.152:13378), user `testme`
 - **Method:** Sub-agent #1 = hands-on on-device testing (all modes, screenshots). Sub-agent #2 = production-readiness code review of full diff vs `master`.
 
+> **Fix status (2026-09-07, post-audit):** All 17 code-review findings verified in code and fixed; all
+> must-fix items ①–⑨ implemented plus the on-device findings except where noted below. 297 unit tests
+> pass (3 new: `AudiobookshelfDtoWireNameTest` pins the Gson wire names), debug + R8 release builds
+> succeed, and the R8 mapping confirms DTO fields survive minification. See "Fix Log" at the end of
+> this file for per-finding notes. Remaining device-verification items: signed release smoke test on
+> hardware, ebooks-source-filter retest (logic verified correct in code; likely an artifact of the
+> interrupted sync loop, now fixed), and the intermittent MediaSession-STOPPED report (did not
+> reproduce in session 2; no code change made).
+
+
 ## Summary
 
 **TL;DR: Feature-complete and stable in debug on real hardware (e-ink), but NOT release-ready: the release build is broken for all Audiobookshelf features (R8/Gson), and there is one high-probability ANR path on the primary happy path.**
@@ -211,8 +221,124 @@ Hand-written migration 3→4 complete + schema exported + migration tests; no `f
 
 ---
 
+## Fix Log (2026-09-07)
+
+All findings below were re-verified in code before fixing.
+
+### Code review findings
+
+1. **Gson/R8 (Blocker)** — Every wire-facing DTO field now carries `@SerializedName`
+   (`AudiobookshelfDtos.kt`), `AbsOpenIdRequest` (persisted as JSON while an OpenID flow is
+   pending) is annotated, and `proguard-rules.pro` gained `-keepclassmembernames`-style rules for
+   the api package + `AbsOpenIdRequest`. New `AudiobookshelfDtoWireNameTest` pins outbound keys and
+   inbound binding. R8 release build succeeds; mapping.txt confirms retained fields.
+2. **Main-thread SAF I/O** — `loadUnlocked` wraps `recoverDownloadedTrackUris` and the per-track
+   `openFileDescriptor` probes in `withContext(Dispatchers.IO)`.
+3. **N+1 crawl / trigger storm** — Items whose `updatedAt` is unchanged and whose track rows are
+   intact now skip the per-item `expandedItem` round-trip (progress is applied from the minified
+   page, stored series memberships are carried over, missing covers are backfilled). The service
+   `onDestroy` sync trigger was removed; the ebooks pull-to-rescan no longer REPLACEs an in-flight
+   sync.
+4. **Per-tick DB write storm** — Progress persistence is throttled to one checkpoint per 10 s
+   (plus immediate writes on seek/completion); the in-memory `ActiveSession` remains the
+   tick-level source of truth.
+5. **AuthActivity re-fire** — `onCreate` only handles the intent when `savedInstanceState == null`.
+6. **Clock-skew arbitration** — All progress comparisons now live on the device clock:
+   `serverLastUpdate` records the local capture time of the server value (never the server's own
+   `lastUpdate`), and the server value wins only while no unsynced local edits are pending
+   (`localDirtyAt == 0`).
+7. **Second server raw SQLite error** — `replaceActiveProfile()` disconnects a *different* active
+   profile before credentials/profile are written; re-auth to the same server keeps its data.
+8. **Infinite SyncWorker retries** — Terminal auth failures (401 after refresh, expired sign-in,
+   missing credentials) fail immediately; other errors cap at 5 attempts with 5-min exponential
+   backoff.
+9. **Sticky playback-error toast** — `BookTracksFragment` clears the error after showing it
+   (`clearPlaybackError()`).
+10. **Cleartext defaults** — The "Allow insecure HTTP" checkbox defaults to unchecked; the
+    manifest flag was replaced with an explicit `network_security_config.xml`.
+11. **Unguarded `setForeground`** — Wrapped in `runCatching` in the download and upload workers
+    (foreground is best-effort; downloads proceed without it).
+12. **State-flap syncs** — `onStateChanged` syncs only on `PAUSED`/`COMPLETED`, debounced 2 s;
+    `STALLED`/`READY_TO_PLAY` no longer trigger network calls.
+13. **Gson null-in-non-null** — Wire-facing DTO fields are nullable (or explicitly defaulted with
+    `orEmpty()` accessors); Gson bypassing constructors can no longer smuggle null into non-null
+    Kotlin fields.
+14. **Dead DAO surface** — `deleteRemoteOnlyEbooks`/`detachDownloadedRemoteEbooks` are now wired
+    into `disconnect()` (replacing the duplicated inline loop).
+15. **Orphaned downloads** — `reconcileDeletion` deletes SAF documents + download-part rows when a
+    partially-downloaded book cannot be detached as a local book.
+16. **Re-auth credential wipe** — `connectWithPassword`/`completeOpenId` no longer clear the
+    profile's working credentials when a *new* token exchange fails before being stored.
+17. **Notification id collision** — Upload notifications use fixed id 4413 (downloads: 4412).
+
+### Post-audit crash fix (2026-09-07, user-reported)
+
+A `SocketTimeoutException` against the server escaped as an uncaught exception on a
+`Dispatchers.Main.immediate` coroutine that was already cancelling, killing the process
+(the `CrashedByAdbException` in the same log was the tester's own `am crash`, not an app
+bug). Fixes, in depth order:
+
+- `AudiobookshelfPlaybackCoordinator.loadUnlocked` now honors the Boolean contract of
+  `play()`/`restore()`: the whole streaming tail (`refreshExpandedItem`, `startPlayback`,
+  session bookkeeping) runs inside `runCatching` and failures degrade to a human-readable
+  notice + `false` (cancellation still propagates). Session-registry cleanup happens on
+  failure.
+- The coordinator's internal scope gained a `CoroutineExceptionHandler` so its own
+  listener-launched jobs (external-output reload) can never surface unhandled exceptions.
+- The four bare call sites (PlayerFragment restore/play, MainActivity mini-player
+  restore/play) wrap the coordinator calls in `runCatching` with the same fallbacks.
+- `deviceInfo()`'s ANDROID_ID lookup is null-safe.
+- Regression test `streamTimeoutIsReportedAsFalseAndNoticeInsteadOfAThrownException`
+  pins the behavior (298 tests total).
+
+### On-device findings
+
+- **ABS auth errors** — Wrong password maps to "Invalid username or password" (login 400/401);
+  unreachable/timeout/DNS errors already had messages and now also toast next to the field error;
+  the Connect button shows "Connecting…" while in flight, and the dialog prefills the last
+  server/username so a dismissed retry is one tap away (GPM-sheet mitigation).
+- **Silent download retry loop without folder** — "Download audio" now checks for a configured
+  folder and prompts an in-place folder pick, enqueueing immediately after the grant; the worker
+  treats a missing folder as terminal failure (no retry loop) with an actionable message.
+- **First-run TTS main-thread freeze** — The reader's `PocketTtsManager.restart()` (which may
+  synchronously copy bundled models) now runs on `Dispatchers.Default`, matching Settings.
+- **Dead "Default speed"** — Tapping the row or the value opens a 0.5x–3.0x picker (slider kept).
+- **Post-completion player UI** — `ExoAudioPlayer` now transitions to `State.COMPLETED` on
+  `STATE_ENDED` (previously only the item-finished event fired), so the button flips to play and
+  remaining-time labels clamp to 0 instead of rendering negative/garbage values.
+- **Negative remaining time after restore** — `formatTime` and the progress labels clamp negatives.
+- **Onboarding stranding** — After permissions are granted the button becomes "Continue" and
+  advances the walkthrough; the copy no longer claims a storage permission that is never requested.
+- **Raw SAF path** — Settings renders "primary:Download/FrostTest" as "/Download/FrostTest".
+- **Books counter** — The LIBRARY row counts local-origin books only.
+- **Foreground re-crawl** — See finding 3 (delta sync + no REPLACE on rescan + no onDestroy sync).
+- **Not changed (needs device retest):** ebooks "Audiobookshelf" source filter (code verified
+  correct; `LibrarySourceFilter` matches `origin == AUDIOBOOKSHELF`; most plausibly a symptom of
+  the previously-interrupted catalog sync), MediaSession STOPPED (did not reproduce; session 2
+  showed PLAYING), TTS mini-player outside the reader (UX gap, not in the must-fix list),
+  chapter-tap auto-start after force-stop of a streamed book (position restore works; the manual
+  tap path was not reproducible statically).
+
+
+---
+
 ## Known issues from prior audit (to verify on device)
 
 1. Main-thread SAF file-descriptor probe (potential ANR/jank when adding a local library).
 2. `AuthActivity` re-fires on rotation / configuration change.
 3. Sticky error toast that does not dismiss.
+
+---
+
+## Reading-sync identifier matching (2026-09-08, unit-tested only)
+
+Goodreads/StoryGraph sync now resolves the exact edition from the ISBN/ASIN the
+Audiobookshelf server attaches to a library item (610/619 items on the test server carry
+an ASIN, 378 an ISBN; the server exposes no ISRC on book payloads) instead of ranking a
+title search. Goodreads trusts only an identifier search that lands directly on the
+edition page; StoryGraph verifies candidates against the ISBN/ASIN listed on their book
+page. Both fall back to the previous title/author matching when no identifier resolves.
+Room v6 (`abs_items.isbn/asin`, migration 5→6 + instrumented migration test). Cached
+items gain identifiers on the next catalog sync. Device verification pending: upgrade
+install over a v5 database, then play an ABS book with Goodreads/StoryGraph connected and
+confirm the sync log shows the identifier-resolved book id.

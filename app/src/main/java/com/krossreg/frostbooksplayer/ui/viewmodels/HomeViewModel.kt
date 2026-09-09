@@ -11,6 +11,7 @@ import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.objects.AuthorGrouping
+import com.krossreg.frostbooksplayer.core.objects.BookSequence
 import com.krossreg.frostbooksplayer.core.AuthorPortraitResolver
 import com.krossreg.frostbooksplayer.core.objects.CollectionCovers
 import com.krossreg.frostbooksplayer.core.CoverRef
@@ -463,7 +464,7 @@ class HomeViewModel @Inject constructor(
                 expandedItems.postValue(
                     (books.map { HomeItem.AudioBookItem(it) } +
                         ebooks.map { HomeItem.EbookItem(it) })
-                        .sortedForCollection()
+                        .sortedForCollection(collection?.name.orEmpty())
                 )
                 return@launch
             }
@@ -483,7 +484,7 @@ class HomeViewModel @Inject constructor(
             expandedItems.postValue(
                 (allBooks.map { HomeItem.AudioBookItem(it) } +
                  allEbooks.map { HomeItem.EbookItem(it) })
-                    .sortedForCollection()
+                    .sortedForCollection(collection?.name.orEmpty())
             )
         }
     }
@@ -564,8 +565,22 @@ class HomeViewModel @Inject constructor(
     }
 }
 
-private fun List<HomeItem>.sortedForCollection(): List<HomeItem> =
+/**
+ * Items that state an explicit series sequence (`Book 3 -`, `03 - ` in title or filename)
+ * lead in that order; the rest follow by published year, then name — the year tier keeps
+ * unnumbered series roughly in publication order.
+ */
+private fun List<HomeItem>.sortedForCollection(series: String = ""): List<HomeItem> =
     sortedWith(compareBy(
+        { item ->
+            (item as? HomeItem.AudioBookItem)?.book?.let { book ->
+                BookSequence.explicitNumberOf(
+                    title = book.name,
+                    sourcePaths = book.audioFileList.map { file -> file.path },
+                    series = series,
+                )
+            } ?: Int.MAX_VALUE
+        },
         { item ->
             when (item) {
                 is HomeItem.AudioBookItem -> item.book.year.trim().toIntOrNull() ?: Int.MAX_VALUE

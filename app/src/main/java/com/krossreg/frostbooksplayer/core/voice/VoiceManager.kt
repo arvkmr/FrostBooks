@@ -6,6 +6,8 @@ import android.util.Log
 import com.example.pocket_tts_engine.CloneListener
 import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.example.pocket_tts_engine.PocketTtsManager
+import com.krossreg.frostbooksplayer.AssetIntegrityException
+import com.krossreg.frostbooksplayer.InsufficientStorageException
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.cloning.AudioSegmentExtractor
@@ -259,7 +261,16 @@ class VoiceManager(private val context: Context) {
         override fun onAllCompleted() = Unit
 
         override fun onError(fileName: String, e: Exception) {
-            listener.onProgress(context.getString(R.string.tts_asset_download_failed, fileName))
+            // Storage and integrity failures are actionable in different ways, so say which it
+            // was rather than reporting every cause as a generic download failure.
+            val message = when (e) {
+                is InsufficientStorageException ->
+                    context.getString(R.string.tts_asset_storage_failed, fileName)
+                is AssetIntegrityException ->
+                    context.getString(R.string.tts_asset_integrity_failed, fileName)
+                else -> context.getString(R.string.tts_asset_download_failed, fileName)
+            }
+            listener.onProgress(message)
         }
     }
 

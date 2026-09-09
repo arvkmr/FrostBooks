@@ -36,6 +36,20 @@ class PremiumEntitlementManager private constructor(context: Context) {
     val state: StateFlow<State> = _state
     val isPremium: Boolean get() = _state.value == State.PREMIUM
     val canOverrideForDebugging: Boolean get() = BuildConfig.DEBUG
+
+    /**
+     * Offline-friendly gate: while the state is UNKNOWN (billing never answered, e.g. no
+     * Play connection), listening and reading stay available. Only a confirmed FREE
+     * verdict from the Play Store blocks them.
+     */
+    val canUsePremiumFeatures: Boolean get() = _state.value != State.FREE
+
+    /** Returns true when the action may proceed; otherwise shows the paywall and returns false. */
+    fun requirePremium(activity: Activity, feature: String): Boolean {
+        if (canUsePremiumFeatures) return true
+        showPaywall(activity, feature)
+        return false
+    }
     val debugPremiumEnabled: Boolean get() = BuildConfig.DEBUG && debugPreferences.getBoolean(DEBUG_OVERRIDE_KEY, false)
 
     /** Debug builds can exercise every Premium path without a Play Store transaction. */
@@ -69,7 +83,7 @@ class PremiumEntitlementManager private constructor(context: Context) {
         // are only required once the user explicitly chooses to purchase.
         AlertDialog.Builder(activity)
             .setTitle("FrostBooks Premium")
-            .setMessage("Unlock $feature with FrostBooks Premium.")
+            .setMessage("Unlock $feature with FrostBooks Premium — a one-time purchase.")
             .setPositiveButton("Buy Premium") { _, _ -> launchPurchase(activity) }
             .setNeutralButton("Restore purchases") { _, _ -> refresh() }
             .setNegativeButton("Not now", null)

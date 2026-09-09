@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.objects.AudioFile
+import com.krossreg.frostbooksplayer.core.objects.BookSequence
 import com.krossreg.frostbooksplayer.core.objects.FileDeleter
+import com.krossreg.frostbooksplayer.core.objects.NaturalOrder
 import com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles
 import com.krossreg.frostbooksplayer.core.db.AudioRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -102,8 +104,18 @@ class BookTracksViewModel @Inject constructor(
     fun loadBooksInCollection(collectionId: Long) {
         _isLoading.value = true
         viewModelScope.launch(Dispatchers.IO) {
-            val books = repository.getBooksInCollection(collectionId)
-            _books.postValue(books.map { transform(it) })
+            val series = repository.getCollectionById(collectionId)?.name.orEmpty()
+            val books = repository.getBooksInCollection(collectionId).map { transform(it) }
+            val (numbered, rest) = BookSequence.splitByStatedSequence(books) { book ->
+                BookSequence.explicitNumberOf(
+                    title = book.name,
+                    sourcePaths = book.audioFileList.map { file -> file.path },
+                    series = series,
+                )
+            }
+            _books.postValue(
+                numbered + rest.sortedWith(compareBy(NaturalOrder.comparator) { it.name }),
+            )
             _isLoading.postValue(false)
         }
     }

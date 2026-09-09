@@ -1092,7 +1092,7 @@
                     android:id="@+id/premium_status"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/premium_products_coming_soon"
+                    android:text="@string/premium_status_locked"
                     android:textAppearance="@style/TextStyleH3"
                     android:textColor="@color/colorNeutral100" />
 

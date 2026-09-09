@@ -92,6 +92,10 @@ private const val LISTEN_READ_LOG_TAG = "ListenRead"
 private const val LISTEN_READ_LOOKUP_LOG_INTERVAL_MS = 5_000L
 private const val LISTEN_READ_LOG_EXCERPT_CHARS = 180
 
+/** Head-room left free so the speech-model download cannot fill the last of the user's storage. */
+private const val LISTEN_READ_STORAGE_HEADROOM_BYTES = 64L * 1024 * 1024
+private const val BYTES_PER_MB = 1024L * 1024L
+
 @AndroidEntryPoint
 class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelectionListener {
 
@@ -1311,21 +1315,54 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             listenReadCoordinator.modelsReady || listenReadCoordinator.hasModelDownloadConsent -> {
                 scheduleListenRead()
             }
-            else -> {
-                syncStatusText.setText(R.string.listen_read_downloading)
-                AlertDialog.Builder(requireContext())
-                    .setTitle(R.string.listen_read_model_title)
-                    .setMessage(R.string.listen_read_model_message)
-                    .setPositiveButton(R.string.listen_read_model_download) { _, _ ->
-                        listenReadCoordinator.grantModelDownloadConsent()
-                        scheduleListenRead()
-                    }
-                    .setNegativeButton(android.R.string.cancel) { _, _ ->
-                        syncStatusText.setText(R.string.listen_read_no_match)
-                    }
-                    .show()
+            else -> requestListenReadModelDownload()
+        }
+    }
+
+    /**
+     * Asks before pulling the ~285 MB speech model set, refusing outright when the device has no
+     * room for it and naming the cost when the connection is metered. Both are cheaper to learn
+     * here than part-way through the download.
+     */
+    private fun requestListenReadModelDownload() {
+        val requiredBytes = listenReadCoordinator.plannedModelBytes
+        val availableBytes = requireContext().filesDir.usableSpace
+        if (requiredBytes > 0 && availableBytes < requiredBytes + LISTEN_READ_STORAGE_HEADROOM_BYTES) {
+            syncStatusText.setText(R.string.listen_read_no_match)
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.download_storage_title)
+                .setMessage(
+                    getString(
+                        R.string.download_storage_message,
+                        requiredBytes / BYTES_PER_MB,
+                        availableBytes / BYTES_PER_MB,
+                    )
+                )
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+
+        syncStatusText.setText(R.string.listen_read_downloading)
+        val message = buildString {
+            append(getString(R.string.listen_read_model_message))
+            if (TtsCoreDownloadConfirmation.isMetered(requireContext())) {
+                append("\n\n")
+                append(getString(R.string.download_metered_warning))
             }
         }
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.listen_read_model_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.listen_read_model_download) { _, _ ->
+                listenReadCoordinator.grantModelDownloadConsent()
+                scheduleListenRead()
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                syncStatusText.setText(R.string.listen_read_no_match)
+            }
+            .setOnCancelListener { syncStatusText.setText(R.string.listen_read_no_match) }
+            .show()
     }
 
     private fun scheduleListenRead() {

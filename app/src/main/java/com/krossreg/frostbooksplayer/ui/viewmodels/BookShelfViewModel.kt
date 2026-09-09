@@ -14,6 +14,7 @@ import com.krossreg.frostbooksplayer.core.objects.CollectionCovers
 import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.objects.FileDeleter
 import com.krossreg.frostbooksplayer.core.LibraryOrganizerService
+import com.krossreg.frostbooksplayer.core.objects.BookSequence
 import com.krossreg.frostbooksplayer.core.objects.NaturalOrder
 import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.core.TtsPlayer
@@ -309,7 +310,20 @@ class BookShelfViewModel @Inject constructor(
             }
         }
 
-        result = when (currentSortOrder) {
+        // Inside a collection, books whose title/filename states an explicit series number
+        // always lead in that number's order; the selected sort governs everything else.
+        val seriesContext = if (_currentViewMode.value is ViewMode.COLLECTION) {
+            _breadcrumbTrail.value?.lastOrNull()?.name.orEmpty()
+        } else {
+            null
+        }
+        val sequenceLeading = seriesContext?.let { series ->
+            val (numbered, rest) = BookSequence.splitByStatedSequence(result) { it.explicitSequenceNumber(series) }
+            result = rest
+            numbered
+        } ?: emptyList()
+
+        val sorted = when (currentSortOrder) {
             SortOrder.NAME -> {
                 val collections = result.filterIsInstance<HomeItem.CollectionItem>()
                     .sortedWith(compareBy(NaturalOrder.comparator) { it.name })
@@ -320,7 +334,17 @@ class BookShelfViewModel @Inject constructor(
             SortOrder.DATE_ADDED -> result.sortedByDescending { it.addedOn }
         }
 
-        return result
+        return sequenceLeading + sorted
+    }
+
+    /** Sequence number stated by this book's title or single physical filename, if any. */
+    private fun HomeItem.explicitSequenceNumber(series: String): Int? {
+        val book = (this as? HomeItem.AudioBookItem)?.book ?: return null
+        return BookSequence.explicitNumberOf(
+            title = book.name,
+            sourcePaths = book.audioFileList.map { file -> file.path },
+            series = series,
+        )
     }
 
     private fun applyCollectionFilter(collections: List<CollectionEntity>): List<CollectionEntity> {

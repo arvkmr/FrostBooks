@@ -107,6 +107,10 @@ data class AbsMetadataDto(
     @SerializedName("publishedYear") val publishedYear: String? = null,
     @SerializedName("genres") val genres: List<String>? = null,
     @SerializedName("series") val series: List<AbsSeriesSequenceDto>? = null,
+    // The only edition identifiers the server attaches to book metadata; audio-file
+    // payloads expose no ISRC. Reading sync resolves exact editions from these.
+    @SerializedName("isbn") val isbn: String? = null,
+    @SerializedName("asin") val asin: String? = null,
 ) {
     fun titleOrEmpty(): String = title.orEmpty()
 }

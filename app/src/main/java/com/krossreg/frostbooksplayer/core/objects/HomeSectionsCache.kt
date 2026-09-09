@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.core.objects
 
+import com.google.gson.annotations.SerializedName
 import com.krossreg.frostbooksplayer.core.CoverRef
 import com.krossreg.frostbooksplayer.core.db.CollectionEntity
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
@@ -11,47 +12,53 @@ import java.util.LinkedList
  * Lightweight, Gson-serializable snapshot of [HomeSections] plus auxiliary data
  * needed by the home screen (collection cover grids, currently-playing item).
  * Contains no BLOBs (ByteArray) and no file-object lists (LinkedList<AudioFile>).
+ *
+ * Every field carries an explicit @SerializedName because this is an on-disk format read
+ * back by a *later* build of the app. Left unannotated, R8 renames the properties, the
+ * cache is written under one set of obfuscated keys and read under another, and the home
+ * screen loses its cache on every update -- or, if a rename collides with another field of
+ * the same type, restores the wrong section. HomeSectionsCacheWireNameTest pins the names.
  */
 data class HomeSectionsCache(
-    val recentlyAdded: List<SectionItemCache>,
-    val started: List<SectionItemCache>,
-    val collections: List<CollectionCache>,
-    val authors: List<AuthorCache>,
-    val finished: List<SectionItemCache>,
-    val mostRecent: SectionItemCache?,
+    @SerializedName("recentlyAdded") val recentlyAdded: List<SectionItemCache>,
+    @SerializedName("started") val started: List<SectionItemCache>,
+    @SerializedName("collections") val collections: List<CollectionCache>,
+    @SerializedName("authors") val authors: List<AuthorCache>,
+    @SerializedName("finished") val finished: List<SectionItemCache>,
+    @SerializedName("mostRecent") val mostRecent: SectionItemCache?,
     /** collectionId → cover file paths for collection tile grids. */
-    val collectionCovers: Map<Long, List<String>> = emptyMap(),
-    val schemaVersion: Int = 1
+    @SerializedName("collectionCovers") val collectionCovers: Map<Long, List<String>> = emptyMap(),
+    @SerializedName("schemaVersion") val schemaVersion: Int = 1
 )
 
 data class SectionItemCache(
-    val displayId: String,
-    val name: String,
-    val author: String,
-    val narrator: String,
-    val addedOn: Long,
-    val lastActivity: Long,
-    val isFinished: Boolean,
-    val audioBookId: Long = -1L,
-    val ebookId: Int = -1,
-    val coverPath: String,
-    val progressPercent: Int = 0
+    @SerializedName("displayId") val displayId: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("author") val author: String,
+    @SerializedName("narrator") val narrator: String,
+    @SerializedName("addedOn") val addedOn: Long,
+    @SerializedName("lastActivity") val lastActivity: Long,
+    @SerializedName("isFinished") val isFinished: Boolean,
+    @SerializedName("audioBookId") val audioBookId: Long = -1L,
+    @SerializedName("ebookId") val ebookId: Int = -1,
+    @SerializedName("coverPath") val coverPath: String,
+    @SerializedName("progressPercent") val progressPercent: Int = 0
 )
 
 data class CollectionCache(
-    val id: Long,
-    val name: String,
-    val bookCount: Int,
-    val path: String,
-    val parentCollectionId: Long? = null,
-    val gridCoverPaths: List<String> = emptyList()
+    @SerializedName("id") val id: Long,
+    @SerializedName("name") val name: String,
+    @SerializedName("bookCount") val bookCount: Int,
+    @SerializedName("path") val path: String,
+    @SerializedName("parentCollectionId") val parentCollectionId: Long? = null,
+    @SerializedName("gridCoverPaths") val gridCoverPaths: List<String> = emptyList()
 )
 
 data class AuthorCache(
-    val name: String,
-    val bookCount: Int,
-    val path: String,
-    val gridCoverPaths: List<String> = emptyList()
+    @SerializedName("name") val name: String,
+    @SerializedName("bookCount") val bookCount: Int,
+    @SerializedName("path") val path: String,
+    @SerializedName("gridCoverPaths") val gridCoverPaths: List<String> = emptyList()
 )
 
 // ── HomeSections ↔ HomeSectionsCache ──────────────────────────────────────

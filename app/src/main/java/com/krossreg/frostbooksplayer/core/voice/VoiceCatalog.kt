@@ -4,8 +4,11 @@ object VoiceCatalog {
 
     const val DEFAULT_VOICE_NAME = "anna"
 
+    // Pinned to the same immutable revision as the models (see PocketTtsAssetManifest), so a
+    // shipped release always fetches the recordings its hashes were generated from.
     private const val VOICE_WAVS_BASE =
-        "https://huggingface.co/akrv/pocket-tts-onnx/resolve/main/onnx/wavs"
+        "https://huggingface.co/akrv/pocket-tts-onnx/resolve/" +
+            "${com.krossreg.frostbooksplayer.PocketTtsAssetManifest.REVISION}/onnx/wavs"
 
     val ALL: List<Voice> = listOf(
         // ── English ───────────────────────────────────────────────

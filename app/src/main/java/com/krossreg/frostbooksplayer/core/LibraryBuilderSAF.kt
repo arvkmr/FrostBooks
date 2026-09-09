@@ -23,7 +23,9 @@ import com.krossreg.frostbooksplayer.core.objects.ScanState
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -68,6 +70,16 @@ class LibraryBuilderSAF(
     private val MEDIA_EXTRACTION_RETRY_DELAY_MS = 250L
     private var mTotalItemsScanned = 0
     private val mMediaInfoCache = mutableMapOf<String, MediaInfo>()
+
+    /**
+     * Every source URI already in the database, loaded once per scan.
+     *
+     * The "are all of these files already known" fast path used to issue one query per audio
+     * file, which is thousands of round trips across a large library. Pruning runs after the
+     * tree walk, so nothing is removed while this snapshot is live; [addBook] adds the sources
+     * it imports so the set stays accurate for folders visited later in the same scan.
+     */
+    private val knownSources = mutableSetOf<String>()
     private val mediaExtractionState by lazy {
         context.getSharedPreferences("media_extraction_state", Context.MODE_PRIVATE)
     }
@@ -91,10 +103,20 @@ class LibraryBuilderSAF(
     }
 
     /**
-     * Fire-and-forget scan on [Dispatchers.IO]. Retained for call-site compatibility
-     * where the caller does not need to await the result.
+     * Fire-and-forget scan. Retained for call-site compatibility where the caller does not need
+     * to await the result.
+     *
+     * The work runs in [LibraryOrganizerService] rather than a detached coroutine. A scan of a
+     * large library outlives the screen that started it, and a bare `CoroutineScope` is tied to
+     * nothing: Android reaped it mid-walk once the app was backgrounded, and nothing could stop
+     * it when the user wanted it stopped. The service is already a `dataSync` foreground service
+     * with a progress notification, and cancelling its scope now genuinely ends the scan.
      */
     fun scanAsync() {
+        if (LibraryOrganizerService.scan(context, rootUri, reindexSingleFileBooks)) return
+        // No foreground-service start was permitted (a background trigger without an
+        // exemption). Falling back keeps the scan happening at all rather than dropping it.
+        Log.w(TAG, "Falling back to an in-process scan: the organizer service could not start")
         CoroutineScope(Dispatchers.IO).launch { scan() }
     }
 
@@ -109,6 +131,8 @@ class LibraryBuilderSAF(
         try {
             scanMutex.withLock {
                 Log.d(TAG, "Starting library scan for URI: $rootUri")
+                knownSources.clear()
+                knownSources.addAll(repository.getAllSourcesSync())
                 if (!AutomaticChapterManager.isEnabled(context)) {
                     AutomaticChapterManager.collapseGeneratedChapters(context, repository)
                 }
@@ -483,6 +507,10 @@ class LibraryBuilderSAF(
 
 
     private suspend fun scanDirectory(baseUri: Uri, context: Context, docId: String, parentCollectionId: Long?, isRoot: Boolean = false): Int {
+        // A scan walks an arbitrarily deep tree and extracts metadata per file, so it has to be
+        // interruptible: without a checkpoint the recursion runs to completion no matter what
+        // the caller does. Cancelling the service scope now actually stops the walk.
+        currentCoroutineContext().ensureActive()
         var added = 0
         val dirName = getDirName(context, baseUri, docId)
         Log.d(TAG, "Scanning: $dirName (id: $docId, parent: $parentCollectionId, isRoot: $isRoot)")
@@ -570,8 +598,7 @@ class LibraryBuilderSAF(
 
         // Fast path B: every audio file is already known as a standalone book (COLLECTION path)
         val allFilesKnown = audioFiles.isNotEmpty() && audioFiles.all { file ->
-            val fileSource = DocumentsContract.buildDocumentUriUsingTree(baseUri, file.docId).toString()
-            repository.getAudioBookBySourceSync(fileSource) != null
+            DocumentsContract.buildDocumentUriUsingTree(baseUri, file.docId).toString() in knownSources
         }
         if (allFilesKnown) {
             Log.d(TAG, "  - All ${audioFiles.size} files already in database, fast-skipping metadata extraction for '$dirName'")
@@ -1370,6 +1397,7 @@ class LibraryBuilderSAF(
             ),
             files = extracted.files,
         )
+        knownSources += source
         if (extracted.automaticChaptersGenerated) {
             AutomaticChapterManager.markGenerated(
                 context,

@@ -49,6 +49,8 @@ data class AbsItemEntity(
     val description: String = "",
     val publishedYear: String = "",
     val genresJson: String = "[]",
+    val isbn: String? = null,
+    val asin: String? = null,
     val durationSeconds: Double = 0.0,
     val addedAt: Long = 0L,
     val updatedAt: Long = 0L,

@@ -77,6 +77,26 @@ class MediaCastServer(private val context: Context) {
     )
     private val hlsSessions = ConcurrentHashMap<String, HlsSession>()
 
+    /**
+     * Opaque tokens for the direct `/file` endpoint. The receiver is handed a token, never a
+     * path. The endpoint previously opened whatever `?path=` it was given, so the access token
+     * -- which travels in cleartext HTTP URLs and is therefore visible to anything on the
+     * network path and to the receiver itself -- was enough to read any file this app can read,
+     * including its own database and SharedPreferences. The HLS endpoints already resolved
+     * server-side sessions; this brings direct playback in line with them.
+     *
+     * Tokens are stable per path rather than minted per call: a receiver holds one `/file` URL
+     * for a whole chapter and issues many range requests against it, so a rotating or evicted
+     * token would break playback mid-stream. The map is bounded by the number of distinct files
+     * in the books actually cast during a service lifetime, and is cleared in [stop].
+     */
+    private val fileTokensByPath = ConcurrentHashMap<String, String>()
+    private val filePathsByToken = ConcurrentHashMap<String, String>()
+
+    /** Address the listening socket is currently bound to; null means the wildcard address. */
+    @Volatile private var boundIp: String? = null
+    private val bindLock = Any()
+
     // Continuous TTS stream: sentences are synthesized in order on a background
     // coroutine and fed into this queue. The HTTP handler blocks on poll() and
     // writes each PCM chunk immediately, keeping the Cast receiver's audio
@@ -119,16 +139,22 @@ class MediaCastServer(private val context: Context) {
         )
         Thread {
             try {
-                // Bind to all interfaces explicitly with a larger backlog
-                val socket = ServerSocket(0, 100, InetAddress.getByName("0.0.0.0"))
+                // Bind to the LAN interface rather than every interface. On 0.0.0.0 the socket
+                // also listened on cellular, VPN and tethering interfaces, exposing the media
+                // endpoints far beyond the network the receiver is actually on. Falling back to
+                // the wildcard keeps casting working when no LAN address can be resolved yet
+                // (the service can start before Wi-Fi associates); rebindIfLanAddressChanged()
+                // moves onto a real LAN address as soon as one appears.
+                val lanIp = getLocalIpAddress()
+                val socket = openServerSocket(lanIp)
                 if (!isRunning) {
                     socket.close()
                     return@Thread
                 }
                 serverSocket = socket
+                boundIp = lanIp
                 val port = socket.localPort
-                val ip = getLocalIpAddress() ?: "unknown"
-                Log.d(TAG, "Server started on $ip:$port")
+                Log.d(TAG, "Server started on ${lanIp ?: "0.0.0.0 (no LAN address)"}:$port")
                 
                 while (isRunning) {
                     val socket = try {
@@ -155,12 +181,21 @@ class MediaCastServer(private val context: Context) {
         clearPrefetchCache()
         requestExecutor?.shutdownNow()
         requestExecutor = null
-        try {
-            serverSocket?.close()
-        } catch (e: IOException) {
-            Log.e(TAG, "Error closing server", e)
-        } finally {
-            serverSocket = null
+        // Nothing may stay resolvable once the server is down: a later session mints new tokens.
+        hlsSessions.clear()
+        fileTokensByPath.clear()
+        filePathsByToken.clear()
+        // Under bindLock so a rebind in flight cannot publish a replacement socket after this
+        // teardown has run and leave it bound with nothing left to close it.
+        synchronized(bindLock) {
+            try {
+                serverSocket?.close()
+            } catch (e: IOException) {
+                Log.e(TAG, "Error closing server", e)
+            } finally {
+                serverSocket = null
+                boundIp = null
+            }
         }
     }
 
@@ -168,28 +203,27 @@ class MediaCastServer(private val context: Context) {
     fun isReady(): Boolean = isRunning && (serverSocket?.let { it.isBound && !it.isClosed } == true)
 
     fun getTtsUrl(text: String): String {
-        val port = serverSocket?.localPort ?: return ""
-        val ip = getLocalIpAddress() ?: return ""
+        val base = endpointBase() ?: return ""
         val encodedText = java.net.URLEncoder.encode(text, "UTF-8")
-        return "http://$ip:$port/tts.wav?text=$encodedText&auth=$accessToken"
+        return "$base/tts.wav?text=$encodedText&auth=$accessToken"
     }
 
     fun getFileUrl(filePath: String, chapterIndex: Int): String {
-        val port = serverSocket?.localPort ?: return ""
-        val ip = getLocalIpAddress() ?: return ""
+        if (filePath.isBlank()) return ""
+        val base = endpointBase() ?: return ""
         val ext = when {
             filePath.endsWith(".m4b", true) -> ".m4b"
             filePath.endsWith(".mp3", true) -> ".mp3"
             else -> ".mp4"
         }
-        // Unique URL per chapter forces receiver to reload metadata/clipping
-        return "http://$ip:$port/file$ext?ch=$chapterIndex&path=${java.net.URLEncoder.encode(filePath, "UTF-8")}&auth=$accessToken"
+        // The path is registered server-side and referenced by token; `ch` still varies per
+        // chapter so the receiver reloads metadata/clipping instead of reusing its cached item.
+        return "$base/file$ext?ch=$chapterIndex&token=${tokenForFile(filePath)}&auth=$accessToken"
     }
 
     fun getHlsUrl(filePath: String, startMs: Long, durationMs: Long): String {
-        val port = serverSocket?.localPort ?: return ""
-        val ip = getLocalIpAddress() ?: return ""
         if (durationMs <= 0L) return ""
+        val base = endpointBase() ?: return ""
         val token = UUID.randomUUID().toString()
         // A new token is generated for each seek/load; keep the server bounded
         // when users skip around a long book for an extended session.
@@ -197,24 +231,85 @@ class MediaCastServer(private val context: Context) {
             hlsSessions.keys.take(32).forEach(hlsSessions::remove)
         }
         hlsSessions[token] = HlsSession(filePath, startMs.coerceAtLeast(0), durationMs)
-        return "http://$ip:$port/hls/playlist.m3u8?token=$token&auth=$accessToken"
+        return "$base/hls/playlist.m3u8?token=$token&auth=$accessToken"
     }
 
     fun getFmp4StreamUrl(filePath: String, startMs: Long, durationMs: Long): String {
-        val port = serverSocket?.localPort ?: return ""
-        val ip = getLocalIpAddress() ?: return ""
         if (durationMs <= 0L) return ""
+        val base = endpointBase() ?: return ""
         val token = UUID.randomUUID().toString()
         if (hlsSessions.size > 128) hlsSessions.keys.take(32).forEach(hlsSessions::remove)
         hlsSessions[token] = HlsSession(filePath, startMs.coerceAtLeast(0), durationMs)
-        return "http://$ip:$port/fmp4/stream.mp4?token=$token&auth=$accessToken"
+        return "$base/fmp4/stream.mp4?token=$token&auth=$accessToken"
     }
 
     fun getArtUrl(bookId: Long): String {
-        val port = serverSocket?.localPort ?: return ""
-        val ip = getLocalIpAddress() ?: return ""
-        return "http://$ip:$port/art.png?id=$bookId&auth=$accessToken"
+        val base = endpointBase() ?: return ""
+        return "$base/art.png?id=$bookId&auth=$accessToken"
     }
+
+    private fun openServerSocket(lanIp: String?): ServerSocket {
+        val address = lanIp?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+        return if (address != null) {
+            ServerSocket(0, 100, address)
+        } else {
+            ServerSocket(0, 100, InetAddress.getByName("0.0.0.0"))
+        }
+    }
+
+    /**
+     * Follows the device onto a new LAN address (a DHCP lease change, or Wi-Fi associating
+     * after the service started). Binding to a single interface would otherwise strand the
+     * server on a stale address, where the wildcard bind used to keep working.
+     *
+     * The accept loop re-reads [serverSocket] on every iteration, so publishing the new socket
+     * *before* closing the old one hands it over without a window where the field is null --
+     * the blocked accept() throws, the loop logs and continues, and the next iteration accepts
+     * on the replacement.
+     */
+    private fun rebindIfLanAddressChanged(currentLanIp: String?) {
+        if (!isRunning || currentLanIp == null || currentLanIp == boundIp) return
+        synchronized(bindLock) {
+            if (!isRunning || currentLanIp == boundIp) return
+            val previous = serverSocket
+            val replacement = try {
+                openServerSocket(currentLanIp)
+            } catch (e: IOException) {
+                Log.w(TAG, "Could not rebind media server to $currentLanIp", e)
+                return
+            }
+            if (!isRunning) {
+                // stop() ran while the replacement was being opened.
+                runCatching { replacement.close() }
+                return
+            }
+            serverSocket = replacement
+            boundIp = currentLanIp
+            try {
+                previous?.close()
+            } catch (e: IOException) {
+                Log.d(TAG, "Old media server socket already closed", e)
+            }
+            Log.d(TAG, "Media server rebound to $currentLanIp:${replacement.localPort}")
+        }
+    }
+
+    /** `http://<lan-ip>:<port>` for the current binding, or null when the server is unusable. */
+    private fun endpointBase(): String? {
+        val lanIp = getLocalIpAddress() ?: return null
+        rebindIfLanAddressChanged(lanIp)
+        val port = serverSocket?.localPort ?: return null
+        return "http://$lanIp:$port"
+    }
+
+    /**
+     * Registers [path] for the direct-file endpoint and returns its opaque token, reusing the
+     * token already issued for that path so a receiver's long-lived URL stays valid.
+     */
+    private fun tokenForFile(path: String): String =
+        fileTokensByPath.computeIfAbsent(path) { registered ->
+            UUID.randomUUID().toString().also { filePathsByToken[it] = registered }
+        }
 
     private fun getLocalIpAddress(): String? {
         // A Cast receiver must be able to call *back* to this server. Picking the
@@ -328,20 +423,22 @@ class MediaCastServer(private val context: Context) {
                     return
                 }
 
-                when {
-                    requestLine.contains("/tts/stream") -> handleTtsStreamRequest(output, isHead)
-                    requestLine.contains("/tts") -> handleTtsRequest(requestLine, output, isHead)
-                    requestLine.contains("/fmp4/stream") -> handleFmp4Stream(requestLine, output, isHead)
-                    requestLine.contains("/hls/init") -> handleHlsInit(requestLine, output, isHead)
-                    requestLine.contains("/hls/playlist") -> handleHlsPlaylist(requestLine, output, isHead)
-                    requestLine.contains("/hls/segment") -> handleHlsSegment(requestLine, output, isHead)
-                    requestLine.contains("/file") -> handleFileRequest(requestLine, headers, output, isHead)
-                    requestLine.contains("/art") -> handleArtRequest(requestLine, output, isHead)
-                    requestLine.contains("/test") -> {
+                // Routing matches the request *path*, never a substring of the whole request
+                // line -- see CastRequestRouting for why.
+                when (CastRequestRouting.endpointOf(requestLine)) {
+                    CastRequestRouting.Endpoint.TTS_STREAM -> handleTtsStreamRequest(output, isHead)
+                    CastRequestRouting.Endpoint.TTS -> handleTtsRequest(requestLine, output, isHead)
+                    CastRequestRouting.Endpoint.FMP4_STREAM -> handleFmp4Stream(requestLine, output, isHead)
+                    CastRequestRouting.Endpoint.HLS_INIT -> handleHlsInit(requestLine, output, isHead)
+                    CastRequestRouting.Endpoint.HLS_PLAYLIST -> handleHlsPlaylist(requestLine, output, isHead)
+                    CastRequestRouting.Endpoint.HLS_SEGMENT -> handleHlsSegment(requestLine, output, isHead)
+                    CastRequestRouting.Endpoint.FILE -> handleFileRequest(requestLine, headers, output, isHead)
+                    CastRequestRouting.Endpoint.ART -> handleArtRequest(requestLine, output, isHead)
+                    CastRequestRouting.Endpoint.TEST -> {
                         output.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nOK".toByteArray())
                     }
-                    else -> {
-                        Log.w(TAG, "Unknown endpoint: $requestLine")
+                    CastRequestRouting.Endpoint.UNKNOWN -> {
+                        Log.w(TAG, "Unknown endpoint: ${CastRequestRouting.pathOf(requestLine)}")
                         output.write("HTTP/1.1 404 Not Found\r\n\r\n".toByteArray())
                     }
                 }
@@ -538,12 +635,20 @@ class MediaCastServer(private val context: Context) {
     }
 
     private fun handleFileRequest(requestLine: String, headers: Map<String, String>, output: OutputStream, isHead: Boolean) {
-        val decodedPath = requestParameter(requestLine, "path").orEmpty()
-        val uri = Uri.parse(decodedPath)
+        // Only media this app registered through getFileUrl() is resolvable. The endpoint used
+        // to open whatever `?path=` it was handed, which made the access token alone enough to
+        // read any file the app can read.
+        val mediaPath = requestParameter(requestLine, "token")?.let(filePathsByToken::get)
+        if (mediaPath == null) {
+            Log.w(TAG, "Rejected /file request carrying an unknown media token")
+            output.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
+        val uri = Uri.parse(mediaPath)
         var responseStarted = false
 
         try {
-            val source = describeMedia(uri, decodedPath)
+            val source = describeMedia(uri, mediaPath)
             val rangeHeader = headers["range"]
             val range = rangeHeader?.let { parseByteRange(it, source.length) }
             if (rangeHeader != null && range == null) {
@@ -569,7 +674,7 @@ class MediaCastServer(private val context: Context) {
 
             if (!isHead) streamRange(source, start, contentLength, output)
         } catch (e: Exception) {
-            Log.w(TAG, "Error streaming file: $decodedPath", e)
+            Log.w(TAG, "Error streaming file: $mediaPath", e)
             if (!responseStarted) output.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".toByteArray())
         }
     }
@@ -1172,9 +1277,8 @@ class MediaCastServer(private val context: Context) {
     }
 
     fun getTtsStreamUrl(): String {
-        val port = serverSocket?.localPort ?: return ""
-        val ip = getLocalIpAddress() ?: return ""
-        return "http://$ip:$port/tts/stream?auth=$accessToken"
+        val base = endpointBase() ?: return ""
+        return "$base/tts/stream?auth=$accessToken"
     }
 
     fun setTtsCoverArt(bookId: Long, imageBytes: ByteArray) {

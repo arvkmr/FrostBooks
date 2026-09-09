@@ -154,6 +154,10 @@ class AudioRepository(
         return audioBookDao.getBookCount()
     }
 
+    suspend fun getAllSourcesSync(): List<String> {
+        return audioBookDao.getAllSourcesSync()
+    }
+
     suspend fun getAudioBookBySourceSync(source: String): AudioBookAndFiles? {
         return audioBookDao.getAudioBookBySourceSync(source)
     }

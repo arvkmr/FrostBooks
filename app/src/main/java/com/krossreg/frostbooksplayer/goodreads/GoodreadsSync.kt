@@ -20,6 +20,8 @@ import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.BookIdentifiers
+import com.krossreg.frostbooksplayer.core.readingSyncIdentifiers
 import com.krossreg.frostbooksplayer.core.progressPercentForSync
 import com.krossreg.frostbooksplayer.core.qualifiesForStartedSync
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
@@ -84,6 +86,10 @@ object GoodreadsDebugLog {
 
     fun clear(context: Context) { context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply() }
 }
+
+/** Book pages are the destination of an exact identifier match: /book/show/<id>[-slug]. */
+internal fun bookIdFromBookShowUrl(url: String): String? =
+    Regex("/book/show/(\\d+)").find(url)?.groupValues?.get(1)
 
 /** Matching deliberately favours the work, not an arbitrary popular edition. */
 internal object GoodreadsMatcher {
@@ -332,12 +338,14 @@ class GoodreadsSession(private val context: Context) {
 }
 
 class GoodreadsClient(private val session: GoodreadsSession) {
-    suspend fun sync(state: GoodreadsSyncState): GoodreadsResult {
+    suspend fun sync(state: GoodreadsSyncState, identifiers: BookIdentifiers? = null): GoodreadsResult {
         Log.i(TAG, "sync start key=${state.localKey} desired=${state.desiredStatus} cachedBook=${state.goodreadsBookId}")
         session.debug("Client sync start: key=${state.localKey}, desired=${state.desiredStatus}, finishedOn=${state.finishedOnEpochDay}, cachedBook=${state.goodreadsBookId}")
         val cookie = session.cookieHeader() ?: return GoodreadsResult.AuthenticationRequired("Sign in to Goodreads again")
         return try {
-            val bookId = state.goodreadsBookId ?: findBestBook(state.title, state.author, cookie)
+            val bookId = state.goodreadsBookId
+                ?: identifiers?.let { findByIdentifier(it, cookie) }
+                ?: findBestBook(state.title, state.author, cookie)
                 ?: return GoodreadsResult.PermanentFailure("No Goodreads match found")
             val status = GoodreadsStatus.valueOf(state.desiredStatus)
             val statusPending = state.desiredStatus != state.syncedStatus
@@ -385,6 +393,28 @@ class GoodreadsClient(private val session: GoodreadsSession) {
             session.debug("Client exception: key=${state.localKey}, $diagnostic")
             GoodreadsResult.Retryable(diagnostic)
         }
+    }
+
+    /**
+     * Identifier search for Audiobookshelf-linked books: Goodreads redirects a known
+     * ISBN/ASIN straight to the edition's book page, which is an exact match. When a
+     * results list comes back instead, Goodreads fuzzy-interpreted the code, so the
+     * hit is not trusted and the caller falls back to ranked title matching. ASIN goes
+     * first because Audible codes resolve to the audio edition this app is playing.
+     */
+    private suspend fun findByIdentifier(identifiers: BookIdentifiers, cookie: String): String? {
+        identifiers.searchValues(asinFirst = true).forEach { value ->
+            Log.i(TAG, "identifier search value=$value")
+            session.debug("Identifier search: $value")
+            val (finalUrl, _) = request("/search?q=${encode(value)}&search_type=books", cookie)
+            bookIdFromBookShowUrl(finalUrl)?.let { bookId ->
+                Log.i(TAG, "identifier match value=$value book=$bookId")
+                session.debug("Identifier match: $value -> book $bookId")
+                return bookId
+            }
+            session.debug("Identifier search stayed on a results page: $value")
+        }
+        return null
     }
 
     private suspend fun findBestBook(title: String, author: String, cookie: String): String? {
@@ -991,10 +1021,13 @@ class GoodreadsSyncWorker(context: Context, params: WorkerParameters) : Coroutin
         val processed = dao.pending(MAX_SYNC_ATTEMPTS).associateBy { it.localKey }
         Log.i(WORKER_TAG, "worker start pending=${processed.size}")
         session.debug("Worker start: pending=${processed.size}")
+        val absDao = db.getAudiobookshelfDao()
         for (state in processed.values) {
             val action = state.progressAction()
             ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.GOODREADS, "SYNCING", state.title, state.author, action)
-            when (val result = GoodreadsClient(session).sync(state)) {
+            val identifiers = absDao.readingSyncIdentifiers(state.localType, state.localId)
+            if (identifiers != null) session.debug("Identifiers available for key=${state.localKey}")
+            when (val result = GoodreadsClient(session).sync(state, identifiers)) {
                 is GoodreadsResult.Success -> {
                     session.debug("Worker success: key=${state.localKey}, book=${result.bookId}")
                     Log.i(WORKER_TAG, "success key=${state.localKey} book=${result.bookId}")

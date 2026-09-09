@@ -65,6 +65,11 @@ import com.krossreg.frostbooksplayer.ui.playback.PlaybackButtonAnimator
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.utils.SquareCoverArt
 import com.krossreg.frostbooksplayer.utils.DeviceUtils
+import com.krossreg.frostbooksplayer.premium.PremiumEntitlementManager
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
+import com.krossreg.frostbooksplayer.audiobookshelf.download.AudiobookshelfDownloadCoordinator
+import com.krossreg.frostbooksplayer.core.db.EbookDao
+import com.krossreg.frostbooksplayer.ui.openOrDownloadAudiobookshelfEbook
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -103,6 +108,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     @Inject lateinit var audiobookshelfPlayback: AudiobookshelfPlaybackCoordinator
     @Inject lateinit var listenReadRepository: ListenReadRepository
     @Inject lateinit var listenReadCoordinator: ListenReadCoordinator
+    @Inject lateinit var audiobookshelfDao: AudiobookshelfDao
+    @Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
+    @Inject lateinit var ebookDao: EbookDao
     private var isSeeking = false
     private var isPositionLocked = true
     private var listenReadLinkJob: Job? = null
@@ -213,6 +221,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         castBtn = view.findViewById(R.id.castButton)
         val chaptersBtn = view.findViewById<ImageButton>(R.id.chaptersBtn)
         val listenReadBtn = view.findViewById<ImageButton>(R.id.listenReadButton)
+        // Listen & Read needs the Soniqo speech engine, which only ships 64-bit native
+        // libraries. On a 32-bit device the feature can never run, so don't advertise it --
+        // offering the button and refusing after the tap is a worse experience than not
+        // showing it. ConstraintLayout re-spreads the button row around the GONE view.
+        listenReadBtn.visibility = if (listenReadCoordinator.isSupported) View.VISIBLE else View.GONE
         if (DeviceUtils.isEinkDevice()) listenReadBtn.setImageResource(R.drawable.ic_listen_read_eink)
         val downBtn = view.findViewById<ImageButton>(R.id.down)
 
@@ -1002,50 +1015,46 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     }
 
     private fun showExtraOptions() {
-        val options = arrayOf(
-            "View Chapters",
-            "View All Bookmarks",
-            "Mark as Finished",
-            getString(R.string.search_cover_online),
-            getString(R.string.listen_read_change_book),
-            getString(R.string.btn_cancel),
-        )
+        // Label/action pairs rather than a fixed array indexed by position: the Listen & Read
+        // entry is absent on 32-bit devices, and positional dispatch would silently shift every
+        // action below it.
+        val actions = buildList<Pair<String, () -> Unit>> {
+            add("View Chapters" to { findNavController().navigate(R.id.navigation_tracks) })
+            add("View All Bookmarks" to {
+                val currentBook = player.getCurrentBook()
+                if (currentBook != null) {
+                    val bundle = Bundle().apply {
+                        putLong("audioBookId", currentBook.audioBookId)
+                    }
+                    findNavController().navigate(R.id.navigation_bookmark, bundle)
+                } else {
+                    findNavController().navigate(R.id.navigation_bookmark)
+                }
+            })
+            add("Mark as Finished" to {
+                val book = player.getCurrentBook()
+                if (book != null) {
+                    viewModel.markBookAsFinished(book.audioBookId, true)
+                    Toast.makeText(context, "Book marked as finished", Toast.LENGTH_SHORT).show()
+                }
+            })
+            add(getString(R.string.search_cover_online) to { searchAndReplaceCover() })
+            if (listenReadCoordinator.isSupported) {
+                add(getString(R.string.listen_read_change_book) to { openListenRead(forceSelection = true) })
+            }
+            add(getString(R.string.btn_cancel) to {})
+        }
 
         AlertDialog.Builder(context)
             .setTitle("Options")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        findNavController().navigate(R.id.navigation_tracks)
-                    }
-                    1 -> {
-                        val currentBook = player.getCurrentBook()
-                        if (currentBook != null) {
-                            val bundle = Bundle().apply {
-                                putLong("audioBookId", currentBook.audioBookId)
-                            }
-                            findNavController().navigate(R.id.navigation_bookmark, bundle)
-                        } else {
-                            findNavController().navigate(R.id.navigation_bookmark)
-                        }
-                    }
-                    2 -> {
-                        val book = player.getCurrentBook()
-                        if (book != null) {
-                            viewModel.markBookAsFinished(book.audioBookId, true)
-                            Toast.makeText(context, "Book marked as finished", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    3 -> {
-                        searchAndReplaceCover()
-                    }
-                    4 -> openListenRead(forceSelection = true)
-                }
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second()
             }
             .show()
     }
 
     private fun updateListenReadButton(audioBookId: Long) {
+        if (!listenReadCoordinator.isSupported) return
         val button = view?.findViewById<ImageButton>(R.id.listenReadButton) ?: return
         listenReadLinkJob?.cancel()
         listenReadLinkJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -1064,6 +1073,10 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             Toast.makeText(context, R.string.no_book_selected, Toast.LENGTH_SHORT).show()
             return
         }
+        if (!PremiumEntitlementManager.get(requireContext()).canUsePremiumFeatures) {
+            showListenReadIntroDialog()
+            return
+        }
         if (!listenReadCoordinator.isSupported) {
             AlertDialog.Builder(requireContext())
                 .setTitle(R.string.listen_read)
@@ -1074,6 +1087,11 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             val linked = if (forceSelection) null else listenReadRepository.linkedEbook(book.audioBookId)
+                ?: audiobookshelfDao.ebookForAudiobook(book.audioBookId)?.also { associated ->
+                    // An Audiobookshelf item that ships both the audio and an EPUB: adopt its
+                    // ebook as the link instead of asking the user to pick one.
+                    listenReadRepository.setLink(book.audioBookId, associated.id)
+                }
             if (linked == null) {
                 findNavController().navigate(
                     R.id.navigation_ebooks,
@@ -1084,15 +1102,30 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                     },
                 )
             } else {
-                findNavController().navigate(
-                    R.id.navigation_ebook_reader,
-                    Bundle().apply {
-                        putInt("ebook_id", linked.id)
-                        putLong("listen_read_audiobook_id", book.audioBookId)
-                    },
-                )
+                openOrDownloadAudiobookshelfEbook(linked, audiobookshelfDownloads, ebookDao) { ebook ->
+                    findNavController().navigate(
+                        R.id.navigation_ebook_reader,
+                        Bundle().apply {
+                            putInt("ebook_id", ebook.id)
+                            putLong("listen_read_audiobook_id", book.audioBookId)
+                        },
+                    )
+                }
             }
         }
+    }
+
+    /** Explains what Listen & Read offers before the Premium paywall is shown. */
+    private fun showListenReadIntroDialog() {
+        val premium = PremiumEntitlementManager.get(requireContext())
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.listen_read)
+            .setMessage(R.string.listen_read_premium_intro)
+            .setPositiveButton(R.string.listen_read_premium_unlock) { _, _ ->
+                premium.showPaywall(requireActivity(), "Listen & Read")
+            }
+            .setNegativeButton(R.string.not_now, null)
+            .show()
     }
 
     private fun searchAndReplaceCover() {

@@ -227,9 +227,9 @@
 
     <string name="section_playback">PLAYBACK</string>
     <string name="section_premium_products">PREMIUM PRODUCTS</string>
-    <string name="premium_products_coming_soon">New Premium products are coming soon</string>
-    <string name="premium_products_unlocked_coming_soon">Premium unlocked — new products are coming soon</string>
-    <string name="premium_products_description">New optional products will appear here when they become available.</string>
+    <string name="premium_status_locked">Listen &amp; Read is a Premium feature.</string>
+    <string name="premium_status_unlocked">Premium unlocked — thank you for supporting FrostBooks!</string>
+    <string name="premium_products_description">FrostBooks Premium is a one-time purchase that unlocks Listen &amp; Read: follow along in the ebook while the audiobook plays, with sentence-level highlighting.</string>
     <string name="section_reading_sync">READING SYNC</string>
     <string name="section_data">DATA</string>
     <string name="section_storygraph">STORYGRAPH</string>
@@ -323,6 +323,11 @@
     <string name="tts_english_only">English only</string>
     <string name="tts_preparing_assets_title">Preparing AI Narration</string>
     <string name="tts_preparing_assets">Preparing narration assets…</string>
+    <string name="download_storage_title">Not enough storage</string>
+    <string name="tts_asset_storage_failed">Not enough storage for %1$s. Free up some space and try again.</string>
+    <string name="tts_asset_integrity_failed">%1$s did not download correctly. Check your connection and try again.</string>
+    <string name="download_storage_message">This download needs about %1$d MB free, but only %2$d MB is available. Free up some space and try again.</string>
+    <string name="download_metered_warning">You are on a metered connection, so this may use a significant amount of mobile data.</string>
     <string name="tts_core_download_title">Download AI narration files?</string>
     <string name="tts_core_download_message">To prepare %1$s narration for the first time, FrostBooks needs to download approximately %2$d MB of core TTS files.</string>
     <string name="tts_loading_voice">Loading voice…</string>
@@ -439,4 +444,7 @@
     <string name="listen_read_syncing">Syncing audio</string>
     <string name="listen_read_following">Following audiobook</string>
     <string name="listen_read_no_match">No reliable match yet</string>
+    <string name="listen_read_premium_intro">Listen to the audiobook while you follow along in the ebook — the page stays in sync with the narration and the sentence being read is highlighted as it plays.\n\nListen &amp; Read is part of FrostBooks Premium.</string>
+    <string name="listen_read_premium_unlock">Unlock with Premium</string>
+    <string name="not_now">Not now</string>
 </resources>

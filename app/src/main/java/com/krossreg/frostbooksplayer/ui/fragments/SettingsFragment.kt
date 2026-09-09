@@ -388,15 +388,15 @@ class SettingsFragment : Fragment() {
         }
         button.setOnClickListener {
             if (premium.isPremium) premium.refresh()
-            else premium.showPaywall(requireActivity(), "all Premium features")
+            else premium.showPaywall(requireActivity(), "Listen & Read")
         }
         lifecycleScope.launch {
             premium.state.collectLatest { entitlement ->
                 if (!isAdded || !view.isAttachedToWindow) return@collectLatest
                 status.text = when (entitlement) {
-                    PremiumEntitlementManager.State.PREMIUM -> getString(R.string.premium_products_unlocked_coming_soon)
+                    PremiumEntitlementManager.State.PREMIUM -> getString(R.string.premium_status_unlocked)
                     PremiumEntitlementManager.State.UNKNOWN,
-                    PremiumEntitlementManager.State.FREE -> getString(R.string.premium_products_coming_soon)
+                    PremiumEntitlementManager.State.FREE -> getString(R.string.premium_status_locked)
                 }
                 button.text = if (entitlement == PremiumEntitlementManager.State.PREMIUM) "Restore purchases" else "Get Premium"
             }
@@ -1325,6 +1325,6 @@ class SettingsFragment : Fragment() {
     }.isSuccess
 
     private companion object {
-        const val PREMIUM_PRODUCTS_AVAILABLE = false
+        const val PREMIUM_PRODUCTS_AVAILABLE = true
     }
 }

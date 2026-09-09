@@ -114,6 +114,9 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         adapter.setOnDeleteClickListener(this)
         adapter.setOnLongClickListener(this)
         recyclerView?.adapter = adapter
+        // Must precede the first bind, or cached LiveData delivers items during onStart
+        // at the default size and covers visibly jump when onResume resizes them.
+        adapter.setCoverSize(ShelfCoverSize.read(shelfPreferences()))
 
         setupSearch()
         setupSort()
@@ -150,11 +153,13 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
 
     override fun onResume() {
         super.onResume()
-        val preferences = requireContext().getSharedPreferences(
-            getString(R.string.preferences_open_books), Context.MODE_PRIVATE,
-        )
-        adapter.setCoverSize(ShelfCoverSize.read(preferences))
+        // Re-read in case it was changed in Settings while we were away.
+        adapter.setCoverSize(ShelfCoverSize.read(shelfPreferences()))
     }
+
+    private fun shelfPreferences() = requireContext().getSharedPreferences(
+        getString(R.string.preferences_open_books), Context.MODE_PRIVATE,
+    )
 
     private fun setupSearch() {
         btnSearch?.setOnClickListener {

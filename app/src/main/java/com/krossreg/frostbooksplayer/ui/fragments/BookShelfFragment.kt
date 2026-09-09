@@ -171,6 +171,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             adapter = AudioRecyclerAdapter(repository)
             adapter.setUseListLayout(true)
             recyclerView?.adapter = adapter
+            // Must precede the first bind, or cached LiveData delivers items during onStart
+            // at the default size and covers visibly jump when onResume resizes them.
+            applyCoverStyle()
             adapter.addOnClickListener(this)
             adapter.addOnDeleteClickListener(this)
             adapter.addOnCollectionClickListener(this)

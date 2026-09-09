@@ -16,6 +16,8 @@ import androidx.work.WorkerParameters
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.AudioBook
 import com.krossreg.frostbooksplayer.core.objects.ReadingSyncLog
+import com.krossreg.frostbooksplayer.core.BookIdentifiers
+import com.krossreg.frostbooksplayer.core.readingSyncIdentifiers
 import com.krossreg.frostbooksplayer.core.progressPercentForSync
 import com.krossreg.frostbooksplayer.core.qualifiesForStartedSync
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
@@ -50,6 +52,14 @@ data class StoryGraphSearchResult(
     val href: String,
     val coverUrl: String? = null
 )
+
+/**
+ * Edition pages list their identifiers in the Book details section ("ISBN/ASIN").
+ * A matching candidate page confirms an identifier search was exact rather than a
+ * fuzzy interpretation of the code.
+ */
+internal fun bookPageListsIdentifier(pageHtml: String, identifier: String): Boolean =
+    pageHtml.uppercase().contains(identifier.uppercase())
 
 internal object StoryGraphMatcher {
     fun best(candidates: List<StoryGraphSearchResult>, title: String, author: String): StoryGraphSearchResult? =
@@ -214,10 +224,12 @@ class StoryGraphSession(private val context: Context) {
 }
 
 class StoryGraphClient(private val session: StoryGraphSession) {
-    suspend fun sync(state: StoryGraphSyncState): StoryGraphResult {
+    suspend fun sync(state: StoryGraphSyncState, identifiers: BookIdentifiers? = null): StoryGraphResult {
         val cookie = session.cookieHeader() ?: return StoryGraphResult.AuthenticationRequired("Sign in to StoryGraph again")
         return try {
-            val bookId = state.storyGraphBookId ?: findBestBook(state.title, state.author, cookie)
+            val bookId = state.storyGraphBookId
+                ?: findByIdentifier(identifiers, cookie)
+                ?: findBestBook(state.title, state.author, cookie)
                 ?: return StoryGraphResult.PermanentFailure("No StoryGraph match found")
             val page = request("/books/$bookId", cookie)
             if (isSignInPage(page.first, page.second)) return StoryGraphResult.AuthenticationRequired("StoryGraph session expired")
@@ -257,6 +269,31 @@ class StoryGraphClient(private val session: StoryGraphSession) {
         } catch (e: Exception) {
             StoryGraphResult.Retryable(e.message ?: "StoryGraph page changed")
         }
+    }
+
+    /**
+     * Identifier search for Audiobookshelf-linked books. StoryGraph accepts an ISBN in
+     * the search box but falls back to fuzzy title matches for codes it does not know,
+     * so a candidate counts only when its own book page lists the identifier in the
+     * details section. ISBN goes first because StoryGraph does not index Amazon data
+     * and often cannot resolve an ASIN at all.
+     */
+    private suspend fun findByIdentifier(identifiers: BookIdentifiers?, cookie: String): String? {
+        if (identifiers == null) return null
+        for (value in identifiers.searchValues(asinFirst = false)) {
+            val encoded = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+            val candidates = StoryGraphSearchResultParser.parse(request("/search?search_term=$encoded", cookie).second)
+                .groupBy { it.id }.values.map { sameBook -> sameBook.maxBy { !it.coverUrl.isNullOrBlank() } }
+            val match = candidates.take(IDENTIFIER_VERIFY_CANDIDATES).firstOrNull { candidate ->
+                bookPageListsIdentifier(request("/books/${candidate.id}", cookie).second, value)
+            }
+            if (match != null) {
+                Log.d(TAG, "StoryGraph identifier match '$value' -> ${match.id}")
+                return match.id
+            }
+            delay(200) // Keep the unofficial integration gentle on StoryGraph.
+        }
+        return null
     }
 
     private suspend fun findBestBook(title: String, author: String, cookie: String): String? {
@@ -339,7 +376,10 @@ class StoryGraphClient(private val session: StoryGraphSession) {
     private fun isSignInPage(url: String, html: String) = url.endsWith("/users/sign_in") || html.contains("/users/sign_in") && html.contains("user[password]")
     private class AuthenticationException : Exception()
 
-    private companion object { const val TAG = "StoryGraphClient" }
+    private companion object {
+        const val TAG = "StoryGraphClient"
+        const val IDENTIFIER_VERIFY_CANDIDATES = 3
+    }
 }
 
 class StoryGraphSyncCoordinator(
@@ -497,10 +537,12 @@ class StoryGraphSyncWorker(context: Context, params: WorkerParameters) : Corouti
             ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "CANCELLED", state.title, state.author, state.desiredStatus, error)
         }
         val processed = dao.pending(MAX_SYNC_ATTEMPTS).associateBy { it.localKey }
+        val absDao = db.getAudiobookshelfDao()
         for (state in processed.values) {
             val action = state.progressAction()
             ReadingSyncLog.append(applicationContext, ReadingSyncLog.Provider.STORYGRAPH, "SYNCING", state.title, state.author, action)
-            when (val result = client.sync(state)) {
+            val identifiers = absDao.readingSyncIdentifiers(state.localType, state.localId)
+            when (val result = client.sync(state, identifiers)) {
                 is StoryGraphResult.Success -> {
                     val latest = dao.get(state.localKey)
                     val newerAction = latest != null && latest.hasNewerActionThan(state)

@@ -22,10 +22,15 @@ private const val OPEN_LIBRARY_REQUEST_INTERVAL_MS = 1_000L
 private const val AUTHOR_RESOLVER_USER_AGENT =
     "FrostBooks/1.0 (Android; https://github.com/arveenk/KrossBooks)"
 
+/**
+ * Persisted by name into the author-portrait cache metadata, so each constant carries an
+ * explicit wire name. Without it R8 renames the constants (and can unbox the enum outright),
+ * and a cache written by one build cannot be read by the next.
+ */
 enum class AuthorPortraitProvider {
-    OPEN_LIBRARY,
-    WIKIPEDIA,
-    IMAGE_SEARCH,
+    @SerializedName("OPEN_LIBRARY") OPEN_LIBRARY,
+    @SerializedName("WIKIPEDIA") WIKIPEDIA,
+    @SerializedName("IMAGE_SEARCH") IMAGE_SEARCH,
 }
 
 data class AuthorPortraitResult(
@@ -474,59 +479,68 @@ private class HttpAuthorMetadataTransport : AuthorMetadataTransport {
     }
 }
 
-private data class OpenLibraryAuthorResponse(
-    val numFoundExact: Boolean = false,
-    val docs: List<OpenLibraryAuthorDocument> = emptyList(),
+// ── Gson-bound payloads ───────────────────────────────────────────────────
+//
+// Every field below is read reflectively by Gson, so every field carries an explicit
+// @SerializedName. Without it R8 renames (or drops) the Kotlin property in the release
+// build and Gson silently binds nothing -- the OpenLibrary and Wikipedia lookups then
+// return empty results in the shipped app while working perfectly in debug.
+// AuthorPortraitDtoWireNameTest pins these names.
+
+internal data class OpenLibraryAuthorResponse(
+    @SerializedName("numFoundExact") val numFoundExact: Boolean = false,
+    @SerializedName("docs") val docs: List<OpenLibraryAuthorDocument> = emptyList(),
 )
 
-private data class OpenLibraryAuthorDocument(
-    val key: String = "",
-    val name: String = "",
+internal data class OpenLibraryAuthorDocument(
+    @SerializedName("key") val key: String = "",
+    @SerializedName("name") val name: String = "",
     @SerializedName("alternate_names") val alternateNames: List<String> = emptyList(),
     @SerializedName("top_work") val topWork: String = "",
 )
 
-private data class OpenLibraryBookResponse(
-    val docs: List<OpenLibraryBookDocument> = emptyList(),
+internal data class OpenLibraryBookResponse(
+    @SerializedName("docs") val docs: List<OpenLibraryBookDocument> = emptyList(),
 )
 
-private data class OpenLibraryBookDocument(
-    val title: String = "",
+internal data class OpenLibraryBookDocument(
+    @SerializedName("title") val title: String = "",
     @SerializedName("author_key") val authorKeys: List<String> = emptyList(),
 )
 
-private data class WikipediaResponse(
-    val query: WikipediaQuery? = null,
+internal data class WikipediaResponse(
+    @SerializedName("query") val query: WikipediaQuery? = null,
 )
 
-private data class WikipediaQuery(
-    val pages: List<WikipediaPage> = emptyList(),
+internal data class WikipediaQuery(
+    @SerializedName("pages") val pages: List<WikipediaPage> = emptyList(),
 )
 
-private data class WikipediaPage(
+internal data class WikipediaPage(
     @SerializedName("pageid") val pageId: Long = 0,
-    val title: String = "",
-    val extract: String = "",
-    val thumbnail: WikipediaImage? = null,
-    val original: WikipediaImage? = null,
-    val terms: WikipediaTerms? = null,
+    @SerializedName("title") val title: String = "",
+    @SerializedName("extract") val extract: String = "",
+    @SerializedName("thumbnail") val thumbnail: WikipediaImage? = null,
+    @SerializedName("original") val original: WikipediaImage? = null,
+    @SerializedName("terms") val terms: WikipediaTerms? = null,
 )
 
-private data class WikipediaImage(
-    val source: String = "",
+internal data class WikipediaImage(
+    @SerializedName("source") val source: String = "",
 )
 
-private data class WikipediaTerms(
-    val description: List<String> = emptyList(),
+internal data class WikipediaTerms(
+    @SerializedName("description") val description: List<String> = emptyList(),
 ) {
     val descriptions: List<String> get() = description
 }
 
-private data class AuthorPortraitCacheMetadata(
-    val provider: AuthorPortraitProvider = AuthorPortraitProvider.IMAGE_SEARCH,
-    val sourceId: String = "",
-    val sourceUrl: String = "",
-    val confidence: Int = 0,
+/** Written next to each cached portrait as `<key>.json`; the names pin that on-disk format. */
+internal data class AuthorPortraitCacheMetadata(
+    @SerializedName("provider") val provider: AuthorPortraitProvider = AuthorPortraitProvider.IMAGE_SEARCH,
+    @SerializedName("sourceId") val sourceId: String = "",
+    @SerializedName("sourceUrl") val sourceUrl: String = "",
+    @SerializedName("confidence") val confidence: Int = 0,
 )
 
 private data class OpenLibraryScored(

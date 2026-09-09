@@ -10,9 +10,11 @@ import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsConnectionRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsOpenIdRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsProfileEntity
+import com.krossreg.frostbooksplayer.core.BookIdentifiers
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
+import com.krossreg.frostbooksplayer.core.readingSyncIdentifiers
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -98,6 +100,41 @@ class AudiobookshelfCatalogRepositoryTest {
         assertEquals(item?.audioBookId, audiobook?.book?.audioBookId)
         assertEquals(item?.ebookRowId, ebook?.id)
         assertEquals("abs://profile/item/chapter/0", audiobook?.bookFiles?.single()?.path)
+    }
+
+    @Test
+    fun itemIdentifiersArePersistedForReadingSync() = runTest {
+        // A connected profile row exists before any catalog sync; reading-sync
+        // identifier lookups join against it.
+        database.getAudiobookshelfDao().upsertProfile(profile)
+        val identified = combinedItem().copy(
+            media = combinedItem().media?.copy(
+                metadata = combinedItem().media?.metadata?.copy(
+                    isbn = " 978-1774248188 ",
+                    asin = "B0BJ353T7J",
+                ),
+            ),
+        )
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(identified), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "item", true) } returns identified
+
+        repository.sync()
+
+        val item = database.getAudiobookshelfDao().item(profile.id, "item")
+        assertEquals("978-1774248188", item?.isbn)
+        assertEquals("B0BJ353T7J", item?.asin)
+        val audioBookId = item?.audioBookId ?: 0L
+        val ebookRowId = (item?.ebookRowId ?: 0).toLong()
+        assertEquals(
+            BookIdentifiers(isbn = "978-1774248188", asin = "B0BJ353T7J"),
+            database.getAudiobookshelfDao().readingSyncIdentifiers("audio", audioBookId),
+        )
+        assertEquals(
+            BookIdentifiers(isbn = "978-1774248188", asin = "B0BJ353T7J"),
+            database.getAudiobookshelfDao().readingSyncIdentifiers("ebook", ebookRowId),
+        )
     }
 
     @Test

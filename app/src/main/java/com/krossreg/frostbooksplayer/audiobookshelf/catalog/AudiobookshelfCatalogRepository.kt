@@ -352,6 +352,8 @@ class DefaultAudiobookshelfCatalogRepository(
                 description = metadata?.description.orEmpty(),
                 publishedYear = metadata?.publishedYear.orEmpty(),
                 genresJson = gson.toJson(metadata?.genres.orEmpty()),
+                isbn = metadata?.isbn?.trim()?.takeIf(String::isNotBlank),
+                asin = metadata?.asin?.trim()?.takeIf(String::isNotBlank),
                 durationSeconds = media?.duration ?: 0.0,
                 addedAt = remote.addedAt,
                 updatedAt = remote.updatedAt,
