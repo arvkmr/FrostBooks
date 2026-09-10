@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:tools="http://schemas.android.com/tools"
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/voice_source_root"
     android:layout_width="match_parent"
@@ -21,7 +22,7 @@
             android:src="@drawable/ic_previous"
             android:padding="8dp"
             android:visibility="gone"
-            android:contentDescription="Back"
+            android:contentDescription="@string/cd_back"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintBottom_toBottomOf="parent"
@@ -63,7 +64,7 @@
                 android:id="@+id/et_search_books"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Search books..."
+                android:hint="@string/hint_search_books"
                 android:layout_margin="16dp"
                 android:padding="12dp"
                 android:background="@drawable/bg_search_edittext"
@@ -88,7 +89,7 @@
                 android:id="@+id/et_search_chapters"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Search chapters..."
+                android:hint="@string/hint_search_chapters"
                 android:layout_margin="16dp"
                 android:padding="12dp"
                 android:background="@drawable/bg_search_edittext"
@@ -116,7 +117,7 @@
                 android:id="@+id/tv_chapter_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Chapter Name"
+                tools:text="Chapter Name"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100"
                 android:textSize="18sp"
@@ -138,7 +139,7 @@
                 android:id="@+id/tv_duration"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Duration: 0:00"
+                tools:text="Duration: 0:00"
                 android:textAppearance="@style/TextStyleLight"
                 android:textColor="@color/colorNeutral60"
                 android:textSize="14sp"
@@ -149,7 +150,7 @@
                 android:id="@+id/tv_position"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Start: 0:00 → End: 0:10"
+                tools:text="Start: 0:00 → End: 0:10"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorPrimary80"
                 android:textSize="16sp"
@@ -177,7 +178,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Preview"
+                    android:text="@string/btn_preview_segment"
                     android:layout_marginEnd="8dp"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
 
@@ -186,7 +187,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Capture &amp; Clone"
+                    android:text="@string/btn_capture_and_clone"
                     android:layout_marginStart="8dp" />
 
             </LinearLayout>
@@ -203,7 +204,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Cloning Voice"
+                android:text="@string/status_cloning_voice"
                 android:textAppearance="@style/TextStyleH2"
                 android:layout_marginBottom="8dp"/>
 
@@ -211,7 +212,7 @@
                 android:id="@+id/tv_progress_status"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Generating voice versions..."
+                android:text="@string/status_generating_voice_versions"
                 android:textAppearance="@style/TextStyleLight"
                 android:layout_marginBottom="32dp"/>
 
@@ -225,7 +226,7 @@
                 android:id="@+id/tv_extraction_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Extracting audio..."
+                android:text="@string/status_extracting_audio"
                 android:textSize="12sp" />
 
         </LinearLayout>

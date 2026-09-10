@@ -59,7 +59,7 @@
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Choose book source"
+            android:contentDescription="@string/cd_choose_book_source"
             android:src="@drawable/ic_download_cloud"
             android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="@id/home_title"

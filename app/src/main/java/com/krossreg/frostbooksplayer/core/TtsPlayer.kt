@@ -33,6 +33,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
 import java.io.File
+import com.krossreg.frostbooksplayer.R
 
 @OptIn(UnstableApi::class)
 class TtsPlayer(private val context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {

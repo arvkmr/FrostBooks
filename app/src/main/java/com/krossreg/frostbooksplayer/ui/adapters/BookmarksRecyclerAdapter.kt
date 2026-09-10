@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.objects.Bookmark
 import com.krossreg.frostbooksplayer.ui.viewmodels.BookmarkSection
+import java.util.Locale
 
 class BookmarksRecyclerAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private sealed interface Row {
@@ -140,9 +141,9 @@ class BookmarksRecyclerAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>()
             val secs = totalSeconds % 60
             
             return if (hours > 0) {
-                String.format("%d:%02d:%02d", hours, minutes, secs)
+                String.format(Locale.getDefault(), "%d:%02d:%02d", hours, minutes, secs)
             } else {
-                String.format("%d:%02d", minutes, secs)
+                String.format(Locale.getDefault(), "%d:%02d", minutes, secs)
             }
         }
     }

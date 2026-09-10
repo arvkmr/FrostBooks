@@ -490,7 +490,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                 available.takeIf { it.isNotEmpty() } ?: run {
                     Toast.makeText(
                         requireContext(),
-                        "No Audiobookshelf book-library folders are available",
+                        R.string.msg_no_audiobookshelf_book_library_folders_are_available,
                         Toast.LENGTH_LONG,
                     ).show()
                     null
@@ -863,7 +863,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
                                     itemId,
                                     if (downloaded) AbsDownloadSelection.EPUB else AbsDownloadSelection.BOTH,
                                 )
-                                Toast.makeText(requireContext(), "Download queued", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(requireContext(), R.string.msg_download_queued, Toast.LENGTH_SHORT).show()
                             }
                         }
                         2 -> viewModel.toggleCompleted(item)
@@ -919,13 +919,13 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.create_collection_title))
             .setView(input)
-            .setPositiveButton("Create") { _, _ ->
+            .setPositiveButton(R.string.msg_create) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotBlank()) {
                     viewModel.createNewCollection(name, selectedBookIds) {}
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.msg_cancel, null)
             .show()
     }
 
@@ -933,9 +933,9 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
         val collections = viewModel.allCollectionsForSelection.value ?: return
         if (collections.isEmpty()) {
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("No Collections")
+                .setTitle(R.string.msg_no_collections)
                 .setMessage(getString(R.string.no_collections_message))
-                .setPositiveButton("OK", null)
+                .setPositiveButton(R.string.msg_ok, null)
                 .show()
             return
         }
@@ -945,7 +945,7 @@ class BookShelfFragment : Fragment(), AudioRecyclerAdapter.OnItemClickListener, 
             .setItems(names) { _, which ->
                 viewModel.addBooksToCollection(collections[which].id, selectedBookIds) {}
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.msg_cancel, null)
             .show()
     }
 

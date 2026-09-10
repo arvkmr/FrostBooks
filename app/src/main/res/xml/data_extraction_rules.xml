@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Backup and device-transfer policy for FrostBooks (Android 12+; the deprecated
+  android:allowBackup attribute covers older releases).
+
+  Nothing is extracted today, for a concrete reason rather than caution: the library is built
+  entirely on Storage Access Framework URIs, and persisted SAF permission grants do NOT survive
+  a backup or a device transfer. Restoring the database onto a new device would reproduce a full
+  library of entries whose documents cannot be opened — worse than starting clean and re-picking
+  the folder, which rebuilds everything from the same files.
+
+  Enabling this later means restoring preferences and progress while excluding the pieces that
+  cannot travel, and verifying it against a real restore. The excludes below are written out per
+  domain so that turning any single one back on is a one-line, deliberate change.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Room database: rows keyed by SAF URIs that are not valid on the target device. -->
+        <exclude domain="database" path="." />
+        <!-- Keystore-wrapped Audiobookshelf tokens: the key is device-bound, so these would
+             restore as undecryptable ciphertext. -->
+        <exclude domain="sharedpref" path="abs_secure_credentials.xml" />
+        <!-- ~150 MB of TTS models, generated covers and transcripts: all re-derivable. -->
+        <exclude domain="file" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="abs_secure_credentials.xml" />
+        <exclude domain="file" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>

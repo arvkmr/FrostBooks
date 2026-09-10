@@ -6,6 +6,7 @@ import com.example.pocket_tts_engine.PocketTtsLanguage
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.krossreg.frostbooksplayer.PocketTtsAssetManager
 import com.krossreg.frostbooksplayer.R
+import com.krossreg.frostbooksplayer.core.storage.StorageSpace
 
 /** Confirms a missing core model download without prompting for voice-only downloads. */
 object TtsCoreDownloadConfirmation {
@@ -30,7 +31,10 @@ object TtsCoreDownloadConfirmation {
         // repeats this check when the download actually starts; this one exists so the user is
         // told what is wrong while there is still a dialog in front of them.
         val requiredBytes = assets.modelDownloadBytes(language)
-        val availableBytes = context.applicationContext.filesDir.usableSpace
+        val availableBytes = StorageSpace.availableBytes(
+            context.applicationContext,
+            context.applicationContext.filesDir,
+        )
         if (availableBytes < requiredBytes + STORAGE_HEADROOM_BYTES) {
             MaterialAlertDialogBuilder(context)
                 .setTitle(R.string.download_storage_title)

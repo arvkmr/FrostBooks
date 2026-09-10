@@ -77,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
+import java.util.Locale
 
 /**
  * A simple [androidx.fragment.app.Fragment] subclass.
@@ -250,7 +251,12 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                             val restored = runCatching { audiobookshelfPlayback.restore(book) }
                                 .getOrDefault(false)
                             if (!restored) {
-                                player.restoreActiveBook(book)
+                                // The progress refresh may succeed even if preparing audio
+                                // fails. Keep that checkpoint when displaying the book.
+                                val refreshedBook = withContext(Dispatchers.IO) {
+                                    repository.getAudioBookById(book.audioBookId)?.toAudioBook()
+                                } ?: book
+                                player.restoreActiveBook(refreshedBook)
                             }
                         } else {
                             player.activeBook = book
@@ -262,7 +268,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                                 player.resumeRestored(book.audioFileList[0], 0f)
                             }
                         }
-                        updateUI(book, player.state)
+                        updateUI(player.activeBook ?: book, player.state)
                     }
                 }
             }
@@ -281,7 +287,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                             playButtonAnimator.render(player.state)
                             Toast.makeText(
                                 requireContext(),
-                                "Audiobookshelf playback is unavailable on this network.",
+                                R.string.msg_audiobookshelf_playback_is_unavailable_on_this_network,
                                 Toast.LENGTH_LONG,
                             ).show()
                         }
@@ -878,7 +884,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         AlertDialog.Builder(ctx)
             .setTitle(R.string.enter_ip_manually)
             .setView(input)
-            .setPositiveButton("Connect") { _, _ ->
+            .setPositiveButton(R.string.msg_connect) { _, _ ->
                 val ip = input.text.toString().trim()
                 if (ip.isNotEmpty()) {
                     player.switchToSonosPlayer(SonosDiscoveryManager.fromIp(ip))
@@ -899,7 +905,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
 
     private fun showSpeedDialog() {
         if (player.isCastingToSonos()) {
-            Toast.makeText(context, "Playback speed isn't supported on Sonos", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.msg_playback_speed_isn_t_supported_on_sonos, Toast.LENGTH_SHORT).show()
             return
         }
         val dialogView = layoutInflater.inflate(R.layout.dialog_slider, null)
@@ -919,23 +925,23 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
             slider.value = currentSpeed.coerceIn(0.5f, 3.0f)
         }
 
-        valueText.text = String.format("%.2fx", slider.value)
+        valueText.text = String.format(Locale.getDefault(), "%.2fx", slider.value)
 
         slider.addOnChangeListener { _, value, _ ->
-            valueText.text = String.format("%.2fx", value)
+            valueText.text = String.format(Locale.getDefault(), "%.2fx", value)
         }
 
         AlertDialog.Builder(context)
-            .setTitle("Playback Speed")
+            .setTitle(R.string.msg_playback_speed)
             .setView(dialogView)
-            .setPositiveButton("Set") { _, _ ->
+            .setPositiveButton(R.string.msg_set) { _, _ ->
                 player.setPlaybackSpeed(slider.value)
                 updatePlaybackSpeedButton()
                 val sharedPref = requireContext().getSharedPreferences(getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
                 sharedPref.edit { putFloat("default_speed", slider.value) }
-                Toast.makeText(context, "Speed set to ${String.format("%.2fx", slider.value)}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Speed set to ${String.format(Locale.getDefault(), "%.2fx", slider.value)}", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.msg_cancel, null)
             .show()
     }
 
@@ -977,14 +983,14 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
 
         val builder = AlertDialog.Builder(context)
-            .setTitle("Sleep Timer")
+            .setTitle(R.string.msg_sleep_timer)
             .setView(dialogView)
-            .setPositiveButton("Set") { _, _ ->
+            .setPositiveButton(R.string.msg_set) { _, _ ->
                 val value = slider.value
                 when (value) {
                     0f -> {
                         player.cancelSleepTimer()
-                        Toast.makeText(context, "Sleep timer cancelled", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, R.string.msg_sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
                     }
                     else -> {
                         player.setSleepTimer(value.toInt())
@@ -993,13 +999,13 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 }
                 updateSleepTimerButton()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.msg_cancel, null)
 
         // Offer an explicit cancel action only when a timer is currently running.
         if (timerActive) {
-            builder.setNeutralButton("Cancel Timer") { _, _ ->
+            builder.setNeutralButton(R.string.msg_cancel_timer) { _, _ ->
                 player.cancelSleepTimer()
-                Toast.makeText(context, "Sleep timer cancelled", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.msg_sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
                 updateSleepTimerButton()
             }
         }
@@ -1007,7 +1013,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val dialog = builder.create()
         endOfChapterButton.setOnClickListener {
             player.setSleepTimerEndOfChapter()
-            Toast.makeText(context, "Sleep timer set for end of chapter", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.msg_sleep_timer_set_for_end_of_chapter, Toast.LENGTH_SHORT).show()
             updateSleepTimerButton()
             dialog.dismiss()
         }
@@ -1035,7 +1041,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
                 val book = player.getCurrentBook()
                 if (book != null) {
                     viewModel.markBookAsFinished(book.audioBookId, true)
-                    Toast.makeText(context, "Book marked as finished", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, R.string.msg_book_marked_as_finished, Toast.LENGTH_SHORT).show()
                 }
             })
             add(getString(R.string.search_cover_online) to { searchAndReplaceCover() })
@@ -1046,7 +1052,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         }
 
         AlertDialog.Builder(context)
-            .setTitle("Options")
+            .setTitle(R.string.msg_options)
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second()
             }
@@ -1297,7 +1303,7 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
     private fun showBookmarkOptions() {
         val options = arrayOf("Add Bookmark", "View All Bookmarks", "Cancel")
         AlertDialog.Builder(context)
-            .setTitle("Bookmarks")
+            .setTitle(R.string.msg_bookmarks)
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showAddBookmarkDialog()
@@ -1313,13 +1319,13 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         editText.inputType = InputType.TYPE_CLASS_TEXT
 
         AlertDialog.Builder(context)
-            .setTitle("Add Bookmark")
+            .setTitle(R.string.msg_add_bookmark)
             .setView(editText)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(R.string.msg_save) { _, _ ->
                 val note = editText.text.toString()
                 addBookmark(note)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.msg_cancel, null)
             .show()
     }
 
@@ -1479,9 +1485,9 @@ class PlayerFragment : Fragment(), PlayListener, StateListener {
         val secs = totalSeconds % 60
 
         return if (hours > 0) {
-            String.format("%d:%02d:%02d", hours, minutes, secs)
+            String.format(Locale.getDefault(), "%d:%02d:%02d", hours, minutes, secs)
         } else {
-            String.format("%d:%02d", minutes, secs)
+            String.format(Locale.getDefault(), "%d:%02d", minutes, secs)
         }
     }
 }

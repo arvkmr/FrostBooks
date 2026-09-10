@@ -8,6 +8,7 @@ FrostBooks (package `com.krossreg.frostbooksplayer`) is a sophisticated Android 
 
 - **`:app`** — The Android application (Kotlin, MVVM, Hilt DI).
 - **`:pocket_tts_engine`** — JNI library wrapping a C++ Kokoro-style ONNX TTS engine.
+- **`:sonos-controller`** — Vendored Sonos/SSDP control library (Java), built as a local module.
 
 The codebase is mid-refactor (`refactor/architecture` branch). The thrust is to extract **pure, Android-free logic** (no `Context`/`Uri`/file I/O) into testable units, and to decompose god-objects into focused collaborators. Several `object`s — `ChapterMath`, `FolderClassifier`, `M4bClassifier` (its `score`/`ScoreInput` core), and `TtsTextProcessor` — are pure and unit-tested under `src/test/`.
 
@@ -27,7 +28,8 @@ The codebase is mid-refactor (`refactor/architecture` branch). The thrust is to 
 ./gradlew :pocket_tts_engine:fetchPocketTtsAssets  # Fetches models/voice assets (Windows/PowerShell)
 ```
 
-**Environment:** AGP 9.1.1, Kotlin 2.2.10, Java 21, compileSdk 36, minSdk 26.
+**Environment:** AGP 9.2.1, Kotlin 2.2.10, Java 21, compileSdk 36, minSdk 26.
+ABIs: `armeabi-v7a`, `arm64-v8a`, `x86_64` (32-bit x86 is not shipped).
 
 ## Architecture & Logic
 
@@ -77,7 +79,7 @@ The codebase is mid-refactor (`refactor/architecture` branch). The thrust is to 
 
 ## Key Constraints
 
-- **Database**: Room `AudioDatabase` (**version 2**). Schema changes require an explicit migration and an exported schema. Entities include audiobooks/files, bookmarks, collections, ebooks, sync state, and activity events.
+- **Database**: Room `AudioDatabase` (**version 7**). Schema changes require an explicit migration and an exported schema. Entities include audiobooks/files, bookmarks, collections, ebooks, sync state, and activity events.
 - **SAF**: No `READ_EXTERNAL_STORAGE`. Persisted URI permissions are mandatory.
 - **Player Initialization**: The singleton `PlayerInstance` is initialized lazily by Hilt's `AppModule` on first provision of `AudioBookPlayer`/`TtsPlayer` (no longer requires a manual `initialize()` call in `MainActivity.onCreate()`).
 - **Media3 Service**: `addSession()` is required in `onCreate()` for the notification to appear.

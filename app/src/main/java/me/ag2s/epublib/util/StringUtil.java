@@ -108,7 +108,7 @@ public class StringUtil {
             return false;
         }
         return source.substring(source.length() - suffix.length())
-                .toLowerCase().endsWith(suffix.toLowerCase());
+                .toLowerCase(java.util.Locale.ROOT).endsWith(suffix.toLowerCase(java.util.Locale.ROOT));
     }
 
     public static boolean startsWithIgnoreCase(String source, String prefix) {
@@ -122,7 +122,7 @@ public class StringUtil {
             return false;
         }
         return source.substring(0, prefix.length())
-                .toLowerCase().startsWith(prefix.toLowerCase());
+                .toLowerCase(java.util.Locale.ROOT).startsWith(prefix.toLowerCase(java.util.Locale.ROOT));
     }
 
     /**

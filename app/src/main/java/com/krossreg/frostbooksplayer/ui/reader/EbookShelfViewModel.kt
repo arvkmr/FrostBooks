@@ -23,6 +23,7 @@ import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.ui.HomeItem
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import com.krossreg.frostbooksplayer.audiobookshelf.progress.AudiobookshelfProgressSynchronizer
+import com.krossreg.frostbooksplayer.R
 
 @HiltViewModel
 class EbookShelfViewModel @Inject constructor(

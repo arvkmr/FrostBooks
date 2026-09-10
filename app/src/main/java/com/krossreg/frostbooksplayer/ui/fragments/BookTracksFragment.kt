@@ -296,14 +296,14 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
         val policy = prefs.getString("metered_streaming", "ASK")
         if (isRemote && metered && policy == "ASK") {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Stream over a metered network?")
-                .setMessage("Audiobook streaming may use significant mobile data.")
+                .setTitle(R.string.msg_stream_over_a_metered_network)
+                .setMessage(R.string.msg_audiobook_streaming_may_use_significant_mobile_data)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setNeutralButton("Always") { _, _ ->
+                .setNeutralButton(R.string.msg_always) { _, _ ->
                     prefs.edit().putString("metered_streaming", "ALWAYS").apply()
                     viewModel.playBook(book, chapterIndex, allowMeteredOnce = true, onStarted = ::navigateToPlayer)
                 }
-                .setPositiveButton("Once") { _, _ ->
+                .setPositiveButton(R.string.msg_once) { _, _ ->
                     viewModel.playBook(book, chapterIndex, allowMeteredOnce = true, onStarted = ::navigateToPlayer)
                 }
                 .show()
@@ -341,13 +341,13 @@ class BookTracksFragment : Fragment(), PlayListener, StateListener {
                             } else {
                                 pendingDownloadAfterFolderPick = { enqueueDownload(book, profileId, itemId) }
                                 MaterialAlertDialogBuilder(requireContext())
-                                    .setTitle("Choose a download folder")
+                                    .setTitle(R.string.msg_choose_a_download_folder)
                                     .setMessage(
                                         "An Audiobookshelf download folder is needed before books can be saved for offline playback. " +
                                             "Pick one now — downloads will start immediately after.",
                                     )
                                     .setNegativeButton(android.R.string.cancel) { _, _ -> pendingDownloadAfterFolderPick = null }
-                                    .setPositiveButton("Choose folder") { _, _ -> absDownloadFolderPicker.launch(null) }
+                                    .setPositiveButton(R.string.msg_choose_folder) { _, _ -> absDownloadFolderPicker.launch(null) }
                                     .show()
                             }
                         }

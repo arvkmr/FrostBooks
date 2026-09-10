@@ -178,6 +178,12 @@ class ActivityTrackerTest {
             events.value = events.value.map { it.copy(isOpen = false) }
         }
 
+        override suspend fun deleteClosedEventsBefore(cutoffEpochMs: Long): Int {
+            val before = events.value
+            events.value = before.filter { it.isOpen || it.endedAtEpochMs >= cutoffEpochMs }
+            return before.size - events.value.size
+        }
+
         override suspend fun deleteAll() { events.value = emptyList() }
     }
 }

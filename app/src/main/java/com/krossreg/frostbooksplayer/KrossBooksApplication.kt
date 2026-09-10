@@ -1,6 +1,7 @@
 package com.krossreg.frostbooksplayer
 
 import android.app.Application
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import com.krossreg.frostbooksplayer.core.objects.CoverArtBackfill
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
@@ -14,6 +15,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+
+private const val TAG = "KrossBooksApplication"
+
+/** Two years: long enough that no realistic user loses history they would notice. */
+private const val ACTIVITY_LOG_RETENTION_MS = 730L * 24 * 60 * 60 * 1000
 
 @HiltAndroidApp
 class KrossBooksApplication : Application() {
@@ -41,6 +47,7 @@ class KrossBooksApplication : Application() {
         startupScope.launch {
             val database = AudioDatabase.getDatabase(this@KrossBooksApplication)
             database.openHelper.readableDatabase
+            pruneActivityLog(database)
             CoverArtBackfill.start(this@KrossBooksApplication, database)
         }
         PremiumEntitlementManager.get(this).refresh()
@@ -48,6 +55,21 @@ class KrossBooksApplication : Application() {
         // Some test hosts deliberately omit that initializer, so scheduling remains best-effort;
         // connection and foreground entry points schedule the same unique work as well.
         runCatching { AudiobookshelfSyncScheduler.schedule(this) }
+    }
+
+    /**
+     * Keeps the activity log from growing for the life of the install. The window is far longer
+     * than the statistics and history screens meaningfully show, so this is a bound rather than
+     * a trim: at a few rows per listening day it never fires for a real user.
+     */
+    private suspend fun pruneActivityLog(database: AudioDatabase) {
+        runCatching {
+            val cutoff = System.currentTimeMillis() - ACTIVITY_LOG_RETENTION_MS
+            val removed = database.getActivityEventDao().deleteClosedEventsBefore(cutoff)
+            if (removed > 0) Log.i(TAG, "Pruned $removed activity events older than two years")
+        }.onFailure { error ->
+            Log.w(TAG, "Could not prune the activity log", error)
+        }
     }
 
     private fun enforceEnglishTtsSelection() {

@@ -26,7 +26,7 @@ Deliver a world-class reading and listening experience. FrostBooks prioritizes b
 - **Precision in State**: Use Flow and LiveData to maintain a single source of truth for playback state across the mini-player, full player, and ebook reader.
 - **Modern Kotlin**: Extensive use of Coroutines (Scopes, Channels, Mutexes) for concurrency management.
 - **Storage Access Framework (SAF)**: All file access must comply with SAF; avoid direct `java.io.File` access for user-selected content.
-- **Database integrity**: Maintain the Room schema carefully (Version 6).
+- **Database integrity**: Maintain the Room schema carefully (Version 7).
 
 ## Build & Setup
 - Primary tasks: `./gradlew :pocket_tts_engine:extractOrt` and `./gradlew :pocket_tts_engine:fetchPocketTtsAssets`.

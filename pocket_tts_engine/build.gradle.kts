@@ -5,7 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+// Keep in step with the app module's abiFilters.
+val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86_64")
 
 // ── ORT AAR extraction ──────────────────────────────────────────────────────
 // Resolves the QNN AAR without pulling its transitive deps into the main

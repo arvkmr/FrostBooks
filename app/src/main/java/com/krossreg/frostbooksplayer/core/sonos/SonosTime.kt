@@ -1,5 +1,7 @@
 package com.krossreg.frostbooksplayer.core.sonos
 
+import java.util.Locale
+
 /**
  * Pure, Android-free conversions between seconds and the `HH:MM:SS` timestamp
  * format that Sonos UPnP uses for `Seek` targets and reports in
@@ -16,7 +18,10 @@ object SonosTime {
         val h = total / 3600
         val m = (total % 3600) / 60
         val s = total % 60
-        return String.format("%02d:%02d:%02d", h, m, s)
+        // Locale.ROOT, not the device locale: this is a UPnP wire value, and a locale with
+        // non-Latin digits (fa, ar-EG, some hi variants) would emit a timestamp the speaker
+        // rejects, so seeking would silently fail for those users.
+        return String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s)
     }
 
     /**

@@ -1,0 +1,2259 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 7,
+    "identityHash": "c3108d12a14eafaae5460524320a351e",
+    "entities": [
+      {
+        "tableName": "audiobooks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `author` TEXT NOT NULL, `narrator` TEXT NOT NULL, `year` TEXT NOT NULL, `source` TEXT NOT NULL, `genre` TEXT NOT NULL, `currentIndex` INTEGER NOT NULL, `image` BLOB NOT NULL, `imageURL` TEXT NOT NULL, `audioBookId` INTEGER NOT NULL, `collectionId` INTEGER, `addedOn` INTEGER NOT NULL, `isFinished` INTEGER NOT NULL, `isExcluded` INTEGER NOT NULL, `lastActivity` INTEGER NOT NULL, `origin` TEXT NOT NULL DEFAULT 'LOCAL', `remoteProfileId` TEXT, `remoteItemId` TEXT, `remoteLibraryId` TEXT, `availability` TEXT NOT NULL DEFAULT 'ON_DEVICE', `downloadState` TEXT NOT NULL DEFAULT 'NONE')",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "narrator",
+            "columnName": "narrator",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "year",
+            "columnName": "year",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "genre",
+            "columnName": "genre",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currentIndex",
+            "columnName": "currentIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "image",
+            "columnName": "image",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageURL",
+            "columnName": "imageURL",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "collectionId",
+            "columnName": "collectionId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "addedOn",
+            "columnName": "addedOn",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isFinished",
+            "columnName": "isFinished",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isExcluded",
+            "columnName": "isExcluded",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastActivity",
+            "columnName": "lastActivity",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "origin",
+            "columnName": "origin",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'LOCAL'"
+          },
+          {
+            "fieldPath": "remoteProfileId",
+            "columnName": "remoteProfileId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "remoteItemId",
+            "columnName": "remoteItemId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "remoteLibraryId",
+            "columnName": "remoteLibraryId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "availability",
+            "columnName": "availability",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'ON_DEVICE'"
+          },
+          {
+            "fieldPath": "downloadState",
+            "columnName": "downloadState",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'NONE'"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_audiobooks_audioBookId",
+            "unique": false,
+            "columnNames": [
+              "audioBookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audiobooks_audioBookId` ON `${TABLE_NAME}` (`audioBookId`)"
+          },
+          {
+            "name": "index_audiobooks_collectionId",
+            "unique": false,
+            "columnNames": [
+              "collectionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audiobooks_collectionId` ON `${TABLE_NAME}` (`collectionId`)"
+          },
+          {
+            "name": "index_audiobooks_remoteProfileId_remoteItemId",
+            "unique": false,
+            "columnNames": [
+              "remoteProfileId",
+              "remoteItemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audiobooks_remoteProfileId_remoteItemId` ON `${TABLE_NAME}` (`remoteProfileId`, `remoteItemId`)"
+          },
+          {
+            "name": "index_audiobooks_remoteLibraryId",
+            "unique": false,
+            "columnNames": [
+              "remoteLibraryId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audiobooks_remoteLibraryId` ON `${TABLE_NAME}` (`remoteLibraryId`)"
+          },
+          {
+            "name": "index_audiobooks_origin",
+            "unique": false,
+            "columnNames": [
+              "origin"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audiobooks_origin` ON `${TABLE_NAME}` (`origin`)"
+          }
+        ]
+      },
+      {
+        "tableName": "audiofiles",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `audioBookId` INTEGER NOT NULL, `index` INTEGER DEFAULT 0, `path` TEXT NOT NULL DEFAULT '', `name` TEXT NOT NULL DEFAULT '', `durationInSecs` REAL NOT NULL, `elapsedSeconds` REAL NOT NULL, `startTimeMs` INTEGER NOT NULL DEFAULT 0, `size` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "index",
+            "columnName": "index",
+            "affinity": "INTEGER",
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "durationInSecs",
+            "columnName": "durationInSecs",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "elapsedSeconds",
+            "columnName": "elapsedSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startTimeMs",
+            "columnName": "startTimeMs",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "size",
+            "columnName": "size",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_audiofiles_audioBookId",
+            "unique": false,
+            "columnNames": [
+              "audioBookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audiofiles_audioBookId` ON `${TABLE_NAME}` (`audioBookId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "bookmarks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `audioBookId` INTEGER NOT NULL, `audioFileId` TEXT NOT NULL, `timestamp` REAL NOT NULL, `note` TEXT NOT NULL, `chapterIndex` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioFileId",
+            "columnName": "audioFileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "note",
+            "columnName": "note",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterIndex",
+            "columnName": "chapterIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_bookmarks_audioBookId",
+            "unique": false,
+            "columnNames": [
+              "audioBookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_audioBookId` ON `${TABLE_NAME}` (`audioBookId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "collections",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `path` TEXT NOT NULL, `bookCount` INTEGER NOT NULL, `parentCollectionId` INTEGER, `coverArt` BLOB, `isUserCreated` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookCount",
+            "columnName": "bookCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "parentCollectionId",
+            "columnName": "parentCollectionId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "coverArt",
+            "columnName": "coverArt",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "isUserCreated",
+            "columnName": "isUserCreated",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_collections_parentCollectionId",
+            "unique": false,
+            "columnNames": [
+              "parentCollectionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_collections_parentCollectionId` ON `${TABLE_NAME}` (`parentCollectionId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "auto_collection_suppressions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`path` TEXT NOT NULL, `suppressedAt` INTEGER NOT NULL, PRIMARY KEY(`path`))",
+        "fields": [
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "suppressedAt",
+            "columnName": "suppressedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "path"
+          ]
+        }
+      },
+      {
+        "tableName": "ebooks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `author` TEXT NOT NULL, `path` TEXT NOT NULL, `coverPath` TEXT NOT NULL, `collectionId` INTEGER, `addedOn` INTEGER NOT NULL, `progressPercent` REAL NOT NULL, `lastReadPosition` INTEGER NOT NULL, `lastReadChapter` INTEGER NOT NULL, `isFinished` INTEGER NOT NULL, `isExcluded` INTEGER NOT NULL, `ebookId` INTEGER NOT NULL, `lastActivity` INTEGER NOT NULL, `origin` TEXT NOT NULL DEFAULT 'LOCAL', `remoteProfileId` TEXT, `remoteItemId` TEXT, `remoteLibraryId` TEXT, `availability` TEXT NOT NULL DEFAULT 'ON_DEVICE', `downloadState` TEXT NOT NULL DEFAULT 'NONE')",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coverPath",
+            "columnName": "coverPath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "collectionId",
+            "columnName": "collectionId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "addedOn",
+            "columnName": "addedOn",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "progressPercent",
+            "columnName": "progressPercent",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadPosition",
+            "columnName": "lastReadPosition",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadChapter",
+            "columnName": "lastReadChapter",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isFinished",
+            "columnName": "isFinished",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isExcluded",
+            "columnName": "isExcluded",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ebookId",
+            "columnName": "ebookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastActivity",
+            "columnName": "lastActivity",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "origin",
+            "columnName": "origin",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'LOCAL'"
+          },
+          {
+            "fieldPath": "remoteProfileId",
+            "columnName": "remoteProfileId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "remoteItemId",
+            "columnName": "remoteItemId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "remoteLibraryId",
+            "columnName": "remoteLibraryId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "availability",
+            "columnName": "availability",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'ON_DEVICE'"
+          },
+          {
+            "fieldPath": "downloadState",
+            "columnName": "downloadState",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'NONE'"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_ebooks_collectionId",
+            "unique": false,
+            "columnNames": [
+              "collectionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ebooks_collectionId` ON `${TABLE_NAME}` (`collectionId`)"
+          },
+          {
+            "name": "index_ebooks_remoteProfileId_remoteItemId",
+            "unique": false,
+            "columnNames": [
+              "remoteProfileId",
+              "remoteItemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ebooks_remoteProfileId_remoteItemId` ON `${TABLE_NAME}` (`remoteProfileId`, `remoteItemId`)"
+          },
+          {
+            "name": "index_ebooks_remoteLibraryId",
+            "unique": false,
+            "columnNames": [
+              "remoteLibraryId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ebooks_remoteLibraryId` ON `${TABLE_NAME}` (`remoteLibraryId`)"
+          },
+          {
+            "name": "index_ebooks_origin",
+            "unique": false,
+            "columnNames": [
+              "origin"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ebooks_origin` ON `${TABLE_NAME}` (`origin`)"
+          }
+        ]
+      },
+      {
+        "tableName": "storygraph_sync_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localKey` TEXT NOT NULL, `localType` TEXT NOT NULL, `localId` INTEGER NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `storyGraphBookId` TEXT, `desiredStatus` TEXT NOT NULL, `syncedStatus` TEXT, `finishedOnEpochDay` INTEGER, `occurredAt` INTEGER NOT NULL, `attemptCount` INTEGER NOT NULL, `lastError` TEXT, `authenticationRequired` INTEGER NOT NULL, `desiredProgressPercent` INTEGER, `syncedProgressPercent` INTEGER, PRIMARY KEY(`localKey`))",
+        "fields": [
+          {
+            "fieldPath": "localKey",
+            "columnName": "localKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localType",
+            "columnName": "localType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "storyGraphBookId",
+            "columnName": "storyGraphBookId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "desiredStatus",
+            "columnName": "desiredStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncedStatus",
+            "columnName": "syncedStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "finishedOnEpochDay",
+            "columnName": "finishedOnEpochDay",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "occurredAt",
+            "columnName": "occurredAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attemptCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "authenticationRequired",
+            "columnName": "authenticationRequired",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "desiredProgressPercent",
+            "columnName": "desiredProgressPercent",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "syncedProgressPercent",
+            "columnName": "syncedProgressPercent",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localKey"
+          ]
+        }
+      },
+      {
+        "tableName": "goodreads_sync_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localKey` TEXT NOT NULL, `localType` TEXT NOT NULL, `localId` INTEGER NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `goodreadsBookId` TEXT, `desiredStatus` TEXT NOT NULL, `syncedStatus` TEXT, `finishedOnEpochDay` INTEGER, `occurredAt` INTEGER NOT NULL, `attemptCount` INTEGER NOT NULL, `lastError` TEXT, `authenticationRequired` INTEGER NOT NULL, `desiredProgressPercent` INTEGER, `syncedProgressPercent` INTEGER, PRIMARY KEY(`localKey`))",
+        "fields": [
+          {
+            "fieldPath": "localKey",
+            "columnName": "localKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localType",
+            "columnName": "localType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "goodreadsBookId",
+            "columnName": "goodreadsBookId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "desiredStatus",
+            "columnName": "desiredStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncedStatus",
+            "columnName": "syncedStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "finishedOnEpochDay",
+            "columnName": "finishedOnEpochDay",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "occurredAt",
+            "columnName": "occurredAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attemptCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "authenticationRequired",
+            "columnName": "authenticationRequired",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "desiredProgressPercent",
+            "columnName": "desiredProgressPercent",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "syncedProgressPercent",
+            "columnName": "syncedProgressPercent",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localKey"
+          ]
+        }
+      },
+      {
+        "tableName": "activity_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sessionId` TEXT NOT NULL, `activityType` TEXT NOT NULL, `contentId` INTEGER NOT NULL, `startedAtEpochMs` INTEGER NOT NULL, `endedAtEpochMs` INTEGER NOT NULL, `activeDurationMs` INTEGER NOT NULL, `playbackRate` REAL NOT NULL, `isOpen` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "activityType",
+            "columnName": "activityType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentId",
+            "columnName": "contentId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAtEpochMs",
+            "columnName": "startedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endedAtEpochMs",
+            "columnName": "endedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "activeDurationMs",
+            "columnName": "activeDurationMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "playbackRate",
+            "columnName": "playbackRate",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isOpen",
+            "columnName": "isOpen",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_activity_events_startedAtEpochMs",
+            "unique": false,
+            "columnNames": [
+              "startedAtEpochMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_activity_events_startedAtEpochMs` ON `${TABLE_NAME}` (`startedAtEpochMs`)"
+          },
+          {
+            "name": "index_activity_events_sessionId",
+            "unique": false,
+            "columnNames": [
+              "sessionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_activity_events_sessionId` ON `${TABLE_NAME}` (`sessionId`)"
+          },
+          {
+            "name": "index_activity_events_activityType_contentId_endedAtEpochMs",
+            "unique": false,
+            "columnNames": [
+              "activityType",
+              "contentId",
+              "endedAtEpochMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_activity_events_activityType_contentId_endedAtEpochMs` ON `${TABLE_NAME}` (`activityType`, `contentId`, `endedAtEpochMs`)"
+          },
+          {
+            "name": "index_activity_events_isOpen",
+            "unique": false,
+            "columnNames": [
+              "isOpen"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_activity_events_isOpen` ON `${TABLE_NAME}` (`isOpen`)"
+          }
+        ]
+      },
+      {
+        "tableName": "listen_read_links",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`audioBookId` INTEGER NOT NULL, `ebookRowId` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`audioBookId`))",
+        "fields": [
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ebookRowId",
+            "columnName": "ebookRowId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "audioBookId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_listen_read_links_ebookRowId",
+            "unique": false,
+            "columnNames": [
+              "ebookRowId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_listen_read_links_ebookRowId` ON `${TABLE_NAME}` (`ebookRowId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "listen_read_transcripts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`audioBookId` INTEGER NOT NULL, `audioChapterIndex` INTEGER NOT NULL, `segmentStartMs` INTEGER NOT NULL, `segmentEndMs` INTEGER NOT NULL, `chapterFingerprint` TEXT NOT NULL, `modelRevision` TEXT NOT NULL, `transcript` TEXT NOT NULL, `confidence` REAL NOT NULL, `alignedEbookRowId` INTEGER, `ebookChapterIndex` INTEGER, `paragraphStart` INTEGER, `paragraphEnd` INTEGER, `matchScore` REAL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`audioBookId`, `audioChapterIndex`, `segmentStartMs`))",
+        "fields": [
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioChapterIndex",
+            "columnName": "audioChapterIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "segmentStartMs",
+            "columnName": "segmentStartMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "segmentEndMs",
+            "columnName": "segmentEndMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterFingerprint",
+            "columnName": "chapterFingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modelRevision",
+            "columnName": "modelRevision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transcript",
+            "columnName": "transcript",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "confidence",
+            "columnName": "confidence",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alignedEbookRowId",
+            "columnName": "alignedEbookRowId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "ebookChapterIndex",
+            "columnName": "ebookChapterIndex",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "paragraphStart",
+            "columnName": "paragraphStart",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "paragraphEnd",
+            "columnName": "paragraphEnd",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "matchScore",
+            "columnName": "matchScore",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "audioBookId",
+            "audioChapterIndex",
+            "segmentStartMs"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_listen_read_transcripts_audioBookId_audioChapterIndex_segmentEndMs",
+            "unique": false,
+            "columnNames": [
+              "audioBookId",
+              "audioChapterIndex",
+              "segmentEndMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_listen_read_transcripts_audioBookId_audioChapterIndex_segmentEndMs` ON `${TABLE_NAME}` (`audioBookId`, `audioChapterIndex`, `segmentEndMs`)"
+          },
+          {
+            "name": "index_listen_read_transcripts_alignedEbookRowId",
+            "unique": false,
+            "columnNames": [
+              "alignedEbookRowId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_listen_read_transcripts_alignedEbookRowId` ON `${TABLE_NAME}` (`alignedEbookRowId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "listen_read_chapter_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`audioBookId` INTEGER NOT NULL, `audioChapterIndex` INTEGER NOT NULL, `chapterFingerprint` TEXT NOT NULL, `modelRevision` TEXT NOT NULL, `state` TEXT NOT NULL, `processedUntilMs` INTEGER NOT NULL, `lastError` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`audioBookId`, `audioChapterIndex`))",
+        "fields": [
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioChapterIndex",
+            "columnName": "audioChapterIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterFingerprint",
+            "columnName": "chapterFingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modelRevision",
+            "columnName": "modelRevision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processedUntilMs",
+            "columnName": "processedUntilMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "audioBookId",
+            "audioChapterIndex"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_listen_read_chapter_state_state",
+            "unique": false,
+            "columnNames": [
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_listen_read_chapter_state_state` ON `${TABLE_NAME}` (`state`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_profiles",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `displayName` TEXT NOT NULL, `serverVersion` TEXT NOT NULL, `authMode` TEXT NOT NULL, `active` INTEGER NOT NULL, `allowCleartext` INTEGER NOT NULL, `customHeaderNamesJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `lastSuccessfulSyncAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "baseUrl",
+            "columnName": "baseUrl",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverVersion",
+            "columnName": "serverVersion",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authMode",
+            "columnName": "authMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "active",
+            "columnName": "active",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allowCleartext",
+            "columnName": "allowCleartext",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customHeaderNamesJson",
+            "columnName": "customHeaderNamesJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSuccessfulSyncAt",
+            "columnName": "lastSuccessfulSyncAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_profiles_active",
+            "unique": true,
+            "columnNames": [
+              "active"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_abs_profiles_active` ON `${TABLE_NAME}` (`active`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_libraries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `libraryId` TEXT NOT NULL, `name` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `displayOrder` INTEGER NOT NULL, `lastSuccessfulSyncAt` INTEGER NOT NULL, PRIMARY KEY(`profileId`, `libraryId`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "libraryId",
+            "columnName": "libraryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mediaType",
+            "columnName": "mediaType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayOrder",
+            "columnName": "displayOrder",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSuccessfulSyncAt",
+            "columnName": "lastSuccessfulSyncAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "libraryId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_libraries_profileId",
+            "unique": false,
+            "columnNames": [
+              "profileId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_libraries_profileId` ON `${TABLE_NAME}` (`profileId`)"
+          },
+          {
+            "name": "index_abs_libraries_enabled",
+            "unique": false,
+            "columnNames": [
+              "enabled"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_libraries_enabled` ON `${TABLE_NAME}` (`enabled`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `libraryId` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `authorName` TEXT NOT NULL, `narratorName` TEXT NOT NULL, `description` TEXT NOT NULL, `publishedYear` TEXT NOT NULL, `genresJson` TEXT NOT NULL, `isbn` TEXT, `asin` TEXT, `durationSeconds` REAL NOT NULL, `addedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `hasAudio` INTEGER NOT NULL, `hasEbook` INTEGER NOT NULL, `ebookFileIno` TEXT, `ebookFilename` TEXT, `ebookMimeType` TEXT, `ebookSize` INTEGER, `audioBookId` INTEGER, `ebookRowId` INTEGER, `hiddenLocally` INTEGER NOT NULL, `lastSeenSyncId` TEXT NOT NULL, PRIMARY KEY(`profileId`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "libraryId",
+            "columnName": "libraryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subtitle",
+            "columnName": "subtitle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorName",
+            "columnName": "authorName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "narratorName",
+            "columnName": "narratorName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "publishedYear",
+            "columnName": "publishedYear",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "genresJson",
+            "columnName": "genresJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isbn",
+            "columnName": "isbn",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "asin",
+            "columnName": "asin",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "durationSeconds",
+            "columnName": "durationSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "addedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasAudio",
+            "columnName": "hasAudio",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasEbook",
+            "columnName": "hasEbook",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ebookFileIno",
+            "columnName": "ebookFileIno",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ebookFilename",
+            "columnName": "ebookFilename",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ebookMimeType",
+            "columnName": "ebookMimeType",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ebookSize",
+            "columnName": "ebookSize",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "ebookRowId",
+            "columnName": "ebookRowId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "hiddenLocally",
+            "columnName": "hiddenLocally",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeenSyncId",
+            "columnName": "lastSeenSyncId",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_items_libraryId",
+            "unique": false,
+            "columnNames": [
+              "libraryId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_items_libraryId` ON `${TABLE_NAME}` (`libraryId`)"
+          },
+          {
+            "name": "index_abs_items_lastSeenSyncId",
+            "unique": false,
+            "columnNames": [
+              "lastSeenSyncId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_items_lastSeenSyncId` ON `${TABLE_NAME}` (`lastSeenSyncId`)"
+          },
+          {
+            "name": "index_abs_items_audioBookId",
+            "unique": false,
+            "columnNames": [
+              "audioBookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_items_audioBookId` ON `${TABLE_NAME}` (`audioBookId`)"
+          },
+          {
+            "name": "index_abs_items_ebookRowId",
+            "unique": false,
+            "columnNames": [
+              "ebookRowId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_items_ebookRowId` ON `${TABLE_NAME}` (`ebookRowId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_item_links",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `audioBookId` INTEGER, `ebookRowId` INTEGER, PRIMARY KEY(`profileId`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "ebookRowId",
+            "columnName": "ebookRowId",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_item_links_audioBookId",
+            "unique": false,
+            "columnNames": [
+              "audioBookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_item_links_audioBookId` ON `${TABLE_NAME}` (`audioBookId`)"
+          },
+          {
+            "name": "index_abs_item_links_ebookRowId",
+            "unique": false,
+            "columnNames": [
+              "ebookRowId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_item_links_ebookRowId` ON `${TABLE_NAME}` (`ebookRowId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_audio_tracks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `trackIndex` INTEGER NOT NULL, `ino` TEXT NOT NULL, `filename` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `startOffsetSeconds` REAL NOT NULL, `durationSeconds` REAL NOT NULL, `size` INTEGER NOT NULL, `contentUrl` TEXT, `localDocumentUri` TEXT, PRIMARY KEY(`profileId`, `itemId`, `trackIndex`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trackIndex",
+            "columnName": "trackIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ino",
+            "columnName": "ino",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "filename",
+            "columnName": "filename",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mimeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startOffsetSeconds",
+            "columnName": "startOffsetSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationSeconds",
+            "columnName": "durationSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "size",
+            "columnName": "size",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentUrl",
+            "columnName": "contentUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "localDocumentUri",
+            "columnName": "localDocumentUri",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId",
+            "trackIndex"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_audio_tracks_profileId_itemId",
+            "unique": false,
+            "columnNames": [
+              "profileId",
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_audio_tracks_profileId_itemId` ON `${TABLE_NAME}` (`profileId`, `itemId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_chapters",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `chapterIndex` INTEGER NOT NULL, `audioBookId` INTEGER NOT NULL, `title` TEXT NOT NULL, `startSeconds` REAL NOT NULL, `endSeconds` REAL NOT NULL, `logicalLocator` TEXT NOT NULL, PRIMARY KEY(`profileId`, `itemId`, `chapterIndex`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterIndex",
+            "columnName": "chapterIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioBookId",
+            "columnName": "audioBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startSeconds",
+            "columnName": "startSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endSeconds",
+            "columnName": "endSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "logicalLocator",
+            "columnName": "logicalLocator",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId",
+            "chapterIndex"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_chapters_profileId_itemId",
+            "unique": false,
+            "columnNames": [
+              "profileId",
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_chapters_profileId_itemId` ON `${TABLE_NAME}` (`profileId`, `itemId`)"
+          },
+          {
+            "name": "index_abs_chapters_audioBookId",
+            "unique": false,
+            "columnNames": [
+              "audioBookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_chapters_audioBookId` ON `${TABLE_NAME}` (`audioBookId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_groupings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `groupingType` TEXT NOT NULL, `groupingId` TEXT NOT NULL, `libraryId` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`profileId`, `groupingType`, `groupingId`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupingType",
+            "columnName": "groupingType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupingId",
+            "columnName": "groupingId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "libraryId",
+            "columnName": "libraryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "groupingType",
+            "groupingId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_groupings_name",
+            "unique": false,
+            "columnNames": [
+              "name"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_groupings_name` ON `${TABLE_NAME}` (`name`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_grouping_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `groupingType` TEXT NOT NULL, `groupingId` TEXT NOT NULL, `libraryId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `sequence` TEXT, PRIMARY KEY(`profileId`, `groupingType`, `groupingId`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupingType",
+            "columnName": "groupingType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupingId",
+            "columnName": "groupingId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "libraryId",
+            "columnName": "libraryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequence",
+            "columnName": "sequence",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "groupingType",
+            "groupingId",
+            "itemId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_grouping_items_profileId_itemId",
+            "unique": false,
+            "columnNames": [
+              "profileId",
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_grouping_items_profileId_itemId` ON `${TABLE_NAME}` (`profileId`, `itemId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_progress",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `currentTimeSeconds` REAL NOT NULL, `durationSeconds` REAL NOT NULL, `ebookProgress` REAL, `finished` INTEGER NOT NULL, `serverLastUpdate` INTEGER NOT NULL, `localDirtyAt` INTEGER NOT NULL, `undoCurrentTimeSeconds` REAL, `undoCapturedAt` INTEGER, PRIMARY KEY(`profileId`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currentTimeSeconds",
+            "columnName": "currentTimeSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationSeconds",
+            "columnName": "durationSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ebookProgress",
+            "columnName": "ebookProgress",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "finished",
+            "columnName": "finished",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverLastUpdate",
+            "columnName": "serverLastUpdate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localDirtyAt",
+            "columnName": "localDirtyAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "undoCurrentTimeSeconds",
+            "columnName": "undoCurrentTimeSeconds",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "undoCapturedAt",
+            "columnName": "undoCapturedAt",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId"
+          ]
+        }
+      },
+      {
+        "tableName": "abs_bookmarks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `bookmarkKey` TEXT NOT NULL, `remoteTimeSeconds` REAL NOT NULL, `timeSeconds` REAL NOT NULL, `title` TEXT NOT NULL, `localBookmarkId` INTEGER, `serverLastUpdate` INTEGER NOT NULL, PRIMARY KEY(`profileId`, `itemId`, `bookmarkKey`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookmarkKey",
+            "columnName": "bookmarkKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remoteTimeSeconds",
+            "columnName": "remoteTimeSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timeSeconds",
+            "columnName": "timeSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localBookmarkId",
+            "columnName": "localBookmarkId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "serverLastUpdate",
+            "columnName": "serverLastUpdate",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId",
+            "bookmarkKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_bookmarks_profileId_itemId_timeSeconds",
+            "unique": false,
+            "columnNames": [
+              "profileId",
+              "itemId",
+              "timeSeconds"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_bookmarks_profileId_itemId_timeSeconds` ON `${TABLE_NAME}` (`profileId`, `itemId`, `timeSeconds`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_pending_mutations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `mutationType` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `attemptCount` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mutationType",
+            "columnName": "mutationType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payloadJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attemptCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAt",
+            "columnName": "nextAttemptAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_pending_mutations_profileId_itemId",
+            "unique": false,
+            "columnNames": [
+              "profileId",
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_pending_mutations_profileId_itemId` ON `${TABLE_NAME}` (`profileId`, `itemId`)"
+          },
+          {
+            "name": "index_abs_pending_mutations_nextAttemptAt",
+            "unique": false,
+            "columnNames": [
+              "nextAttemptAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_pending_mutations_nextAttemptAt` ON `${TABLE_NAME}` (`nextAttemptAt`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_playback_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sessionId` TEXT NOT NULL, `profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `currentTimeSeconds` REAL NOT NULL, `timeListenedSeconds` INTEGER NOT NULL, `durationSeconds` REAL NOT NULL, `playMethod` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `closeAfterSync` INTEGER NOT NULL, PRIMARY KEY(`sessionId`))",
+        "fields": [
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currentTimeSeconds",
+            "columnName": "currentTimeSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timeListenedSeconds",
+            "columnName": "timeListenedSeconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationSeconds",
+            "columnName": "durationSeconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "playMethod",
+            "columnName": "playMethod",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "closeAfterSync",
+            "columnName": "closeAfterSync",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sessionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_playback_sessions_profileId",
+            "unique": false,
+            "columnNames": [
+              "profileId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_playback_sessions_profileId` ON `${TABLE_NAME}` (`profileId`)"
+          },
+          {
+            "name": "index_abs_playback_sessions_itemId",
+            "unique": false,
+            "columnNames": [
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_playback_sessions_itemId` ON `${TABLE_NAME}` (`itemId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "abs_download_parts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `partType` TEXT NOT NULL, `partKey` TEXT NOT NULL, `ino` TEXT, `expectedSize` INTEGER, `downloadedBytes` INTEGER NOT NULL, `partDocumentUri` TEXT, `completedDocumentUri` TEXT, `state` TEXT NOT NULL, `workId` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`profileId`, `itemId`, `partType`, `partKey`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "partType",
+            "columnName": "partType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "partKey",
+            "columnName": "partKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ino",
+            "columnName": "ino",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "expectedSize",
+            "columnName": "expectedSize",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "downloadedBytes",
+            "columnName": "downloadedBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "partDocumentUri",
+            "columnName": "partDocumentUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "completedDocumentUri",
+            "columnName": "completedDocumentUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workId",
+            "columnName": "workId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "itemId",
+            "partType",
+            "partKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_abs_download_parts_workId",
+            "unique": false,
+            "columnNames": [
+              "workId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_download_parts_workId` ON `${TABLE_NAME}` (`workId`)"
+          },
+          {
+            "name": "index_abs_download_parts_profileId_itemId",
+            "unique": false,
+            "columnNames": [
+              "profileId",
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_abs_download_parts_profileId_itemId` ON `${TABLE_NAME}` (`profileId`, `itemId`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c3108d12a14eafaae5460524320a351e')"
+    ]
+  }
+}

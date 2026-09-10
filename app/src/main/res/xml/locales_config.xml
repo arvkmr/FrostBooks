@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Locales FrostBooks ships translations for. Declaring this enables the per-app language
+  picker in system settings. Add a locale here as, and only as, its translations land:
+  listing one without a values-<locale> directory offers the user a language that does
+  nothing.
+-->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+</locale-config>

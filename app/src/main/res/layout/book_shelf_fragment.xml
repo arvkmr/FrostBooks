@@ -15,6 +15,7 @@
         android:layout_height="wrap_content">
 
         <ImageButton
+            android:contentDescription="@string/cd_back"
             android:id="@+id/back_button"
             android:layout_width="32dp"
             android:layout_height="32dp"
@@ -42,6 +43,7 @@
             app:queryHint="Search books..." />
 
         <ImageButton
+            android:contentDescription="@string/cd_search"
             android:id="@+id/search"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -79,11 +81,12 @@
             app:srcCompat="@drawable/ic_download_cloud"
             android:background="@android:color/transparent"
             android:layout_marginEnd="16dp"
-            android:contentDescription="Choose book source"
+            android:contentDescription="@string/cd_choose_book_source"
             android:visibility="gone"
             app:tint="@color/icon_tint" />
 
         <ImageButton
+            android:contentDescription="@string/cd_sort_options"
             android:id="@+id/btn_sort"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

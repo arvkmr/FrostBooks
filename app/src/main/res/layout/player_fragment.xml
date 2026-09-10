@@ -14,7 +14,7 @@
         android:layout_marginTop="12dp"
         android:layout_marginBottom="12dp"
         android:background="@android:color/transparent"
-        android:contentDescription="Down"
+        android:contentDescription="@string/cd_collapse_player"
         android:minWidth="48dp"
         android:minHeight="48dp"
         app:tint="@color/icon_tint"
@@ -23,6 +23,7 @@
         app:srcCompat="@drawable/ic_down" />
 
     <ImageButton
+        android:contentDescription="@string/cd_more_options"
         android:id="@+id/dots"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -37,6 +38,7 @@
         app:srcCompat="@drawable/ic_horizontal_dots" />
 
     <com.google.android.material.imageview.ShapeableImageView
+        android:importantForAccessibility="no"
         android:id="@+id/coverImg"
         android:layout_width="fill_parent"
         android:layout_height="0dp"
@@ -75,7 +77,7 @@
         android:layout_marginBottom="32dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Jane Austin"
+        tools:text="Jane Austin"
         android:textAlignment="center"
         android:textAppearance="@style/TextStyleH4"
         android:textColor="@color/colorTextSecondary"
@@ -197,6 +199,7 @@
         app:layout_constraintTop_toBottomOf="@id/chapterProgressBar" />
 
     <ImageButton
+        android:contentDescription="@string/cd_previous_chapter"
         android:id="@+id/backBtn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -211,6 +214,7 @@
         app:srcCompat="@drawable/ic_back" />
 
     <ImageButton
+        android:contentDescription="@string/cd_next_chapter"
         android:id="@+id/forwardBtn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -225,6 +229,7 @@
         app:srcCompat="@drawable/ic_forward" />
 
     <ImageButton
+        android:contentDescription="@string/cd_play_pause"
         android:id="@+id/stopBtn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -238,6 +243,7 @@
         app:srcCompat="@drawable/ic_btn_play_m" />
 
     <ImageButton
+        android:contentDescription="@string/cd_skip_back"
         android:id="@+id/leftRotate"
         android:layout_width="48dp"
         android:layout_height="48dp"
@@ -252,6 +258,7 @@
         app:srcCompat="@drawable/ic_rotation_left" />
 
     <ImageButton
+        android:contentDescription="@string/cd_skip_forward"
         android:id="@+id/rightRotate"
         android:layout_width="48dp"
         android:layout_height="48dp"
@@ -296,6 +303,7 @@
         tools:text="30" />
 
     <ImageButton
+        android:contentDescription="@string/cd_add_bookmark"
         android:id="@+id/bookmark"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -324,6 +332,7 @@
         app:srcCompat="@drawable/ic_cast" />
 
     <ImageButton
+        android:contentDescription="@string/cd_chapters"
         android:id="@+id/chaptersBtn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -353,6 +362,7 @@
         app:srcCompat="@drawable/ic_listen_read" />
 
     <ImageButton
+        android:contentDescription="@string/cd_sleep_timer"
         android:id="@+id/sleepTimerButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -396,7 +406,7 @@
         android:paddingStart="0dp"
         android:paddingEnd="0dp"
         android:maxLines="1"
-        android:text="1x"
+        tools:text="1x"
         android:textAllCaps="false"
         android:textSize="18sp"
         android:textAppearance="@style/TextStyleH3"

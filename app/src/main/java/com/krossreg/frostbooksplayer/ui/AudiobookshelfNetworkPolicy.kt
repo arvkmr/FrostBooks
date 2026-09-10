@@ -20,6 +20,7 @@ import com.krossreg.frostbooksplayer.core.db.RemoteDownloadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.krossreg.frostbooksplayer.R
 
 fun Fragment.withAudiobookshelfMeteredPermission(
     operation: String,
@@ -44,14 +45,14 @@ fun Fragment.withAudiobookshelfMeteredPermission(
             Toast.LENGTH_LONG,
         ).show()
         else -> MaterialAlertDialogBuilder(context)
-            .setTitle("Use metered network?")
+            .setTitle(R.string.msg_use_metered_network)
             .setMessage("$operation may use a significant amount of mobile data.")
             .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton("Always") { _, _ ->
+            .setNeutralButton(R.string.msg_always) { _, _ ->
                 preferences.edit().putString(preferenceKey, "ALWAYS").apply()
                 action()
             }
-            .setPositiveButton("Once") { _, _ -> action() }
+            .setPositiveButton(R.string.msg_once) { _, _ -> action() }
             .show()
     }
 }
@@ -84,7 +85,7 @@ fun Fragment.openOrDownloadAudiobookshelfEbook(
                     )
                     Toast.makeText(
                         requireContext(),
-                        "The download folder is unavailable. Choose a new folder in Settings.",
+                        R.string.msg_the_download_folder_is_unavailable_choose_a_new_folder,
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -106,7 +107,7 @@ fun Fragment.openOrDownloadAudiobookshelfEbook(
     if (!hasPermission) {
         Toast.makeText(
             requireContext(),
-            "Choose an Audiobookshelf download folder in Settings first",
+            R.string.msg_choose_an_audiobookshelf_download_folder_in_settings_f,
             Toast.LENGTH_LONG,
         ).show()
         return

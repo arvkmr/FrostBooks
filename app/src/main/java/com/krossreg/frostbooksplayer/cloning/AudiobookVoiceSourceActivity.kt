@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.LinkedList
+import java.util.Locale
 
 class AudiobookVoiceSourceActivity : AppCompatActivity() {
 
@@ -112,9 +113,9 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                 filteredBooks = books
                 if (books.isEmpty()) {
                     AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
-                        .setTitle("No Audiobooks")
-                        .setMessage("No audiobooks are stored on this device. Download an audiobook first to clone a voice from it.")
-                        .setPositiveButton("OK") { _, _ -> finish() }
+                        .setTitle(R.string.msg_no_audiobooks)
+                        .setMessage(R.string.msg_no_audiobooks_are_stored_on_this_device_download_an_au)
+                        .setPositiveButton(R.string.msg_ok) { _, _ -> finish() }
                         .show()
                 } else {
                     showBookList()
@@ -252,13 +253,13 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
             }
 
             AlertDialog.Builder(this)
-                .setTitle("Name your voice")
+                .setTitle(R.string.msg_name_your_voice)
                 .setView(input)
-                .setPositiveButton("Clone") { _, _ ->
+                .setPositiveButton(R.string.msg_clone) { _, _ ->
                     val name = input.text.toString().ifBlank { "Cloned Voice" }
                     startExtractionFlow(chapter, startVal, name)
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(R.string.msg_cancel, null)
                 .show()
         }
     }
@@ -292,7 +293,7 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
             previewStopHandler.postDelayed(stopPreviewRunnable, (ClipDuration*1000).toLong())
         } catch (e: Exception) {
             Log.e("AudiobookVoiceSource", "Preview failed", e)
-            Toast.makeText(this, "Could not start preview", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.msg_could_not_start_preview, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -419,13 +420,13 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                                         sharedPrefs.edit {
                                             putString("tts_voice", safeVoiceName)
                                         }
-                                        Toast.makeText(this@AudiobookVoiceSourceActivity, "Voice cloning successful!", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(this@AudiobookVoiceSourceActivity, R.string.msg_voice_cloning_successful, Toast.LENGTH_LONG).show()
                                         finish()
                                     } else {
                                         AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
-                                            .setTitle("Voice Cloning Failed")
+                                            .setTitle(R.string.msg_voice_cloning_failed)
                                             .setMessage(getString(R.string.tts_generation_failed))
-                                            .setPositiveButton("OK", null)
+                                            .setPositiveButton(R.string.msg_ok, null)
                                             .show()
                                     }
                                 }
@@ -436,9 +437,9 @@ class AudiobookVoiceSourceActivity : AppCompatActivity() {
                     override fun onError(message: String) {
                         runOnUiThread {
                             AlertDialog.Builder(this@AudiobookVoiceSourceActivity)
-                                .setTitle("Extraction Failed")
+                                .setTitle(R.string.msg_extraction_failed)
                                 .setMessage(message)
-                                .setPositiveButton("OK") { _, _ -> showBookList() }
+                                .setPositiveButton(R.string.msg_ok) { _, _ -> showBookList() }
                                 .show()
                         }
                     }
@@ -574,8 +575,8 @@ private fun formatTime(seconds: Float): String {
     val m = ((seconds % 3600) / 60).toInt()
     val s = (seconds % 60).toInt()
     return if (h > 0) {
-        String.format("%d:%02d:%02d", h, m, s)
+        String.format(Locale.getDefault(), "%d:%02d:%02d", h, m, s)
     } else {
-        String.format("%d:%02d", m, s)
+        String.format(Locale.getDefault(), "%d:%02d", m, s)
     }
 }

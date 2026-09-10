@@ -73,6 +73,34 @@ public class EpubProcessorSupport {
                 .newInstance();
         documentBuilderFactory.setNamespaceAware(true);
         documentBuilderFactory.setValidating(false);
+
+        // Harden against a hostile EPUB. External entities were already blocked in practice by
+        // EntityResolverImpl, which throws for any systemId that is not a bundled DTD, but
+        // nothing stopped an entity-expansion bomb from exhausting memory while parsing the OPF
+        // or container descriptor.
+        //
+        // Note: disallow-doctype-decl is deliberately NOT set. EPUB descriptors legitimately
+        // carry DOCTYPE declarations, and rejecting them outright would refuse valid books.
+        // Disabling entity expansion and external entity resolution closes the attack without
+        // that cost. Features are set individually because a parser that does not recognise one
+        // throws, and an older Android XML stack should not take the whole reader down with it.
+        documentBuilderFactory.setExpandEntityReferences(false);
+        setFeatureQuietly("http://xml.org/sax/features/external-general-entities", false);
+        setFeatureQuietly("http://xml.org/sax/features/external-parameter-entities", false);
+        setFeatureQuietly("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        try {
+            documentBuilderFactory.setXIncludeAware(false);
+        } catch (UnsupportedOperationException e) {
+            Log.d(TAG, "XInclude toggle unsupported by this parser");
+        }
+    }
+
+    private static void setFeatureQuietly(String feature, boolean value) {
+        try {
+            documentBuilderFactory.setFeature(feature, value);
+        } catch (ParserConfigurationException e) {
+            Log.d(TAG, "Parser does not support " + feature);
+        }
     }
 
     public static XmlSerializer createXmlSerializer(OutputStream out)

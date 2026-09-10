@@ -162,7 +162,7 @@ class SettingsFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(it, flags)
             requireContext().getSharedPreferences(DefaultAudiobookshelfDownloadCoordinator.PREFERENCES, Context.MODE_PRIVATE)
                 .edit().putString(DefaultAudiobookshelfDownloadCoordinator.DOWNLOAD_TREE_PREFERENCE, it.toString()).apply()
-            Toast.makeText(requireContext(), "Audiobookshelf download folder saved", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.msg_audiobookshelf_download_folder_saved, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -177,7 +177,7 @@ class SettingsFragment : Fragment() {
             lifecycleScope.launch {
                 storyGraphSyncCoordinator.connected()
                 updateStoryGraphUi(requireView())
-                Toast.makeText(requireContext(), "StoryGraph connected", Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.msg_storygraph_connected, Toast.LENGTH_SHORT).show()
                 // WebView login creates a second activity. Recreate the host once it closes
                 // so all fragment resources resolve against the saved FrostBooks theme again.
                 restoreThemeAfterStoryGraphLogin()
@@ -190,7 +190,7 @@ class SettingsFragment : Fragment() {
             lifecycleScope.launch {
                 goodreadsSyncCoordinator.connected()
                 updateGoodreadsUi(requireView())
-                Toast.makeText(requireContext(), "Goodreads connected", Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.msg_goodreads_connected, Toast.LENGTH_SHORT).show()
                 restoreThemeAfterStoryGraphLogin()
             }
         }
@@ -441,10 +441,10 @@ class SettingsFragment : Fragment() {
         meteredButton.setOnClickListener { showAudiobookshelfMeteredPolicy(meteredButton) }
         view.findViewById<Button>(R.id.btn_abs_disconnect).setOnClickListener {
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Disconnect Audiobookshelf?")
-                .setMessage("Cloud-only entries and credentials will be removed. Completed downloads stay on this device.")
+                .setTitle(R.string.msg_disconnect_audiobookshelf)
+                .setMessage(R.string.msg_cloud_only_entries_and_credentials_will_be_removed_com)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton("Disconnect") { _, _ ->
+                .setPositiveButton(R.string.msg_disconnect) { _, _ ->
                     lifecycleScope.launch {
                         audiobookshelfConnection.activeProfile()?.let { profile ->
                             runCatching { audiobookshelfPlayback.syncNow(close = true) }
@@ -474,7 +474,7 @@ class SettingsFragment : Fragment() {
         )
         val current = preferences.getString("metered_streaming", "ASK") ?: "ASK"
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Metered streaming and downloads")
+            .setTitle(R.string.msg_metered_streaming_and_downloads)
             .setSingleChoiceItems(labels, values.indexOf(current).coerceAtLeast(0)) { dialog, which ->
                 preferences.edit()
                     .putString("metered_streaming", values[which])
@@ -509,10 +509,10 @@ class SettingsFragment : Fragment() {
         server.setText(connectPreferences.getString("last_server", ""))
         username.setText(connectPreferences.getString("last_username", ""))
         val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Connect Audiobookshelf")
+            .setTitle(R.string.msg_connect_audiobookshelf)
             .setView(form)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("Connect", null)
+            .setPositiveButton(R.string.msg_connect, null)
             .create()
         dialog.setOnShowListener {
             val connectButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -565,11 +565,11 @@ class SettingsFragment : Fragment() {
         val headers = form.findViewWithTag<EditText>("headers")
         form.findViewWithTag<CheckBox>("cleartext").visibility = View.GONE
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Audiobookshelf OpenID")
-            .setMessage("OpenID requires HTTPS and will continue in your browser.")
+            .setTitle(R.string.msg_audiobookshelf_openid)
+            .setMessage(R.string.msg_openid_requires_https_and_will_continue_in_your_browse)
             .setView(form)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("Continue") { _, _ ->
+            .setPositiveButton(R.string.msg_continue) { _, _ ->
                 val parsedHeaders = runCatching {
                     parseAudiobookshelfHeaders(headers.text.toString())
                 }.getOrElse {
@@ -656,10 +656,10 @@ class SettingsFragment : Fragment() {
             val libraries = audiobookshelfDao.libraries(profile.id).filter { it.mediaType == "book" }
             val checked = libraries.map { it.enabled }.toBooleanArray()
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Audiobookshelf libraries")
+                .setTitle(R.string.msg_audiobookshelf_libraries)
                 .setMultiChoiceItems(libraries.map { it.name }.toTypedArray(), checked) { _, which, enabled -> checked[which] = enabled }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton("Save") { _, _ ->
+                .setPositiveButton(R.string.msg_save) { _, _ ->
                     lifecycleScope.launch {
                         libraries.forEachIndexed { index, library ->
                             audiobookshelfCatalog.setLibraryEnabled(profile.id, library.libraryId, checked[index])
@@ -862,7 +862,7 @@ class SettingsFragment : Fragment() {
                     Toast.makeText(requireContext(), "Voice loaded: ${voice.displayName}", Toast.LENGTH_SHORT).show()
                     ttsManager.speak(getString(R.string.tts_test_message), temp, 8)
                 } else {
-                    Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(requireContext(), R.string.msg_voice_loading_timed_out, Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 preparationDialog.dismiss()
@@ -1000,7 +1000,7 @@ class SettingsFragment : Fragment() {
         }
         retry.setOnClickListener {
             storyGraphSyncCoordinator.retry()
-            Toast.makeText(requireContext(), "StoryGraph sync queued", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.msg_storygraph_sync_queued, Toast.LENGTH_SHORT).show()
         }
         updateStoryGraphUi(view)
     }
@@ -1023,7 +1023,7 @@ class SettingsFragment : Fragment() {
         }
         view.findViewById<Button>(R.id.btn_goodreads_retry).setOnClickListener {
             goodreadsSyncCoordinator.retry()
-            Toast.makeText(requireContext(), "Goodreads sync queued", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.msg_goodreads_sync_queued, Toast.LENGTH_SHORT).show()
             view.postDelayed({ if (view.isAttachedToWindow) updateGoodreadsUi(view) }, 1_000)
         }
         updateGoodreadsUi(view)

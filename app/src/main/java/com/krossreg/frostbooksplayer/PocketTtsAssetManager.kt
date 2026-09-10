@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import com.krossreg.frostbooksplayer.core.storage.StorageSpace
 
 /** Raised when the device does not have room for an asset download. */
 class InsufficientStorageException(val requiredBytes: Long, val availableBytes: Long) :
@@ -129,7 +130,7 @@ class PocketTtsAssetManager(private val context: Context) {
     /** Returns the failure to report when [requiredBytes] will not fit, or null when it will. */
     private fun checkStorage(requiredBytes: Long): InsufficientStorageException? {
         if (requiredBytes <= 0L) return null
-        val available = context.filesDir.usableSpace
+        val available = StorageSpace.availableBytes(context, context.filesDir)
         return if (available < requiredBytes + STORAGE_HEADROOM_BYTES) {
             InsufficientStorageException(requiredBytes, available)
         } else {

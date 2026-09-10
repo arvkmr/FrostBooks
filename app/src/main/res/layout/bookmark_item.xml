@@ -54,6 +54,7 @@
 
     <!-- Edit Button -->
     <ImageButton
+        android:contentDescription="@string/cd_edit_bookmark"
         android:id="@+id/bookmarkEdit"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -67,6 +68,7 @@
         />
     <!-- Delete Button -->
     <ImageButton
+        android:contentDescription="@string/cd_delete_bookmark"
         android:id="@+id/bookmarkDel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

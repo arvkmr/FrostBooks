@@ -13,6 +13,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.launch
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.krossreg.frostbooksplayer.R
 
 @AndroidEntryPoint
 class AudiobookshelfAuthActivity : AppCompatActivity() {
@@ -64,7 +65,7 @@ class AudiobookshelfAuthActivity : AppCompatActivity() {
                 .onSuccess {
                     AudiobookshelfSyncScheduler.schedule(applicationContext)
                     AudiobookshelfSyncScheduler.syncNow(applicationContext, replace = true)
-                    Toast.makeText(this@AudiobookshelfAuthActivity, "Audiobookshelf connected", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@AudiobookshelfAuthActivity, R.string.msg_audiobookshelf_connected, Toast.LENGTH_SHORT).show()
                     startActivity(
                         Intent(this@AudiobookshelfAuthActivity, MainActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),

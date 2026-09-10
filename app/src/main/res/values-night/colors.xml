@@ -23,15 +23,9 @@
     <color name="color_play">@color/colorAccentBlue1</color>
     <color name="color_accent">@color/colorAccentGold</color>
     <color name="colorBG_light">@color/colorAppBackground</color>
-    <color name="colorBG_dark">@color/colorTextPrimary</color>
-    <color name="colorPrimary5">@color/colorAppBackground</color>
     <color name="colorPrimary10">@color/colorSurfacePrimary</color>
-    <color name="colorPrimary15">@color/colorMiniPlayerSurface</color>
     <color name="colorPrimary20">@color/colorDivider</color>
-    <color name="colorPrimary30">@color/colorTextTertiary</color>
-    <color name="colorPrimary40">@color/colorTextSecondary</color>
     <color name="colorPrimary80">@color/colorAccentGold</color>
-    <color name="colorPrimary100">@color/colorTextPrimary</color>
 
     <color name="colorNeutral5">@color/colorAppBackground</color>
     <color name="colorNeutral10">@color/colorSurfacePrimary</color>

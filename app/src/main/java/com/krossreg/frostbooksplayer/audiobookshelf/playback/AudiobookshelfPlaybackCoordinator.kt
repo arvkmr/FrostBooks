@@ -541,6 +541,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val session = active ?: return
         if (book.remoteItemId != session.itemId) return
         val now = System.currentTimeMillis()
+        if (totalElapsedTime == session.globalSeconds.toFloat() && !player.isPlaying()) return
         val seekDetected = session.updateProgress(
             totalElapsedTime.toDouble().coerceIn(0.0, session.duration),
             now,
@@ -624,8 +625,14 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val now = System.currentTimeMillis()
         session.captureListeningTime(now, keepRunning = player.isPlaying())
         val payload = session.syncPayload()
+        val revision = session.progressRevision
+        val stored = dao.progress(session.profileId, session.itemId)
+        // A restored or already-synced paused session has nothing to upload. Sending
+        // its stale checkpoint here would overwrite another device before load reads it.
+        val needsUpload = revision != session.syncedRevision ||
+            payload.timeListened > 0L || (stored?.localDirtyAt ?: 0L) != 0L
         val success = runCatching {
-            if (session.downloaded) {
+            if (session.downloaded && needsUpload) {
                 connection.authorized {
                     api.updateProgress(
                         it,
@@ -637,15 +644,16 @@ class DefaultAudiobookshelfPlaybackCoordinator(
                         ),
                     )
                 }
-            } else {
-                connection.authorized { api.syncSession(it, session.sessionId, payload) }
+            } else if (!session.downloaded) {
+                if (needsUpload) connection.authorized { api.syncSession(it, session.sessionId, payload) }
                 if (close) connection.authorized { api.closeSession(it, session.sessionId) }
             }
         }.isSuccess
         if (success) {
             session.acknowledgeListeningTime(payload.timeListened)
+            session.syncedRevision = revision
             val existing = dao.progress(session.profileId, session.itemId)
-            dao.upsertProgress(
+            if (needsUpload) dao.upsertProgress(
                 existing?.copy(
                     currentTimeSeconds = session.globalSeconds,
                     durationSeconds = session.duration,
@@ -716,6 +724,8 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val duration: Double,
         var globalSeconds: Double,
         val manifest: PlaybackManifest,
+        var progressRevision: Long = 0L,
+        var syncedRevision: Long = 0L,
         var timeListened: Long = 0L,
         var lastListenMark: Long? = null,
         var listeningRemainderMillis: Long = 0L,
@@ -741,6 +751,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
             val expected = globalSeconds + if (playing) (now - lastProgressAt).coerceAtLeast(0L) / 1000.0 else 0.0
             val seekDetected = abs(value - expected) > 5.0
             captureListeningTime(now, keepRunning = playing)
+            if (globalSeconds != value) progressRevision++
             globalSeconds = value
             lastProgressAt = now
             return seekDetected

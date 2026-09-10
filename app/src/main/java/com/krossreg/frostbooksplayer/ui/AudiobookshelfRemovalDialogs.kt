@@ -2,6 +2,7 @@ package com.krossreg.frostbooksplayer.ui
 
 import android.content.Context
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.krossreg.frostbooksplayer.R
 
 /** Confirms removing an Audiobookshelf catalog entry from this device without affecting the server. */
 fun showAudiobookshelfHideConfirmationDialog(
@@ -10,13 +11,13 @@ fun showAudiobookshelfHideConfirmationDialog(
     onConfirm: () -> Unit,
 ) {
     MaterialAlertDialogBuilder(context)
-        .setTitle("Hide audiobook?")
+        .setTitle(R.string.msg_hide_audiobook)
         .setMessage(
             "Hide '$itemName' from FrostBooks on this device? " +
                 "The audiobook will remain available on your Audiobookshelf server.",
         )
-        .setNegativeButton("Cancel", null)
-        .setPositiveButton("Hide locally") { _, _ -> onConfirm() }
+        .setNegativeButton(R.string.msg_cancel, null)
+        .setPositiveButton(R.string.msg_hide_locally) { _, _ -> onConfirm() }
         .show()
 }
 
@@ -27,12 +28,12 @@ fun showAudiobookshelfAudioRemovalConfirmationDialog(
     onConfirm: () -> Unit,
 ) {
     MaterialAlertDialogBuilder(context)
-        .setTitle("Remove downloaded audio?")
+        .setTitle(R.string.msg_remove_downloaded_audio)
         .setMessage(
             "Permanently remove the downloaded audio for '$itemName' from this device? " +
                 "The audiobook will remain in FrostBooks and can still be streamed or downloaded again.",
         )
-        .setNegativeButton("Cancel", null)
-        .setPositiveButton("Remove audio") { _, _ -> onConfirm() }
+        .setNegativeButton(R.string.msg_cancel, null)
+        .setPositiveButton(R.string.msg_remove_audio) { _, _ -> onConfirm() }
         .show()
 }

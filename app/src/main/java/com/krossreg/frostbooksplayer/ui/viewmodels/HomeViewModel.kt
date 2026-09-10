@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.R
 
 data class HomeSections(
     val recentlyAdded: List<HomeItem>,

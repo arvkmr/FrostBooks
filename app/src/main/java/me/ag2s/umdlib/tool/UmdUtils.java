@@ -61,7 +61,7 @@ public class UmdUtils {
             sTmp = Integer.toHexString(0xFF & bArr[i]);
             if (sTmp.length() < 2)
                 sb.append(0);
-            sb.append(sTmp.toUpperCase());
+            sb.append(sTmp.toUpperCase(java.util.Locale.ROOT));
         }
 
         return sb.toString();

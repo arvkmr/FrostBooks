@@ -198,7 +198,12 @@ class MainActivity : AppCompatActivity() {
                     // Coordinator failures arrive as `false`; runCatching guards the
                     // coroutine (this launch outlives no UI) against residual throws.
                     if (!runCatching { audiobookshelfPlayback.restore(book) }.getOrDefault(false)) {
-                        audioBookPlayer.restoreActiveBook(book)
+                        // Progress is fetched before stream preparation. Even when the
+                        // stream is unavailable, restore the checkpoint that read saved.
+                        val refreshedBook = withContext(Dispatchers.IO) {
+                            database.getAudioBookDao().getAudioBookSync(book.audioBookId)?.toAudioBook()
+                        } ?: book
+                        audioBookPlayer.restoreActiveBook(refreshedBook)
                     }
                     updateMiniPlayerUI(audioBookPlayer.getCurrentBook() ?: book, State.PAUSED)
                     return@launch
@@ -579,7 +584,7 @@ class MainActivity : AppCompatActivity() {
                     .show()
                 lifecycleScope.launch { removeDuplicateBooks(repository) }
             } else {
-                Toast.makeText(this, "Scan complete", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.msg_scan_complete, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -619,7 +624,7 @@ class MainActivity : AppCompatActivity() {
                             miniPlayButtonAnimator.render(player.state)
                             Toast.makeText(
                                 this@MainActivity,
-                                "Audiobookshelf playback is unavailable on this network.",
+                                R.string.msg_audiobookshelf_playback_is_unavailable_on_this_network,
                                 Toast.LENGTH_LONG,
                             ).show()
                         }

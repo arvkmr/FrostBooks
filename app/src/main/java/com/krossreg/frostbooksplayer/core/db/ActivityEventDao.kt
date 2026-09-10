@@ -127,6 +127,17 @@ interface ActivityEventDao {
     @Query("UPDATE activity_events SET isOpen = 0 WHERE isOpen = 1")
     suspend fun closeStaleOpenEvents()
 
+    /**
+     * Bounds the log, which otherwise grows for the life of the install and is read whole by the
+     * statistics and history screens.
+     *
+     * The window is deliberately far longer than either screen meaningfully shows: at a few rows
+     * per day this never fires for a real user, and exists so the table cannot grow without limit
+     * over many years. Open events are left alone -- one of them is the session in progress.
+     */
+    @Query("DELETE FROM activity_events WHERE isOpen = 0 AND endedAtEpochMs < :cutoffEpochMs")
+    suspend fun deleteClosedEventsBefore(cutoffEpochMs: Long): Int
+
     @Query("DELETE FROM activity_events")
     suspend fun deleteAll()
 }

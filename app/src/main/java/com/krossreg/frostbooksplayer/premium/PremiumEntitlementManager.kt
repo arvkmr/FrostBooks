@@ -18,6 +18,7 @@ import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import com.krossreg.frostbooksplayer.R
 
 /**
  * The sole client-side source of truth for the permanent FrostBooks Premium purchase.
@@ -29,18 +30,28 @@ class PremiumEntitlementManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val debugPreferences = appContext.getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
-    private var billingState = State.UNKNOWN
+    private val cachePreferences = appContext.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * The last verdict Google Play actually gave us, so it survives a restart with no Play
+     * connection. Without it, every offline launch started at UNKNOWN, which the gate below
+     * treats as entitled -- a device that never reached Billing kept Premium indefinitely.
+     */
+    private var billingState = readCachedState()
     private val _state = MutableStateFlow(
-        if (BuildConfig.DEBUG && debugPreferences.getBoolean(DEBUG_OVERRIDE_KEY, false)) State.PREMIUM else State.UNKNOWN
+        if (BuildConfig.DEBUG && debugPreferences.getBoolean(DEBUG_OVERRIDE_KEY, false)) State.PREMIUM
+        else billingState
     )
     val state: StateFlow<State> = _state
     val isPremium: Boolean get() = _state.value == State.PREMIUM
     val canOverrideForDebugging: Boolean get() = BuildConfig.DEBUG
 
     /**
-     * Offline-friendly gate: while the state is UNKNOWN (billing never answered, e.g. no
-     * Play connection), listening and reading stay available. Only a confirmed FREE
-     * verdict from the Play Store blocks them.
+     * Offline-friendly gate: while the state is UNKNOWN -- Play has never answered on this
+     * install -- listening and reading stay available, so a first launch without connectivity is
+     * never blocked. A FREE verdict blocks them, and is now remembered across restarts, so
+     * turning off the network no longer restores entitlement. A PREMIUM verdict is remembered
+     * too, so a paying user is never blocked while offline.
      */
     val canUsePremiumFeatures: Boolean get() = _state.value != State.FREE
 
@@ -82,18 +93,18 @@ class PremiumEntitlementManager private constructor(context: Context) {
         // The explanation must not depend on Play Store availability. Product details
         // are only required once the user explicitly chooses to purchase.
         AlertDialog.Builder(activity)
-            .setTitle("FrostBooks Premium")
+            .setTitle(R.string.msg_frostbooks_premium)
             .setMessage("Unlock $feature with FrostBooks Premium — a one-time purchase.")
-            .setPositiveButton("Buy Premium") { _, _ -> launchPurchase(activity) }
-            .setNeutralButton("Restore purchases") { _, _ -> refresh() }
-            .setNegativeButton("Not now", null)
+            .setPositiveButton(R.string.msg_buy_premium) { _, _ -> launchPurchase(activity) }
+            .setNeutralButton(R.string.msg_restore_purchases) { _, _ -> refresh() }
+            .setNegativeButton(R.string.msg_not_now, null)
             .show()
     }
 
     fun launchPurchase(activity: Activity) {
         fetchProductDetails { details ->
             if (details == null) {
-                Toast.makeText(activity, "Premium is unavailable. Check your Play Store connection and try again.", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, R.string.msg_premium_is_unavailable_check_your_play_store_connectio, Toast.LENGTH_LONG).show()
             } else {
                 launchPurchase(activity, details)
             }
@@ -103,7 +114,7 @@ class PremiumEntitlementManager private constructor(context: Context) {
     private fun launchPurchase(activity: Activity, details: ProductDetails) {
         val offerToken = details.oneTimePurchaseOfferDetailsList?.firstOrNull()?.offerToken
         if (offerToken.isNullOrBlank()) {
-            Toast.makeText(activity, "No eligible Premium offer is available.", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, R.string.msg_no_eligible_premium_offer_is_available, Toast.LENGTH_LONG).show()
             return
         }
         val params = BillingFlowParams.newBuilder()
@@ -160,6 +171,7 @@ class PremiumEntitlementManager private constructor(context: Context) {
             PRODUCT_ID in purchase.products && purchase.purchaseState == Purchase.PurchaseState.PURCHASED
         }
         billingState = if (premiumPurchase == null) State.FREE else State.PREMIUM
+        cachePreferences.edit().putString(CACHED_STATE_KEY, billingState.name).apply()
         if (!debugPremiumEnabled) _state.value = billingState
         premiumPurchase?.takeIf { !it.isAcknowledged }?.let { purchase ->
             billingClient.acknowledgePurchase(
@@ -195,8 +207,14 @@ class PremiumEntitlementManager private constructor(context: Context) {
         })
     }
 
+    private fun readCachedState(): State = runCatching {
+        State.valueOf(cachePreferences.getString(CACHED_STATE_KEY, State.UNKNOWN.name).orEmpty())
+    }.getOrDefault(State.UNKNOWN)
+
     companion object {
         const val PRODUCT_ID = "premium"
+        private const val CACHE_PREFS = "premium_entitlement"
+        private const val CACHED_STATE_KEY = "last_billing_verdict"
         private const val DEBUG_PREFS = "premium_debug"
         private const val DEBUG_OVERRIDE_KEY = "premium_enabled"
 

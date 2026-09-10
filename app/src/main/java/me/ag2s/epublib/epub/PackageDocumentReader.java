@@ -409,7 +409,7 @@ public class PackageDocumentReader extends PackageDocumentBase {
                     break;
                 }
                 tocResource = resources
-                        .getByIdOrHref(possibleNcxItemId.toUpperCase());
+                        .getByIdOrHref(possibleNcxItemId.toUpperCase(java.util.Locale.ROOT));
                 if (tocResource != null) {
                     break;
                 }
@@ -421,7 +421,7 @@ public class PackageDocumentReader extends PackageDocumentBase {
             Log.e(TAG,
                     "Could not find table of contents resource. Tried resource with id '"
                             + tocResourceId + "', " + Constants.DEFAULT_TOC_ID + ", "
-                            + Constants.DEFAULT_TOC_ID.toUpperCase()
+                            + Constants.DEFAULT_TOC_ID.toUpperCase(java.util.Locale.ROOT)
                             + " and any NCX resource.");
         }
         return tocResource;

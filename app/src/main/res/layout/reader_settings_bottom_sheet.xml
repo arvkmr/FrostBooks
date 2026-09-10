@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:tools="http://schemas.android.com/tools"
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -39,7 +40,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Font Size"
+            android:text="@string/label_font_size"
             android:textAppearance="@style/TextStyleLight"
             android:textColor="@color/colorNeutral60" />
 
@@ -55,7 +56,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Line Spacing"
+            android:text="@string/label_line_spacing"
             android:textAppearance="@style/TextStyleLight"
             android:textColor="@color/colorNeutral60" />
 
@@ -71,7 +72,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Theme"
+            android:text="@string/label_theme"
             android:textAppearance="@style/TextStyleLight"
             android:textColor="@color/colorNeutral60" />
 
@@ -89,7 +90,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Light"
+                android:text="@string/theme_light"
                 android:textAllCaps="false" />
 
             <Button
@@ -98,7 +99,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Sepia"
+                android:text="@string/theme_sepia"
                 android:textAllCaps="false" />
 
             <Button
@@ -107,7 +108,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Dark"
+                android:text="@string/theme_dark"
                 android:textAllCaps="false" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
@@ -138,7 +139,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="center_vertical"
-                android:text="TTS Speed"
+                android:text="@string/label_tts_speed"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
 
@@ -146,7 +147,7 @@
                 android:id="@+id/reader_tts_speed_val"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="1x"
+                tools:text="1x"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
         </LinearLayout>
@@ -172,7 +173,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="TTS Voice"
+                android:text="@string/label_tts_voice"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
 
@@ -181,7 +182,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:backgroundTint="@color/colorAccentGold"
-                android:text="Choose Voice"
+                android:text="@string/btn_choose_voice_reader"
                 android:textAllCaps="false"
                 android:textColor="@color/button_text_color" />
         </LinearLayout>
@@ -205,7 +206,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="center_vertical"
-                android:text="TTS Expressiveness"
+                android:text="@string/label_tts_expressiveness"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
 
@@ -213,7 +214,7 @@
                 android:id="@+id/reader_tts_temp_val"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="0.7"
+                tools:text="0.7"
                 android:textAppearance="@style/TextStyleH3"
                 android:textColor="@color/colorNeutral100" />
         </LinearLayout>
@@ -232,7 +233,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="24dp"
-        android:text="Close"
+        android:text="@string/btn_close"
         android:backgroundTint="@color/colorAccentGold"
         android:textColor="@color/button_text_color"/>
 

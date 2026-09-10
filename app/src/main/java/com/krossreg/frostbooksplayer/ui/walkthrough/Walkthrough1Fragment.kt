@@ -32,7 +32,7 @@ class Walkthrough1Fragment : Fragment() {
         if (notificationGranted) {
             updatePermissionStatus(true)
         } else {
-            Toast.makeText(requireContext(), "Note: Notification permission was denied. You can enable it later in settings.", Toast.LENGTH_LONG).show()
+            Toast.makeText(requireContext(), R.string.msg_note_notification_permission_was_denied_you_can_enable, Toast.LENGTH_LONG).show()
             updatePermissionStatus(false)
         }
     }

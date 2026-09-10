@@ -132,6 +132,19 @@ class AudiobookshelfPlaybackCoordinatorTest {
         }
         assertEquals(1, restoredBook.captured.currentIndex)
         assertEquals(25f, restoredBook.captured.audioFileList[1].elapsedSeconds)
+
+        // Another device advances while this restored book is paused. Resuming must
+        // read that checkpoint without first uploading the old active session.
+        coEvery { api.progress(any(), "item") } returns AbsProgressDto(
+            currentTime = 175.0,
+            duration = 200.0,
+        )
+        every { player.play(any(), any()) } returns true
+        assertTrue(coordinator.play(book()))
+        verify { player.play(capture(restoredBook), any()) }
+        assertEquals(75f, restoredBook.captured.audioFileList[1].elapsedSeconds)
+        coVerify(exactly = 0) { api.updateProgress(any(), any(), any()) }
+
     }
 
     @Test

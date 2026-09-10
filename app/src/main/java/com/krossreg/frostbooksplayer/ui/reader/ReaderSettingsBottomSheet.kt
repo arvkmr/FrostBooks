@@ -287,7 +287,7 @@ class ReaderSettingsBottomSheet : BottomSheetDialogFragment() {
                             listener?.onRestartNarration()
                         }
                     } else {
-                        Toast.makeText(requireContext(), "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), R.string.msg_voice_loading_timed_out, Toast.LENGTH_SHORT).show()
                     }
                 }
             } finally {

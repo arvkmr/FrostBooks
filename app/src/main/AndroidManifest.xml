@@ -14,6 +14,9 @@
     <application
         android:name=".KrossBooksApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
+        android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -45,11 +48,22 @@
             </intent-filter>
         </service>
 
+        <!--
+          Exported deliberately, and it cannot be narrowed with a permission. Android Auto
+          fetches artwork from a renderer process whose UID differs from the browser that asked
+          for the catalog, and that host is neither signed by us nor guaranteed to hold any
+          particular media permission, so any guard here would simply break cover art in the car.
+
+          What bounds the exposure is the implementation: AndroidAutoArtworkProvider is read-only
+          (query/insert/update/delete all return empty), accepts only /book/{numericId}, and
+          serves nothing but cover art already rendered on the phone's own screens.
+        -->
         <provider
             android:name=".core.AndroidAutoArtworkProvider"
             android:authorities="${applicationId}.androidauto.artwork"
             android:exported="true"
-            android:grantUriPermissions="true">
+            android:grantUriPermissions="true"
+            tools:ignore="ExportedContentProvider">
             <grant-uri-permission android:pathPrefix="/book" />
         </provider>
 
@@ -78,7 +92,7 @@
             android:name=".audiobookshelf.auth.AudiobookshelfAuthActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:label="Audiobookshelf sign in">
+            android:label="@string/title_audiobookshelf_sign_in">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -109,22 +123,22 @@
 
         <activity
             android:name=".ui.walkthrough.WalkthroughActivity"
-            android:label="Welcome"
+            android:label="@string/title_walkthrough"
             android:exported="false" />
 
         <activity
             android:name=".cloning.AudiobookVoiceSourceActivity"
-            android:label="Clone Voice"
+            android:label="@string/title_clone_voice"
             android:exported="false" />
 
         <activity
             android:name=".storygraph.StoryGraphLoginActivity"
-            android:label="Connect StoryGraph"
+            android:label="@string/title_connect_storygraph"
             android:exported="false" />
 
         <activity
             android:name=".goodreads.GoodreadsLoginActivity"
-            android:label="Connect Goodreads"
+            android:label="@string/title_connect_goodreads"
             android:exported="false" />
     </application>
 

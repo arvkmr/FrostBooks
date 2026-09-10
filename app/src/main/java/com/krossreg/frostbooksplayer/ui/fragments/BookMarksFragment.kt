@@ -111,18 +111,18 @@ class BookmarksFragment : Fragment() {
     private fun seekToBookmark(bookmark: Bookmark) {
         val player = PlayerInstance.getInstance()
         if (player.getCurrentBook()?.audioBookId != bookmark.audioBookId) {
-            Toast.makeText(context, "Open the book to resume this bookmark", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.msg_open_the_book_to_resume_this_bookmark, Toast.LENGTH_SHORT).show()
             return
         }
 
         player.resumeFromBookmark(bookmark)
-        Toast.makeText(context, "Seeking to bookmark", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, R.string.msg_seeking_to_bookmark, Toast.LENGTH_SHORT).show()
         findNavController().popBackStack()
     }
 
     private fun deleteBookmark(bookmark: Bookmark) {
         viewModel.deleteBookmark(Bookmark.toEntity(bookmark))
-        Toast.makeText(context, "Bookmark deleted", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, R.string.msg_bookmark_deleted, Toast.LENGTH_SHORT).show()
     }
 
     private fun editBookmark(bookmark: Bookmark) {
@@ -133,13 +133,13 @@ class BookmarksFragment : Fragment() {
         }
 
         AlertDialog.Builder(requireContext())
-            .setTitle("Edit Bookmark")
+            .setTitle(R.string.msg_edit_bookmark)
             .setView(editText)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(R.string.msg_save) { _, _ ->
                 viewModel.updateBookmark(Bookmark.toEntity(bookmark.copy(note = editText.text.toString())))
-                Toast.makeText(context, "Bookmark updated", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.msg_bookmark_updated, Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.msg_cancel, null)
             .show()
     }
 

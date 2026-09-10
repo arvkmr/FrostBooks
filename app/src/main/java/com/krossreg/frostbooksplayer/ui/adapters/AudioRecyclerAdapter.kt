@@ -335,6 +335,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
         holder.cancelSwipeAnimation()
+        holder.invalidateCoverRequests()
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
@@ -523,13 +524,33 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
     }
 
     inner class ViewHolder(itemView: View, val itemType: Int): RecyclerView.ViewHolder(itemView) {
+
+        /**
+         * Bumped whenever this holder is re-bound or recycled, so work queued for the row it used
+         * to show can be abandoned. Nothing cancelled in-flight decodes before: a fling decoded
+         * every row it passed, and each miss also fired a cover lookup over the network. The
+         * existing view-tag check only stopped the *result* being applied, after the cost was
+         * already paid. Written from the main thread, read from the decode pool.
+         */
+        @Volatile private var coverGeneration = 0
+
+        fun invalidateCoverRequests() { coverGeneration++ }
+
+        /** Runs [work] on the shared decode pool unless this holder has moved on since. */
+        private fun submitCoverWork(work: () -> Unit) {
+            val token = coverGeneration
+            ioExecutor.execute {
+                if (coverGeneration != token) return@execute
+                work()
+            }
+        }
+
         var bookImage: ImageView = itemView.findViewById(R.id.audioImg)
         var bookTitle: TextView = itemView.findViewById(R.id.audioTitle)
         var bookAuthor: TextView = itemView.findViewById(R.id.audioAuthor)
         var bookProgress: LinearProgressIndicator? = itemView.findViewById(R.id.bookProgress)
         var foregroundView: View = itemView.findViewById(R.id.foreground_view) ?: itemView
         var deleteBackground: View? = itemView.findViewById(R.id.delete_background)
-        var collectionBookCount: TextView? = itemView.findViewById(R.id.collectionBookCount)
         var typeIcon: ImageView? = itemView.findViewById(R.id.typeIcon)
         var sourceBadge: ImageView? = itemView.findViewById(R.id.sourceBadge)
         var circularProgress: CircularProgressIndicator? = itemView.findViewById(R.id.itemCircularProgress)
@@ -831,6 +852,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         }
 
         private fun bindAudioBook(book: AudioBook, defaultImage: Int, showProgress: Boolean) {
+            invalidateCoverRequests()
             val previousBook = itemView.tag as? AudioBook
             itemView.tag = book
 
@@ -864,7 +886,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
 
             if (book.albumArt != null && book.albumArt!!.isNotEmpty()) {
                 val artData = book.albumArt
-                ioExecutor.execute {
+                submitCoverWork {
                     val bitmap = decodeSampledBitmapFromBytes(artData!!)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
                     mainHandler.post {
@@ -876,7 +898,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                 }
             } else if (book.albumArtURL.isNotEmpty()) {
                 val filePath = book.albumArtURL
-                ioExecutor.execute {
+                submitCoverWork {
                     val file = File(filePath)
                     val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                     if (bitmap != null) {
@@ -902,6 +924,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         }
 
         private fun bindEbook(ebook: EbookEntity, defaultImage: Int, showProgress: Boolean) {
+            invalidateCoverRequests()
             val previousEbook = itemView.tag as? EbookEntity
             itemView.tag = ebook
 
@@ -932,7 +955,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             }
 
             val filePath = ebook.coverPath
-            ioExecutor.execute {
+            submitCoverWork {
                 val file = File(filePath)
                 val bitmap = if (file.exists()) decodeSampledBitmapFromFile(file) else null
                 if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
@@ -948,7 +971,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         private fun fetchFromWeb(book: AudioBook) {
             val context = itemView.context.applicationContext
             val cacheKey = "book_${book.audioBookId}"
-            ioExecutor.execute {
+            submitCoverWork {
                 val coverApi = CoverApi(context)
                 val artData = coverApi.getBookCoverImageBytes(book.name, book.author)
                 val squareCover = artData?.let { data ->
@@ -995,6 +1018,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
         }
 
         fun bindCollection(collection: CollectionEntity, defaultImage: Int) {
+            invalidateCoverRequests()
             sourceBadge?.visibility = View.GONE
             bookTitle.text = collection.name
             bookAuthor.text = "${collection.bookCount} books"
@@ -1037,7 +1061,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                 val context = itemView.context.applicationContext
                 val path = collection.path
                 val coversForGrid = gridCovers.take(4)
-                ioExecutor.execute {
+                submitCoverWork {
                     // Build (and persist) the grid only once: re-check the in-memory cache in
                     // case a concurrent bind just finished, then the on-disk cache, and only
                     // compose as a last resort.
@@ -1068,7 +1092,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
                     bookImage.setImageBitmap(it)
                     return
                 }
-                ioExecutor.execute {
+                submitCoverWork {
                     val bitmap = decodeCover(single)
                     if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
                     mainHandler.post {
@@ -1101,7 +1125,7 @@ class AudioRecyclerAdapter(private val repository: AudioRepository? = null) : Re
             }
 
             bookImage.setImageResource(defaultImage)
-            ioExecutor.execute {
+            submitCoverWork {
                 val bitmap = decodeSampledBitmapFromBytes(portrait)
                 if (bitmap != null) bitmapCache.put(cacheKey, bitmap)
 

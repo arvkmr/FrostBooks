@@ -39,10 +39,11 @@ android {
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        // PocketTTS and ONNX Runtime ship matching native libraries for every
-        // Android ABI supported by the current NDK/ORT artifact.
+        // PocketTTS and ONNX Runtime ship matching native libraries for every ABI listed here.
+        // 32-bit x86 is omitted: no Play device ships it (Chromebooks and current emulators are
+        // x86_64), and it was 35 MB of the 134 MB native payload in the bundle.
         ndk {
-            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
     }
 
@@ -163,6 +164,9 @@ dependencies {
 
     // ADD: For .await() support on Media3 futures
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2'
+    // Installs the baseline profile shipped in the APK/AAB on API 28-30, where the platform
+    // does not do it itself. Without this the profile is only used from API 31 up.
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'com.google.android.material:material:1.13.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'

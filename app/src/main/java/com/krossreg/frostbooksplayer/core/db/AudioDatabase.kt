@@ -35,7 +35,7 @@ import com.krossreg.frostbooksplayer.audiobookshelf.db.*
         AbsPlaybackSessionEntity::class,
         AbsDownloadPartEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract  class AudioDatabase  :RoomDatabase(){
@@ -75,7 +75,10 @@ abstract  class AudioDatabase  :RoomDatabase(){
                     AudioDatabase::class.java,
                     "audio_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
+                        MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+                    )
                     // Keep users' local library when adding the StoryGraph queue.
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
@@ -346,6 +349,13 @@ abstract  class AudioDatabase  :RoomDatabase(){
          * metadata. Reading sync uses them to resolve the exact edition on
          * Goodreads/StoryGraph instead of ranking a title search.
          */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Bookmarks are always read by audioBookId; the table had no index for it.
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_audioBookId` ON `bookmarks` (`audioBookId`)")
+            }
+        }
+
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE abs_items ADD COLUMN isbn TEXT")

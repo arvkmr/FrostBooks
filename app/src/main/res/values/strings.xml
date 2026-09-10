@@ -12,10 +12,8 @@
     <string name="cast_connection_failed">Couldn’t connect to %1$s. Try again.</string>
     <string name="enter_ip_manually">Enter IP address</string>
     <string name="title_home">Home</string>
-    <string name="title_player">Player</string>
     <string name="title_dashboard">Library</string>
     <string name="title_settings">Settings</string>
-    <string name="play_store_title">FrostBooks - AudioBook player &amp; PocketTTS E-Reader</string>
 
     <!-- Home-screen player widget -->
     <string name="widget_label">FrostBooks Player</string>
@@ -37,7 +35,6 @@
     <!-- Bookmarks Fragment -->
     <string name="title_bookmarks">Audiobooks</string>
     <string name="title_bookmarks_fragment">Bookmarks</string>
-    <string name="bookmarks_open">Open bookmarks</string>
     <string name="navigate_up">Navigate up</string>
     <string name="bookmarks_all">All bookmarks</string>
     <string name="bookmarks_empty">No bookmarks yet</string>
@@ -59,7 +56,6 @@
     <string name="book_options">Book options</string>
     <string name="media_type_audiobook">Audiobook</string>
     <string name="media_type_ebook">Ebook</string>
-    <string name="bookmarkTitle">Harry Potter </string>
     <string name="bookmarkNote">Harry you twat how could you do this to me I mean this is impossible isn\'t it to read it  </string>
     <string name="bookmarkChap">Chapter VII </string>
 
@@ -67,29 +63,11 @@
     <string name="preferences_open_books">kross_books</string>
     <string name="pref_key_books_directory">books_directory</string>
     <string name="pref_key_ebooks_directory">ebooks_directory</string>
-    <string name="pref_key_remove_missing">remove_missing</string>
-    <string name="pref_key_create_collections">create_collections</string>
     <string name="pref_key_organize_files_by_collection">organize_files_by_collection</string>
-    <string name="pref_key_collection_art_mode">collection_art_mode</string>
-    <string name="pref_key_skip_forward">skip_forward</string>
-    <string name="pref_key_skip_backward">skip_backward</string>
-    <string name="pref_key_default_speed">default_speed</string>
-    <string name="pref_key_app_theme">app_theme</string>
-    <string name="pref_key_tts_temperature">tts_temperature</string>
-    <string name="pref_key_tts_voice">tts_voice</string>
-    <string name="pref_key_tts_language">tts_language</string>
 
-    <string name="format_temp">%.1f</string>
-    <string name="format_speed">%1$.1fx</string>
-    <string name="format_seconds">%1$ds</string>
 
 
     <!-- Dialog Box Title -->
-    <string name="addaudio_title">Add AudioBooks</string>
-    <string name="addaudio_scan">Scan Directory</string>
-    <string name="addaudio_import">Import Books</string>
-    <string name="addaudio_importoptions">via WiFi or Cloud Service</string>
-    <string name="addaudio_download">Download Books</string>
 
     <string name="skip"> Skip</string>
     <string name="next"> Next</string>
@@ -97,7 +75,6 @@
     <string name="walk1_title">Permissions &amp; setup</string>
     <string name="walk1_text">To get started, allow notifications for playback controls. Your audiobooks stay private: FrostBooks accesses them through the Android file picker, so no storage permission is needed.</string>
     <string name="grant_permissions">Grant Permissions</string>
-    <string name="permissions_granted">Permissions Granted!</string>
     <string name="permissions_continue">Continue</string>
 
     <!-- Walthrough 2 -->
@@ -114,13 +91,8 @@
     <string name="walk3_get_started">Get started</string>
 
     <string name="recently_added">Recently Added</string>
-    <string name="my_favourites">My Favourites</string>
     <string name="finished">Finished</string>
-    <string name="size">Size</string>
-    <string name="length">Remaining</string>
-    <string name="narrator">Narrator</string>
     <string name="currently_listening">Currently Listening</string>
-    <string name="continue_listening">Continue Listening</string>
     <string name="home_narrated_by">Narrated by %1$s</string>
     <string name="home_progress_remaining">%1$d%% • %2$s remaining</string>
     <string name="home_progress_complete">%1$d%% complete</string>
@@ -149,7 +121,6 @@
     <string name="history_listening">Listening</string>
     <string name="history_read_aloud">Read aloud</string>
     <string name="history_reading">Reading</string>
-    <string name="history_in_progress">In progress</string>
     <string name="history_unavailable_audiobook">Unavailable audiobook</string>
     <string name="history_unavailable_ebook">Unavailable eBook</string>
     <string name="history_day_summary">%1$s • %2$s • %3$s</string>
@@ -171,9 +142,6 @@
 
     <!-- Bookshelf -->
     <string name="bookshel_title"> Bookshelf</string>
-    <string name="playlist_add"> Create Playlist</string>
-    <string name="playlistName">Fantasy Fiction</string>
-    <string name="playlistBooks"> 10 Books </string>
     <string name="btn_select">Select books</string>
     <string name="selection_actions">Collection actions</string>
     <string name="select_action_title">Add selected to…</string>
@@ -212,18 +180,11 @@
     <string name="desc_remove_missing">Automatically remove books whose files no longer exist when syncing</string>
     <string name="label_automatic_chapters">Automatic 30-minute chapters</string>
     <string name="desc_automatic_chapters">Split single-file audiobooks without embedded chapters into 30-minute chapters</string>
-    <string name="label_create_collections">Create collections for new books</string>
-    <string name="desc_create_collections">Automatically create collections based on folder structure when new books are imported</string>
     <string name="label_organize_files_by_collection">Organize files by collection</string>
     <string name="desc_organize_files_by_collection">Move library files into folders that match your collections</string>
     <string name="organizer_notification_channel">Library organization</string>
     <string name="organizer_notification_title">Organizing audiobook files</string>
     <string name="organizer_notification_text">Moving files to match collections</string>
-    <string name="label_collection_art">Collection cover art</string>
-    <string name="desc_collection_art">How cover art is displayed for collections in the library</string>
-    <string name="art_grid">Grid</string>
-    <string name="art_first">First book</string>
-    <string name="art_initials">Initials</string>
 
     <string name="section_playback">PLAYBACK</string>
     <string name="section_premium_products">PREMIUM PRODUCTS</string>
@@ -271,7 +232,6 @@
     <string name="desc_tts_temperature">Controls the randomness of the AI voice. Higher values are more expressive but can be unstable.</string>
     <string name="label_tts_language">TTS Language</string>
     <string name="btn_choose_language">Choose</string>
-    <string name="dialog_language_title">Select Language</string>
     <string name="label_tts_voice">TTS Voice</string>
     <string name="desc_tts_voice">Select the voice for AI narration.</string>
     <string name="no_voice_selected">No voice selected</string>
@@ -319,10 +279,150 @@
     <string name="tts_no_voices_title">No voices found</string>
     <string name="tts_no_voices_message">Please clone a voice first or check the voices directory.</string>
     <string name="tts_choose_voice_title">Choose a voice</string>
-    <string name="tts_choose_language_title">Choose TTS Language</string>
     <string name="tts_english_only">English only</string>
     <string name="tts_preparing_assets_title">Preparing AI Narration</string>
     <string name="tts_preparing_assets">Preparing narration assets…</string>
+    <!-- Activity labels: shown in the task switcher and by the system, so they are translatable
+         like any other user-facing text rather than literals in the manifest. -->
+    <string name="title_audiobookshelf_sign_in">Audiobookshelf sign in</string>
+    <string name="title_walkthrough">Welcome</string>
+    <string name="title_clone_voice">Clone Voice</string>
+    <string name="title_connect_storygraph">Connect StoryGraph</string>
+    <string name="title_connect_goodreads">Connect Goodreads</string>
+    <!-- Accessibility labels for icon-only controls. Purely decorative images are marked
+         android:importantForAccessibility="no" in the layouts instead, so TalkBack does not
+         announce them: a label that repeats adjacent text is noise, and a guessed one is worse
+         than silence. -->
+    <!-- Static UI labels lifted out of the layouts so the app can be translated. -->
+    <string name="btn_capture_and_clone">Capture &amp; Clone</string>
+    <string name="btn_choose_download_folder">Choose download folder</string>
+    <string name="btn_choose_libraries">Choose libraries</string>
+    <string name="btn_choose_voice_reader">Choose Voice</string>
+    <string name="btn_close">Close</string>
+    <string name="btn_disconnect">Disconnect</string>
+    <string name="btn_end_of_chapter">End of chapter</string>
+    <string name="btn_get_premium">Get Premium</string>
+    <string name="btn_openid">OpenID</string>
+    <string name="btn_preview_segment">Preview</string>
+    <string name="btn_sign_in">Sign in</string>
+    <string name="btn_sync_ebooks">Sync Ebooks</string>
+    <string name="btn_sync_now">Sync now</string>
+    <string name="header_audiobookshelf">AUDIOBOOKSHELF</string>
+    <string name="header_ebooks_library">EBOOKS LIBRARY</string>
+    <string name="hint_search_books">Search books...</string>
+    <string name="hint_search_chapters">Search chapters...</string>
+    <string name="label_debug_enable_premium">Debug: enable Premium</string>
+    <string name="label_delete_files_from_device">Also delete the files from this device</string>
+    <string name="label_ebooks_folder">Ebooks Folder</string>
+    <string name="label_files_permanently_deleted">These files will be permanently deleted:</string>
+    <string name="label_font_size">Font Size</string>
+    <string name="label_line_spacing">Line Spacing</string>
+    <string name="label_table_of_contents">Table of Contents</string>
+    <string name="label_tts_expressiveness">TTS Expressiveness</string>
+    <string name="label_tts_speed">TTS Speed</string>
+    <string name="msg_audiobookshelf_intro">Connect one Audiobookshelf 2.26+ server. Enabled book libraries appear alongside on-device books.</string>
+    <string name="status_cloning_voice">Cloning Voice</string>
+    <string name="status_extracting_audio">Extracting audio...</string>
+    <string name="status_generating_voice_versions">Generating voice versions...</string>
+    <string name="status_loading_content">Loading content...</string>
+    <string name="theme_eink">E-ink</string>
+    <string name="theme_sepia">Sepia</string>
+    <!-- Dialog and toast copy lifted out of Kotlin so the app can be translated. -->
+    <string name="msg_add_bookmark">Add Bookmark</string>
+    <string name="msg_always">Always</string>
+    <string name="msg_audiobook_streaming_may_use_significant_mobile_data">Audiobook streaming may use significant mobile data.</string>
+    <string name="msg_audiobookshelf_connected">Audiobookshelf connected</string>
+    <string name="msg_audiobookshelf_download_folder_saved">Audiobookshelf download folder saved</string>
+    <string name="msg_audiobookshelf_libraries">Audiobookshelf libraries</string>
+    <string name="msg_audiobookshelf_openid">Audiobookshelf OpenID</string>
+    <string name="msg_audiobookshelf_playback_is_unavailable_on_this_network">Audiobookshelf playback is unavailable on this network.</string>
+    <string name="msg_book_marked_as_finished">Book marked as finished</string>
+    <string name="msg_bookmark_deleted">Bookmark deleted</string>
+    <string name="msg_bookmark_updated">Bookmark updated</string>
+    <string name="msg_bookmarks">Bookmarks</string>
+    <string name="msg_buy_premium">Buy Premium</string>
+    <string name="msg_cancel">Cancel</string>
+    <string name="msg_cancel_timer">Cancel Timer</string>
+    <string name="msg_choose_a_download_folder">Choose a download folder</string>
+    <string name="msg_choose_an_audiobookshelf_download_folder_in_settings_f">Choose an Audiobookshelf download folder in Settings first</string>
+    <string name="msg_choose_folder">Choose folder</string>
+    <string name="msg_clone">Clone</string>
+    <string name="msg_cloud_only_entries_and_credentials_will_be_removed_com">Cloud-only entries and credentials will be removed. Completed downloads stay on this device.</string>
+    <string name="msg_connect">Connect</string>
+    <string name="msg_connect_audiobookshelf">Connect Audiobookshelf</string>
+    <string name="msg_continue">Continue</string>
+    <string name="msg_could_not_start_preview">Could not start preview</string>
+    <string name="msg_create">Create</string>
+    <string name="msg_delete">Delete</string>
+    <string name="msg_delete_files">Delete files</string>
+    <string name="msg_disconnect">Disconnect</string>
+    <string name="msg_disconnect_audiobookshelf">Disconnect Audiobookshelf?</string>
+    <string name="msg_download_both_the_audio_and_epub_before_using_listen_r">Download both the audio and EPUB before using Listen &amp; Read</string>
+    <string name="msg_download_queued">Download queued</string>
+    <string name="msg_edit_bookmark">Edit Bookmark</string>
+    <string name="msg_extraction_failed">Extraction Failed</string>
+    <string name="msg_frostbooks_premium">FrostBooks Premium</string>
+    <string name="msg_goodreads_connected">Goodreads connected</string>
+    <string name="msg_goodreads_sync_queued">Goodreads sync queued</string>
+    <string name="msg_hide_audiobook">Hide audiobook?</string>
+    <string name="msg_hide_locally">Hide locally</string>
+    <string name="msg_metered_streaming_and_downloads">Metered streaming and downloads</string>
+    <string name="msg_name_your_voice">Name your voice</string>
+    <string name="msg_no_audiobooks">No Audiobooks</string>
+    <string name="msg_no_audiobooks_are_stored_on_this_device_download_an_au">No audiobooks are stored on this device. Download an audiobook first to clone a voice from it.</string>
+    <string name="msg_no_audiobookshelf_book_library_folders_are_available">No Audiobookshelf book-library folders are available</string>
+    <string name="msg_no_collections">No Collections</string>
+    <string name="msg_no_eligible_premium_offer_is_available">No eligible Premium offer is available.</string>
+    <string name="msg_not_now">Not now</string>
+    <string name="msg_note_notification_permission_was_denied_you_can_enable">Note: Notification permission was denied. You can enable it later in settings.</string>
+    <string name="msg_ok">OK</string>
+    <string name="msg_once">Once</string>
+    <string name="msg_open_the_book_to_resume_this_bookmark">Open the book to resume this bookmark</string>
+    <string name="msg_openid_requires_https_and_will_continue_in_your_browse">OpenID requires HTTPS and will continue in your browser.</string>
+    <string name="msg_options">Options</string>
+    <string name="msg_permanently_delete_files">Permanently delete files?</string>
+    <string name="msg_playback_speed">Playback Speed</string>
+    <string name="msg_playback_speed_isn_t_supported_on_sonos">Playback speed isn\'t supported on Sonos</string>
+    <string name="msg_premium_is_unavailable_check_your_play_store_connectio">Premium is unavailable. Check your Play Store connection and try again.</string>
+    <string name="msg_remove_audio">Remove audio</string>
+    <string name="msg_remove_downloaded_audio">Remove downloaded audio?</string>
+    <string name="msg_restore_purchases">Restore purchases</string>
+    <string name="msg_save">Save</string>
+    <string name="msg_scan_complete">Scan complete</string>
+    <string name="msg_scanning_audiobooks">Scanning audiobooks...</string>
+    <string name="msg_scanning_ebooks">Scanning ebooks...</string>
+    <string name="msg_seeking_to_bookmark">Seeking to bookmark</string>
+    <string name="msg_set">Set</string>
+    <string name="msg_sleep_timer">Sleep Timer</string>
+    <string name="msg_sleep_timer_cancelled">Sleep timer cancelled</string>
+    <string name="msg_sleep_timer_set_for_end_of_chapter">Sleep timer set for end of chapter</string>
+    <string name="msg_storygraph_connected">StoryGraph connected</string>
+    <string name="msg_storygraph_sync_queued">StoryGraph sync queued</string>
+    <string name="msg_stream_over_a_metered_network">Stream over a metered network?</string>
+    <string name="msg_the_download_folder_is_unavailable_choose_a_new_folder">The download folder is unavailable. Choose a new folder in Settings.</string>
+    <string name="msg_use_metered_network">Use metered network?</string>
+    <string name="msg_voice_cloning_failed">Voice Cloning Failed</string>
+    <string name="msg_voice_cloning_successful">Voice cloning successful!</string>
+    <string name="msg_voice_loading_timed_out">Voice loading timed out</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_choose_book_source">Choose book source</string>
+    <string name="cd_delete_voice">Delete voice</string>
+    <string name="cd_collapse_player">Collapse player</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_sort_options">Sort and display options</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_chapters">Chapters</string>
+    <string name="cd_previous_chapter">Previous chapter</string>
+    <string name="cd_next_chapter">Next chapter</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_play_chapter">Play chapter</string>
+    <string name="cd_skip_back">Skip back</string>
+    <string name="cd_skip_forward">Skip forward</string>
+    <string name="cd_add_bookmark">Add bookmark</string>
+    <string name="cd_edit_bookmark">Edit bookmark</string>
+    <string name="cd_delete_bookmark">Delete bookmark</string>
+    <string name="cd_sleep_timer">Sleep timer</string>
+    <string name="cd_reader_settings">Reader settings</string>
     <string name="download_storage_title">Not enough storage</string>
     <string name="tts_asset_storage_failed">Not enough storage for %1$s. Free up some space and try again.</string>
     <string name="tts_asset_integrity_failed">%1$s did not download correctly. Check your connection and try again.</string>
@@ -342,7 +442,6 @@
     <string name="btn_cancel">Cancel</string>
     <string name="dialog_download">Download</string>
     <string name="dialog_reset">Reset</string>
-    <string name="dialog_retry">Retry</string>
 
     <!-- Reset Dialog -->
     <string name="reset_data_title">Reset all app data?</string>
@@ -354,29 +453,16 @@
     <string name="delete_speech_data_failed">Could not delete all TTS and speech data</string>
     <string name="reset_data_failed">Android could not reset FrostBooks data. Try Clear storage in Android Settings.</string>
 
-    <string name="label_audiobooks">Audiobooks</string>
-    <string name="label_ebooks_default">Ebooks</string>
 
     <!-- Audiobook Voice Source (Cloning from Audiobook) -->
     <string name="clone_voice_from_audiobook_title">Clone Voice from Audiobook</string>
-    <string name="clone_voice_from_audiobook_btn">Clone Voice from Audiobook</string>
     <string name="clone_voice_from_audiobook_desc">Select an audiobook from your library to extract a voice sample.</string>
-    <string name="select_audiobook">Select an Audiobook</string>
-    <string name="select_chapter">Select a Chapter</string>
-    <string name="pick_segment">Pick Segment</string>
-    <string name="btn_preview">Preview</string>
-    <string name="btn_stop">Stop</string>
-    <string name="btn_capture_clone">Capture &amp; Clone</string>
-    <string name="segment_position">Start: %1$s → End: %2$s</string>
-    <string name="segment_duration">Duration: %1$s (Fixed)</string>
     <string name="select_a_15_clip">For best results select a clip that shows a broad range of the narrator, avoid noise or effects</string>
 
     <!-- Voice Picker -->
     <string name="tts_custom_voices">Custom</string>
     <string name="tts_female_voices">Female Voices</string>
     <string name="tts_male_voices">Male Voices</string>
-    <string name="tts_generating_voice">Generating voice…</string>
-    <string name="tts_generating_voice_title">Preparing Voice</string>
     <string name="tts_generation_failed">Could not prepare AI narration. Check your connection and try again.</string>
     <string name="tts_delete_voice_title">Delete Voice?</string>
     <string name="tts_delete_voice_message">Are you sure you want to delete \'%s\'?</string>

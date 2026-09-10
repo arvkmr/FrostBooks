@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import javax.inject.Inject
+import com.krossreg.frostbooksplayer.core.storage.StorageSpace
 
 private const val LISTEN_READ_SEEK_RESET_MS = 8_000L
 private const val LISTEN_READ_LOG_TAG = "ListenRead"
@@ -1087,7 +1088,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 }
 
                 if (!tts.isInitialized()) {
-                    Toast.makeText(context, "Voice loading timed out", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, R.string.msg_voice_loading_timed_out, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
@@ -1326,7 +1327,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
      */
     private fun requestListenReadModelDownload() {
         val requiredBytes = listenReadCoordinator.plannedModelBytes
-        val availableBytes = requireContext().filesDir.usableSpace
+        val availableBytes = StorageSpace.availableBytes(requireContext(), requireContext().filesDir)
         if (requiredBytes > 0 && availableBytes < requiredBytes + LISTEN_READ_STORAGE_HEADROOM_BYTES) {
             syncStatusText.setText(R.string.listen_read_no_match)
             AlertDialog.Builder(requireContext())

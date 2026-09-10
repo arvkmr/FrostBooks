@@ -10,7 +10,7 @@
         android:id="@+id/chapters_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Table of Contents"
+        android:text="@string/label_table_of_contents"
         android:textAppearance="@style/TextStyleH3"
         android:textColor="@color/colorNeutral100"
         android:layout_marginBottom="16dp" />

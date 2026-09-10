@@ -285,7 +285,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
                 ) {
                     Toast.makeText(
                         requireContext(),
-                        "Download both the audio and EPUB before using Listen & Read",
+                        R.string.msg_download_both_the_audio_and_epub_before_using_listen_r,
                         Toast.LENGTH_LONG,
                     ).show()
                     return@launch
@@ -329,7 +329,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
                     )
                     Toast.makeText(
                         requireContext(),
-                        "The download folder is unavailable. Choose a new folder in Settings.",
+                        R.string.msg_the_download_folder_is_unavailable_choose_a_new_folder,
                         Toast.LENGTH_LONG,
                     ).show()
                 } else {
@@ -347,7 +347,7 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
         val itemId = ebook.remoteItemId ?: return
         val prefs = requireContext().getSharedPreferences(DefaultAudiobookshelfDownloadCoordinator.PREFERENCES, Context.MODE_PRIVATE)
         if (prefs.getString(DefaultAudiobookshelfDownloadCoordinator.DOWNLOAD_TREE_PREFERENCE, null).isNullOrBlank()) {
-            Toast.makeText(requireContext(), "Choose an Audiobookshelf download folder in Settings first", Toast.LENGTH_LONG).show()
+            Toast.makeText(requireContext(), R.string.msg_choose_an_audiobookshelf_download_folder_in_settings_f, Toast.LENGTH_LONG).show()
             return
         }
         withAudiobookshelfMeteredPermission(

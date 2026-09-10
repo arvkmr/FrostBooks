@@ -19,6 +19,7 @@
         android:visibility="invisible">
 
         <ImageView
+            android:importantForAccessibility="no"
             android:layout_width="32dp"
             android:layout_height="32dp"
             android:layout_gravity="center"
@@ -52,6 +53,7 @@
             android:layout_marginStart="12dp" />
 
         <com.google.android.material.imageview.ShapeableImageView
+            android:importantForAccessibility="no"
             android:id="@+id/audioImg"
             android:layout_width="64dp"
             android:scaleType="centerCrop"
@@ -65,6 +67,7 @@
             />
 
         <ImageView
+            android:importantForAccessibility="no"
             android:id="@+id/sourceBadge"
             android:layout_width="24dp"
             android:layout_height="24dp"
@@ -140,6 +143,7 @@
                 />
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:id="@+id/itemCheck"
                 android:layout_width="30dp"
                 android:layout_height="30dp"

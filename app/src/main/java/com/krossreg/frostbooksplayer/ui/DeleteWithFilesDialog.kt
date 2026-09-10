@@ -56,14 +56,14 @@ fun showDeleteWithFilesDialog(
     MaterialAlertDialogBuilder(context)
         .setTitle("Delete $typeLabel")
         .setView(view)
-        .setPositiveButton("Delete") { _, _ ->
+        .setPositiveButton(R.string.msg_delete) { _, _ ->
             if (checkbox.isChecked && distinctUris.isNotEmpty()) {
                 confirmFileDeletion(context, itemName, distinctUris.size, onDeleteWithFiles, onDismissNoAction)
             } else {
                 onDeleteLibraryOnly()
             }
         }
-        .setNegativeButton("Cancel") { dialog, _ ->
+        .setNegativeButton(R.string.msg_cancel) { dialog, _ ->
             dialog.dismiss()
             onDismissNoAction()
         }
@@ -81,13 +81,13 @@ private fun confirmFileDeletion(
 ) {
     val files = if (fileCount == 1) "1 file" else "$fileCount files"
     MaterialAlertDialogBuilder(context)
-        .setTitle("Permanently delete files?")
+        .setTitle(R.string.msg_permanently_delete_files)
         .setMessage(
             "This will permanently delete $files for '$itemName' from your device. " +
                 "This action cannot be undone."
         )
-        .setPositiveButton("Delete files") { _, _ -> onConfirm() }
-        .setNegativeButton("Cancel") { dialog, _ ->
+        .setPositiveButton(R.string.msg_delete_files) { _, _ -> onConfirm() }
+        .setNegativeButton(R.string.msg_cancel) { dialog, _ ->
             dialog.dismiss()
             onCancel()
         }

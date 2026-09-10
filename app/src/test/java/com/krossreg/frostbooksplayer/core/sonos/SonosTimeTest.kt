@@ -62,3 +62,21 @@ class SonosTimeTest {
         assertEquals(seconds, SonosTime.parseToSeconds(SonosTime.format(seconds)), 0.001f)
     }
 }
+
+class SonosTimeLocaleTest {
+
+    /**
+     * The timestamp goes to the speaker, not the screen. Under a locale whose digits are not
+     * Latin, a default-locale format emits characters Sonos rejects and the seek silently fails.
+     */
+    @org.junit.Test
+    fun formatsAsciiDigitsUnderANonLatinDigitLocale() {
+        val original = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            org.junit.Assert.assertEquals("01:02:03", SonosTime.format(3723f))
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
+    }
+}

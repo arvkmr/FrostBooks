@@ -19,7 +19,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:text="Also delete the files from this device"
+        android:text="@string/label_delete_files_from_device"
         android:textColor="#D32F2F"
         android:textStyle="bold"
         android:buttonTint="#D32F2F" />
@@ -30,7 +30,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:paddingStart="8dp"
-        android:text="These files will be permanently deleted:"
+        android:text="@string/label_files_permanently_deleted"
         android:textColor="#D32F2F"
         android:textSize="13sp"
         android:textStyle="bold"
