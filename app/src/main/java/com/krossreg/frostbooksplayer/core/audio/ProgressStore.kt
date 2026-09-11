@@ -85,7 +85,7 @@ class ProgressStore(
         }
         audiobookDao?.let { dao ->
             scope.launch {
-                dao.updateFinishedStatus(book.audioBookId, false)
+                dao.setBookFinished(book.audioBookId, false)
                 dao.updateCurrentIndex(book.audioBookId, 0)
             }
         }
@@ -93,7 +93,10 @@ class ProgressStore(
 
     fun updateFinishedStatus(bookId: Long, isFinished: Boolean) {
         audiobookDao?.let { dao ->
-            scope.launch { dao.updateFinishedStatus(bookId, isFinished) }
+            // setBookFinished, not updateFinishedStatus: finishing a book also discards its
+            // Listen & Read transcripts, and that has to happen on this path too -- reaching the
+            // end of the audio is how most books get finished.
+            scope.launch { dao.setBookFinished(bookId, isFinished) }
         }
     }
 }

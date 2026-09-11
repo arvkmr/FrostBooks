@@ -48,6 +48,7 @@ class KrossBooksApplication : Application() {
             val database = AudioDatabase.getDatabase(this@KrossBooksApplication)
             database.openHelper.readableDatabase
             pruneActivityLog(database)
+            purgeFinishedBookTranscripts(database)
             CoverArtBackfill.start(this@KrossBooksApplication, database)
         }
         PremiumEntitlementManager.get(this).refresh()
@@ -69,6 +70,20 @@ class KrossBooksApplication : Application() {
             if (removed > 0) Log.i(TAG, "Pruned $removed activity events older than two years")
         }.onFailure { error ->
             Log.w(TAG, "Could not prune the activity log", error)
+        }
+    }
+
+    /**
+     * Discards Listen & Read transcripts for books that are already finished. Finishing a book
+     * clears them as it happens; this catches the ones finished before that behaviour existed,
+     * or marked finished by a source that does not go through the app's own write path.
+     */
+    private suspend fun purgeFinishedBookTranscripts(database: AudioDatabase) {
+        runCatching {
+            val removed = database.getAudioBookDao().purgeTranscriptsForFinishedBooks()
+            if (removed > 0) Log.i(TAG, "Discarded $removed transcript rows for finished books")
+        }.onFailure { error ->
+            Log.w(TAG, "Could not purge transcripts for finished books", error)
         }
     }
 

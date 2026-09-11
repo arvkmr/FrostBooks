@@ -107,10 +107,27 @@ interface AudiobookDao {
           audioBookEntity: AudioBookEntity,
           files: List<AudioBookFileEntity>
       ) {
+          val storedLastActivity = lastActivityOf(audioBookEntity.audioBookId)
           update(audioBookEntity)
+          storedLastActivity?.let { raiseLastActivity(audioBookEntity.audioBookId, it) }
           deleteFilesForBook(audioBookEntity.audioBookId)
           if (files.isNotEmpty()) insertFilesForBook(files)
       }
+
+      @Query("SELECT lastActivity FROM audiobooks WHERE audioBookId = :audioBookId")
+      suspend fun lastActivityOf(audioBookId: Long): Long?
+
+      /**
+       * Moves `lastActivity` forward only. Callers that rebuild a whole row read the current
+       * value first and pass it back, which loses any bump that landed in between -- and the
+       * Home screen's "currently listening" card is `max(lastActivity)`, so losing one silently
+       * reverts it to the previously played book.
+       */
+      @Query(
+          "UPDATE audiobooks SET lastActivity = :timestamp " +
+              "WHERE audioBookId = :audioBookId AND lastActivity < :timestamp"
+      )
+      suspend fun raiseLastActivity(audioBookId: Long, timestamp: Long)
 
       /** Replaces a chapter layout and its remapped bookmarks as one observable change. */
       @Transaction
@@ -119,7 +136,9 @@ interface AudiobookDao {
           files: List<AudioBookFileEntity>,
           bookmarks: List<BookmarkEntity>,
       ) {
+          val storedLastActivity = lastActivityOf(audioBookEntity.audioBookId)
           update(audioBookEntity)
+          storedLastActivity?.let { raiseLastActivity(audioBookEntity.audioBookId, it) }
           deleteFilesForBook(audioBookEntity.audioBookId)
           if (files.isNotEmpty()) insertFilesForBook(files)
           if (bookmarks.isNotEmpty()) updateBookmarksForBook(bookmarks)
@@ -127,6 +146,65 @@ interface AudiobookDao {
 
       @Query("UPDATE audiobooks SET isFinished = :isFinished WHERE audioBookId = :audioBookId")
       suspend fun updateFinishedStatus(audioBookId: Long, isFinished: Boolean)
+
+      @Query("SELECT isFinished FROM audiobooks WHERE audioBookId = :audioBookId")
+      suspend fun isBookFinished(audioBookId: Long): Boolean?
+
+      @Query("DELETE FROM listen_read_transcripts WHERE audioBookId = :audioBookId")
+      suspend fun deleteListenReadTranscripts(audioBookId: Long)
+
+      @Query("DELETE FROM listen_read_chapter_state WHERE audioBookId = :audioBookId")
+      suspend fun deleteListenReadChapterStates(audioBookId: Long)
+
+      /**
+       * Marks a book finished (or unfinished) and, on finishing, discards its Listen & Read
+       * transcription data.
+       *
+       * Transcripts are a derived cache -- speech recognised from the audio and aligned to the
+       * linked ebook -- and a finished book will not be followed along again, so keeping them
+       * costs database size for no benefit. They are regenerated on demand if the user restarts
+       * the book, which is also why the ebook *link* is deliberately kept: that is a user
+       * decision, not derived data.
+       *
+       * Both writes happen in one transaction so a book can never end up finished with stale
+       * transcripts behind it. Every caller goes through here rather than
+       * [updateFinishedStatus] so the cleanup cannot be forgotten at a new call site.
+       */
+      @Transaction
+      suspend fun setBookFinished(audioBookId: Long, isFinished: Boolean) {
+          updateFinishedStatus(audioBookId, isFinished)
+          if (isFinished) {
+              deleteListenReadTranscripts(audioBookId)
+              deleteListenReadChapterStates(audioBookId)
+          }
+      }
+
+      @Query(
+          """DELETE FROM listen_read_transcripts WHERE audioBookId IN
+              (SELECT audioBookId FROM audiobooks WHERE isFinished = 1)"""
+      )
+      suspend fun deleteTranscriptsForFinishedBooks(): Int
+
+      @Query(
+          """DELETE FROM listen_read_chapter_state WHERE audioBookId IN
+              (SELECT audioBookId FROM audiobooks WHERE isFinished = 1)"""
+      )
+      suspend fun deleteChapterStatesForFinishedBooks(): Int
+
+      /**
+       * Catches transcription data belonging to books that are already finished.
+       *
+       * [setBookFinished] only cleans up at the moment of finishing, which leaves two gaps:
+       * books finished before this behaviour existed, and books marked finished somewhere this
+       * app does not write the flag itself -- an Audiobookshelf server reporting a book finished
+       * on another device, for instance. Running it at startup closes both, and costs one
+       * statement against a table that only holds the user's own books.
+       *
+       * @return how many rows were discarded.
+       */
+      @Transaction
+      suspend fun purgeTranscriptsForFinishedBooks(): Int =
+          deleteTranscriptsForFinishedBooks() + deleteChapterStatesForFinishedBooks()
 
       @Query("UPDATE audiobooks SET currentIndex = :currentIndex WHERE audioBookId = :audioBookId")
       suspend fun updateCurrentIndex(audioBookId: Long, currentIndex: Int)

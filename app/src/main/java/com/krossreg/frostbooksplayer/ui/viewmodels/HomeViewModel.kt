@@ -25,6 +25,7 @@ import com.krossreg.frostbooksplayer.core.objects.CachedHomeState
 import com.krossreg.frostbooksplayer.core.objects.toCache
 import com.krossreg.frostbooksplayer.core.objects.toHomeState
 import com.krossreg.frostbooksplayer.ui.HomeItem
+import com.krossreg.frostbooksplayer.ui.selectMostRecentItem
 import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.ui.audiobookshelfGroupingOrNull
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
@@ -114,10 +115,11 @@ class HomeViewModel @Inject constructor(
             val (audioBookEntities, ebooks, collections) = data
             val sourceFilter = LibrarySourceFilter.fromPreference(filterValue)
             val audioBooks = audioBookEntities.map { transform(it) }
-            val allItems = buildList {
+            val everyItem = buildList {
                 addAll(audioBooks.map { HomeItem.AudioBookItem(it) })
                 addAll(ebooks.map { HomeItem.EbookItem(it) })
-            }.filter(sourceFilter::matches).sortedByDescending { it.addedOn }
+            }.sortedByDescending { it.addedOn }
+            val allItems = everyItem.filter(sourceFilter::matches)
 
             val oneMonthAgo = System.currentTimeMillis() - 2592000000L
 
@@ -137,9 +139,14 @@ class HomeViewModel @Inject constructor(
                 collections = if (sourceFilter is LibrarySourceFilter.All || sourceFilter is LibrarySourceFilter.OnDevice) collections else emptyList(),
                 authors = buildAuthors(allItems),
                 finished = allItems.filter { it.isFinished },
-                mostRecent = allItems
-                    .filter { !it.isFinished && it.lastActivity > it.addedOn }
-                    .maxByOrNull { it.lastActivity }
+                // Deliberately unfiltered. The source filter is a *library browsing* choice, but
+                // this card answers "what are you listening to", which is state rather than a
+                // listing. With the filter on "On device", a streamed Audiobookshelf book
+                // (availability REMOTE_ONLY) was excluded here, so the card fell back to the
+                // previously played downloaded book the moment playback paused -- while playing,
+                // the card reads the live player and ignores the filter anyway, so the two halves
+                // disagreed with each other.
+                mostRecent = selectMostRecentItem(everyItem)
             )
         }.flowOn(Dispatchers.Default)
 
@@ -192,20 +199,28 @@ class HomeViewModel @Inject constructor(
     @Volatile
     private var currentCollectionCovers: Map<Long, List<CoverRef>> = emptyMap()
 
+    /** Set once the live Flow has emitted, so the disk cache can no longer overwrite it. */
+    private var liveSectionsArrived = false
+
     init {
-        // 1. Read cache on IO and post immediately for instant display.
+        // 1. Read cache on IO and show it immediately for an instant cold start -- but only if
+        //    the live Flow has not already answered. postValue() hands the value to the main
+        //    thread to apply later, so a slow cache read could otherwise land *after* the first
+        //    real emission and replace correct data with a stale snapshot.
         viewModelScope.launch(Dispatchers.IO) {
-            val cached = loadFromCache()
-            if (cached != null) {
-                _homeSections.postValue(cached.sections)
-                _collectionCovers.postValue(cached.collectionCovers)
-                _lastPlayed.postValue(cached.sections.mostRecent)
+            val cached = loadFromCache() ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (liveSectionsArrived) return@withContext
+                _homeSections.value = cached.sections
+                _collectionCovers.value = cached.collectionCovers
+                _lastPlayed.value = cached.sections.mostRecent
             }
         }
 
         // 2. Collect the real Flow for live updates; also persist to cache.
         viewModelScope.launch {
             combinedFlow.collect { sections ->
+                liveSectionsArrived = true
                 _homeSections.value = sections
                 _lastPlayed.value = sections.mostRecent
                 sections.authors.take(AUTHOR_PORTRAIT_PREFETCH_LIMIT)

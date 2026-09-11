@@ -105,6 +105,27 @@ class AndroidAutoArtworkProvider : ContentProvider() {
     ): Int = 0
 }
 
+/**
+ * The `content://` URI that serves cover art for [audioBookId] through
+ * [AndroidAutoArtworkProvider].
+ *
+ * This is the artwork source for anything on this device -- the browse tree and the now-playing
+ * metadata alike. The LAN URL from `MediaCastServer` exists for Cast and Sonos receivers, which
+ * are off-device and have no other way to fetch it; using it on device made local artwork depend
+ * on the phone having a Wi-Fi address and on an ephemeral port staying put, neither of which
+ * holds in a car.
+ *
+ * [versionKey] busts Android Auto's image cache when a book's artwork changes.
+ */
+internal fun androidAutoArtworkUri(context: Context, audioBookId: Long, versionKey: String): Uri =
+    Uri.Builder()
+        .scheme(ContentResolver.SCHEME_CONTENT)
+        .authority("${context.packageName}.androidauto.artwork")
+        .appendPath("book")
+        .appendPath(audioBookId.toString())
+        .appendQueryParameter("v", versionKey)
+        .build()
+
 /** Opens either of the two artwork representations used by the audiobook database. */
 internal fun openStoredAudiobookArtwork(
     context: Context,

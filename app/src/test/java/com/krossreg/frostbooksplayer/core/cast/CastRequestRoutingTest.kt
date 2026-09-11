@@ -61,6 +61,30 @@ class CastRequestRoutingTest {
         assertEquals(Endpoint.TTS, CastRequestRouting.endpointOf("GET /tts.wav HTTP/1.1"))
     }
 
+    /**
+     * Regression: parsing the path replaced a bare `contains` check that tolerated absolute-form
+     * targets by accident, so clients sending them started getting 404s for artwork and media.
+     */
+    @Test
+    fun absoluteFormTargetsRouteLikeOriginForm() {
+        assertEquals(
+            Endpoint.ART,
+            CastRequestRouting.endpointOf("GET http://192.168.1.5:41234/art.png?id=7&auth=t HTTP/1.1"),
+        )
+        assertEquals(
+            Endpoint.FILE,
+            CastRequestRouting.endpointOf("GET http://192.168.1.5:41234/file.m4b?ch=2&token=s HTTP/1.1"),
+        )
+        assertEquals(
+            Endpoint.HLS_SEGMENT,
+            CastRequestRouting.endpointOf("HEAD http://10.0.0.4:8080/hls/segment.aac?token=s&seq=1 HTTP/1.1"),
+        )
+        assertEquals("/art.png", CastRequestRouting.pathOf("GET http://192.168.1.5:41234/art.png?id=7 HTTP/1.1"))
+        // An absolute-form target with no path at all still resolves to root, not to a handler.
+        assertEquals("/", CastRequestRouting.pathOf("GET http://192.168.1.5:41234 HTTP/1.1"))
+        assertEquals(Endpoint.UNKNOWN, CastRequestRouting.endpointOf("GET http://192.168.1.5:41234 HTTP/1.1"))
+    }
+
     @Test
     fun pathStopsAtTheQueryAndTheProtocolVersion() {
         assertEquals("/file.m4b", CastRequestRouting.pathOf("GET /file.m4b?ch=1&auth=t HTTP/1.1"))

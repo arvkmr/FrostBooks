@@ -317,17 +317,12 @@ internal class AndroidAutoCatalog(
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun artworkUri(book: AudioBookEntity): Uri = Uri.Builder()
-        .scheme(ContentResolver.SCHEME_CONTENT)
-        .authority("${context.packageName}.androidauto.artwork")
-        .appendPath("book")
-        .appendPath(book.audioBookId.toString())
-        // Bust Android Auto's image cache when artwork changes (and after this provider fix).
-        .appendQueryParameter(
-            "v",
-            "${book.image.contentHashCode()}-${book.imageURL.hashCode()}",
-        )
-        .build()
+    private fun artworkUri(book: AudioBookEntity): Uri = androidAutoArtworkUri(
+        context,
+        book.audioBookId,
+        // Bust Android Auto's image cache when artwork changes.
+        "${book.image.contentHashCode()}-${book.imageURL.hashCode()}",
+    )
 
     private fun artworkRootUri(): Uri = Uri.Builder()
         .scheme(ContentResolver.SCHEME_CONTENT)

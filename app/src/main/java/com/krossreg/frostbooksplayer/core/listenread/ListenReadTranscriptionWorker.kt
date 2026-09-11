@@ -50,6 +50,12 @@ class ListenReadTranscriptionWorker(
 
         setForeground(foregroundInfo("Preparing Listen & Read", null))
         val book = db.getAudioBookDao().getAudioBookSync(audioBookId) ?: return Result.success()
+        // A finished book has had its transcripts discarded and will not be followed along
+        // again. Queued work for one would otherwise recreate exactly what finishing deleted.
+        if (book.book.isFinished) {
+            Log.i(TAG, "worker skipped: audiobook=$audioBookId is finished")
+            return Result.success()
+        }
         val ebook = dao.getLinkedEbook(audioBookId) ?: return Result.success()
         val chapters = book.bookFiles.sortedBy { it.index ?: Int.MAX_VALUE }
         if (requestedChapter !in chapters.indices) return Result.success()
@@ -67,6 +73,14 @@ class ListenReadTranscriptionWorker(
             for (chapterIndex in targetIndices) {
                 activeChapterIndex = chapterIndex
                 currentCoroutineContext().ensureActive()
+                // Re-checked per chapter: playback can reach the end while this job is running,
+                // and the cleanup that fires then would otherwise be undone by the next chapter.
+                if (db.getAudioBookDao().isBookFinished(audioBookId) == true) {
+                    Log.i(TAG, "worker stopping: audiobook=$audioBookId finished mid-run")
+                    db.getAudioBookDao().deleteListenReadTranscripts(audioBookId)
+                    db.getAudioBookDao().deleteListenReadChapterStates(audioBookId)
+                    return Result.success()
+                }
                 val chapter = chapters[chapterIndex]
                 val urgentPosition = if (chapterIndex == requestedChapter) requestedPositionMs else null
                 processChapter(

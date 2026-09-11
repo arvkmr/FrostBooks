@@ -28,11 +28,22 @@ internal object CastRequestRouting {
      *
      * A request line is `METHOD SP request-target SP HTTP/1.1`; anything after the second space
      * is the protocol version and never part of the path.
+     *
+     * The target may arrive in origin-form (`/art.png?id=7`) or absolute-form
+     * (`http://192.168.1.5:41234/art.png?id=7`). RFC 7230 requires a server to accept both, and
+     * the routing this replaced matched a bare substring so it happened to tolerate absolute-form
+     * by accident; parsing the path made that tolerance disappear and any client sending
+     * absolute-form started getting 404s.
      */
-    fun pathOf(requestLine: String): String =
-        requestLine.substringAfter(' ', "")
+    fun pathOf(requestLine: String): String {
+        val target = requestLine.substringAfter(' ', "")
             .substringBefore(' ')
             .substringBefore('?')
+        if (!target.contains("://")) return target
+        // Absolute-form: drop scheme and authority, keeping the path (empty path means "/").
+        val afterAuthority = target.substringAfter("://").substringAfter('/', "")
+        return "/$afterAuthority"
+    }
 
     /** Order matters: `/tts/stream` is a distinct endpoint from the `/tts.wav` one-shot. */
     fun endpointOf(requestLine: String): Endpoint {

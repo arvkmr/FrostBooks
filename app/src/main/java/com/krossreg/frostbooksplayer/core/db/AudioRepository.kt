@@ -187,7 +187,8 @@ class AudioRepository(
     }
 
     suspend fun updateBookFinishedStatus(audioBookId: Long, isFinished: Boolean) {
-        audioBookDao.updateFinishedStatus(audioBookId, isFinished)
+        // Also discards Listen & Read transcripts when finishing; see AudiobookDao.
+        audioBookDao.setBookFinished(audioBookId, isFinished)
         if (isFinished) {
             audioFileDao.markAllChaptersComplete(audioBookId)
             audioBookDao.getAudioBookSync(audioBookId)?.book?.let { entity ->
@@ -203,7 +204,7 @@ class AudioRepository(
     suspend fun clearAudiobookProgress(audioBookId: Long) {
         audioFileDao.resetAllChapters(audioBookId)
         audioBookDao.updateCurrentIndex(audioBookId, 0)
-        audioBookDao.updateFinishedStatus(audioBookId, false)
+        audioBookDao.setBookFinished(audioBookId, false)
         audiobookshelfProgress?.clearAudiobook(audioBookId)
     }
 

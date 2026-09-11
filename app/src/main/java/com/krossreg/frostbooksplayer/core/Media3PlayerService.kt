@@ -744,6 +744,18 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
      * 500 ms progress tick.
      */
     private fun updateMetadataIfChanged(audioBookPlayer: AudioBookPlayer) {
+        val player = mediaSession?.player ?: return
+        // Hop to the player's application looper *first*. ExoPlayer is built with its own
+        // looper, so this is almost always called from another thread -- and the hop used to
+        // happen at the end, after lastMediaId/lastArtworkHash had already been written. The
+        // re-entrant call then matched the values it had just recorded, returned at the guard
+        // below, and replaceMediaItem() never ran: the session kept whatever metadata ExoPlayer
+        // derived from the stream's own tags, with no artwork at all.
+        if (player.applicationLooper != Looper.myLooper()) {
+            Handler(player.applicationLooper).post { updateMetadataIfChanged(audioBookPlayer) }
+            return
+        }
+
         val book = audioBookPlayer.activeBook ?: return
         val file = audioBookPlayer.currentPlay ?: return
 
@@ -773,27 +785,31 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             }
         }
         
-        val artUrl = PlayerInstance.mediaCastServer?.getArtUrl(book.audioBookId) ?: ""
-        metadataBuilder.setArtworkUri(android.net.Uri.parse(artUrl))
-
-        val updatedItem = MediaItem.Builder()
-            .setMediaId(mediaId)
-            .setUri(android.net.Uri.parse(file.path))
-            .setMediaMetadata(metadataBuilder.build())
-            .build()
-
-        val player = mediaSession?.player ?: return
-        
-        // Ensure we are on the player's application looper
-        if (player.applicationLooper != Looper.myLooper()) {
-            Handler(player.applicationLooper).post { updateMetadataIfChanged(audioBookPlayer) }
-            return
-        }
+        // Served by AndroidAutoArtworkProvider, the same source the browse tree uses. This used
+        // to be MediaCastServer's LAN URL, which made now-playing artwork depend on the phone
+        // holding a Wi-Fi address and on that server's ephemeral port -- so in a car, where
+        // there is usually no Wi-Fi, Android Auto had no artwork to fetch. The cast server's URL
+        // is still the right one for Cast and Sonos receivers, which are genuinely off-device.
+        metadataBuilder.setArtworkUri(
+            androidAutoArtworkUri(
+                applicationContext,
+                book.audioBookId,
+                versionKey = artworkHash.toString(),
+            )
+        )
 
         val index = player.currentMediaItemIndex
-        if (index >= 0 && player.mediaItemCount > 0) {
-            player.replaceMediaItem(index, updatedItem)
-        }
+        if (index < 0 || player.mediaItemCount <= 0) return
+
+        // Derive the replacement from the item already queued rather than rebuilding it from
+        // file.path. ExoPlayer only swaps metadata when the LocalConfiguration is unchanged; a
+        // freshly built URI differs (a streamed Audiobookshelf item carries auth headers that
+        // this rebuild would drop), which would re-prepare the source and restart playback.
+        val updatedItem = player.getMediaItemAt(index).buildUpon()
+            .setMediaId(mediaId)
+            .setMediaMetadata(metadataBuilder.build())
+            .build()
+        player.replaceMediaItem(index, updatedItem)
     }
 
     /**
@@ -822,7 +838,10 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
                 Log.e(TAG, "Artwork compression failed", e)
                 null
             }
-            withContext(Dispatchers.Main) {
+            // Complete on the player's looper -- the thread updateMetadataIfChanged() now runs
+            // on -- so the artwork cache and the de-dupe keys stay confined to one thread.
+            val looper = mediaSession?.player?.applicationLooper ?: Looper.getMainLooper()
+            Handler(looper).post {
                 if (
                     generation == artworkCompressionGeneration &&
                     audioBookPlayer.artWork === bitmap
