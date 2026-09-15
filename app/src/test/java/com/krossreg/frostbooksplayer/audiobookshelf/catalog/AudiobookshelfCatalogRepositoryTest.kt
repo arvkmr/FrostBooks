@@ -80,6 +80,31 @@ class AudiobookshelfCatalogRepositoryTest {
     fun tearDown() = database.close()
 
     @Test
+    fun repeatedSyncReusesGroupAndRepairsDuplicateMirrorRows() = runTest {
+        val collections = database.getCollectionDao()
+        val path = "audiobookshelf-group://profile/library/series/series"
+        val retained = collections.insert(com.krossreg.frostbooksplayer.core.db.CollectionEntity(
+            id = 100, name = "Saga", path = path,
+        ))
+        collections.insert(com.krossreg.frostbooksplayer.core.db.CollectionEntity(
+            id = 101, name = "Saga", path = path,
+        ))
+        coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
+            results = listOf(combinedItem()), total = 1,
+        )
+        coEvery { api.expandedItem(any(), "item", true) } returns combinedItem()
+        coEvery { api.librarySeries(any(), "library") } returns AbsGroupingPageDto(
+            listOf(AbsGroupingDto("series", name = "Saga", books = listOf(combinedItem()))),
+        )
+
+        repeat(2) { assertTrue(repository.sync().complete) }
+
+        assertEquals(retained, collections.getAllCollectionsSync().single().id)
+        assertEquals(retained, database.getAudioBookDao().getAudioBookByRemoteItem(profile.id, "item")?.book?.collectionId)
+        assertEquals(retained, database.getEbookDao().getEbookByRemoteItem(profile.id, "item")?.collectionId)
+    }
+
+    @Test
     fun combinedAudioAndEpubItemCreatesTwoLinkedCards() = runTest {
         coEvery { api.libraryItems(any(), "library", 0, 100) } returns AbsLibraryItemsResponseDto(
             results = listOf(combinedItem()),

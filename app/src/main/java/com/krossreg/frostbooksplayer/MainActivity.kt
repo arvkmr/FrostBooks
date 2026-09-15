@@ -192,6 +192,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            // Playback may have started from the service while the Room query suspended.
+            if (audioBookPlayer.activeBook != null) {
+                updateMiniPlayerUI(audioBookPlayer.getCurrentBook(), audioBookPlayer.state)
+                return@launch
+            }
+
             if (bookAndFiles != null) {
                 val book = bookAndFiles.toAudioBook()
                 if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
@@ -351,17 +357,7 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun removeDuplicateBooks(repository: AudioRepository) {
         val allBooks = withContext(Dispatchers.IO) { repository.getAllAudioBooksSync() }
-        val seenSources = mutableSetOf<String>()
-        val duplicates = mutableListOf<com.krossreg.frostbooksplayer.core.db.AudioBookAndFiles>()
-
-        for (bookAndFiles in allBooks) {
-            val source = bookAndFiles.book.source
-            if (seenSources.contains(source)) {
-                duplicates.add(bookAndFiles)
-            } else {
-                seenSources.add(source)
-            }
-        }
+        val duplicates = com.krossreg.frostbooksplayer.core.findDuplicateLocalBooks(allBooks)
 
         if (duplicates.isNotEmpty()) {
             withContext(Dispatchers.IO) {

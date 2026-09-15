@@ -37,6 +37,22 @@ interface CollectionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertUnchecked(collection: CollectionEntity): Long
 
+    @Transaction
+    suspend fun moveCollectionContents(fromId: Long, toId: Long) {
+        moveAudiobooks(fromId, toId)
+        moveEbooks(fromId, toId)
+        moveChildCollections(fromId, toId)
+    }
+
+    @Query("UPDATE audiobooks SET collectionId = :toId WHERE collectionId = :fromId")
+    suspend fun moveAudiobooks(fromId: Long, toId: Long)
+
+    @Query("UPDATE ebooks SET collectionId = :toId WHERE collectionId = :fromId")
+    suspend fun moveEbooks(fromId: Long, toId: Long)
+
+    @Query("UPDATE collections SET parentCollectionId = :toId WHERE parentCollectionId = :fromId")
+    suspend fun moveChildCollections(fromId: Long, toId: Long)
+
     @Delete
     suspend fun delete(collection: CollectionEntity)
 

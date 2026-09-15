@@ -89,6 +89,8 @@ class AudioBookPlayer(
     private val artworkLoader = ArtworkLoader(ioScope) { artWork = it }
 
     // ── State & listeners ────────────────────────────────────────────────
+    private val recoveryStore = PlaybackRecoveryStore(mContext)
+    private var lastRecoverySave = 0L
     private var mVolume = 1f
     private var skipSilenceEnabled = mContext
         .getSharedPreferences(mContext.getString(R.string.preferences_open_books), Context.MODE_PRIVATE)
@@ -218,6 +220,7 @@ class AudioBookPlayer(
             for (listener in mPlayListeners) listener.onBookStarted(activeFile, book)
         }
         override fun onPlayItemFinishedPlayback(play: AudioFile, reason: Int, error: Exception?) {
+            if (error != null) recoveryStore.clear()
             if (reason == MixingAudioPlayer.PLAY_COMPLETION_REACHED_END) {
                 val activeFile = activeLayoutFile(play) ?: return
                 activeFile.elapsedSeconds = activeFile.durationinSecs
@@ -225,6 +228,7 @@ class AudioBookPlayer(
 
                 activeBook?.let { book ->
                     if (ChapterMath.allChaptersFinished(book.audioFileList)) {
+                        recoveryStore.clear()
                         book.isFinished = true
                         progressStore.updateFinishedStatus(book.audioBookId, true)
                         readingActivitySyncCoordinator?.recordFinished(book)
@@ -238,7 +242,7 @@ class AudioBookPlayer(
                 }
             }
         }
-        override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) {}
+        override fun onPlayFailedToPrepare(play: AudioFile, error: Exception) { recoveryStore.clear() }
         override fun onProgressUpdate(play: AudioFile, elapsedTime: Float, duration: Float) {
             val book = activeBook ?: return
             val activeFile = activeLayoutFile(play) ?: return
@@ -280,6 +284,13 @@ class AudioBookPlayer(
                 )
             }
             progressStore.persistProgress(activeFile, elapsedTime)
+            val now = System.currentTimeMillis()
+            if (isPlaying() && !book.isFinished && !isExternalOutputActive() && !isSleepTimerActive && now - lastRecoverySave >= 5_000) {
+                lastRecoverySave = now
+                recoveryStore.save(PlaybackRecoveryStore.Checkpoint(
+                    book.audioBookId, book.audioFileList.indexOf(activeFile), elapsedTime, now
+                ))
+            }
         }
         override fun onPlayerStateChanged(playerState: State) {
             state = playerState
@@ -449,6 +460,7 @@ class AudioBookPlayer(
 
     // ── Cast switching ───────────────────────────────────────────────────
     private fun switchToCastPlayer() {
+        recoveryStore.clear()
         val castMixingPlayer = mCastMixingAudioPlayer
         if (castMixingPlayer == null) { Log.w(CAST_TAG, "switchToCastPlayer: cast player not ready"); return }
         if (mPlayer === castMixingPlayer) { Log.d(CAST_TAG, "switchToCastPlayer: already handed off"); return }
@@ -616,6 +628,7 @@ class AudioBookPlayer(
      * and the UI reflects the speaker's polled state. Mirrors [switchToCastPlayer].
      */
     fun switchToSonosPlayer(device: SonosDevice) {
+        recoveryStore.clear()
         val book = activeBook ?: return
         // Audio plays on the Sonos speaker, so phone audio-focus changes (calls,
         // notifications, other apps) must not pause/duck it. Release any focus the
@@ -798,9 +811,10 @@ class AudioBookPlayer(
     }
 
     fun pause() {
+        recoveryStore.clear()
         val wasPlaying = playbackRequested || mPlayer.state == State.PLAYING
         playbackRequested = false
-        if (wasPlaying) {
+        if (wasPlaying && pausedAtElapsedRealtime == null) {
             pausedAtElapsedRealtime = SystemClock.elapsedRealtime()
         }
         focusManager.abandonFocus()
@@ -823,6 +837,7 @@ class AudioBookPlayer(
     }
 
     fun stop() {
+        recoveryStore.clear()
         stopAudiobookActivity()
         playbackRequested = false
         pausedAtElapsedRealtime = null
@@ -863,6 +878,7 @@ class AudioBookPlayer(
     }
 
     fun setBook(book: AudioBook): Boolean {
+        recoveryStore.clear()
         if (book.audioFileList.isEmpty()) {
             Log.e(
                 "AudioBookPlayer",
@@ -1177,11 +1193,13 @@ class AudioBookPlayer(
 
     // ── Sleep timer (delegate) ───────────────────────────────────────────
     fun setSleepTimer(minutes: Int) {
+        recoveryStore.clear()
         resetSleepFade()
         sleepTimer.setTimer(minutes, sleepTimerFadeEnabled())
     }
 
     fun setSleepTimerEndOfChapter(fadeOut: Boolean = false) {
+        recoveryStore.clear()
         resetSleepFade()
         sleepTimer.setEndOfChapter(fadeOut)
     }

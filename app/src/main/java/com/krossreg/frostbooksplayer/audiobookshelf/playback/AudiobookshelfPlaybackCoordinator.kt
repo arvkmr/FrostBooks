@@ -250,8 +250,9 @@ class DefaultAudiobookshelfPlaybackCoordinator(
                 supportedMimeTypes = SUPPORTED_AUDIO_MIME_TYPES,
                 deviceInfo = deviceInfo(),
             )
-            val config = connection.authorizedConfig()
-            val session = connection.authorized { api.startPlayback(it, itemId, request) }
+            val (config, session) = connection.authorized { config ->
+                config to api.startPlayback(config, itemId, request)
+            }
             val sessionId = session.id.ifBlank { session.sessionId }
             require(sessionId.isNotBlank()) { "Audiobookshelf returned an invalid playback session" }
             val manifest = buildManifest(config, sessionId, profileId, itemId, session)

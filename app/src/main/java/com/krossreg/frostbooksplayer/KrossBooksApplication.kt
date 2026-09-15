@@ -1,6 +1,10 @@
 package com.krossreg.frostbooksplayer
 
 import android.app.Application
+import android.content.IntentFilter
+import android.media.AudioManager
+import androidx.core.content.ContextCompat
+import com.krossreg.frostbooksplayer.core.AudioOutputDisconnectReceiver
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import com.krossreg.frostbooksplayer.core.objects.CoverArtBackfill
@@ -29,6 +33,12 @@ class KrossBooksApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ContextCompat.registerReceiver(
+            this,
+            AudioOutputDisconnectReceiver(),
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Apply the app-wide preference before any activity can inflate a view.
         // Applying it only from MainActivity permits secondary activities or a
         // just-created fragment to resolve a different night configuration.

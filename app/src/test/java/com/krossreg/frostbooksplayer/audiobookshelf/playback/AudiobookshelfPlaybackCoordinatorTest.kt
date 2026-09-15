@@ -235,6 +235,36 @@ class AudiobookshelfPlaybackCoordinatorTest {
         noticesJob.cancel()
     }
 
+    @Test
+    fun streamUsesCredentialsFromSuccessfulAuthorizedRequest() = runTest(mainDispatcher) {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("abs_preferences", Context.MODE_PRIVATE)
+            .edit().putString("metered_streaming", "ALWAYS").commit()
+        val player = mockk<AudioBookPlayer>(relaxed = true)
+        every { player.play(any(), any()) } returns true
+        val api = mockk<AudiobookshelfApi>(relaxed = true)
+        val session = Gson().fromJson(
+            """{"id":"session","duration":200,"playMethod":1,"audioTracks":[{"index":0,"duration":200,"startOffset":0,"contentUrl":"hls/session.m3u8"}]}""",
+            com.krossreg.frostbooksplayer.audiobookshelf.api.AbsPlaybackSessionDto::class.java,
+        )
+        coEvery { api.startPlayback(any(), any(), any()) } returns session
+        val connection = object : AudiobookshelfConnectionRepository by FakeConnection() {
+            override suspend fun authorizedConfig() = AbsServerConfig("profile", "https://books.example.test", "expired")
+            override suspend fun <T> authorized(block: suspend (AbsServerConfig) -> T): T =
+                block(AbsServerConfig("profile", "https://books.example.test", "renewed"))
+        }
+        val coordinator = DefaultAudiobookshelfPlaybackCoordinator(
+            context, player, mockk(relaxed = true), connection, api,
+            mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            Gson(), AudiobookshelfActiveSessionRegistry(),
+        )
+
+        assertTrue(coordinator.play(book()))
+        verify { player.play(any(), match {
+            it.assets.single().requestHeaders["Authorization"] == "Bearer renewed"
+        }) }
+    }
+
     private fun book() = AudioBook(
         audioBookId = 42L,
         name = "Book",

@@ -16,6 +16,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -165,6 +167,100 @@ class AudiobookshelfConnectionRepositoryTest {
 
         assertEquals(listOf("new-access", "new-access"), results)
         coVerify(exactly = 1) { api.refresh(any(), "refresh") }
+    }
+
+    @Test
+    fun expiredJwtRefreshesBeforeSendingTheRequest() = runTest {
+        val expired = "header." + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("{\"exp\":1}".toByteArray()) + ".signature"
+        seedCredentials(expired)
+        coEvery { api.refresh(any(), "refresh") } returns successfulAuth()
+
+        val token = repository.authorized { it.accessToken }
+
+        assertEquals("access", token)
+        assertEquals("access", repository.authorizedConfig().accessToken)
+        coVerify(exactly = 1) { api.refresh(any(), "refresh") }
+    }
+
+    @Test
+    fun cancellingCallerStillPersistsRotatedRefreshToken() = runTest {
+        seedCredentials("old-access")
+        val refreshing = CompletableDeferred<Unit>()
+        val finishRefresh = CompletableDeferred<Unit>()
+        coEvery { api.refresh(any(), "refresh") } coAnswers {
+            refreshing.complete(Unit)
+            finishRefresh.await()
+            AbsAuthResponseDto(user = AbsUserDto(accessToken = "new-access", refreshToken = "rotated"))
+        }
+        val caller = launch {
+            repository.authorized<Unit> { throw AudiobookshelfHttpException(401, "expired") }
+        }
+        refreshing.await()
+        caller.cancel()
+        finishRefresh.complete(Unit)
+        caller.join()
+
+        assertEquals(AbsCredentials("new-access", "rotated"), credentials.credentials("profile"))
+    }
+
+    @Test
+    fun refreshNetworkFailureKeepsCredentialsForNextAttempt() = runTest {
+        seedCredentials("old-access")
+        coEvery { api.refresh(any(), "refresh") } throws java.io.IOException("offline")
+        val error = runCatching {
+            repository.authorized<Unit> { throw AudiobookshelfHttpException(401, "expired") }
+        }.exceptionOrNull()
+        assertTrue(error is java.io.IOException)
+        assertEquals(AbsCredentials("old-access", "refresh"), credentials.credentials("profile"))
+
+        coEvery { api.refresh(any(), "refresh") } returns successfulAuth()
+        assertEquals("access", repository.authorized {
+            if (it.accessToken == "old-access") throw AudiobookshelfHttpException(401, "expired")
+            it.accessToken
+        })
+    }
+
+    @Test
+    fun reconnectReusesCurrentMirrorsAndRemovesOrphans() = runTest {
+        coEvery { api.status(any()) } returns supportedStatus()
+        coEvery { api.login(any(), any(), any()) } returns successfulAuth()
+        coEvery { api.authorize(any()) } returns successfulAuth()
+        val request = AbsConnectionRequest("https://books.example.test", "reader", "secret")
+        val profile = repository.connectWithPassword(request)
+        val dao = database.getCollectionDao()
+        val retained = dao.insert(com.krossreg.frostbooksplayer.core.db.CollectionEntity(
+            name = "Saga", path = "audiobookshelf-group://${profile.id}/library/series/saga",
+        ))
+        dao.insert(com.krossreg.frostbooksplayer.core.db.CollectionEntity(
+            name = "Saga", path = "audiobookshelf-group://old-profile/library/series/saga",
+        ))
+        val local = dao.insert(com.krossreg.frostbooksplayer.core.db.CollectionEntity(
+            name = "Saga", path = "content://local/saga", isUserCreated = true,
+        ))
+
+        repository.connectWithPassword(request)
+        assertEquals(setOf(retained, local), dao.getAllCollectionsSync().map { it.id }.toSet())
+        repository.disconnect()
+        assertEquals(listOf(local), dao.getAllCollectionsSync().map { it.id })
+    }
+
+    @Test
+    fun disconnectCleansOrphanMirrorsWithoutAnActiveProfile() = runTest {
+        val dao = database.getCollectionDao()
+        dao.insert(com.krossreg.frostbooksplayer.core.db.CollectionEntity(
+            name = "Saga", path = "audiobookshelf-group://old/library/series/saga",
+        ))
+        repository.disconnect()
+        assertTrue(dao.getAllCollectionsSync().isEmpty())
+    }
+
+    private suspend fun seedCredentials(accessToken: String) {
+        database.getAudiobookshelfDao().upsertProfile(AbsProfileEntity(
+            id = "profile", baseUrl = "https://books.example.test", displayName = "Server",
+            serverVersion = "2.26.0", authMode = "PASSWORD",
+        ))
+        credentials.saveCredentials("profile", accessToken, "refresh")
     }
 
     private fun supportedStatus() = AbsStatusDto(

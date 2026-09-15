@@ -18,6 +18,10 @@ import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -104,6 +108,7 @@ class DefaultAudiobookshelfConnectionRepository(
             customHeaderNamesJson = gson.toJson(request.customHeaders.keys.sorted()),
         )
         dao.upsertProfile(profile)
+        removeMirroredCollectionsExcept(profile.id)
         return profile
     }
 
@@ -172,6 +177,7 @@ class DefaultAudiobookshelfConnectionRepository(
             customHeaderNamesJson = gson.toJson(request.customHeaders.keys.sorted()),
         )
         dao.upsertProfile(profile)
+        removeMirroredCollectionsExcept(profile.id)
         credentials.clearPendingOpenId()
         return profile
     }
@@ -193,7 +199,23 @@ class DefaultAudiobookshelfConnectionRepository(
 
     override suspend fun activeProfile(): AbsProfileEntity? = dao.activeProfile()
 
-    override suspend fun authorizedConfig(): AbsServerConfig {
+    override suspend fun authorizedConfig(): AbsServerConfig = refreshMutex.withLock {
+        val config = storedConfig()
+        val stored = credentials.credentials(config.profileId)
+        if (!stored?.refreshToken.isNullOrBlank() && expiresSoon(config.accessToken)) refresh(config) else config
+    }
+
+    // JWT expiry is only a scheduling hint; the server still validates every token.
+    // Legacy/opaque tokens keep the reactive 401 refresh path.
+    private fun expiresSoon(token: String?): Boolean = runCatching {
+        val payload = token?.split('.')?.takeIf { it.size == 3 }?.get(1) ?: return false
+        val json = String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
+        val expiry = gson.fromJson(json, com.google.gson.JsonObject::class.java).get("exp")?.asLong
+            ?: return false
+        expiry <= System.currentTimeMillis() / 1000 + 60
+    }.getOrDefault(false)
+
+    private suspend fun storedConfig(): AbsServerConfig {
         val profile = dao.activeProfile() ?: throw IllegalStateException("Audiobookshelf is not connected")
         val stored = credentials.credentials(profile.id) ?: throw IllegalStateException("Audiobookshelf credentials are unavailable")
         return AbsServerConfig(profile.id, profile.baseUrl, stored.accessToken, credentials.customHeaders(profile.id))
@@ -201,31 +223,48 @@ class DefaultAudiobookshelfConnectionRepository(
 
     override suspend fun <T> authorized(block: suspend (AbsServerConfig) -> T): T {
         val initial = authorizedConfig()
+        currentCoroutineContext().ensureActive()
         return try {
             block(initial)
         } catch (error: AudiobookshelfHttpException) {
             if (error.statusCode != 401) throw error
             val refreshed = refreshMutex.withLock {
-                val current = authorizedConfig()
+                val current = storedConfig()
+                check(current.profileId == initial.profileId) { "Audiobookshelf connection changed" }
                 if (current.accessToken != initial.accessToken) current else refresh(current)
             }
+            currentCoroutineContext().ensureActive()
             block(refreshed)
         }
     }
 
-    private suspend fun refresh(config: AbsServerConfig): AbsServerConfig {
+    private suspend fun refresh(config: AbsServerConfig): AbsServerConfig = withContext(NonCancellable) {
+        // Once dispatched, finish storing rotated tokens even if the screen/request is
+        // cancelled. Otherwise the server invalidates the only refresh token we kept.
         val stored = credentials.credentials(config.profileId)
             ?: throw IllegalStateException("Audiobookshelf credentials are unavailable")
         val refreshToken = stored.refreshToken ?: throw IllegalStateException("Audiobookshelf sign-in has expired")
-        val response = api.refresh(config, refreshToken)
+        val response = try {
+            api.refresh(config, refreshToken)
+        } catch (error: AudiobookshelfHttpException) {
+            if (error.statusCode == 401) {
+                throw IllegalStateException("Audiobookshelf session is no longer valid. Please sign in again.", error)
+            }
+            throw error
+        }
         val user = response.user ?: throw IllegalStateException("Audiobookshelf token refresh failed")
         val accessToken = user.accessToken ?: user.token ?: throw IllegalStateException("Audiobookshelf token refresh returned no access token")
         credentials.saveCredentials(config.profileId, accessToken, user.refreshToken ?: refreshToken)
-        return config.copy(accessToken = accessToken)
+        config.copy(accessToken = accessToken)
     }
 
     override suspend fun disconnect() {
-        val profile = dao.activeProfile() ?: return
+        val profile = dao.activeProfile()
+        if (profile == null) {
+            removeMirroredCollectionsExcept(null)
+            credentials.clearPendingOpenId()
+            return
+        }
         database.withTransaction {
             database.getAudioBookDao().getRemoteBookIds(profile.id).forEach { audioBookId ->
                 val remote = database.getAudioBookDao().getAudioBookSync(audioBookId)
@@ -278,19 +317,28 @@ class DefaultAudiobookshelfConnectionRepository(
             dao.deleteIncompleteDownloadParts(profile.id)
             dao.deleteItemsWithoutCompletedDownloads(profile.id)
             dao.deleteLibraries(profile.id)
-            val collectionDao = database.getCollectionDao()
-            val mirroredCollections = collectionDao.getAllCollectionsSync()
-                .filter { it.path.startsWith("audiobookshelf-group://${profile.id}/") }
-            val mirroredIds = mirroredCollections.map { it.id }
-            if (mirroredIds.isNotEmpty()) {
-                database.getAudioBookDao().spillBooksFromCollections(mirroredIds)
-                database.getEbookDao().spillEbooksFromCollections(mirroredIds)
-                for (collection in mirroredCollections) collectionDao.delete(collection)
-            }
+            removeMirroredCollectionsExcept(null)
             dao.deleteProfile(profile.id)
         }
         credentials.clear(profile.id)
         credentials.clearPendingOpenId()
+    }
+
+    /** Old connections can leave mirror rows behind; they never own local collections. */
+    private suspend fun removeMirroredCollectionsExcept(profileId: String?) {
+        database.withTransaction {
+            val collectionDao = database.getCollectionDao()
+            val mirrored = collectionDao.getAllCollectionsSync().filter {
+                !it.isUserCreated && it.path.startsWith("audiobookshelf-group://") &&
+                    (profileId == null || !it.path.startsWith("audiobookshelf-group://$profileId/"))
+            }
+            val ids = mirrored.map { it.id }
+            if (ids.isNotEmpty()) {
+                database.getAudioBookDao().spillBooksFromCollections(ids)
+                database.getEbookDao().spillEbooksFromCollections(ids)
+                mirrored.forEach { collectionDao.delete(it) }
+            }
+        }
     }
 
     private fun normalizeAndValidateUrl(raw: String, allowCleartext: Boolean): String {

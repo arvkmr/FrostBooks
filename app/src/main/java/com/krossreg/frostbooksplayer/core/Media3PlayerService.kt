@@ -528,7 +528,46 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             setupTtsSession()
         }
 
-        return super.onStartCommand(intent, flags, startId)
+        val result = super.onStartCommand(intent, flags, startId)
+        if (intent == null && abp != null && abp.getCurrentBook() == null) {
+            recoverInterruptedPlayback(abp)
+        }
+        return result
+    }
+
+    private var recoveryAttempted = false
+
+    private fun recoverInterruptedPlayback(player: AudioBookPlayer) {
+        if (recoveryAttempted) return
+        recoveryAttempted = true
+        val store = PlaybackRecoveryStore(this)
+        val checkpoint = store.read() ?: return
+        serviceScope.launch {
+            try {
+                val selection = withContext(Dispatchers.IO) {
+                    androidAutoCatalog.playableSelection("frostbooks:book:${checkpoint.bookId}", null)
+                } ?: return@launch
+                withContext(Dispatchers.Main) {
+                    // A transport action or book selection while Room was loading wins.
+                    if (store.read() != checkpoint || player.getCurrentBook() != null ||
+                        player.isExternalOutputActive() || PlayerInstance.peekTtsPlayer()?.isPlaying == true
+                    ) return@withContext
+                    store.clear() // Consume before playback: failures cannot create a restart loop.
+                    val book = selection.book
+                    if (book.isFinished || book.audioFileList.any { it.path.startsWith("abs://") }) return@withContext
+                    val chapter = book.audioFileList.getOrNull(checkpoint.chapter) ?: return@withContext
+                    player.restoreActiveBook(book)
+                    player.resumeRestored(chapter, checkpoint.seconds)
+                    player.play()
+                    Log.i(TAG, "Recovered interrupted audiobook playback")
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                store.clear()
+                Log.e(TAG, "Unable to recover interrupted playback", error)
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {

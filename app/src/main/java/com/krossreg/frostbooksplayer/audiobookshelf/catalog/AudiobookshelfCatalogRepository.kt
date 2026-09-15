@@ -534,6 +534,7 @@ class DefaultAudiobookshelfCatalogRepository(
         state: GroupingSyncState,
     ) {
         if (memberships.isEmpty()) return
+        check(connection.activeProfile()?.id == profileId) { "Audiobookshelf connection changed" }
         val collectionDao = database.getCollectionDao()
         val audiobookDao = database.getAudioBookDao()
         val ebookDao = database.getEbookDao()
@@ -776,6 +777,7 @@ class DefaultAudiobookshelfCatalogRepository(
         collections: List<AbsGroupingDto>,
         replaceAssignments: Boolean,
     ): MirroredGroupingResult {
+        check(connection.activeProfile()?.id == profileId) { "Audiobookshelf connection changed" }
         val collectionDao = database.getCollectionDao()
         val audiobookDao = database.getAudioBookDao()
         val ebookDao = database.getEbookDao()
@@ -784,9 +786,17 @@ class DefaultAudiobookshelfCatalogRepository(
             addAll(collections.map { "COLLECTION" to it })
         }
         val prefix = mirroredCollectionPrefix(profileId, libraryId)
-        val existing = collectionDao.getAllCollectionsSync()
-            .filter { it.path.startsWith(prefix) }
-            .associateBy(CollectionEntity::path)
+        val existingRows = collectionDao.getAllCollectionsSync()
+            .filter { !it.isUserCreated && it.path.startsWith(prefix) }
+        val existing = existingRows.groupBy(CollectionEntity::path)
+            .mapValues { (_, rows) -> rows.minBy(CollectionEntity::id) }
+        // Older imports could leave more than one row for a server group. Keep one
+        // stable identity and move every book before removing the redundant rows.
+        existingRows.filter { it.id != existing.getValue(it.path).id }.forEach { duplicate ->
+            val retainedId = existing.getValue(duplicate.path).id
+            collectionDao.moveCollectionContents(duplicate.id, retainedId)
+            collectionDao.delete(duplicate)
+        }
         val paths = groups.mapTo(HashSet()) { (type, group) -> mirroredCollectionPath(prefix, type, group.id) }
 
         if (replaceAssignments) {
