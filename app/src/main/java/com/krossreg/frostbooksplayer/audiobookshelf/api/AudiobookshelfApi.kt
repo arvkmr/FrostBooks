@@ -49,6 +49,9 @@ interface AudiobookshelfApi {
     suspend fun upload(config: AbsServerConfig, upload: AbsUploadRequest)
     suspend fun bytes(config: AbsServerConfig, path: String, rangeStart: Long? = null): AbsBytesResponse
     suspend fun stream(config: AbsServerConfig, path: String, rangeStart: Long? = null): AbsStreamResponse
+
+    /** Absolute URL for a relative API path, preserving reverse-proxy path prefixes. */
+    fun url(config: AbsServerConfig, relative: String): HttpUrl
 }
 
 data class AbsBytesResponse(
@@ -273,7 +276,7 @@ class OkHttpAudiobookshelfApi(
         return response
     }
 
-    internal fun url(config: AbsServerConfig, relative: String): HttpUrl {
+    override fun url(config: AbsServerConfig, relative: String): HttpUrl {
         val base = config.baseUrl.trimEnd('/').toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Invalid Audiobookshelf server URL")
         val path = relative.substringBefore('?').trimStart('/')

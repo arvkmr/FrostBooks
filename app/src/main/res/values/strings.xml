@@ -357,7 +357,6 @@
     <string name="msg_delete_files">Delete files</string>
     <string name="msg_disconnect">Disconnect</string>
     <string name="msg_disconnect_audiobookshelf">Disconnect Audiobookshelf?</string>
-    <string name="msg_download_both_the_audio_and_epub_before_using_listen_r">Download both the audio and EPUB before using Listen &amp; Read</string>
     <string name="msg_download_queued">Download queued</string>
     <string name="msg_edit_bookmark">Edit Bookmark</string>
     <string name="msg_extraction_failed">Extraction Failed</string>

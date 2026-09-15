@@ -33,6 +33,8 @@ data class ListenReadProgress(
 )
 
 object ListenReadConfig {
+    /** Sentinel for "no audiobook"; real ids are random or hashed Longs and may be negative. */
+    const val NO_AUDIOBOOK_ID = Long.MIN_VALUE
     const val MODEL_REVISION = "speech-android-0.0.15-parakeet-eou-int8"
     const val MODEL_DOWNLOAD_CONSENT = "listen_read_model_download_consent"
     const val WORK_NAME = "listen-read-transcription"

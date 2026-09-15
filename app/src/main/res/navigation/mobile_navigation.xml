@@ -42,7 +42,7 @@
         <argument
             android:name="select_for_audio_book_id"
             app:argType="long"
-            android:defaultValue="-1L" />
+            android:defaultValue="-9223372036854775808L" />
         <argument
             android:name="select_for_audio_book_title"
             app:argType="string"
@@ -67,7 +67,7 @@
         <argument
             android:name="listen_read_audiobook_id"
             app:argType="long"
-            android:defaultValue="-1L" />
+            android:defaultValue="-9223372036854775808L" />
     </fragment>
 
     <fragment

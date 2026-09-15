@@ -60,6 +60,7 @@ import com.krossreg.frostbooksplayer.core.db.ActivityTypes
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadAlignment
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadChapterStatus
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadConfig
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadCoordinator
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadPlaybackPosition
@@ -101,9 +102,10 @@ private const val BYTES_PER_MB = 1024L * 1024L
 class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelectionListener {
 
     private var ebookId: Int = -1
-    private var listenReadAudioBookId: Long = -1L
+    private var listenReadAudioBookId: Long = ListenReadConfig.NO_AUDIOBOOK_ID
     private val isListenReadMode: Boolean
-        get() = listenReadAudioBookId >= 0L
+        // Audiobookshelf ids are signed hashes and may be negative; absence is the sentinel.
+        get() = listenReadAudioBookId != ListenReadConfig.NO_AUDIOBOOK_ID
     @Inject lateinit var listenReadRepository: ListenReadRepository
     @Inject lateinit var listenReadCoordinator: ListenReadCoordinator
     private val viewModel: EbookReaderViewModel by viewModels()
@@ -279,7 +281,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ebookId = arguments?.getInt("ebook_id") ?: -1
-        listenReadAudioBookId = arguments?.getLong("listen_read_audiobook_id", -1L) ?: -1L
+        listenReadAudioBookId =
+            arguments?.getLong("listen_read_audiobook_id", ListenReadConfig.NO_AUDIOBOOK_ID)
+                ?: ListenReadConfig.NO_AUDIOBOOK_ID
     }
 
     override fun onCreateView(

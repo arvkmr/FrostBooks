@@ -24,6 +24,9 @@ import com.krossreg.frostbooksplayer.core.db.AudioDatabase
 import com.krossreg.frostbooksplayer.core.db.ListenReadChapterStateEntity
 import com.krossreg.frostbooksplayer.core.db.ListenReadDao
 import com.krossreg.frostbooksplayer.core.db.ListenReadTranscriptEntity
+import com.krossreg.frostbooksplayer.audiobookshelf.listenread.AudiobookshelfListenReadAudio
+import com.krossreg.frostbooksplayer.audiobookshelf.listenread.AudiobookshelfListenReadEntryPoint
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
@@ -38,13 +41,30 @@ class ListenReadTranscriptionWorker(
     private val decoder: StreamingAudioDecoder = MediaCodecStreamingAudioDecoder()
     private var speechModelsReady = false
 
+    /**
+     * Audiobookshelf chapters are logical locators, not files. The resolver maps them to
+     * a downloaded track document or the server's file URL; null when Hilt is unavailable
+     * (unit tests) or the chapter is a plain local file path.
+     */
+    private val absAudio: AudiobookshelfListenReadAudio? by lazy {
+        runCatching {
+            EntryPointAccessors.fromApplication(
+                applicationContext,
+                AudiobookshelfListenReadEntryPoint::class.java,
+            ).audiobookshelfListenReadAudio()
+        }.getOrNull()
+    }
+
     override suspend fun doWork(): Result = PIPELINE_MUTEX.withLock { runWorker() }
 
     private suspend fun runWorker(): Result {
         val audioBookId = inputData.getLong(ListenReadConfig.AUDIOBOOK_ID, -1L)
         val requestedChapter = inputData.getInt(ListenReadConfig.CHAPTER_INDEX, -1)
         val requestedPositionMs = inputData.getLong(ListenReadConfig.CURRENT_POSITION_MS, 0L)
-        if (audioBookId < 0 || requestedChapter < 0 || !Process.is64Bit()) return Result.failure()
+        // Audiobookshelf audioBookIds are signed hashes; only the sentinel means "missing".
+        if (audioBookId == ListenReadConfig.NO_AUDIOBOOK_ID || requestedChapter < 0 || !Process.is64Bit()) {
+            return Result.failure()
+        }
 
         Log.i(TAG, "worker start audiobook=$audioBookId chapter=$requestedChapter positionMs=$requestedPositionMs")
 
@@ -207,10 +227,12 @@ class ListenReadTranscriptionWorker(
                 nextCachedStart - cursor,
             )
             if (available <= 0L) break
+            val source = absAudio?.resolve(chapter.path, cursor)
             val samples = decoder.decodeWindow(
                 applicationContext,
-                Uri.parse(chapter.path),
-                chapter.startTimeMs + cursor,
+                source?.uri ?: Uri.parse(chapter.path),
+                source?.headers ?: emptyMap(),
+                source?.startMs ?: chapter.startTimeMs + cursor,
                 available,
             )
             if (samples.isEmpty()) break

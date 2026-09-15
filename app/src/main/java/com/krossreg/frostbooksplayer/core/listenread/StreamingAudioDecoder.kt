@@ -21,6 +21,7 @@ interface StreamingAudioDecoder {
     suspend fun decodeWindow(
         context: Context,
         source: Uri,
+        headers: Map<String, String> = emptyMap(),
         absoluteStartMs: Long,
         durationMs: Long,
     ): FloatArray
@@ -30,6 +31,7 @@ class MediaCodecStreamingAudioDecoder : StreamingAudioDecoder {
     override suspend fun decodeWindow(
         context: Context,
         source: Uri,
+        headers: Map<String, String>,
         absoluteStartMs: Long,
         durationMs: Long,
     ): FloatArray = withContext(Dispatchers.IO) {
@@ -37,7 +39,7 @@ class MediaCodecStreamingAudioDecoder : StreamingAudioDecoder {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(context, source, null)
+            extractor.setDataSource(context, source, headers.takeIf { it.isNotEmpty() })
             val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: throw IllegalArgumentException("No audio track in $source")

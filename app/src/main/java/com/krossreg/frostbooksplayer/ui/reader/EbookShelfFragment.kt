@@ -18,6 +18,7 @@ import androidx.appcompat.widget.PopupMenu
 import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.EbookEntity
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadBookRanker
+import com.krossreg.frostbooksplayer.core.listenread.ListenReadConfig
 import com.krossreg.frostbooksplayer.core.listenread.ListenReadRepository
 import com.krossreg.frostbooksplayer.ui.PullToRescanLayout
 import com.krossreg.frostbooksplayer.ui.ShelfCoverSize
@@ -42,6 +43,7 @@ import androidx.work.WorkManager
 import android.widget.Toast
 import com.krossreg.frostbooksplayer.ui.LibrarySourceFilter
 import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
+import com.krossreg.frostbooksplayer.ui.openOrDownloadAudiobookshelfEbook
 import com.krossreg.frostbooksplayer.ui.withAudiobookshelfMeteredPermission
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -50,7 +52,6 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
 
     private val viewModel: EbookShelfViewModel by viewModels()
     @javax.inject.Inject lateinit var ebookDao: com.krossreg.frostbooksplayer.core.db.EbookDao
-    @javax.inject.Inject lateinit var audiobookDao: com.krossreg.frostbooksplayer.core.db.AudiobookDao
     @javax.inject.Inject lateinit var listenReadRepository: ListenReadRepository
     @javax.inject.Inject lateinit var audiobookshelfDownloads: AudiobookshelfDownloadCoordinator
     private lateinit var adapter: EbookRecyclerAdapter
@@ -60,10 +61,13 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
     private var searchView: SearchView? = null
     private var btnSearch: ImageButton? = null
     private var pullToRescan: PullToRescanLayout? = null
+    // Audiobookshelf ids are signed hashes and may be negative, so absence is the
+    // sentinel rather than any sign check.
     private val selectionAudioBookId: Long
-        get() = arguments?.getLong("select_for_audio_book_id", -1L) ?: -1L
+        get() = arguments?.getLong("select_for_audio_book_id", ListenReadConfig.NO_AUDIOBOOK_ID)
+            ?: ListenReadConfig.NO_AUDIOBOOK_ID
     private val isListenReadSelection: Boolean
-        get() = selectionAudioBookId >= 0L
+        get() = selectionAudioBookId != ListenReadConfig.NO_AUDIOBOOK_ID
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -277,27 +281,19 @@ class EbookShelfFragment : Fragment(), EbookRecyclerAdapter.OnItemClickListener,
 
     override fun onItemClick(ebook: EbookEntity) {
         if (isListenReadSelection) {
-            viewLifecycleOwner.lifecycleScope.launch {
-                val audiobook = audiobookDao.getAudioBookSync(selectionAudioBookId)?.book
-                if (
-                    ebook.availability != MediaAvailability.ON_DEVICE ||
-                    (audiobook?.origin == MediaOrigin.AUDIOBOOKSHELF && audiobook.availability != MediaAvailability.ON_DEVICE)
-                ) {
-                    Toast.makeText(
-                        requireContext(),
-                        R.string.msg_download_both_the_audio_and_epub_before_using_listen_r,
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    return@launch
+            // The audiobook may stream from the server (transcription pulls its audio on
+            // demand); only the chosen ebook must be readable, downloading it when remote.
+            openOrDownloadAudiobookshelfEbook(ebook, audiobookshelfDownloads, ebookDao) { opened ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    listenReadRepository.setLink(selectionAudioBookId, opened.id)
+                    findNavController().navigate(
+                        R.id.action_ebooks_to_reader,
+                        Bundle().apply {
+                            putInt("ebook_id", opened.id)
+                            putLong("listen_read_audiobook_id", selectionAudioBookId)
+                        },
+                    )
                 }
-                listenReadRepository.setLink(selectionAudioBookId, ebook.id)
-                findNavController().navigate(
-                    R.id.action_ebooks_to_reader,
-                    Bundle().apply {
-                        putInt("ebook_id", ebook.id)
-                        putLong("listen_read_audiobook_id", selectionAudioBookId)
-                    },
-                )
             }
         } else {
             if (ebook.origin == MediaOrigin.AUDIOBOOKSHELF) {
