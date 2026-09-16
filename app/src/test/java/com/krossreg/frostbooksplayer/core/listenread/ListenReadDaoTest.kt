@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.krossreg.frostbooksplayer.core.db.AudioDatabase
+import com.krossreg.frostbooksplayer.core.db.ListenReadChapterStateEntity
 import com.krossreg.frostbooksplayer.core.db.ListenReadTranscriptEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -69,9 +70,48 @@ class ListenReadDaoTest {
         assertEquals(emptyList<ListenReadTranscriptEntity>(), dao.getTranscripts(42, 0))
     }
 
-    private fun transcript(alignedEbook: Int) = ListenReadTranscriptEntity(
-        audioBookId = 42,
-        audioChapterIndex = 0,
+    @Test
+    fun `chapter pruning keeps current previous future and other books`() = runBlocking {
+        val dao = database.getListenReadDao()
+        dao.setLink(42, 7)
+        for (audioBookId in listOf(42L, 99L)) {
+            repeat(5) { chapter ->
+                dao.upsertTranscript(transcript(alignedEbook = 7, chapter = chapter, audioBookId = audioBookId))
+                dao.upsertChapterState(
+                    ListenReadChapterStateEntity(
+                        audioBookId = audioBookId,
+                        audioChapterIndex = chapter,
+                        chapterFingerprint = "fingerprint",
+                        modelRevision = ListenReadConfig.MODEL_REVISION,
+                        state = ListenReadChapterStatus.COMPLETE.name,
+                    ),
+                )
+            }
+        }
+
+        val oldestChapterToKeep = ListenReadCacheRetention.oldestChapterToKeep(currentChapterIndex = 3)
+        assertEquals(4, dao.pruneCacheBeforeChapter(42, oldestChapterToKeep))
+
+        for (chapter in 0..1) {
+            assertEquals(emptyList<ListenReadTranscriptEntity>(), dao.getTranscripts(42, chapter))
+            assertNull(dao.getChapterState(42, chapter))
+        }
+        for (chapter in 2..4) {
+            assertEquals(1, dao.getTranscripts(42, chapter).size)
+            assertEquals(ListenReadChapterStatus.COMPLETE.name, dao.getChapterState(42, chapter)?.state)
+        }
+        // The link is user state, and another audiobook's cache is outside this prune.
+        assertEquals(7, dao.getLink(42)?.ebookRowId)
+        for (chapter in 0..4) assertEquals(1, dao.getTranscripts(99, chapter).size)
+    }
+
+    private fun transcript(
+        alignedEbook: Int,
+        chapter: Int = 0,
+        audioBookId: Long = 42,
+    ) = ListenReadTranscriptEntity(
+        audioBookId = audioBookId,
+        audioChapterIndex = chapter,
         segmentStartMs = 0,
         segmentEndMs = 12_000,
         chapterFingerprint = "fingerprint",

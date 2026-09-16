@@ -189,6 +189,7 @@ class ListenReadTranscriptionWorker(
     ) {
         val durationMs = (chapter.durationInSecs * 1_000L).toLong().coerceAtLeast(0L)
         if (durationMs == 0L) return
+        if (!retainChapterOrPrune(audioBookId, chapterIndex)) return
         val fingerprint = ListenReadChapterFingerprint.create(chapter)
         dao.deleteStaleTranscripts(audioBookId, chapterIndex, fingerprint, ListenReadConfig.MODEL_REVISION)
         val state = dao.getChapterState(audioBookId, chapterIndex)
@@ -212,6 +213,9 @@ class ListenReadTranscriptionWorker(
                 // usable even though most of its alignments were already correct.
                 repairCachedGaps(audioBookId, chapterIndex, ebookId, paragraphs, cached)
             }
+            // Playback may have advanced while a cached chapter was being repaired.
+            // Do not let that work recreate a chapter outside the retention window.
+            if (!retainChapterOrPrune(audioBookId, chapterIndex)) return
             cached.clear()
             cached += dao.getTranscripts(audioBookId, chapterIndex)
             Log.i(
@@ -235,14 +239,16 @@ class ListenReadTranscriptionWorker(
                 "ranges=${ranges.joinToString { "${it.startMs}-${it.endMs}" }} cached=${cached.size}",
         )
         for (range in ranges) {
-            processRange(
+            val retained = processRange(
                 audioBookId, chapterIndex, chapter, fingerprint, range.startMs, range.endMs,
                 cached, ebookId, paragraphs, transcriber,
             )
-            if (stopRequested) return
+            if (!retained || stopRequested) return
         }
+        if (!retainChapterOrPrune(audioBookId, chapterIndex)) return
         updateState(audioBookId, chapterIndex, chapter, ListenReadChapterStatus.ALIGNING, coveredUntil(cached))
         realign(audioBookId, chapterIndex, ebookId, paragraphs)
+        if (!retainChapterOrPrune(audioBookId, chapterIndex)) return
         updateState(audioBookId, chapterIndex, chapter, ListenReadChapterStatus.COMPLETE, durationMs)
         Log.i(TAG, "chapter complete audiobook=$audioBookId chapter=$chapterIndex segments=${cached.size}")
     }
@@ -258,17 +264,18 @@ class ListenReadTranscriptionWorker(
         ebookId: Int,
         paragraphs: ListenReadPreparedParagraphs,
         transcriber: SpeechTranscriber,
-    ) {
+    ): Boolean {
         var cursor = rangeStartMs
         var boundaryContext = FloatArray(0)
         while (cursor < rangeEndMs) {
             currentCoroutineContext().ensureActive()
-            if (stopRequested) return
+            if (stopRequested) return false
+            if (!retainChapterOrPrune(audioBookId, chapterIndex)) return false
             // The book can finish mid-range; a long chapter's ranges must not
             // keep recreating what finishing just deleted.
             if (stopBecauseBookFinished(audioBookId)) {
                 stopRequested = true
-                return
+                return false
             }
             val containing = cached.firstOrNull {
                 cursor >= it.segmentStartMs && cursor < it.segmentEndMs
@@ -337,6 +344,9 @@ class ListenReadTranscriptionWorker(
             } else {
                 SpeechTranscript("", 0f)
             }
+            // Transcription can take long enough for playback to cross a chapter.
+            // Re-check before persisting so stale backfill cannot recreate pruned rows.
+            if (!retainChapterOrPrune(audioBookId, chapterIndex)) return false
             boundaryContext = segmentSamples.copyOfRange(
                 (segmentSamples.size - BOUNDARY_CONTEXT_SAMPLES).coerceAtLeast(0),
                 segmentSamples.size,
@@ -378,6 +388,20 @@ class ListenReadTranscriptionWorker(
             cursor = endMs
             updateState(audioBookId, chapterIndex, chapter, ListenReadChapterStatus.TRANSCRIBING, coveredUntil(cached))
         }
+        return true
+    }
+
+    private suspend fun retainChapterOrPrune(audioBookId: Long, chapterIndex: Int): Boolean {
+        val currentChapter = ListenReadCoordinator.playbackChapter(audioBookId) ?: return true
+        if (ListenReadCacheRetention.shouldKeep(chapterIndex, currentChapter)) return true
+        val oldestChapterToKeep = ListenReadCacheRetention.oldestChapterToKeep(currentChapter)
+        dao.pruneCacheBeforeChapter(audioBookId, oldestChapterToKeep)
+        Log.i(
+            TAG,
+            "chapter work dropped outside cache window audiobook=$audioBookId " +
+                "chapter=$chapterIndex currentChapter=$currentChapter oldestKept=$oldestChapterToKeep",
+        )
+        return false
     }
 
     private data class AlignmentResult(

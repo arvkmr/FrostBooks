@@ -130,6 +130,26 @@ interface ListenReadDao {
     @Query("DELETE FROM listen_read_chapter_state WHERE audioBookId = :audioBookId AND audioChapterIndex = :chapterIndex")
     suspend fun deleteChapterState(audioBookId: Long, chapterIndex: Int)
 
+    @Query(
+        """DELETE FROM listen_read_transcripts
+            WHERE audioBookId = :audioBookId AND audioChapterIndex < :oldestChapterToKeep"""
+    )
+    suspend fun deleteTranscriptsBeforeChapter(audioBookId: Long, oldestChapterToKeep: Int): Int
+
+    @Query(
+        """DELETE FROM listen_read_chapter_state
+            WHERE audioBookId = :audioBookId AND audioChapterIndex < :oldestChapterToKeep"""
+    )
+    suspend fun deleteChapterStatesBeforeChapter(audioBookId: Long, oldestChapterToKeep: Int): Int
+
+    /** Deletes only derived cache data; the user's audiobook-to-ebook link is retained. */
+    @Transaction
+    suspend fun pruneCacheBeforeChapter(audioBookId: Long, oldestChapterToKeep: Int): Int {
+        if (oldestChapterToKeep <= 0) return 0
+        return deleteTranscriptsBeforeChapter(audioBookId, oldestChapterToKeep) +
+            deleteChapterStatesBeforeChapter(audioBookId, oldestChapterToKeep)
+    }
+
     @Query("DELETE FROM listen_read_transcripts WHERE audioBookId = :audioBookId")
     suspend fun deleteTranscriptsForBook(audioBookId: Long)
 

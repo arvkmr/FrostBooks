@@ -47,6 +47,17 @@ object ListenReadConfig {
     const val MAX_SEGMENT_MS = 18_000L
 }
 
+/** Keeps the active playback chapter plus one completed chapter behind it. */
+object ListenReadCacheRetention {
+    const val CHAPTERS_BEHIND = 1
+
+    fun oldestChapterToKeep(currentChapterIndex: Int): Int =
+        (currentChapterIndex - CHAPTERS_BEHIND).coerceAtLeast(0)
+
+    fun shouldKeep(chapterIndex: Int, currentChapterIndex: Int): Boolean =
+        chapterIndex >= oldestChapterToKeep(currentChapterIndex)
+}
+
 object ListenReadBacklogPlanner {
     fun targetChapters(currentChapter: Int, chapterCount: Int): List<Int> {
         if (currentChapter !in 0 until chapterCount) return emptyList()

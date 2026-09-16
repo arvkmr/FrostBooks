@@ -255,7 +255,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 lastSyncAlignment = null
                 lastDisplayedSyncSentenceStart = null
                 lastDisplayedSyncEbookChapterIndex = null
-                listenReadCoordinator.schedule(listenReadAudioBookId, chapterIndex, positionMs)
+                scheduleListenReadChapter(chapterIndex, positionMs)
             }
             lastSyncPositionMs = positionMs
             lastSyncUpdateElapsedMs = nowElapsedMs
@@ -275,8 +275,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
                 lastSyncPositionMs = null
                 lastSyncUpdateElapsedMs = null
                 observeSyncChapter(chapterIndex)
-                listenReadCoordinator.schedule(
-                    listenReadAudioBookId,
+                scheduleListenReadChapter(
                     chapterIndex,
                     (file.elapsedSeconds.coerceAtLeast(0f) * 1_000L).toLong(),
                 )
@@ -1392,11 +1391,20 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             if (listenReadCoordinator.modelsReady) R.string.listen_read_syncing
             else R.string.listen_read_downloading,
         )
-        listenReadCoordinator.schedule(
-            listenReadAudioBookId,
+        scheduleListenReadChapter(
             chapterIndex,
             (audioPlayer.getCurrentPosition() * 1_000L).toLong(),
         )
+    }
+
+    private fun scheduleListenReadChapter(chapterIndex: Int, positionMs: Long) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            listenReadCoordinator.scheduleIfLinked(
+                listenReadAudioBookId,
+                chapterIndex,
+                positionMs,
+            )
+        }
     }
 
     private fun observeSyncChapter(chapterIndex: Int) {
@@ -1480,7 +1488,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         if (now - lastStaleRescheduleElapsedMs < LISTEN_READ_RESCHEDULE_INTERVAL_MS) return
         lastStaleRescheduleElapsedMs = now
         Log.i(LISTEN_READ_LOG_TAG, "coverage missing behind playback chapter=$chapterIndex positionMs=$positionMs")
-        listenReadCoordinator.schedule(listenReadAudioBookId, chapterIndex, positionMs)
+        scheduleListenReadChapter(chapterIndex, positionMs)
     }
 
     private fun showAlignmentAt(positionMs: Long) {        if (syncAlignments.isEmpty()) {

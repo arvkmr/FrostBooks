@@ -16,6 +16,7 @@ import com.krossreg.frostbooksplayer.R
 import com.krossreg.frostbooksplayer.core.db.ListenReadDao
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -83,6 +84,16 @@ class ListenReadCoordinator @Inject constructor(
 
     suspend fun scheduleIfLinked(audioBookId: Long, chapterIndex: Int, currentPositionMs: Long) {
         if (!isSupported || !hasModelDownloadConsent || dao.getLinkedEbook(audioBookId) == null) return
+        notePlaybackChapter(audioBookId, chapterIndex)
+        val oldestChapterToKeep = ListenReadCacheRetention.oldestChapterToKeep(chapterIndex)
+        val deletedRows = dao.pruneCacheBeforeChapter(audioBookId, oldestChapterToKeep)
+        if (deletedRows > 0) {
+            Log.i(
+                TAG,
+                "cache pruned audiobook=$audioBookId currentChapter=$chapterIndex " +
+                    "oldestKept=$oldestChapterToKeep rows=$deletedRows",
+            )
+        }
         schedule(audioBookId, chapterIndex, currentPositionMs)
     }
 
@@ -147,6 +158,7 @@ class ListenReadCoordinator @Inject constructor(
 
         private val READER_SESSION = AtomicLong(ListenReadConfig.NO_AUDIOBOOK_ID)
         private val PLAYBACK_SESSION = AtomicLong(ListenReadConfig.NO_AUDIOBOOK_ID)
+        private val PLAYBACK_CHAPTER = AtomicReference<PlaybackChapter?>()
 
         // Shared by every coordinator instance so the player-side listener (which
         // cannot use Hilt) dedupes against the reader-side schedules.
@@ -175,6 +187,13 @@ class ListenReadCoordinator @Inject constructor(
 
         fun playbackCovers(audioBookId: Long): Boolean =
             PLAYBACK_SESSION.get() == audioBookId
+
+        internal fun notePlaybackChapter(audioBookId: Long, chapterIndex: Int) {
+            if (chapterIndex >= 0) PLAYBACK_CHAPTER.set(PlaybackChapter(audioBookId, chapterIndex))
+        }
+
+        internal fun playbackChapter(audioBookId: Long): Int? =
+            PLAYBACK_CHAPTER.get()?.takeIf { it.audioBookId == audioBookId }?.chapterIndex
 
         /** Transcription may run while the reader is open or its audiobook plays. */
         fun sessionCovers(audioBookId: Long): Boolean =
@@ -232,5 +251,7 @@ class ListenReadCoordinator @Inject constructor(
                 planPositionMs = -1L
             }
         }
+
+        private data class PlaybackChapter(val audioBookId: Long, val chapterIndex: Int)
     }
 }

@@ -6,6 +6,19 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class ListenReadPlanningTest {
+
+    @Test
+    fun `cache retention keeps exactly one chapter behind playback`() {
+        assertEquals(0, ListenReadCacheRetention.oldestChapterToKeep(0))
+        assertEquals(0, ListenReadCacheRetention.oldestChapterToKeep(1))
+        assertEquals(4, ListenReadCacheRetention.oldestChapterToKeep(5))
+        assertEquals(false, ListenReadCacheRetention.shouldKeep(3, 5))
+        assertEquals(true, ListenReadCacheRetention.shouldKeep(4, 5))
+        assertEquals(true, ListenReadCacheRetention.shouldKeep(5, 5))
+        // Look-ahead transcription remains available.
+        assertEquals(true, ListenReadCacheRetention.shouldKeep(6, 5))
+    }
+
     @Test
     fun `backlog contains current and next two chapters`() {
         assertEquals(listOf(4, 5, 6), ListenReadBacklogPlanner.targetChapters(4, 10))
