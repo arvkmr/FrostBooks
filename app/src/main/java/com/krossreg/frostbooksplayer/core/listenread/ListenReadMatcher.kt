@@ -55,6 +55,53 @@ object ListenReadParagraphs {
     }
 }
 
+/**
+ * Per-run precomputed lookup for [ListenReadMatcher]. A global ranking pass
+ * re-normalized every paragraph of the whole book for every ASR turn — measured
+ * at ~16 s per pass on a ~6,000-paragraph book — which left the worker unable
+ * to keep up with playback. Normalized text, tokens, and character trigrams are
+ * computed once here instead.
+ */
+class ListenReadPreparedParagraphs(val paragraphs: List<EbookParagraph>) {
+
+    internal class PreparedEntry(
+        val paragraph: EbookParagraph,
+        val tokens: List<String>,
+        val tokenSet: Set<String>,
+        val compactPrefix: String,
+        val compactSuffix: String,
+        val ngrams: LongArray,
+    )
+
+    internal val entries: List<PreparedEntry> = paragraphs.map { paragraph ->
+        val normalized = ListenReadMatcher.normalize(paragraph.text)
+        val tokens = normalized.split(' ').filter(String::isNotBlank)
+        val compact = normalized.replace(" ", "")
+        PreparedEntry(
+            paragraph = paragraph,
+            tokens = tokens,
+            tokenSet = tokens.toHashSet(),
+            compactPrefix = compact.take(2),
+            compactSuffix = compact.takeLast(2),
+            ngrams = ListenReadMatcher.characterTrigrams(normalized),
+        )
+    }
+
+    /** First occurrence wins, mirroring the previous firstOrNull lookups. */
+    internal val byChapterStart: Map<Pair<Int, Int>, PreparedEntry> = buildMap {
+        // Qualified: an unqualified `entries` here is the receiver map's own entries.
+        this@ListenReadPreparedParagraphs.entries.forEach { entry ->
+            val key = entry.paragraph.chapterIndex to entry.paragraph.start
+            if (!containsKey(key)) put(key, entry)
+        }
+    }
+
+    fun sequenceIndexOf(chapterIndex: Int?, paragraphStart: Int?): Int? {
+        if (chapterIndex == null || paragraphStart == null) return null
+        return byChapterStart[chapterIndex to paragraphStart]?.paragraph?.sequenceIndex
+    }
+}
+
 /** Fuzzy, continuity-aware ASR-to-ebook paragraph matcher. */
 object ListenReadMatcher {
     private const val ACCEPT_SCORE = 0.58f
@@ -62,25 +109,42 @@ object ListenReadMatcher {
     private const val GLOBAL_RELOCATION_SCORE = 0.72f
     private const val MIN_MARGIN = 0.06f
 
+    fun prepare(paragraphs: List<EbookParagraph>): ListenReadPreparedParagraphs =
+        ListenReadPreparedParagraphs(paragraphs)
+
     fun match(
         transcript: String,
         asrConfidence: Float,
         paragraphs: List<EbookParagraph>,
         previousSequenceIndex: Int? = null,
-    ): ParagraphMatch? = evaluate(
-        transcript,
-        asrConfidence,
-        paragraphs,
-        previousSequenceIndex,
-    ).match
+    ): ParagraphMatch? = evaluate(transcript, asrConfidence, paragraphs, previousSequenceIndex).match
+
+    fun match(
+        transcript: String,
+        asrConfidence: Float,
+        prepared: ListenReadPreparedParagraphs,
+        previousSequenceIndex: Int? = null,
+    ): ParagraphMatch? = evaluate(transcript, asrConfidence, prepared, previousSequenceIndex).match
 
     fun evaluate(
         transcript: String,
         asrConfidence: Float,
         paragraphs: List<EbookParagraph>,
         previousSequenceIndex: Int? = null,
+    ): ListenReadMatchDecision = evaluate(
+        transcript,
+        asrConfidence,
+        prepare(paragraphs),
+        previousSequenceIndex,
+    )
+
+    fun evaluate(
+        transcript: String,
+        asrConfidence: Float,
+        prepared: ListenReadPreparedParagraphs,
+        previousSequenceIndex: Int? = null,
     ): ListenReadMatchDecision {
-        if (paragraphs.isEmpty()) {
+        if (prepared.entries.isEmpty()) {
             return ListenReadMatchDecision(null, null, null, "none", "ebook has no paragraphs")
         }
         val tokenCount = normalize(transcript).split(' ').count(String::isNotBlank)
@@ -88,11 +152,13 @@ object ListenReadMatcher {
             return ListenReadMatchDecision(null, null, null, "none", "transcript has only $tokenCount tokens")
         }
 
-        val localCandidates = previousSequenceIndex?.let { previous ->
-            paragraphs.filter { it.sequenceIndex in (previous - 1)..(previous + 12) }
+        val localEntries = previousSequenceIndex?.let { previous ->
+            prepared.entries.filter {
+                it.paragraph.sequenceIndex in (previous - 1)..(previous + 12)
+            }
         }.orEmpty()
 
-        val localRanked = rank(transcript, asrConfidence, localCandidates)
+        val localRanked = rank(transcript, asrConfidence, localEntries)
         val localBest = accepted(localRanked, continuity = previousSequenceIndex != null)
         if (localBest != null) {
             return ListenReadMatchDecision(
@@ -104,7 +170,7 @@ object ListenReadMatcher {
             )
         }
 
-        val globalRanked = rank(transcript, asrConfidence, paragraphs)
+        val globalRanked = rank(transcript, asrConfidence, prepared.entries)
         val globalBest = globalRanked.firstOrNull()
             ?: return ListenReadMatchDecision(null, null, null, "global", "no candidates")
         val margin = globalBest.score - (globalRanked.getOrNull(1)?.score ?: 0f)
@@ -133,31 +199,116 @@ object ListenReadMatcher {
         return best.takeIf { continuity && it.score >= CONTINUITY_SCORE && margin >= MIN_MARGIN }
     }
 
+    private class Query(
+        val tokens: List<String>,
+        val tokenSet: Set<String>,
+        val ngrams: LongArray,
+        val asrConfidence: Float,
+    )
+
+    private fun queryFor(transcript: String, asrConfidence: Float): Query {
+        val normalized = normalize(transcript)
+        val tokens = normalized.split(' ').filter(String::isNotBlank)
+        return Query(tokens, tokens.toHashSet(), characterTrigrams(normalized), asrConfidence)
+    }
+
     private fun rank(
         transcript: String,
         asrConfidence: Float,
-        paragraphs: List<EbookParagraph>,
+        entries: List<ListenReadPreparedParagraphs.PreparedEntry>,
+    ): List<ParagraphMatch> = rank(queryFor(transcript, asrConfidence), entries)
+
+    private fun rank(
+        query: Query,
+        entries: List<ListenReadPreparedParagraphs.PreparedEntry>,
     ): List<ParagraphMatch> {
-        if (paragraphs.isEmpty()) return emptyList()
-        val query = normalize(transcript)
+        if (entries.isEmpty()) return emptyList()
         val candidates = mutableListOf<ParagraphMatch>()
-        for (startIndex in paragraphs.indices) {
+        for (startIndex in entries.indices) {
             for (windowSize in 1..3) {
-                val window = paragraphs.subList(startIndex, minOf(startIndex + windowSize, paragraphs.size))
-                if (window.zipWithNext().any { (a, b) -> b.sequenceIndex != a.sequenceIndex + 1 }) break
-                if (window.any { it.chapterIndex != window.first().chapterIndex }) break
-                val joined = window.joinToString(" ") { it.text }
-                val score = similarity(query, normalize(joined), asrConfidence)
+                val window = entries.subList(startIndex, minOf(startIndex + windowSize, entries.size))
+                if (window.zipWithNext().any { (a, b) ->
+                        b.paragraph.sequenceIndex != a.paragraph.sequenceIndex + 1
+                    }
+                ) break
+                if (window.any { it.paragraph.chapterIndex != window.first().paragraph.chapterIndex }) break
+                val score = windowSimilarity(query, window)
                 val representative = window.maxByOrNull {
-                    tokenContainment(query.split(' '), normalize(it.text).split(' '))
+                    tokenContainment(query.tokenSet, it.tokenSet)
                 } ?: continue
-                candidates += ParagraphMatch(representative, window.first(), window.last(), score)
+                candidates += ParagraphMatch(
+                    representative.paragraph,
+                    window.first().paragraph,
+                    window.last().paragraph,
+                    score,
+                )
             }
         }
         return candidates
             .groupBy { it.paragraph.sequenceIndex }
             .mapNotNull { (_, matches) -> matches.maxByOrNull(ParagraphMatch::score) }
             .sortedByDescending(ParagraphMatch::score)
+    }
+
+    /**
+     * Same weights as [similarity], computed from the prebuilt per-paragraph
+     * tokens and trigrams. Boundary trigrams spanning joined paragraphs are
+     * reconstructed so scores match the string-based path exactly.
+     */
+    private fun windowSimilarity(
+        query: Query,
+        window: List<ListenReadPreparedParagraphs.PreparedEntry>,
+    ): Float {
+        val rightTokenCount = window.sumOf { it.tokens.size }
+        if (query.tokens.isEmpty() || rightTokenCount < 4) return 0f
+        val rightTokens = window.flatMap(ListenReadPreparedParagraphs.PreparedEntry::tokens)
+        val lcs = lcsLength(query.tokens, rightTokens).toFloat() / query.tokens.size
+        val trigrams = windowTrigramContainment(query, window)
+        val containment = windowTokenContainment(query, window)
+        val extraCandidateRatio =
+            (rightTokenCount - query.tokens.size).coerceAtLeast(0).toFloat() / rightTokenCount
+        return (0.45f * lcs + 0.25f * trigrams + 0.20f * containment +
+            0.10f * query.asrConfidence.coerceIn(0f, 1f) - 0.15f * extraCandidateRatio)
+            .coerceIn(0f, 1f)
+    }
+
+    private fun windowTrigramContainment(
+        query: Query,
+        window: List<ListenReadPreparedParagraphs.PreparedEntry>,
+    ): Float {
+        if (query.ngrams.isEmpty()) return 0f
+        val boundary = LongArray((window.size - 1).coerceAtLeast(0) * 2)
+        var boundaryCount = 0
+        window.zipWithNext().forEach { (left, right) ->
+            if (left.compactSuffix.isNotEmpty() && right.compactPrefix.isNotEmpty()) {
+                boundary[boundaryCount++] = encodeCharacterGram(
+                    left.compactSuffix.takeLast(2) + right.compactPrefix.take(1),
+                )
+                boundary[boundaryCount++] = encodeCharacterGram(
+                    left.compactSuffix.takeLast(1) + right.compactPrefix.take(2),
+                )
+            }
+        }
+        var shared = 0
+        for (gram in query.ngrams) {
+            if (
+                boundaryContains(boundary, boundaryCount, gram) ||
+                window.any { it.ngrams.binarySearch(gram) >= 0 }
+            ) shared++
+        }
+        return shared.toFloat() / query.ngrams.size
+    }
+
+    private fun windowTokenContainment(
+        query: Query,
+        window: List<ListenReadPreparedParagraphs.PreparedEntry>,
+    ): Float {
+        if (query.tokenSet.isEmpty()) return 0f
+        var shared = 0
+        for (token in query.tokenSet) {
+            if (window.any { it.tokenSet.contains(token) }) shared++
+        }
+        return shared.toFloat() / query.tokenSet.size
     }
 
     internal fun similarity(normalizedLeft: String, normalizedRight: String, asrConfidence: Float): Float {
@@ -167,7 +318,7 @@ object ListenReadMatcher {
         // The ASR segment is normally a short excerpt from a longer paragraph, so
         // coverage is measured against the transcript rather than paragraph length.
         val lcs = lcsLength(leftTokens, rightTokens).toFloat() / leftTokens.size
-        val trigrams = containment(characterNgrams(normalizedLeft, 3), characterNgrams(normalizedRight, 3))
+        val trigrams = containment(characterTrigrams(normalizedLeft), characterTrigrams(normalizedRight))
         val containment = tokenContainment(leftTokens, rightTokens)
         val extraCandidateRatio =
             (rightTokens.size - leftTokens.size).coerceAtLeast(0).toFloat() / rightTokens.size
@@ -198,20 +349,63 @@ object ListenReadMatcher {
         return previous.last()
     }
 
-    private fun characterNgrams(value: String, size: Int): Set<String> {
+    /**
+     * Exact, allocation-light representation of the distinct UTF-16 trigrams in [value].
+     * A previous per-paragraph `LinkedHashSet<String>` retained millions of tiny objects
+     * for a full ebook and exhausted Android's 256 MB managed heap. The top bits encode
+     * the gram length, so short strings retain the old set semantics without hash risk.
+     */
+    internal fun characterTrigrams(value: String): LongArray {
         val compact = value.replace(" ", "")
-        if (compact.length <= size) return setOf(compact)
-        return (0..compact.length - size).mapTo(linkedSetOf()) { compact.substring(it, it + size) }
+        if (compact.length <= TRIGRAM_SIZE) return longArrayOf(encodeCharacterGram(compact))
+
+        val grams = LongArray(compact.length - TRIGRAM_SIZE + 1) { index ->
+            encodeCharacterGram(compact, index, TRIGRAM_SIZE)
+        }
+        grams.sort()
+        var uniqueCount = 1
+        for (index in 1 until grams.size) {
+            if (grams[index] != grams[uniqueCount - 1]) {
+                grams[uniqueCount++] = grams[index]
+            }
+        }
+        return if (uniqueCount == grams.size) grams else grams.copyOf(uniqueCount)
     }
 
-    private fun <T> containment(left: Set<T>, right: Set<T>): Float {
+    private fun encodeCharacterGram(value: String): Long =
+        encodeCharacterGram(value, 0, value.length)
+
+    private fun encodeCharacterGram(value: String, start: Int, length: Int): Long {
+        require(length in 0..TRIGRAM_SIZE)
+        var encoded = length.toLong() shl GRAM_LENGTH_SHIFT
+        for (index in 0 until length) {
+            val shift = (TRIGRAM_SIZE - 1 - index) * UTF16_CODE_UNIT_BITS
+            encoded = encoded or (value[start + index].code.toLong() shl shift)
+        }
+        return encoded
+    }
+
+    private fun boundaryContains(boundary: LongArray, size: Int, gram: Long): Boolean {
+        for (index in 0 until size) if (boundary[index] == gram) return true
+        return false
+    }
+
+    private fun containment(left: LongArray, right: LongArray): Float {
+        if (left.isEmpty() || right.isEmpty()) return 0f
+        var shared = 0
+        for (gram in left) if (right.binarySearch(gram) >= 0) shared++
+        return shared.toFloat() / left.size
+    }
+
+    private fun tokenContainment(leftTokens: List<String>, rightTokens: List<String>): Float =
+        tokenContainment(leftTokens.toHashSet(), rightTokens.toHashSet())
+
+    private fun tokenContainment(left: Set<String>, right: Set<String>): Float {
         if (left.isEmpty() || right.isEmpty()) return 0f
         return left.intersect(right).size.toFloat() / left.size
     }
 
-    private fun tokenContainment(left: List<String>, right: List<String>): Float {
-        if (left.isEmpty() || right.isEmpty()) return 0f
-        val shared = left.toSet().intersect(right.toSet()).size
-        return shared.toFloat() / left.toSet().size.coerceAtLeast(1)
-    }
+    private const val TRIGRAM_SIZE = 3
+    private const val UTF16_CODE_UNIT_BITS = 16
+    private const val GRAM_LENGTH_SHIFT = TRIGRAM_SIZE * UTF16_CODE_UNIT_BITS
 }

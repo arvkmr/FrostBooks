@@ -41,6 +41,9 @@ class ListenReadTranscriptionWorker(
     private val decoder: StreamingAudioDecoder = MediaCodecStreamingAudioDecoder()
     private var speechModelsReady = false
 
+    /** Set when the book finished mid-run; every loop level honors it. */
+    private var stopRequested = false
+
     /**
      * Audiobookshelf chapters are logical locators, not files. The resolver maps them to
      * a downloaded track document or the server's file URL; null when Hilt is unavailable
@@ -65,6 +68,12 @@ class ListenReadTranscriptionWorker(
         if (audioBookId == ListenReadConfig.NO_AUDIOBOOK_ID || requestedChapter < 0 || !Process.is64Bit()) {
             return Result.failure()
         }
+        // Transcription runs while its reader is open or its audiobook is actively
+        // playing; persisted jobs must not outlive both across a process restart.
+        if (!ListenReadCoordinator.sessionCovers(audioBookId)) {
+            Log.i(TAG, "worker skipped: no reader or playback session audiobook=$audioBookId")
+            return Result.success()
+        }
 
         Log.i(TAG, "worker start audiobook=$audioBookId chapter=$requestedChapter positionMs=$requestedPositionMs")
 
@@ -80,7 +89,12 @@ class ListenReadTranscriptionWorker(
         val chapters = book.bookFiles.sortedBy { it.index ?: Int.MAX_VALUE }
         if (requestedChapter !in chapters.indices) return Result.success()
 
-        val paragraphs = runCatching { ListenReadEbookText.loadParagraphs(applicationContext, ebook) }
+        val paragraphs = runCatching {
+            // Precompute the matcher's normalized/tokenized view once per run; a
+            // global ranking pass previously re-normalized every paragraph per
+            // ASR turn (~16 s per pass on a large book).
+            ListenReadMatcher.prepare(ListenReadEbookText.loadParagraphs(applicationContext, ebook))
+        }
             .getOrElse { error ->
                 markFailed(audioBookId, requestedChapter, "Could not read linked ebook: ${error.message}")
                 return Result.failure()
@@ -88,36 +102,57 @@ class ListenReadTranscriptionWorker(
 
         val transcriber = SoniqoSpeechTranscriber(applicationContext)
         var activeChapterIndex = requestedChapter
+        stopRequested = false
         try {
             val targetIndices = ListenReadBacklogPlanner.targetChapters(requestedChapter, chapters.size)
+            // Backfill of the requested chapter runs after the ahead work of every
+            // planned chapter: playback is moving forward, so the next chapters'
+            // alignments matter far more than the already-listened history.
+            val deferredBackfill = mutableListOf<Pair<Int, List<ListenReadProcessingRange>>>()
             for (chapterIndex in targetIndices) {
                 activeChapterIndex = chapterIndex
                 currentCoroutineContext().ensureActive()
-                // Re-checked per chapter: playback can reach the end while this job is running,
-                // and the cleanup that fires then would otherwise be undone by the next chapter.
-                if (db.getAudioBookDao().isBookFinished(audioBookId) == true) {
-                    Log.i(TAG, "worker stopping: audiobook=$audioBookId finished mid-run")
-                    db.getAudioBookDao().deleteListenReadTranscripts(audioBookId)
-                    db.getAudioBookDao().deleteListenReadChapterStates(audioBookId)
-                    return Result.success()
-                }
+                if (stopBecauseBookFinished(audioBookId)) return Result.success()
                 val chapter = chapters[chapterIndex]
-                val urgentPosition = if (chapterIndex == requestedChapter) requestedPositionMs else null
+                val plan = ListenReadRangePlanner.urgentFirstPlan(
+                    if (chapterIndex == requestedChapter) requestedPositionMs else null,
+                    (chapter.durationInSecs * 1_000L).toLong().coerceAtLeast(0L),
+                )
+                if (plan.backfill.isNotEmpty()) deferredBackfill += chapterIndex to plan.backfill
+                if (plan.ahead.isEmpty()) continue
                 processChapter(
                     audioBookId = audioBookId,
                     chapterIndex = chapterIndex,
                     chapter = chapter,
                     ebookId = ebook.id,
                     paragraphs = paragraphs,
-                    urgentPositionMs = urgentPosition,
+                    ranges = plan.ahead,
                     transcriber = transcriber,
                 )
+                if (stopRequested) return Result.success()
+            }
+            for ((chapterIndex, ranges) in deferredBackfill) {
+                activeChapterIndex = chapterIndex
+                currentCoroutineContext().ensureActive()
+                if (stopBecauseBookFinished(audioBookId)) return Result.success()
+                processChapter(
+                    audioBookId = audioBookId,
+                    chapterIndex = chapterIndex,
+                    chapter = chapters[chapterIndex],
+                    ebookId = ebook.id,
+                    paragraphs = paragraphs,
+                    ranges = ranges,
+                    transcriber = transcriber,
+                )
+                if (stopRequested) return Result.success()
             }
             return Result.success()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            clearPlanForThisRun(audioBookId, requestedChapter, requestedPositionMs)
             Log.i(TAG, "worker cancelled audiobook=$audioBookId activeChapter=$activeChapterIndex")
             throw cancelled
         } catch (error: Throwable) {
+            clearPlanForThisRun(audioBookId, requestedChapter, requestedPositionMs)
             Log.e(TAG, "worker failed audiobook=$audioBookId activeChapter=$activeChapterIndex", error)
             markFailed(audioBookId, activeChapterIndex, error.message ?: error.javaClass.simpleName)
             return Result.retry()
@@ -126,13 +161,30 @@ class ListenReadTranscriptionWorker(
         }
     }
 
+    private fun clearPlanForThisRun(audioBookId: Long, chapterIndex: Int, positionMs: Long) {
+        // Identity-guarded: a replaced run must not clear its successor's plan.
+        ListenReadCoordinator.clearScheduledPlan(audioBookId, chapterIndex, positionMs)
+    }
+
+    /**
+     * Re-checked per chapter: playback can reach the end while this job is running,
+     * and the cleanup that fires then would otherwise be undone by the next chapter.
+     */
+    private suspend fun stopBecauseBookFinished(audioBookId: Long): Boolean {
+        if (db.getAudioBookDao().isBookFinished(audioBookId) != true) return false
+        Log.i(TAG, "worker stopping: audiobook=$audioBookId finished mid-run")
+        db.getAudioBookDao().deleteListenReadTranscripts(audioBookId)
+        db.getAudioBookDao().deleteListenReadChapterStates(audioBookId)
+        return true
+    }
+
     private suspend fun processChapter(
         audioBookId: Long,
         chapterIndex: Int,
         chapter: AudioBookFileEntity,
         ebookId: Int,
-        paragraphs: List<EbookParagraph>,
-        urgentPositionMs: Long?,
+        paragraphs: ListenReadPreparedParagraphs,
+        ranges: List<ListenReadProcessingRange>,
         transcriber: SpeechTranscriber,
     ) {
         val durationMs = (chapter.durationInSecs * 1_000L).toLong().coerceAtLeast(0L)
@@ -177,13 +229,17 @@ class ListenReadTranscriptionWorker(
         updateState(audioBookId, chapterIndex, chapter, ListenReadChapterStatus.TRANSCRIBING, coveredUntil(cached))
         setForeground(foregroundInfo("Syncing ${chapter.name}", null))
 
-        val ranges = ListenReadRangePlanner.urgentFirst(urgentPositionMs, durationMs)
-        Log.i(TAG, "chapter work audiobook=$audioBookId chapter=$chapterIndex ranges=${ranges.joinToString { "${it.startMs}-${it.endMs}" }} cached=${cached.size}")
+        Log.i(
+            TAG,
+            "chapter work audiobook=$audioBookId chapter=$chapterIndex " +
+                "ranges=${ranges.joinToString { "${it.startMs}-${it.endMs}" }} cached=${cached.size}",
+        )
         for (range in ranges) {
             processRange(
                 audioBookId, chapterIndex, chapter, fingerprint, range.startMs, range.endMs,
                 cached, ebookId, paragraphs, transcriber,
             )
+            if (stopRequested) return
         }
         updateState(audioBookId, chapterIndex, chapter, ListenReadChapterStatus.ALIGNING, coveredUntil(cached))
         realign(audioBookId, chapterIndex, ebookId, paragraphs)
@@ -200,13 +256,20 @@ class ListenReadTranscriptionWorker(
         rangeEndMs: Long,
         cached: MutableList<ListenReadTranscriptEntity>,
         ebookId: Int,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
         transcriber: SpeechTranscriber,
     ) {
         var cursor = rangeStartMs
         var boundaryContext = FloatArray(0)
         while (cursor < rangeEndMs) {
             currentCoroutineContext().ensureActive()
+            if (stopRequested) return
+            // The book can finish mid-range; a long chapter's ranges must not
+            // keep recreating what finishing just deleted.
+            if (stopBecauseBookFinished(audioBookId)) {
+                stopRequested = true
+                return
+            }
             val containing = cached.firstOrNull {
                 cursor >= it.segmentStartMs && cursor < it.segmentEndMs
             }
@@ -241,7 +304,22 @@ class ListenReadTranscriptionWorker(
                 .coerceAtLeast(1L)
             val cutSamples = minOf(samples.size, (cutMs * SAMPLE_RATE / 1_000L).toInt())
             val endMs = minOf(rangeEndMs, cursor + cutMs)
-            val segmentSamples = samples.copyOf(cutSamples)
+            // Anchor at speech onset, not the decode cursor: a leading pause
+            // otherwise delays the first highlight of every segment by its length.
+            val onsetSample = SilenceBoundary.speechOnsetSample(samples, cutSamples)
+            val onsetMs: Long
+            val segmentSamples: FloatArray
+            if (
+                onsetSample > 0 &&
+                onsetSample * 1_000L / SAMPLE_RATE >= MIN_ONSET_TRIM_MS &&
+                cutSamples - onsetSample >= MIN_ONSET_TAIL_SAMPLES
+            ) {
+                onsetMs = onsetSample * 1_000L / SAMPLE_RATE
+                segmentSamples = samples.copyOfRange(onsetSample, cutSamples)
+            } else {
+                onsetMs = 0L
+                segmentSamples = samples.copyOf(cutSamples)
+            }
             val speechInput = FloatArray(boundaryContext.size + segmentSamples.size).also { combined ->
                 boundaryContext.copyInto(combined)
                 segmentSamples.copyInto(combined, boundaryContext.size)
@@ -263,10 +341,27 @@ class ListenReadTranscriptionWorker(
                 (segmentSamples.size - BOUNDARY_CONTEXT_SAMPLES).coerceAtLeast(0),
                 segmentSamples.size,
             )
+            if (onsetMs > 0L) {
+                // Silent filler keeps the transcript tiling gapless so cached
+                // coverage and containment checks stay contiguous.
+                val filler = ListenReadTranscriptEntity(
+                    audioBookId = audioBookId,
+                    audioChapterIndex = chapterIndex,
+                    segmentStartMs = cursor,
+                    segmentEndMs = cursor + onsetMs,
+                    chapterFingerprint = fingerprint,
+                    modelRevision = ListenReadConfig.MODEL_REVISION,
+                    transcript = "",
+                    confidence = 0f,
+                )
+                dao.upsertTranscript(filler)
+                cached.removeAll { it.segmentStartMs == filler.segmentStartMs }
+                cached += filler
+            }
             val raw = ListenReadTranscriptEntity(
                 audioBookId = audioBookId,
                 audioChapterIndex = chapterIndex,
-                segmentStartMs = cursor,
+                segmentStartMs = cursor + onsetMs,
                 segmentEndMs = endMs,
                 chapterFingerprint = fingerprint,
                 modelRevision = ListenReadConfig.MODEL_REVISION,
@@ -276,7 +371,7 @@ class ListenReadTranscriptionWorker(
             val alignment = align(raw, ebookId, paragraphs, cached)
             val aligned = alignment.entity
             dao.upsertTranscript(aligned)
-            cached.removeAll { it.segmentStartMs == cursor }
+            cached.removeAll { it.segmentStartMs == raw.segmentStartMs }
             cached += aligned
             repairPreviousGap(aligned, ebookId, paragraphs, cached)
             logAlignmentDecision(chapterIndex, raw, alignment, paragraphs)
@@ -295,7 +390,7 @@ class ListenReadTranscriptionWorker(
     private fun align(
         segment: ListenReadTranscriptEntity,
         ebookId: Int,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
         preceding: List<ListenReadTranscriptEntity>,
     ): AlignmentResult {
         val previousSequence = previousSequenceBefore(segment.segmentStartMs, preceding, paragraphs)
@@ -363,20 +458,18 @@ class ListenReadTranscriptionWorker(
     private fun previousSequenceBefore(
         segmentStartMs: Long,
         segments: List<ListenReadTranscriptEntity>,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
     ): Int? = segments
         .filter { it.segmentStartMs < segmentStartMs && it.paragraphStart != null }
         .maxByOrNull { it.segmentStartMs }
         ?.let { previous ->
-            paragraphs.firstOrNull {
-                it.chapterIndex == previous.ebookChapterIndex && it.start == previous.paragraphStart
-            }?.sequenceIndex
+            paragraphs.sequenceIndexOf(previous.ebookChapterIndex, previous.paragraphStart)
         }
 
     private suspend fun repairPreviousGap(
         current: ListenReadTranscriptEntity,
         ebookId: Int,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
         cached: MutableList<ListenReadTranscriptEntity>,
     ): Boolean {
         val previous = cached
@@ -412,7 +505,7 @@ class ListenReadTranscriptionWorker(
         audioBookId: Long,
         chapterIndex: Int,
         ebookId: Int,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
         cached: MutableList<ListenReadTranscriptEntity>,
     ) {
         var repairedCount = 0
@@ -449,7 +542,7 @@ class ListenReadTranscriptionWorker(
         audioBookId: Long,
         chapterIndex: Int,
         ebookId: Int,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
     ) {
         val ordered = dao.getTranscripts(audioBookId, chapterIndex).sortedBy { it.segmentStartMs }
         val rebuilt = mutableListOf<ListenReadTranscriptEntity>()
@@ -467,12 +560,12 @@ class ListenReadTranscriptionWorker(
         audioChapterIndex: Int,
         raw: ListenReadTranscriptEntity,
         result: AlignmentResult,
-        paragraphs: List<EbookParagraph>,
+        paragraphs: ListenReadPreparedParagraphs,
     ) {
         if (!BuildConfig.DEBUG) return
         val candidate = result.decision.match ?: result.decision.bestCandidate
         val expected = candidate?.let { match ->
-            paragraphs.asSequence()
+            paragraphs.paragraphs.asSequence()
                 .filter { it.sequenceIndex in match.startParagraph.sequenceIndex..match.endParagraph.sequenceIndex }
                 .joinToString(" ") { it.text }
         }.orEmpty()
@@ -606,6 +699,8 @@ class ListenReadTranscriptionWorker(
         const val SAMPLE_RATE = 16_000L
         const val BOUNDARY_CONTEXT_SAMPLES = 3_200
         const val MIN_SPEECH_RMS = 0.003
+        const val MIN_ONSET_TRIM_MS = 300L
+        const val MIN_ONSET_TAIL_SAMPLES = 16_000
         const val MODEL_PROGRESS_THROTTLE_MS = 500L
         const val LOG_EXCERPT_CHARS = 180
         val PIPELINE_MUTEX = Mutex()

@@ -59,6 +59,11 @@ data class ListenReadProcessingRange(
     val endMs: Long,
 )
 
+data class ListenReadChapterPlan(
+    val ahead: List<ListenReadProcessingRange>,
+    val backfill: List<ListenReadProcessingRange>,
+)
+
 /**
  * Orders chapter work so transcription cannot spend a long time backfilling audio
  * behind the listener while playback runs beyond the initial urgent window.
@@ -70,18 +75,42 @@ object ListenReadRangePlanner {
         behindMs: Long = 6_000L,
         aheadMs: Long = 30_000L,
     ): List<ListenReadProcessingRange> {
-        if (durationMs <= 0L) return emptyList()
-        if (currentPositionMs == null) return listOf(ListenReadProcessingRange(0L, durationMs))
+        val plan = urgentFirstPlan(currentPositionMs, durationMs, behindMs, aheadMs)
+        return plan.ahead + plan.backfill
+    }
+
+    /**
+     * Same urgent-first order, split so the already-listened backfill of one chapter
+     * can be deferred behind the ahead work of the chapters playback is about to
+     * enter. A chapter transition then finds its alignments ready instead of
+     * waiting for the previous chapter's history to finish.
+     */
+    fun urgentFirstPlan(
+        currentPositionMs: Long?,
+        durationMs: Long,
+        behindMs: Long = 6_000L,
+        aheadMs: Long = 30_000L,
+    ): ListenReadChapterPlan {
+        if (durationMs <= 0L) return ListenReadChapterPlan(emptyList(), emptyList())
+        if (currentPositionMs == null) {
+            return ListenReadChapterPlan(listOf(ListenReadProcessingRange(0L, durationMs)), emptyList())
+        }
 
         val position = currentPositionMs.coerceIn(0L, durationMs)
         val urgentStart = (position - behindMs).coerceAtLeast(0L)
         val urgentEnd = (position + aheadMs).coerceAtMost(durationMs)
-        return buildList {
-            if (urgentEnd > urgentStart) add(ListenReadProcessingRange(urgentStart, urgentEnd))
-            // Stay ahead of playback before filling the already-listened portion.
-            if (urgentEnd < durationMs) add(ListenReadProcessingRange(urgentEnd, durationMs))
-            if (urgentStart > 0L) add(ListenReadProcessingRange(0L, urgentStart))
-        }
+        return ListenReadChapterPlan(
+            ahead = buildList {
+                if (urgentEnd > urgentStart) add(ListenReadProcessingRange(urgentStart, urgentEnd))
+                // Stay ahead of playback before filling the already-listened portion.
+                if (urgentEnd < durationMs) add(ListenReadProcessingRange(urgentEnd, durationMs))
+            },
+            backfill = if (urgentStart > 0L) {
+                listOf(ListenReadProcessingRange(0L, urgentStart))
+            } else {
+                emptyList()
+            },
+        )
     }
 }
 
@@ -177,11 +206,13 @@ object ListenReadPlaybackPosition {
      * Returns the exact containing alignment, or the newest reliable alignment
      * already passed by playback. Progress callbacks may be delayed long enough
      * to skip an entire short segment, so containment alone loses valid updates.
+     * The age cap is generous: while the worker catches up after a restart or
+     * system kill, a lagging-but-moving highlight beats a frozen one.
      */
     fun findCurrentOrPrevious(
         alignments: List<ListenReadAlignment>,
         positionMs: Long,
-        maxPreviousAgeMs: Long = 30_000L,
+        maxPreviousAgeMs: Long = 120_000L,
     ): ListenReadAlignment? {
         var low = 0
         var high = alignments.lastIndex

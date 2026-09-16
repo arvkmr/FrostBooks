@@ -14,9 +14,17 @@ class ListenReadRepository(
 
     suspend fun linkedEbook(audioBookId: Long): EbookEntity? = dao.getLinkedEbook(audioBookId)
 
-    suspend fun setLink(audioBookId: Long, ebookRowId: Int) = dao.setLink(audioBookId, ebookRowId)
+    suspend fun setLink(audioBookId: Long, ebookRowId: Int) {
+        dao.setLink(audioBookId, ebookRowId)
+        // Linking clears all alignments for the book; a recorded worker plan must
+        // not keep suppressing the reschedule that rebuilds them.
+        ListenReadCoordinator.invalidateScheduledPlanFor(audioBookId)
+    }
 
-    suspend fun removeLink(audioBookId: Long) = dao.deleteLink(audioBookId)
+    suspend fun removeLink(audioBookId: Long) {
+        dao.deleteLink(audioBookId)
+        ListenReadCoordinator.invalidateScheduledPlanFor(audioBookId)
+    }
 
     fun observeChapterState(audioBookId: Long, chapterIndex: Int): Flow<ListenReadProgress> =
         dao.observeChapterState(audioBookId, chapterIndex).map { state ->
@@ -40,9 +48,16 @@ class ListenReadRepository(
         .map { segments -> segments.mapNotNull { entity -> entity.toAlignment() } }
         .distinctUntilChanged()
 
-    suspend fun deleteForAudiobook(audioBookId: Long) = dao.deleteForAudiobook(audioBookId)
+    suspend fun deleteForAudiobook(audioBookId: Long) {
+        dao.deleteForAudiobook(audioBookId)
+        ListenReadCoordinator.invalidateScheduledPlanFor(audioBookId)
+    }
 
-    suspend fun unlinkEbook(ebookRowId: Int) = dao.unlinkEbook(ebookRowId)
+    suspend fun unlinkEbook(ebookRowId: Int) {
+        val linkedAudioBooks = dao.audioBookIdsForEbook(ebookRowId)
+        dao.unlinkEbook(ebookRowId)
+        linkedAudioBooks.forEach(ListenReadCoordinator::invalidateScheduledPlanFor)
+    }
 
     private fun ListenReadTranscriptEntity.toAlignment(): ListenReadAlignment? {
         // Context can align tiny ASR artifacts such as "and", but they carry too

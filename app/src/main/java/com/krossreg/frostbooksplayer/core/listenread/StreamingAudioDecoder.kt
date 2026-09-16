@@ -219,4 +219,29 @@ object SilenceBoundary {
         }
         return best / 16L
     }
+
+    /**
+     * Sample offset where speech energy first clears the onset threshold within
+     * [0, limitExclusive), or 0 when the window already begins with speech (or
+     * stays silent within the search limit). Anchoring an ASR segment at the
+     * onset rather than the decode cursor keeps sentence highlighting from
+     * lagging by the length of each leading pause.
+     */
+    fun speechOnsetSample(samples: FloatArray, limitExclusive: Int = samples.size): Int {
+        if (limitExclusive <= ONSET_WINDOW_SAMPLES) return 0
+        val searchEnd = minOf(limitExclusive, samples.size, ONSET_SEARCH_LIMIT_SAMPLES)
+        var cursor = ONSET_WINDOW_SAMPLES
+        while (cursor <= searchEnd) {
+            var energy = 0.0
+            for (i in cursor - ONSET_WINDOW_SAMPLES until cursor) energy += samples[i] * samples[i]
+            if (sqrt(energy / ONSET_WINDOW_SAMPLES) >= ONSET_RMS) return cursor - ONSET_WINDOW_SAMPLES
+            cursor += ONSET_HOP_SAMPLES
+        }
+        return 0
+    }
+
+    private const val ONSET_WINDOW_SAMPLES = 2_560 // 160 ms
+    private const val ONSET_HOP_SAMPLES = 640      // 40 ms
+    private const val ONSET_RMS = 0.01
+    private const val ONSET_SEARCH_LIMIT_SAMPLES = 96_000 // 6 s
 }

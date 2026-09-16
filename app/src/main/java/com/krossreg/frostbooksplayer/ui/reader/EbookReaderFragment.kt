@@ -94,6 +94,10 @@ private const val LISTEN_READ_LOG_TAG = "ListenRead"
 private const val LISTEN_READ_LOOKUP_LOG_INTERVAL_MS = 5_000L
 private const val LISTEN_READ_LOG_EXCERPT_CHARS = 180
 
+/** Playback this far beyond the last aligned segment means coverage is missing. */
+private const val LISTEN_READ_COVERAGE_STALE_MS = 30_000L
+private const val LISTEN_READ_RESCHEDULE_INTERVAL_MS = 20_000L
+
 /** Head-room left free so the speech-model download cannot fill the last of the user's storage. */
 private const val LISTEN_READ_STORAGE_HEADROOM_BYTES = 64L * 1024 * 1024
 private const val BYTES_PER_MB = 1024L * 1024L
@@ -127,6 +131,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
     private var lastSyncUpdateElapsedMs: Long? = null
     private var lastSyncLookupLogKey: String? = null
     private var lastAlignmentSetLogSignature: String? = null
+    private var lastStaleRescheduleElapsedMs = 0L
     private var syncRefinementCache: SyncRefinementCache? = null
     private var syncSentenceTimelineCache: SyncSentenceTimelineCache? = null
     private var lastDisplayedSyncSentenceStart: Int? = null
@@ -255,6 +260,7 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             lastSyncPositionMs = positionMs
             lastSyncUpdateElapsedMs = nowElapsedMs
             showAlignmentAt(positionMs)
+            maybeRescheduleWhenCoverageMissing(chapterIndex, positionMs)
         }
 
         override fun onBookStarted(file: AudioFile, book: AudioBook) {
@@ -332,6 +338,9 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         if (!isListenReadMode) {
             PlayerInstance.getTtsPlayer().addListener(ttsPlayerListener)
         } else {
+            // Transcription may only run while this reader is on screen; the
+            // session flag also gates player-side schedule attempts.
+            listenReadCoordinator.beginReaderSession(listenReadAudioBookId)
             setupListenReadMode()
         }
     }
@@ -1454,8 +1463,27 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
         }
     }
 
-    private fun showAlignmentAt(positionMs: Long) {
-        if (syncAlignments.isEmpty()) {
+    /**
+     * The system can kill the transcription foreground service mid-chapter (observed
+     * as "Stop FGS timeout" ~10 min after the app leaves the foreground). Playback
+     * itself raises no new schedule event, so playback beyond the last aligned
+     * segment re-requests work; the coordinator's gates dedupe while a healthy
+     * worker still covers the chapter.
+     */
+    private fun maybeRescheduleWhenCoverageMissing(chapterIndex: Int, positionMs: Long) {
+        // Playback paused means no new position to cover; the worker resumes with
+        // playback rather than spinning on a stationary listener.
+        if (!PlayerInstance.getInstance().isPlaying()) return
+        val newest = syncAlignments.lastOrNull() ?: return
+        if (positionMs <= newest.segmentEndMs + LISTEN_READ_COVERAGE_STALE_MS) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastStaleRescheduleElapsedMs < LISTEN_READ_RESCHEDULE_INTERVAL_MS) return
+        lastStaleRescheduleElapsedMs = now
+        Log.i(LISTEN_READ_LOG_TAG, "coverage missing behind playback chapter=$chapterIndex positionMs=$positionMs")
+        listenReadCoordinator.schedule(listenReadAudioBookId, chapterIndex, positionMs)
+    }
+
+    private fun showAlignmentAt(positionMs: Long) {        if (syncAlignments.isEmpty()) {
             logSyncLookup(positionMs, null)
             return
         }
@@ -2070,6 +2098,21 @@ class EbookReaderFragment : Fragment(), ReaderSettingsListener, ChapterSelection
             PlayerInstance.getInstance().removeStateListener(audiobookStateListener)
         }
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Backing out of the reader stops transcription only when playback is not
+        // keeping it alive for backgrounded listening; a rotation recreates this
+        // fragment immediately, so its worker keeps running either way.
+        if (isListenReadMode && activity?.isChangingConfigurations != true) {
+            if (
+                listenReadCoordinator.endReaderSession(listenReadAudioBookId) &&
+                !ListenReadCoordinator.playbackCovers(listenReadAudioBookId)
+            ) {
+                listenReadCoordinator.cancelScheduledWork()
+            }
+        }
     }
 
     private fun markReadingInteraction() {

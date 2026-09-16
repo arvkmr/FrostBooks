@@ -28,6 +28,8 @@ object PlayerInstance {
     private var audioBookPlayer: AudioBookPlayer? = null
     @Volatile
     private var ttsPlayer: TtsPlayer? = null
+    @Volatile
+    private var listenReadCoordinator: ListenReadCoordinator? = null
     var mediaCastServer: MediaCastServer? = null
     private var mContext: Context? = null
 
@@ -76,6 +78,38 @@ object PlayerInstance {
                 // for a moment, then die).
                 startForegroundPlaybackService()
             }
+            val player = audioBookPlayer ?: return@addStateListener
+            val coordinator = listenReadCoordinator() ?: return@addStateListener
+            val bookId = player.getCurrentBook()?.audioBookId ?: return@addStateListener
+            when (state) {
+                // STALLED is a streaming hiccup mid-listen, not the end of listening.
+                // (The player maps restore-time buffering to PAUSED before it reaches
+                // listeners, so a prepared-but-paused restore never looks active.)
+                State.PLAYING, State.STALLED -> {
+                    // Listen & Read transcription follows active listening even with
+                    // the reader closed; the pause-with-reader-closed case cancels it.
+                    coordinator.onPlaybackActive(bookId)
+                    CoroutineScope(Dispatchers.IO).launch {
+                        // The state may have flipped to paused while the linked-ebook
+                        // query was in flight; a stale request must not revive work.
+                        if (!ListenReadCoordinator.playbackCovers(bookId)) return@launch
+                        val book = player.getCurrentBook() ?: return@launch
+                        val file = player.getCurrentFile() ?: return@launch
+                        val chapterIndex = book.audioFileList.indexOfFirst {
+                            it.path == file.path && it.startTimeMs == file.startTimeMs
+                        }
+                        if (chapterIndex >= 0) {
+                            coordinator.scheduleIfLinked(
+                                bookId,
+                                chapterIndex,
+                                (player.getCurrentPosition().coerceAtLeast(0f) * 1_000L).toLong(),
+                            )
+                        }
+                    }
+                }
+                State.PAUSED, State.READY_TO_PLAY, State.COMPLETED ->
+                    coordinator.onPlaybackIdle(bookId)
+            }
         }
         audioBookPlayer!!.addPlayListener(object : PlayListener {
             override fun onProgressUpdate(
@@ -92,9 +126,19 @@ object PlayerInstance {
                     it.path == file.path && it.startTimeMs == file.startTimeMs
                 }
                 if (chapterIndex < 0) return
+                // Deliberately does NOT open the playback session: this fires for a
+                // prepared-but-paused item during cold-start restore too. Only the
+                // state listener (which maps restore buffering to PAUSED) decides
+                // whether listening is active; scheduling below stays session-gated.
                 CoroutineScope(Dispatchers.IO).launch {
-                    val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(mContext!!)
-                    ListenReadCoordinator(mContext!!, db.getListenReadDao()).scheduleIfLinked(
+                    val context = mContext ?: return@launch
+                    val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(context)
+                    // One shared coordinator so its schedule dedupe and session
+                    // gates see the same state as the reader.
+                    val coordinator = listenReadCoordinator()
+                        ?: ListenReadCoordinator(context, db.getListenReadDao())
+                            .also { listenReadCoordinator = it }
+                    coordinator.scheduleIfLinked(
                         book.audioBookId,
                         chapterIndex,
                         (file.elapsedSeconds.coerceAtLeast(0f) * 1_000L).toLong(),
@@ -102,6 +146,16 @@ object PlayerInstance {
                 }
             }
         })
+    }
+
+    /** The process-wide Listen & Read coordinator, or null before initialization. */
+    private fun listenReadCoordinator(): ListenReadCoordinator? {
+        val context = mContext ?: return null
+        if (listenReadCoordinator != null) return listenReadCoordinator
+        return runCatching {
+            val db = com.krossreg.frostbooksplayer.core.db.AudioDatabase.getDatabase(context)
+            ListenReadCoordinator(context, db.getListenReadDao())
+        }.getOrNull()?.also { listenReadCoordinator = it }
     }
 
     /** Covers widget/service startup, which bypasses Hilt and previously disabled sync events. */

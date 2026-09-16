@@ -82,6 +82,148 @@ class ListenReadMatcherTest {
         assertEquals(3, match?.paragraph?.sequenceIndex)
     }
 
+
+    @Test
+    fun `prepared index relocates globally among many distractors`() {
+        val corpus = buildList {
+            repeat(600) { i ->
+                add(
+                    paragraph(
+                        index = i,
+                        start = i * 500,
+                        text = "The carriage rolled past field number $i while the driver hummed a tune " +
+                            "about winter, and none of the passengers said anything worth repeating here.",
+                    ),
+                )
+            }
+            add(paragraph(600, 600 * 500, "Beyond the door the river shone silver beneath a sky filled with winter stars."))
+            repeat(600) { i ->
+                add(
+                    paragraph(
+                        index = 601 + i,
+                        start = (601 + i) * 500,
+                        text = "Another filler paragraph number $i about market days and long roads " +
+                            "that shares no words with the spoken turn.",
+                    ),
+                )
+            }
+        }
+        val prepared = ListenReadMatcher.prepare(corpus)
+
+        val match = ListenReadMatcher.match(
+            "beyond the door the river shone silver beneath a sky filled with winter stars",
+            0.95f,
+            prepared,
+        )
+
+        assertEquals(600, match?.paragraph?.sequenceIndex)
+    }
+
+    @Test
+    fun `compact trigram index preserves distinct string trigram semantics`() {
+        listOf(
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abca bcab",
+            "καλημέρα κόσμε",
+            "winter winter winter",
+        ).forEach { value ->
+            val compact = value.replace(" ", "")
+            val expectedCount = if (compact.length <= 3) {
+                1
+            } else {
+                (0..compact.length - 3).mapTo(linkedSetOf()) { compact.substring(it, it + 3) }.size
+            }
+
+            assertEquals(expectedCount, ListenReadMatcher.characterTrigrams(value).size)
+        }
+    }
+
+    @Test
+    fun `compact trigram scoring equals the previous string implementation`() {
+        listOf(
+            "winter winter lantern crossed the silent river" to
+                "the winter lantern crossed the silent silver river before dawn",
+            "καλημερα κοσμε the traveler entered the ancient gate" to
+                "καλημερα κοσμε and the traveler entered through the ancient gate",
+        ).forEach { (left, right) ->
+            val normalizedLeft = ListenReadMatcher.normalize(left)
+            val normalizedRight = ListenReadMatcher.normalize(right)
+
+            assertEquals(
+                referenceStringSimilarity(normalizedLeft, normalizedRight, 0.73f),
+                ListenReadMatcher.similarity(normalizedLeft, normalizedRight, 0.73f),
+                0.000001f,
+            )
+        }
+    }
+
+    @Test
+    fun `prepared index preserves matches that span paragraph boundaries`() {
+        val split = listOf(
+            paragraph(0, 0, "Mara lifted the brass lantern and stepped carefully"),
+            paragraph(1, 60, "into the narrow underground passage before sunrise."),
+            paragraph(2, 130, "The market opened late after the winter storm."),
+        )
+
+        val match = ListenReadMatcher.match(
+            "mara lifted the brass lantern and stepped carefully into the narrow underground passage",
+            0.9f,
+            ListenReadMatcher.prepare(split),
+        )
+
+        assertEquals(0, match?.startParagraph?.sequenceIndex)
+        assertEquals(1, match?.endParagraph?.sequenceIndex)
+        val expectedScore = referenceStringSimilarity(
+            ListenReadMatcher.normalize(
+                "mara lifted the brass lantern and stepped carefully into the narrow underground passage",
+            ),
+            ListenReadMatcher.normalize(split.take(2).joinToString(" ") { it.text }),
+            0.9f,
+        )
+        assertEquals(expectedScore, match?.score ?: -1f, 0.000001f)
+    }
+
+    /** The allocation-heavy implementation used before the compact prepared index. */
+    private fun referenceStringSimilarity(left: String, right: String, confidence: Float): Float {
+        val leftTokens = left.split(' ').filter(String::isNotBlank)
+        val rightTokens = right.split(' ').filter(String::isNotBlank)
+        if (leftTokens.isEmpty() || rightTokens.size < 4) return 0f
+        val lcs = referenceLcsLength(leftTokens, rightTokens).toFloat() / leftTokens.size
+        val leftNgrams = referenceCharacterTrigrams(left)
+        val rightNgrams = referenceCharacterTrigrams(right)
+        val trigrams = leftNgrams.intersect(rightNgrams).size.toFloat() / leftNgrams.size
+        val leftTokenSet = leftTokens.toSet()
+        val tokenContainment = leftTokenSet.intersect(rightTokens.toSet()).size.toFloat() / leftTokenSet.size
+        val extraCandidateRatio =
+            (rightTokens.size - leftTokens.size).coerceAtLeast(0).toFloat() / rightTokens.size
+        return (0.45f * lcs + 0.25f * trigrams + 0.20f * tokenContainment +
+            0.10f * confidence.coerceIn(0f, 1f) - 0.15f * extraCandidateRatio)
+            .coerceIn(0f, 1f)
+    }
+
+    private fun referenceCharacterTrigrams(value: String): Set<String> {
+        val compact = value.replace(" ", "")
+        if (compact.length <= 3) return setOf(compact)
+        return (0..compact.length - 3).mapTo(linkedSetOf()) { compact.substring(it, it + 3) }
+    }
+
+    private fun referenceLcsLength(left: List<String>, right: List<String>): Int {
+        val previous = IntArray(right.size + 1)
+        val current = IntArray(right.size + 1)
+        for (token in left) {
+            for (index in right.indices) {
+                current[index + 1] = if (token == right[index]) previous[index] + 1
+                else maxOf(previous[index + 1], current[index])
+            }
+            current.copyInto(previous)
+            current.fill(0)
+        }
+        return previous.last()
+    }
+
     private fun paragraph(index: Int, start: Int, text: String) = EbookParagraph(
         sequenceIndex = index,
         chapterIndex = 0,
