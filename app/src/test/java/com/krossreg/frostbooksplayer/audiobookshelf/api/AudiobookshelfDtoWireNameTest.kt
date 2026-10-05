@@ -19,6 +19,34 @@ class AudiobookshelfDtoWireNameTest {
         val sync = gson.toJson(AbsSessionSyncDto(currentTime = 12.5, timeListened = 3L, duration = 90.0))
         assertEquals("""{"currentTime":12.5,"timeListened":3,"duration":90.0}""", sync)
 
+        val local = gson.toJson(
+            AbsLocalSessionDto(
+                id = "session",
+                libraryItemId = "item",
+                displayTitle = "Book",
+                displayAuthor = "Author",
+                duration = 90.0,
+                deviceInfo = AbsDeviceInfoDto(
+                    clientVersion = "1",
+                    deviceId = "device",
+                    deviceName = "Phone",
+                    manufacturer = "Maker",
+                    model = "Model",
+                    sdkVersion = 36,
+                ),
+                timeListening = 3L,
+                startTime = 10.0,
+                currentTime = 13.0,
+                startedAt = 1_000L,
+                updatedAt = 4_000L,
+            ),
+        )
+        assertTrue(local.contains("\"libraryItemId\":\"item\""))
+        assertTrue(local.contains("\"playMethod\":3"))
+        assertTrue(local.contains("\"timeListening\":3"))
+        assertTrue(local.contains("\"startTime\":10.0"))
+        assertTrue(local.contains("\"updatedAt\":4000"))
+
         val progress = gson.toJson(
             AbsProgressUpdateDto(currentTime = 10.0, duration = 90.0, ebookProgress = 0.5, isFinished = false),
         )

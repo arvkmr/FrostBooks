@@ -33,11 +33,17 @@ class AudiobookshelfSyncWorker(
         )
         val profile = dependencies.dao().activeProfile() ?: return Result.success()
         return try {
+            // Progress is small and time-sensitive. Flush it before the catalog crawl so a
+            // catalog failure cannot strand a recovered playback checkpoint for hours.
+            val pendingDrained = dependencies.progress().drainPending()
             val summary = dependencies.catalog().sync()
-            dependencies.progress().drainPending()
             dependencies.progress().recoverUnfinishedSessions(profile.id)
             dependencies.progress().reconcileServerBookmarks(profile.id)
-            if (summary.complete) Result.success() else Result.retry()
+            when {
+                summary.complete && pendingDrained -> Result.success()
+                runAttemptCount >= MAX_ATTEMPTS -> Result.failure()
+                else -> Result.retry()
+            }
         } catch (cancelled: CancellationException) {
             // WorkManager replacement/cancellation must stop the old reconciliation run. Treating
             // cancellation as a retry allowed two sync IDs to mutate the catalog concurrently.
@@ -72,6 +78,42 @@ class AudiobookshelfSyncWorker(
     }
 }
 
+/**
+ * A small retry path for user progress. It is intentionally separate from catalog sync:
+ * downloading catalog pages should never be a prerequisite for sending one checkpoint.
+ */
+class AudiobookshelfProgressSyncWorker(
+    appContext: Context,
+    workerParameters: WorkerParameters,
+) : CoroutineWorker(appContext, workerParameters) {
+    override suspend fun doWork(): Result {
+        val dependencies = EntryPointAccessors.fromApplication(
+            applicationContext,
+            AudiobookshelfWorkerEntryPoint::class.java,
+        )
+        if (dependencies.dao().activeProfile() == null) return Result.success()
+        return try {
+            when {
+                dependencies.progress().drainPending() -> Result.success()
+                runAttemptCount >= MAX_ATTEMPTS -> Result.failure()
+                else -> Result.retry()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (runAttemptCount >= MAX_ATTEMPTS) {
+                Result.failure(androidx.work.workDataOf("error" to (error.message ?: "Audiobookshelf progress sync failed")))
+            } else {
+                Result.retry()
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 8
+    }
+}
+
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface AudiobookshelfWorkerEntryPoint {
@@ -83,6 +125,7 @@ interface AudiobookshelfWorkerEntryPoint {
 object AudiobookshelfSyncScheduler {
     private const val PERIODIC_WORK = "audiobookshelf-periodic-sync"
     private const val IMMEDIATE_WORK = "audiobookshelf-immediate-sync"
+    private const val PROGRESS_WORK = "audiobookshelf-progress-sync"
     private const val STALE_MILLIS = 15L * 60L * 1000L
 
     fun schedule(context: Context) {
@@ -109,6 +152,18 @@ object AudiobookshelfSyncScheduler {
         )
     }
 
+    fun retryProgress(context: Context) {
+        val request = OneTimeWorkRequestBuilder<AudiobookshelfProgressSyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            PROGRESS_WORK,
+            ExistingWorkPolicy.KEEP,
+            request,
+        )
+    }
+
     suspend fun refreshIfStale(context: Context, dao: AudiobookshelfDao) {
         val profile = dao.activeProfile() ?: return
         val catalogIsEmpty = dao.activeCatalogItemCount() == 0
@@ -120,5 +175,6 @@ object AudiobookshelfSyncScheduler {
     fun cancel(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE_WORK)
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork(PROGRESS_WORK)
     }
 }

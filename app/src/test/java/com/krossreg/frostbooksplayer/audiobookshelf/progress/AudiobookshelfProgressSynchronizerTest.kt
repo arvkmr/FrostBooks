@@ -2,12 +2,15 @@ package com.krossreg.frostbooksplayer.audiobookshelf.progress
 
 import android.net.Uri
 import com.google.gson.Gson
+import com.krossreg.frostbooksplayer.audiobookshelf.api.AbsDeviceInfoDto
+import com.krossreg.frostbooksplayer.audiobookshelf.api.AbsLocalSessionDto
 import com.krossreg.frostbooksplayer.audiobookshelf.api.AbsServerConfig
 import com.krossreg.frostbooksplayer.audiobookshelf.api.AudiobookshelfApi
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsConnectionRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AbsOpenIdRequest
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsPlaybackSessionEntity
+import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsPendingMutationEntity
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AbsProfileEntity
 import com.krossreg.frostbooksplayer.audiobookshelf.db.AudiobookshelfDao
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfActiveSessionRegistry
@@ -16,9 +19,15 @@ import com.krossreg.frostbooksplayer.core.db.BookmarkDao
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import java.io.IOException
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class AudiobookshelfProgressSynchronizerTest {
     private val audiobookDao = mockk<AudiobookDao>(relaxed = true)
     private val bookmarkDao = mockk<BookmarkDao>(relaxed = true)
@@ -51,6 +60,70 @@ class AudiobookshelfProgressSynchronizerTest {
         coVerify(exactly = 0) { dao.deleteSession(live.sessionId) }
         coVerify(exactly = 1) { dao.deleteSession(abandoned.sessionId) }
     }
+
+    @Test
+    fun pendingDownloadedCheckpointRetriesThroughLocalSessionEndpoint() = runTest {
+        val mutation = localSessionMutation()
+        coEvery { dao.pendingMutations(any(), any()) } returns listOf(mutation)
+
+        assertTrue(synchronizer.drainPending())
+
+        coVerify(exactly = 1) { dao.deleteSupersededPlaybackProgress() }
+        coVerify(exactly = 1) {
+            api.syncLocalSession(any(), match {
+                it.id == "local-session" &&
+                    it.libraryItemId == "item" &&
+                    it.currentTime == 150.0 &&
+                    it.timeListening == 30L
+            })
+        }
+        coVerify(exactly = 1) { dao.deleteMutation(mutation.id) }
+    }
+
+    @Test
+    fun failedDownloadedCheckpointRemainsQueuedAndRequestsWorkerRetry() = runTest {
+        val mutation = localSessionMutation()
+        coEvery { dao.pendingMutations(any(), any()) } returns listOf(mutation)
+        coEvery { api.syncLocalSession(any(), any()) } throws IOException("offline")
+
+        assertFalse(synchronizer.drainPending())
+
+        coVerify(exactly = 0) { dao.deleteMutation(mutation.id) }
+        coVerify(exactly = 1) {
+            dao.updateMutation(match {
+                it.id == mutation.id && it.attemptCount == 1 && it.nextAttemptAt > 0L
+            })
+        }
+    }
+
+    private fun localSessionMutation() = AbsPendingMutationEntity(
+        id = 7L,
+        profileId = "profile",
+        itemId = "item",
+        mutationType = "LOCAL_SESSION_SYNC",
+        payloadJson = Gson().toJson(
+            AbsLocalSessionDto(
+                id = "local-session",
+                libraryItemId = "item",
+                displayTitle = "Book",
+                displayAuthor = "Author",
+                duration = 3_600.0,
+                deviceInfo = AbsDeviceInfoDto(
+                    clientVersion = "1",
+                    deviceId = "device",
+                    deviceName = "Phone",
+                    manufacturer = "Maker",
+                    model = "Model",
+                    sdkVersion = 36,
+                ),
+                timeListening = 30L,
+                startTime = 120.0,
+                currentTime = 150.0,
+                startedAt = 1_000L,
+                updatedAt = 31_000L,
+            ),
+        ),
+    )
 
     private fun session(id: String) = AbsPlaybackSessionEntity(
         sessionId = id,

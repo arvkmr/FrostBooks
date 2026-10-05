@@ -116,6 +116,43 @@ class AudiobookshelfApiContractTest {
     }
 
     @Test
+    fun downloadedPlaybackUsesTheLocalSessionEndpoint() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        api.syncLocalSession(
+            config(accessToken = "token"),
+            AbsLocalSessionDto(
+                id = "f62cff1a-e5a7-4ba8-8e8a-3989abff3b71",
+                libraryItemId = "item-id",
+                displayTitle = "The Book",
+                displayAuthor = "The Author",
+                duration = 3_600.0,
+                deviceInfo = AbsDeviceInfoDto(
+                    clientVersion = "1",
+                    deviceId = "device",
+                    deviceName = "Phone",
+                    manufacturer = "Maker",
+                    model = "Model",
+                    sdkVersion = 36,
+                ),
+                timeListening = 30L,
+                startTime = 120.0,
+                currentTime = 150.0,
+                startedAt = 1_000L,
+                updatedAt = 31_000L,
+            ),
+        )
+
+        val request = server.takeRequest()
+        val json = Gson().fromJson(request.body.readUtf8(), com.google.gson.JsonObject::class.java)
+        assertEquals("/bookshelf/api/session/local", request.path)
+        assertEquals("item-id", json["libraryItemId"].asString)
+        assertEquals(3, json["playMethod"].asInt)
+        assertEquals(30L, json["timeListening"].asLong)
+        assertEquals(150.0, json["currentTime"].asDouble, 0.0)
+    }
+
+    @Test
     fun redirectsAreNotFollowedAndCrossOriginTargetsAreRejected() = runTest {
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://attacker.invalid/status"))
 

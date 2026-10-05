@@ -40,6 +40,7 @@ interface AudiobookshelfApi {
     suspend fun libraryCollections(config: AbsServerConfig, libraryId: String): AbsGroupingPageDto
     suspend fun startPlayback(config: AbsServerConfig, itemId: String, request: AbsPlayRequestDto): AbsPlaybackSessionDto
     suspend fun syncSession(config: AbsServerConfig, sessionId: String, sync: AbsSessionSyncDto)
+    suspend fun syncLocalSession(config: AbsServerConfig, session: AbsLocalSessionDto)
     suspend fun closeSession(config: AbsServerConfig, sessionId: String)
     suspend fun progress(config: AbsServerConfig, itemId: String): AbsProgressDto?
     suspend fun updateProgress(config: AbsServerConfig, itemId: String, update: AbsProgressUpdateDto)
@@ -135,6 +136,10 @@ class OkHttpAudiobookshelfApi(
 
     override suspend fun syncSession(config: AbsServerConfig, sessionId: String, sync: AbsSessionSyncDto) {
         post<Unit>(config, "api/session/$sessionId/sync", sync)
+    }
+
+    override suspend fun syncLocalSession(config: AbsServerConfig, session: AbsLocalSessionDto) {
+        post<Unit>(config, "api/session/local", session)
     }
 
     override suspend fun closeSession(config: AbsServerConfig, sessionId: String) {

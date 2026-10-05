@@ -14,6 +14,7 @@ import com.krossreg.frostbooksplayer.audiobookshelf.catalog.AudiobookshelfCatalo
 import com.krossreg.frostbooksplayer.audiobookshelf.db.*
 import com.krossreg.frostbooksplayer.audiobookshelf.download.DefaultAudiobookshelfDownloadCoordinator
 import com.krossreg.frostbooksplayer.audiobookshelf.download.safeAbsDownloadName
+import com.krossreg.frostbooksplayer.audiobookshelf.sync.AudiobookshelfSyncScheduler
 import com.krossreg.frostbooksplayer.core.AudioBookPlayer
 import com.krossreg.frostbooksplayer.core.db.AudioFileDao
 import com.krossreg.frostbooksplayer.core.db.AudiobookDao
@@ -28,6 +29,7 @@ import com.krossreg.frostbooksplayer.core.playback.PlaybackAsset
 import com.krossreg.frostbooksplayer.core.playback.PlaybackChapter
 import com.krossreg.frostbooksplayer.core.playback.PlaybackManifest
 import java.util.LinkedList
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -216,10 +218,12 @@ class DefaultAudiobookshelfPlaybackCoordinator(
             active = ActiveSession(
                 profileId,
                 itemId,
-                "offline:$profileId:$itemId",
+                UUID.randomUUID().toString(),
                 manifest.durationSeconds,
                 global,
                 manifest,
+                displayTitle = book.name,
+                displayAuthor = book.author,
                 downloaded = true,
             )
             return withContext(Dispatchers.Main) {
@@ -632,27 +636,32 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         // its stale checkpoint here would overwrite another device before load reads it.
         val needsUpload = revision != session.syncedRevision ||
             payload.timeListened > 0L || (stored?.localDirtyAt ?: 0L) != 0L
-        val success = runCatching {
+        val localPayload = if (session.downloaded && needsUpload) {
+            session.localSyncPayload(deviceInfo(), now)
+        } else {
+            null
+        }
+        val syncResult = runCatching {
             if (session.downloaded && needsUpload) {
                 connection.authorized {
-                    api.updateProgress(
+                    api.syncLocalSession(
                         it,
-                        session.itemId,
-                        AbsProgressUpdateDto(
-                            currentTime = session.globalSeconds,
-                            duration = session.duration,
-                            isFinished = session.globalSeconds >= session.duration - 1.0,
-                        ),
+                        checkNotNull(localPayload),
                     )
                 }
             } else if (!session.downloaded) {
                 if (needsUpload) connection.authorized { api.syncSession(it, session.sessionId, payload) }
                 if (close) connection.authorized { api.closeSession(it, session.sessionId) }
             }
-        }.isSuccess
-        if (success) {
+        }
+        if (syncResult.isSuccess) {
             session.acknowledgeListeningTime(payload.timeListened)
             session.syncedRevision = revision
+            if (session.downloaded && needsUpload) {
+                // A live success supersedes anything queued while the server was unreachable.
+                // Leaving those rows behind would replay an older position later.
+                dao.deletePendingPlaybackProgress(session.profileId, session.itemId)
+            }
             val existing = dao.progress(session.profileId, session.itemId)
             if (needsUpload) dao.upsertProgress(
                 existing?.copy(
@@ -677,14 +686,23 @@ class DefaultAudiobookshelfPlaybackCoordinator(
                 periodicSync?.cancel()
             } else if (!session.downloaded) dao.upsertSession(session.entity("REMOTE"))
         } else if (session.downloaded) {
-            dao.enqueueMutation(
+            android.util.Log.w(
+                TAG,
+                "Downloaded progress sync failed for item ${session.itemId}",
+                syncResult.exceptionOrNull(),
+            )
+            dao.replacePendingPlaybackProgress(
                 AbsPendingMutationEntity(
                     profileId = session.profileId,
                     itemId = session.itemId,
-                    mutationType = "PROGRESS_UPDATE",
-                    payloadJson = gson.toJson(mapOf("sessionId" to session.sessionId, "currentTime" to session.globalSeconds, "timeListened" to session.timeListened, "duration" to session.duration)),
+                    mutationType = "LOCAL_SESSION_SYNC",
+                    payloadJson = gson.toJson(checkNotNull(localPayload)),
                 ),
             )
+            // Keep retrying after playback is paused or the process is reclaimed. The unique
+            // work policy coalesces repeated 15-second failures into one retry chain.
+            runCatching { AudiobookshelfSyncScheduler.retryProgress(context) }
+                .onFailure { android.util.Log.w(TAG, "Unable to schedule progress retry", it) }
             if (close && session.downloaded) {
                 active = null
                 periodicSync?.cancel()
@@ -725,13 +743,18 @@ class DefaultAudiobookshelfPlaybackCoordinator(
         val duration: Double,
         var globalSeconds: Double,
         val manifest: PlaybackManifest,
+        val displayTitle: String = "",
+        val displayAuthor: String = "",
         var progressRevision: Long = 0L,
         var syncedRevision: Long = 0L,
         var timeListened: Long = 0L,
+        var acknowledgedTimeListening: Long = 0L,
         var lastListenMark: Long? = null,
         var listeningRemainderMillis: Long = 0L,
         var lastProgressAt: Long = System.currentTimeMillis(),
         var lastPersistedAt: Long = 0L,
+        val startTime: Double = globalSeconds,
+        val startedAt: Long = System.currentTimeMillis(),
         var closeAfterSync: Boolean = false,
         val downloaded: Boolean = false,
     ) {
@@ -765,7 +788,23 @@ class DefaultAudiobookshelfPlaybackCoordinator(
 
         @Synchronized fun syncPayload() = AbsSessionSyncDto(globalSeconds, timeListened, duration)
 
+        @Synchronized fun localSyncPayload(deviceInfo: AbsDeviceInfoDto, now: Long) =
+            AbsLocalSessionDto(
+                id = sessionId,
+                libraryItemId = itemId,
+                displayTitle = displayTitle,
+                displayAuthor = displayAuthor,
+                duration = duration,
+                deviceInfo = deviceInfo,
+                timeListening = acknowledgedTimeListening + timeListened,
+                startTime = startTime,
+                currentTime = globalSeconds,
+                startedAt = startedAt,
+                updatedAt = now,
+            )
+
         @Synchronized fun acknowledgeListeningTime(seconds: Long) {
+            acknowledgedTimeListening += seconds
             timeListened = (timeListened - seconds).coerceAtLeast(0L)
         }
 
@@ -782,6 +821,7 @@ class DefaultAudiobookshelfPlaybackCoordinator(
     }
 
     companion object {
+        private const val TAG = "AudiobookshelfPlayback"
         private const val PLAY_METHOD_DIRECT = 0
         private const val PLAY_METHOD_TRANSCODE = 2
         private const val FOREGROUND_REFRESH_DEBOUNCE_MS = 1_000L

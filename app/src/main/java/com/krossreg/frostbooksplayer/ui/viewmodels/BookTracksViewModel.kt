@@ -21,7 +21,6 @@ import kotlinx.coroutines.withContext
 import java.util.LinkedList
 import javax.inject.Inject
 import com.krossreg.frostbooksplayer.audiobookshelf.playback.AudiobookshelfPlaybackCoordinator
-import com.krossreg.frostbooksplayer.core.db.MediaAvailability
 import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 
 @HiltViewModel
@@ -57,10 +56,10 @@ class BookTracksViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             _isLoading.value = true
-            val remoteStream = book.origin == MediaOrigin.AUDIOBOOKSHELF &&
-                (book.availability != MediaAvailability.ON_DEVICE || book.audioFileList.any { it.path.startsWith("abs://") })
             val result = runCatching {
-                if (remoteStream) {
+                // Downloaded Audiobookshelf books still need the coordinator: it fetches the
+                // latest cross-device checkpoint before selecting the local SAF-backed audio.
+                if (book.origin == MediaOrigin.AUDIOBOOKSHELF) {
                     audiobookshelfPlayback.play(book, chapterIndex, allowMeteredOnce)
                 } else {
                     if (chapterIndex == null) audioBookPlayer.play(book)

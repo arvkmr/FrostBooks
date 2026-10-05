@@ -234,6 +234,28 @@ data class AbsSessionSyncDto(
     @SerializedName("duration") val duration: Double,
 )
 
+/**
+ * A playback session produced from a downloaded Audiobookshelf copy. Audiobookshelf's
+ * local-session endpoint both updates media progress and records listening time, and emits
+ * the same live progress event as a streamed session.
+ */
+data class AbsLocalSessionDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("libraryItemId") val libraryItemId: String,
+    @SerializedName("mediaType") val mediaType: String = "book",
+    @SerializedName("displayTitle") val displayTitle: String,
+    @SerializedName("displayAuthor") val displayAuthor: String,
+    @SerializedName("duration") val duration: Double,
+    @SerializedName("playMethod") val playMethod: Int = 3,
+    @SerializedName("mediaPlayer") val mediaPlayer: String = "FrostBooks",
+    @SerializedName("deviceInfo") val deviceInfo: AbsDeviceInfoDto,
+    @SerializedName("timeListening") val timeListening: Long,
+    @SerializedName("startTime") val startTime: Double,
+    @SerializedName("currentTime") val currentTime: Double,
+    @SerializedName("startedAt") val startedAt: Long,
+    @SerializedName("updatedAt") val updatedAt: Long,
+)
+
 data class AbsProgressUpdateDto(
     @SerializedName("currentTime") val currentTime: Double? = null,
     @SerializedName("duration") val duration: Double? = null,

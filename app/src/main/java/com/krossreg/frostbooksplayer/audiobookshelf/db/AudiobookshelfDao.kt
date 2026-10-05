@@ -261,6 +261,32 @@ interface AudiobookshelfDao {
     @Insert
     suspend fun enqueueMutation(mutation: AbsPendingMutationEntity): Long
 
+    @Query("""
+        DELETE FROM abs_pending_mutations
+        WHERE profileId = :profileId
+          AND itemId = :itemId
+          AND mutationType IN ('PROGRESS_UPDATE', 'LOCAL_SESSION_SYNC')
+    """)
+    suspend fun deletePendingPlaybackProgress(profileId: String, itemId: String)
+
+    @Transaction
+    suspend fun replacePendingPlaybackProgress(mutation: AbsPendingMutationEntity) {
+        deletePendingPlaybackProgress(mutation.profileId, mutation.itemId)
+        enqueueMutation(mutation)
+    }
+
+    @Query("""
+        DELETE FROM abs_pending_mutations
+        WHERE mutationType IN ('PROGRESS_UPDATE', 'LOCAL_SESSION_SYNC')
+          AND id NOT IN (
+              SELECT MAX(id)
+              FROM abs_pending_mutations
+              WHERE mutationType IN ('PROGRESS_UPDATE', 'LOCAL_SESSION_SYNC')
+              GROUP BY profileId, itemId
+          )
+    """)
+    suspend fun deleteSupersededPlaybackProgress()
+
     @Query("SELECT * FROM abs_pending_mutations WHERE nextAttemptAt <= :now ORDER BY createdAt LIMIT :limit")
     suspend fun pendingMutations(now: Long, limit: Int = 100): List<AbsPendingMutationEntity>
 

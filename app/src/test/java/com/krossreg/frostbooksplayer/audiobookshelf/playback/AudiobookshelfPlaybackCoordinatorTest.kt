@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.google.gson.Gson
+import com.krossreg.frostbooksplayer.audiobookshelf.api.AbsLocalSessionDto
 import com.krossreg.frostbooksplayer.audiobookshelf.api.AbsProgressDto
 import com.krossreg.frostbooksplayer.audiobookshelf.api.AbsServerConfig
 import com.krossreg.frostbooksplayer.audiobookshelf.api.AudiobookshelfApi
@@ -145,6 +146,80 @@ class AudiobookshelfPlaybackCoordinatorTest {
         assertEquals(75f, restoredBook.captured.audioFileList[1].elapsedSeconds)
         coVerify(exactly = 0) { api.updateProgress(any(), any(), any()) }
 
+    }
+
+    @Test
+    fun downloadedProgressUsesLocalSessionSyncInsteadOfAProgressPatch() = runTest(mainDispatcher) {
+        val context = mockk<Context>(relaxed = true)
+        val resolver = mockk<ContentResolver>()
+        every { context.contentResolver } returns resolver
+        every { resolver.openFileDescriptor(any(), "r") } returns mockk(relaxed = true)
+        val player = mockk<AudioBookPlayer>(relaxed = true)
+        val api = mockk<AudiobookshelfApi>(relaxed = true)
+        val dao = mockk<AudiobookshelfDao>(relaxed = true)
+        coEvery { api.progress(any(), "item") } returns null
+        coEvery { dao.progress("profile", "item") } returns AbsProgressEntity(
+            profileId = "profile",
+            itemId = "item",
+            currentTimeSeconds = 20.0,
+            durationSeconds = 200.0,
+        )
+        coEvery { dao.tracks("profile", "item") } returns listOf(
+            AbsAudioTrackEntity(
+                profileId = "profile",
+                itemId = "item",
+                trackIndex = 0,
+                ino = "track",
+                filename = "book.mp3",
+                mimeType = "audio/mpeg",
+                startOffsetSeconds = 0.0,
+                durationSeconds = 200.0,
+                size = 1L,
+                localDocumentUri = "content://downloads/book.mp3",
+            ),
+        )
+        coEvery { dao.chapters("profile", "item") } returns listOf(
+            chapter(index = 0, start = 0.0, end = 100.0),
+            chapter(index = 1, start = 100.0, end = 200.0),
+        )
+        every { player.restoreRemoteBook(any(), any()) } returns true
+        every { player.isPlaying() } returns true
+        val coordinator = DefaultAudiobookshelfPlaybackCoordinator(
+            context,
+            player,
+            mockk(relaxed = true),
+            FakeConnection(),
+            api,
+            dao,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            Gson(),
+            AudiobookshelfActiveSessionRegistry(),
+        )
+        val restoredBook = slot<AudioBook>()
+        assertTrue(coordinator.restore(book()))
+        verify { player.restoreRemoteBook(capture(restoredBook), any()) }
+        val chapter = restoredBook.captured.audioFileList.first()
+
+        coordinator.onProgressUpdate(
+            chapter,
+            restoredBook.captured,
+            elapsedTime = 21f,
+            duration = 100f,
+            totalElapsedTime = 21f,
+            totalDuration = 200f,
+        )
+        coordinator.syncNow()
+
+        val payload = slot<AbsLocalSessionDto>()
+        coVerify(exactly = 1) { api.syncLocalSession(any(), capture(payload)) }
+        coVerify(exactly = 0) { api.updateProgress(any(), any(), any()) }
+        coVerify(exactly = 1) { dao.deletePendingPlaybackProgress("profile", "item") }
+        assertEquals("item", payload.captured.libraryItemId)
+        assertEquals("Book", payload.captured.displayTitle)
+        assertEquals(3, payload.captured.playMethod)
+        assertEquals(20.0, payload.captured.startTime, 0.0)
+        assertEquals(21.0, payload.captured.currentTime, 0.0)
     }
 
     @Test

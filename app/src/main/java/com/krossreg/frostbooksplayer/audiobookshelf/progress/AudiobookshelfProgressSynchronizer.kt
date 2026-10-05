@@ -1,5 +1,6 @@
 package com.krossreg.frostbooksplayer.audiobookshelf.progress
 
+import android.util.Log
 import com.google.gson.Gson
 import com.krossreg.frostbooksplayer.audiobookshelf.api.*
 import com.krossreg.frostbooksplayer.audiobookshelf.auth.AudiobookshelfConnectionRepository
@@ -109,10 +110,15 @@ class AudiobookshelfProgressSynchronizer(
         }
     }
 
-    suspend fun drainPending() {
+    suspend fun drainPending(): Boolean {
+        // Playback can produce checkpoints much faster than a disconnected server can accept
+        // them. Only the newest position for an item is authoritative; replaying the backlog
+        // would move the server through stale positions and can leave it behind again.
+        dao.deleteSupersededPlaybackProgress()
         val pending = dao.pendingMutations(System.currentTimeMillis())
+        var allSucceeded = true
         for (mutation in pending) {
-            val success = runCatching {
+            val result = runCatching {
                 val json = gson.fromJson(mutation.payloadJson, com.google.gson.JsonObject::class.java)
                 connection.authorized { config ->
                     when (mutation.mutationType) {
@@ -129,6 +135,10 @@ class AudiobookshelfProgressSynchronizer(
                             )
                             if (mutation.mutationType == "SESSION_SYNC_CLOSE") api.closeSession(config, sessionId)
                         }
+                        "LOCAL_SESSION_SYNC" -> api.syncLocalSession(
+                            config,
+                            gson.fromJson(json, AbsLocalSessionDto::class.java),
+                        )
                         "BOOKMARK_CREATE" -> api.createBookmark(config, mutation.itemId, gson.fromJson(json, AbsBookmarkMutationDto::class.java))
                         "BOOKMARK_UPDATE" -> api.updateBookmark(config, mutation.itemId, gson.fromJson(json, AbsBookmarkMutationDto::class.java))
                         "BOOKMARK_DELETE" -> api.deleteBookmark(config, mutation.itemId, json["time"].asDouble)
@@ -144,15 +154,25 @@ class AudiobookshelfProgressSynchronizer(
                         )
                     }
                 }
-            }.isSuccess
-            if (success) dao.deleteMutation(mutation.id)
-            else dao.updateMutation(
-                mutation.copy(
-                    attemptCount = mutation.attemptCount + 1,
-                    nextAttemptAt = System.currentTimeMillis() + retryDelay(mutation.attemptCount + 1),
-                ),
-            )
+            }
+            if (result.isSuccess) {
+                dao.deleteMutation(mutation.id)
+            } else {
+                allSucceeded = false
+                Log.w(
+                    TAG,
+                    "Pending ${mutation.mutationType} failed for item ${mutation.itemId}",
+                    result.exceptionOrNull(),
+                )
+                dao.updateMutation(
+                    mutation.copy(
+                        attemptCount = mutation.attemptCount + 1,
+                        nextAttemptAt = System.currentTimeMillis() + retryDelay(mutation.attemptCount + 1),
+                    ),
+                )
+            }
         }
+        return allSucceeded
     }
 
     private fun retryDelay(attempt: Int): Long =
@@ -309,4 +329,8 @@ class AudiobookshelfProgressSynchronizer(
     }
 
     private data class RemoteBookmark(val profileId: String, val itemId: String, val globalSeconds: Double)
+
+    private companion object {
+        const val TAG = "AudiobookshelfProgress"
+    }
 }

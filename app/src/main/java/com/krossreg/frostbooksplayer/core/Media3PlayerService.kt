@@ -39,6 +39,7 @@ import com.krossreg.frostbooksplayer.core.objects.AudioFile
 import com.krossreg.frostbooksplayer.core.objects.PlayListener
 import com.krossreg.frostbooksplayer.core.objects.State
 import com.krossreg.frostbooksplayer.core.objects.StateListener
+import com.krossreg.frostbooksplayer.core.db.MediaOrigin
 import com.krossreg.frostbooksplayer.utils.ImageUtils
 import com.krossreg.frostbooksplayer.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -267,7 +268,7 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
                 // setBook() queues the complete logical chapter list on ExoPlayer's looper and
                 // restores the saved chapter/position. Media3 then calls play() on our forwarding
                 // player, which routes through AudioBookPlayer and its progress/audio-focus path.
-                if (selection.book.remoteItemId != null && selection.book.audioFileList.any { it.path.startsWith("abs://") }) {
+                if (selection.book.origin == MediaOrigin.AUDIOBOOKSHELF) {
                     val remote = EntryPointAccessors.fromApplication(
                         applicationContext,
                         AudiobookshelfServiceEntryPoint::class.java,
@@ -294,7 +295,7 @@ class Media3PlayerService : MediaLibraryService(), PlayListener, StateListener {
             val selection = androidAutoCatalog.resumeSelection()
                 ?: throw UnsupportedOperationException("No audiobook is available to resume")
             if (isForPlayback) {
-                if (selection.book.remoteItemId != null && selection.book.audioFileList.any { it.path.startsWith("abs://") }) {
+                if (selection.book.origin == MediaOrigin.AUDIOBOOKSHELF) {
                     val remote = EntryPointAccessors.fromApplication(
                         applicationContext,
                         AudiobookshelfServiceEntryPoint::class.java,
